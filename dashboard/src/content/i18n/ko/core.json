@@ -281,6 +281,7 @@
   "limits.opencodeGo.setupHint.copied": "복사됨",
   "limits.status.all_hidden": "모든 한도 제공자가 숨겨져 있습니다. 표시 설정을 열어 다시 표시하세요.",
   "nav.usage": "토큰",
+  "a11y.skip_to_content": "본문으로 건너뛰기",
   "nav.limits": "한도",
   "nav.widgets": "메뉴 막대 & 위젯",
   "nav.skills": "Skills",

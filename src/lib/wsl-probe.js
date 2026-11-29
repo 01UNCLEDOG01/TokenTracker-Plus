@@ -23,10 +23,16 @@ const WSL_MODES = new Set([
   "both",
 ]);
 
+function decodeWslCommandOutput(output) {
+  if (!Buffer.isBuffer(output)) return String(output || "");
+  const utf16 = output.includes(0) || (output[0] === 0xff && output[1] === 0xfe);
+  return output.toString(utf16 ? "utf16le" : "utf8");
+}
+
 function defaultRunWsl(args, { utf16 = false } = {}) {
   const { execFileSync } = require("node:child_process");
   const buf = execFileSync("wsl.exe", args, DEFAULT_EXEC_OPTS);
-  return utf16 ? buf.toString("utf16le") : buf.toString("utf8");
+  return utf16 ? decodeWslCommandOutput(buf) : buf.toString("utf8");
 }
 
 function cleanWslOutput(raw) {
@@ -114,7 +120,7 @@ function probeRunningWslNames(deps = {}) {
       // builds emit it in UTF-16) means "nothing is running" — an empty
       // answer, not an unknown one.
       const stdout = error?.stdout
-        ? (Buffer.isBuffer(error.stdout) ? error.stdout.toString("utf16le") : String(error.stdout))
+        ? decodeWslCommandOutput(error.stdout)
         : "";
       names = WSL_NO_RUNNING_RE.test(stdout.replace(/\0/g, "")) ? [] : null;
     }

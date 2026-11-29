@@ -14,8 +14,8 @@ const curated = require("../src/lib/pricing/curated-overrides.json");
 const STANDARD = { input: 2, output: 6, cache_read: 0.5, cache_write: 0 };
 const FAST = { input: 4, output: 12, cache_read: 1, cache_write: 0 };
 
-test("grok-4.7, grok-4.7-build-fast, and grok-4.7-fast resolve to the xAI short-context rates", () => {
-  for (const [model, rates] of [["grok-4.7", STANDARD], ["grok-4.7-build-fast", FAST], ["grok-4.7-fast", FAST]]) {
+test("grok-4.7, grok-4.7-latest, grok-4.7-build-fast, and grok-4.7-fast resolve to the xAI short-context rates", () => {
+  for (const [model, rates] of [["grok-4.7", STANDARD], ["grok-4.7-latest", STANDARD], ["grok-4.7-build-fast", FAST], ["grok-4.7-fast", FAST]]) {
     const actual = pricing.getModelPricing(model, { source: "zcode" });
     for (const [key, value] of Object.entries(rates)) {
       assert.equal(actual[key], value, `${model}: ${key}`);
@@ -30,6 +30,14 @@ test("grok-4.7, grok-4.7-build-fast, and grok-4.7-fast resolve to the xAI short-
   });
   assert.equal(fast.source, "curated:exact");
   assert.equal(fast.value.input, FAST.input);
+
+  const latest = lookupPricing("grok-4.7-latest", {
+    curated,
+    litellm: { "grok-4.7-latest": { input: 0, output: 0 } },
+  });
+  assert.equal(latest.source, "curated:exact");
+  assert.equal(latest.value.input, STANDARD.input);
+  assert.equal(latest.value.output, STANDARD.output);
 });
 
 test("grok-4.7-build-fast bills input, output, and cache reads, but not cache writes", () => {

@@ -112,6 +112,26 @@ test("matcher: lookupPricing returns CURATED.exact match before LiteLLM", () => 
   assert.equal(r.value.input, 1);
 });
 
+test("matcher: Healthcare ids do not inherit general GPT-6 curated or LiteLLM rates", () => {
+  const litellm = {
+    "gpt-6-astra": { input: 8, output: 40, cache_read: 0.4, cache_write: 12.5 },
+    "gpt-6.1-sol": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+  };
+  for (const model of [
+    "gpt-6-astra-healthcare",
+    "gpt-6.1-sol-healthcare",
+    "gpt-6-astra-healthcare-high",
+  ]) {
+    const got = matcher.lookupPricing(model, { curated: curatedPricing, litellm });
+    assert.equal(got.hit, false, model);
+    assert.notEqual(got.source, "litellm:fuzzy", model);
+  }
+  const priced = matcher.lookupPricing("gpt-6.2-astra-healthcare", { curated: curatedPricing, litellm });
+  assert.equal(priced.hit, true);
+  assert.equal(priced.source, "curated:exact");
+  assert.equal(priced.value.cache_write, 10);
+});
+
 test("matcher: lookupPricing falls back to LiteLLM exact when CURATED has no entry", () => {
   const curated = { exact: {}, alias: {}, fuzzy: [] };
   const litellm = { "gpt-5.4": { input: 2.5, output: 15 } };
@@ -948,6 +968,43 @@ test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", a
   assert.equal(law.ultrafast_multiplier, undefined);
   assert.equal(law.priority_multiplier, undefined);
 
+  for (const [id, input, output, cacheRead, cacheWrite, longInputCost] of [
+    ["gpt-6.2-astra-healthcare", 8, 40, 0.4, 10, 4.8],
+    ["gpt-6.2-sol-healthcare", 2, 10, 0.1, 2.5, 1.2],
+  ]) {
+    for (const name of [id, `openai/${id}`, id.replace("6.2", "6-2"), `${id}-high`]) {
+      const healthcare = pricing.getModelPricing(name, { source: "codex" });
+      assert.equal(healthcare.input, input, name);
+      assert.equal(healthcare.output, output, name);
+      assert.equal(healthcare.cache_read, cacheRead, name);
+      assert.equal(healthcare.cache_write, cacheWrite, name);
+      assert.equal(healthcare.ultrafast_multiplier, undefined, name);
+      assert.equal(healthcare.priority_multiplier, 2, name);
+      assert.equal(pricing.getModelPricingInfo(name, { source: "codex" }).status, "priced", name);
+    }
+    assert.ok(Math.abs(pricing.computeRowCost({
+      source: "codex", model: id, input_tokens: 300_000, long_context_input_tokens: 300_000,
+    }) - longInputCost) < 1e-9);
+    const shortRow = {
+      source: "codex", model: id, input_tokens: 100_000,
+      cached_input_tokens: 50_000, output_tokens: 10_000,
+    };
+    const base = 0.1 * input + 0.05 * cacheRead + 0.01 * output;
+    assert.ok(Math.abs(pricing.computeRowCost(shortRow) - base) < 1e-9);
+    assert.ok(Math.abs(pricing.computeRowCost({
+      ...shortRow,
+      priority_input_tokens: 100_000,
+      priority_cached_input_tokens: 50_000,
+      priority_output_tokens: 10_000,
+    }) - base * 2) < 1e-9);
+    assert.ok(Math.abs(pricing.computeRowCost({
+      ...shortRow,
+      ultrafast_input_tokens: 100_000,
+      ultrafast_cached_input_tokens: 50_000,
+      ultrafast_output_tokens: 10_000,
+    }) - base) < 1e-9, "Healthcare must not inherit Ultrafast promotions");
+  }
+
   const ultrafast = {
     source: "codex", input_tokens: 1_000_000, output_tokens: 0,
     cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
@@ -975,6 +1032,10 @@ test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", a
     "gpt-6.2-sol-preview",
     "gpt-6.2-terra",
     "gpt-6-2-astra-preview",
+    "gpt-6-astra-healthcare",
+    "gpt-6.1-sol-healthcare",
+    "gpt-6-astra-healthcare-high",
+    "gpt-6.2-astra-healthcare-ultrafast",
   ]) {
     assert.equal(pricing.getModelPricingInfo(id, { source: "codex" }).status, "unpriced", id);
   }
@@ -983,7 +1044,7 @@ test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", a
   }
 });
 
-test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates (TT #1145/#1149)", async () => {
+test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates (TT #1145/#1149/#1179)", async () => {
   pricing.resetPricingForTests();
   const cachePath = tmpCachePath();
   await pricing.ensurePricingLoaded({
@@ -992,13 +1053,53 @@ test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates 
   });
 
   const qwen = { input: 1.5, output: 4.5, cache_read: 0.075, cache_write: 1.875 };
-  for (const id of ["qwen4-max", "qwen4-max-2026-01-01", "openai/qwen4-max"]) {
-    const got = pricing.getModelPricing(id, { source: "codex" });
-    for (const [k, v] of Object.entries(qwen)) assert.equal(got[k], v, `${id}.${k}`);
+  for (const [id, source] of [
+    ["qwen4-max", "codex"],
+    ["qwen4-max-2026-01-01", "codex"],
+    ["openai/qwen4-max", "codex"],
+    ["qwen4-max-preview", "codex"],
+    ["dashscope/qwen4-max-preview", "codex"],
+    ["openrouter/qwen/qwen4-max-preview", "codex"],
+    ["qwen4-max-preview", "cursor"],
+    ["dashscope/qwen4-max-preview", "cursor"],
+    ["qwen4-max-preview", "antigravity"],
+    ["dashscope/qwen4-max-preview", "antigravity"],
+    ["qwen4-max-preview", "unsloth"],
+  ]) {
+    const got = pricing.getModelPricing(id, { source });
+    for (const [k, v] of Object.entries(qwen)) assert.equal(got[k], v, `${source}/${id}.${k}`);
+    assert.equal(pricing.getModelPricingInfo(id, { source }).status, "priced", `${source}/${id}`);
   }
-  for (const id of ["qwen4-max-preview", "qwen4-max-lite"]) {
-    assert.equal(pricing.getModelPricingInfo(id, { source: "codex" }).status, "unpriced", id);
+  for (const [id, source] of [
+    ["qwen4-max-lite", "codex"],
+    ["qwen4-max-plus", "codex"],
+    ["qwen4-max-flash", "codex"],
+    ["qwen4-max-preview-2026-11-11", "codex"],
+    ["dashscope/qwen4-max-preview-2026-11-11", "codex"],
+    ["dashscope-qwen4-max-preview-2026-11-11", "cursor"],
+    ["openrouter/qwen/qwen4-max-preview-2026-11-11", "cursor"],
+    ["dashscope-qwen4-max-preview-2026-11-11", "antigravity"],
+    ["local/qwen4-max-preview", "unsloth"],
+    ["unpriced/custom/qwen4-max-preview", "unsloth"],
+    ["cline-free/qwen4-max-preview", "cline"],
+    ["cline-pass/qwen4-max-preview", "cline"],
+    ["batch/qwen4-max-preview", "cursor"],
+    ["flex/qwen4-max-preview", "codex"],
+  ]) {
+    const got = pricing.getModelPricing(id, { source });
+    assert.equal(got.input, 0, `${source}/${id}.input`);
+    assert.equal(got.output, 0, `${source}/${id}.output`);
+    assert.equal(pricing.getModelPricingInfo(id, { source }).status, "unpriced", `${source}/${id}`);
+    assert.equal(pricing.computeRowCost({
+      source, model: id, input_tokens: 1_000_000, output_tokens: 1_000_000,
+    }), 0, `${source}/${id}.cost`);
   }
+
+  const grok = pricing.getModelPricing("grok-4.7-latest", { source: "grok" });
+  assert.equal(grok.input, 2);
+  assert.equal(grok.output, 6);
+  assert.equal(grok.cache_read, 0.5);
+  assert.equal(grok.cache_write, 0);
 
   const neon = { input: 3, output: 15, cache_read: 0.15, cache_write: 0 };
   for (const id of ["gemini-4-neon", "gemini-4.neon", "gemini-4-neon-high", "gemini-4-neon-xhigh", "google/gemini-4-neon"]) {

@@ -20,6 +20,15 @@ const {
   resetWslProbeCache,
 } = require("../src/lib/wsl-probe");
 
+test("defaultRunWsl auto-detects UTF-8 and UTF-16LE distro lists", (t) => {
+  for (const encoding of ["utf8", "utf16le"]) {
+    const output = Buffer.from(`Debian\r\nUbuntu-開發\r\n`, encoding);
+    t.mock.method(cp, "execFileSync", () => output);
+    assert.equal(defaultRunWsl(["-l", "--running"], { utf16: true }), "Debian\r\nUbuntu-開發\r\n");
+    t.mock.restoreAll();
+  }
+});
+
 test("parseWslListVerbose parses distros, default marker and version column", () => {
   const raw = "  NAME            STATE           VERSION\n" +
     "* Ubuntu          Running         2\n" +

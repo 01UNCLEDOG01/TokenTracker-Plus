@@ -87,6 +87,36 @@ test("MODEL_PRICING + getModelPricing are byte-identical across all 5 edge files
   }
 });
 
+test("TT #1179 model aliases and Healthcare boundaries match on every edge path", () => {
+  const cases = [
+    ["gpt-6.2-astra-healthcare", { input: 8, output: 40, cache_read: 0.4, cache_write: 10 }],
+    ["gpt-6.2-astra-healthcare-high", { input: 8, output: 40, cache_read: 0.4, cache_write: 10 }],
+    ["openai/gpt-6-2-astra-healthcare", { input: 8, output: 40, cache_read: 0.4, cache_write: 10 }],
+    ["gpt-6.2-sol-healthcare", { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 }],
+    ["grok-4.7-latest", { input: 2, output: 6, cache_read: 0.5, cache_write: 0 }],
+    ["qwen4-max-preview", { input: 1.5, output: 4.5, cache_read: 0.075, cache_write: 1.875 }],
+    ["dashscope/qwen4-max-preview", { input: 1.5, output: 4.5, cache_read: 0.075, cache_write: 1.875 }],
+  ];
+  const unpriced = [
+    "gpt-6-astra-healthcare",
+    "gpt-6.1-sol-healthcare",
+    "gpt-6.2-astra-healthcare-ultrafast",
+    "qwen4-max-preview-2026-11-11",
+  ];
+  for (const name of [CANONICAL, ...MIRRORS]) {
+    const { code } = transformSync(extractBlock(name), { loader: "ts", target: "es2020" });
+    const edgePricing = vm.runInNewContext(`${code}\ngetModelPricing;`);
+    for (const [model, expected] of cases) {
+      const got = JSON.parse(JSON.stringify(edgePricing(model)));
+      for (const [key, value] of Object.entries(expected)) assert.equal(got[key], value, `${name}: ${model}.${key}`);
+    }
+    for (const model of unpriced) {
+      const got = JSON.parse(JSON.stringify(edgePricing(model)));
+      assert.ok(Object.values(got).every((value) => !value), `${name}: ${model} must stay unpriced`);
+    }
+  }
+});
+
 test("Qwen3.8 Flash local and all cloud paths share full cache pricing (#715)", () => {
   const { getModelPricing: localPricing, computeRowCost } = require("../src/lib/pricing");
   const expected = { input: 0.15, output: 0.47, cache_read: 0.016, cache_write: 0.2 };
@@ -248,6 +278,11 @@ test("canonical pricing block retains regression-prone entries and matcher order
     '"cursor-grok-4.6-fast"',
     '"cursor-grok-4.7"',
     '"cursor-grok-4.7-fast"',
+    '"grok-4.7"',
+    '"grok-4.7-latest"',
+    '"qwen4-max-preview"',
+    '"gpt-6.2-astra-healthcare"',
+    '"gpt-6.2-sol-healthcare"',
     '"composer-2.5"',
     '"composer-2.5-fast"',
     '"gemini-4-argon"',

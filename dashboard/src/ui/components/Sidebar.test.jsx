@@ -31,6 +31,7 @@ const LABELS = {
   "nav.close_menu": "Close navigation menu",
   "nav.aside_label": "Main navigation",
   "nav.nav_label": "Primary navigation",
+  "a11y.skip_to_content": "Skip to main content",
   "shared.github.star": "Star",
 };
 
@@ -74,6 +75,13 @@ function renderLayout() {
 }
 
 describe("getNavGroups", () => {
+  it("provides a keyboard skip link to the main content region", () => {
+    renderLayout();
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveAttribute("href", "#app-main-content");
+    expect(document.getElementById("app-main-content")).toHaveAttribute("tabindex", "-1");
+  });
+
   it("hides the cloud entry only in the single-machine build", () => {
     const links = (groups) => groups.flatMap((group) => group.items.map((item) => item.to));
     expect(links(getNavGroups())).toContain("/cloud");

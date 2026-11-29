@@ -22,6 +22,7 @@ function withSandbox(run) {
     process.env.HOME = tmp;
     process.env.USERPROFILE = tmp;
     const handler = createLocalApiHandler({ queuePath: path.join(tmp, "queue.jsonl") });
+    handler.localAuthToken = await getLocalAuthToken(handler);
     try {
       await run(handler);
     } finally {
@@ -32,16 +33,32 @@ function withSandbox(run) {
   };
 }
 
-function makeReq(method, body) {
+function makeReq(method, body, token) {
   const stream = Readable.from(body ? [Buffer.from(body, "utf8")] : []);
   return Object.assign(stream, {
     method,
     url: ENDPOINT,
-    headers: { host: "localhost" },
+    headers: {
+      host: "localhost",
+      ...(token ? { "x-tokentracker-local-auth": token } : {}),
+    },
   });
 }
 
-async function call(handler, method, body) {
+async function getLocalAuthToken(handler) {
+  let body = "";
+  const res = {
+    statusCode: 200,
+    setHeader() {},
+    writeHead(statusCode) { this.statusCode = statusCode; },
+    end(value) { body = String(value || ""); },
+  };
+  await handler({ method: "GET", headers: { host: "localhost" } }, res, new URL("http://localhost/api/local-auth"));
+  assert.equal(res.statusCode, 200);
+  return JSON.parse(body).token;
+}
+
+async function call(handler, method, body, options = {}) {
   const chunks = [];
   const res = {
     statusCode: 200,
@@ -53,8 +70,9 @@ async function call(handler, method, body) {
       if (push) chunks.push(push);
     },
   };
+  const token = Object.hasOwn(options, "token") ? options.token : handler.localAuthToken;
   const url = new URL(`http://localhost${ENDPOINT}`);
-  await handler(makeReq(method, body), res, url);
+  await handler(makeReq(method, body, token), res, url);
   const raw = chunks.join("");
   return { status: res.statusCode, body: raw ? JSON.parse(raw) : null };
 }
@@ -133,6 +151,16 @@ test(
 );
 
 test(
+  "pet prefs rejects unauthenticated writes",
+  withSandbox(async (handler) => {
+    const res = await call(handler, "POST", JSON.stringify({ limitRows: ["sensenova::general_5h"] }), { token: null });
+    assert.equal(res.status, 401);
+    assert.deepEqual(res.body, { error: "Unauthorized" });
+    assert.equal(fs.existsSync(prefsFile()), false);
+  }),
+);
+
+test(
   "pet prefs rejects cross-site writes but accepts same-origin ones",
   withSandbox(async (handler) => {
     const chunks = [];
@@ -148,15 +176,25 @@ test(
     const body = JSON.stringify({ limitRows: ["sensenova::general-5h"] });
     const foreign = Object.assign(Readable.from([Buffer.from(body)]), {
       method: "POST", url: ENDPOINT,
-      headers: { host: "localhost:17680", origin: "https://evil.example", "content-type": "application/json" },
+      headers: {
+        host: "localhost:17680",
+        origin: "https://evil.example",
+        "content-type": "application/json",
+        "x-tokentracker-local-auth": handler.localAuthToken,
+      },
     });
     const resForeign = make(foreign);
     await handler(foreign, resForeign, url);
-    assert.equal(resForeign.statusCode, 403);
+    assert.equal(resForeign.statusCode, 401);
 
     const local = Object.assign(Readable.from([Buffer.from(body)]), {
       method: "POST", url: ENDPOINT,
-      headers: { host: "localhost:17680", origin: "http://localhost:17680", "content-type": "application/json" },
+      headers: {
+        host: "localhost:17680",
+        origin: "http://localhost:17680",
+        "content-type": "application/json",
+        "x-tokentracker-local-auth": handler.localAuthToken,
+      },
     });
     const resLocal = make(local);
     await handler(local, resLocal, url);

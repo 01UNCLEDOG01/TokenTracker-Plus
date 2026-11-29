@@ -3754,6 +3754,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // configured; instanceFetch bootstraps the private CA even when the
     // process was launched without NODE_EXTRA_CA_CERTS.
     if (p.startsWith("/api/cloud/functions/")) {
+      if (!hasAllowedLoopbackOrigin(req.headers || {}) || req.headers?.["sec-fetch-site"] === "cross-site") {
+        json(res, { code: "untrusted_cloud_origin", error: "Cloud proxy requests must come from the local dashboard." }, 403);
+        return true;
+      }
       const runtime = getRuntime();
       try { assertInsforgeRuntime(runtime); } catch (error) { json(res, { code: error.code, error: error.message }, 503); return true; }
       if (!runtime.baseUrl) {
@@ -5697,7 +5701,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           ? { ...payload, achievements, badges_merged_from_account: raised }
           : payload;
         json(res, merged);
-        if (_achievementsCache?.localAchievements) {
+        if (_achievementsCache?.localAchievements && isAuthorizedLocalMutation(req)) {
           void syncAccountBadges(_achievementsCache.localAchievements);
         }
         return merged;
@@ -6069,12 +6073,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-pet-prefs") {
       const prefsFile = path.join(os.homedir(), ".tokentracker", "tracker", "pet-prefs.json");
       if (String(req.method || "GET").toUpperCase() === "POST") {
-        // A cross-site page can POST here as a simple request (no preflight),
-        // so gate on the loopback-origin rule instead of the local auth token:
-        // the dashboard's plain fetch() does not carry the token, and the only
-        // clients that should ever write pet prefs are the two local windows.
-        if (!hasAllowedLoopbackOrigin(req?.headers || {}) || req?.headers?.["sec-fetch-site"] === "cross-site") {
-          json(res, { error: "Forbidden" }, 403);
+        // Shared preferences are a mutation: require the same loopback token as
+        // the other write routes. The dashboard obtains it from /api/local-auth.
+        if (!isAuthorizedLocalMutation(req)) {
+          json(res, { error: "Unauthorized" }, 401);
           return true;
         }
         try {
@@ -6135,12 +6137,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // it pick exactly which credentials to leave alone). Unknown ids are
         // dropped by the normalizer, so the gate only ever narrows.
         const hiddenProviders = normalizeHiddenProviders(url.searchParams.get("hidden"));
-        if ((devinEnabled || hiddenProviders) && !localAuthorized) {
+        const refreshParam = url.searchParams.get("refresh");
+        const forceRefresh = refreshParam === "1" || refreshParam === "true";
+        if ((devinEnabled || hiddenProviders || forceRefresh) && !localAuthorized) {
           json(res, { error: "Unauthorized" }, 401);
           return true;
         }
-        const refreshParam = url.searchParams.get("refresh");
-        const forceRefresh = refreshParam === "1" || refreshParam === "true";
         if (forceRefresh) {
           resetUsageLimitsCache();
         }

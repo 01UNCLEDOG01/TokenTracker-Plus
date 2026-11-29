@@ -6,6 +6,10 @@ import {
   writePetLimitSelection,
 } from "./pet-limit-selection.js";
 
+vi.mock("./local-api-auth", () => ({
+  getLocalApiAuthHeaders: async () => ({ "x-tokentracker-local-auth": "test-token" }),
+}));
+
 afterEach(() => {
   window.localStorage.clear();
 });
@@ -66,6 +70,7 @@ describe("pet limit row selection", () => {
       expect(events).toEqual([["codex::credits"]]);
       await vi.waitFor(() => expect(fetchCalls).toHaveLength(1));
       expect(fetchCalls[0].input).toBe("/functions/tokentracker-pet-prefs");
+      expect(fetchCalls[0].init.headers["x-tokentracker-local-auth"]).toBe("test-token");
       expect(JSON.parse(fetchCalls[0].init.body)).toEqual({ limitRows: ["codex::credits"] });
     } finally {
       setItemSpy.mockRestore();

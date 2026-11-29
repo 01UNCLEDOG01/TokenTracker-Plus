@@ -281,6 +281,7 @@
   "limits.opencodeGo.setupHint.copied": "コピーしました",
   "limits.status.all_hidden": "すべての制限プロバイダーが非表示になっています。表示設定を開いて再表示してください。",
   "nav.usage": "使用状況",
+  "a11y.skip_to_content": "メインコンテンツへスキップ",
   "nav.limits": "制限",
   "nav.widgets": "メニューバーとウィジェット",
   "nav.skills": "Skills",

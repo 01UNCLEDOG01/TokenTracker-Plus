@@ -299,6 +299,7 @@
   "limits.opencodeGo.status.inactive": "OpenCode Go 訂閱已失效",
   "limits.status.all_hidden": "所有限額提供商都已隱藏。請開啟顯示設定重新顯示。",
   "nav.usage": "用量",
+  "a11y.skip_to_content": "跳到主內容",
   "nav.limits": "限額",
   "nav.widgets": "選單欄與小元件",
   "nav.skills": "Skills",

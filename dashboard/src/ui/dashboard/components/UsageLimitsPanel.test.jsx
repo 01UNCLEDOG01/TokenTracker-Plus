@@ -535,6 +535,7 @@ describe("UsageLimitsPanel", () => {
     expect(screen.getByText("Codex")).toBeInTheDocument();
     expect(screen.getByText("Cursor")).toBeInTheDocument();
     expect(screen.getByText(/Claude API returned 403/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Claude API returned 403");
     expect(screen.getByText("Not connected")).toBeInTheDocument();
     expect(screen.getByText("Plan")).toBeInTheDocument();
   });

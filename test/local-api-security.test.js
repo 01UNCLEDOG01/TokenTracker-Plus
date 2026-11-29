@@ -1579,6 +1579,24 @@ test("usage-limits honors devin=1 only on locally authenticated requests", async
     assert.equal(aggregateCalls, 0, "unauthorized opt-in reached the aggregate");
     assert.equal(cacheResets, 0, "unauthorized opt-in reset the limits cache");
 
+    for (const token of [undefined, "wrong-token"]) {
+      const res = await requestLimits({ refresh: "1", token });
+      assert.equal(res.statusCode, 401, `refresh=1 with token=${token} must 401`);
+    }
+    const badRefreshOrigin = await requestLimits({
+      refresh: "1",
+      token: localAuthToken,
+      origin: "https://evil.example",
+    });
+    assert.equal(badRefreshOrigin.statusCode, 401, "refresh=1 from a foreign origin must 401");
+    assert.equal(aggregateCalls, 0, "unauthorized refresh reached the aggregate");
+    assert.equal(cacheResets, 0, "unauthorized refresh reset the limits cache");
+
+    const refreshOk = await requestLimits({ refresh: "1", token: localAuthToken });
+    assert.equal(refreshOk.statusCode, 200);
+    assert.equal(forwarded.at(-1).forceRefresh, true, "authenticated refresh forces upstream reads");
+    assert.equal(cacheResets, 1, "authenticated refresh resets the limits cache once");
+
     const ok = await requestLimits({ devin: "1", token: localAuthToken });
     assert.equal(ok.statusCode, 200);
     assert.equal(forwarded.at(-1).devinEnabled, true, "authenticated opt-in forwards enabled");

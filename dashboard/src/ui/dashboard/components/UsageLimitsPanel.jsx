@@ -563,7 +563,7 @@ function StatusLine({ children, tone = "neutral" }) {
     tone === "error"
       ? "text-red-600 dark:text-red-400"
       : "text-oai-gray-500 dark:text-oai-gray-400";
-  return <div className={`text-[11px] leading-snug ${color}`}>{children}</div>;
+  return <div role={tone === "error" ? "alert" : undefined} className={`text-[11px] leading-snug ${color}`}>{children}</div>;
 }
 
 // Wallet balances (Trae credits, CodeArts packages, AgentRouter cash) are not

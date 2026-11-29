@@ -246,7 +246,14 @@
       "output": 4.5,
       "cache_read": 0.075,
       "cache_write": 1.875,
-      "note": "Alibaba Qwen 4 Max (Singapore international region, pay-as-you-go), official rates verified 2026-11-18 (upstream TT #1145): $1.5 input / $4.5 output / $0.075 cache read / $1.875 cache write (5-minute tier) per MTok. The 1-hour cache-write tier lists $3 and is deliberately not carried. Dated snapshots (qwen4-max-YYYY-MM-DD) share this card; qwen4-max-preview is Token-Plan-only and must NOT inherit it."
+      "note": "Alibaba Qwen 4 Max (Singapore international region, pay-as-you-go), official rates verified 2026-11-18 (upstream TT #1145): $1.5 input / $4.5 output / $0.075 cache read / $1.875 cache write (5-minute tier) per MTok. The 1-hour cache-write tier lists $3 and is deliberately not carried. Dated snapshots (qwen4-max-YYYY-MM-DD) share this card. qwen4-max-preview retired on 2026-11-25 and now routes to qwen4-max at the same standard rate."
+    },
+    "qwen4-max-preview": {
+      "input": 1.5,
+      "output": 4.5,
+      "cache_read": 0.075,
+      "cache_write": 1.875,
+      "note": "Retired 2026-11-25; the legacy ID remains callable and Alibaba routes it to qwen4-max. Standard qwen4-max rates apply after the preview discount ended."
     },
     "hy4-preview": {
       "input": 0.833,
@@ -475,6 +482,13 @@
       "cache_read": 0.5,
       "cache_write": 0,
       "note": "xAI short-context rates for bare grok-4.7 ($2/$0.50/$6 per MTok below 200k prompt tokens)."
+    },
+    "grok-4.7-latest": {
+      "input": 2,
+      "output": 6,
+      "cache_read": 0.5,
+      "cache_write": 0,
+      "note": "Official xAI alias of grok-4.7 (docs.x.ai/developers/models/grok-4.7, verified 2026-11-25); same published short-context rates."
     },
     "grok-4.7-build-fast": {
       "input": 4,
@@ -976,6 +990,22 @@
       "cache_read": 0.4,
       "cache_write": 10,
       "note": "Official OpenAI GPT-6.2 Astra Law (legal specialist) standard rates verified 2026-11-18: $8 input / $40 output, cache read $0.40, cache write $10 per MTok; long-context (>272K) $16/$60 with $0.80 cache read and $20 cache write. No published Fast/Ultrafast tier — this entry deliberately carries no multipliers."
+    },
+    "gpt-6.2-astra-healthcare": {
+      "input": 8,
+      "output": 40,
+      "cache_read": 0.4,
+      "cache_write": 10,
+      "priority_multiplier": 2,
+      "note": "Official OpenAI GPT-6.2 Astra Healthcare Standard rates verified 2026-11-25: $8 input / $40 output, cache read $0.40, cache write $10 per MTok; >272K request input doubles input/cache and raises output to 1.5x. Fast is 2x Standard; no Ultrafast price is published. Promotional Standard pricing applies at least through 2026-12-31."
+    },
+    "gpt-6.2-sol-healthcare": {
+      "input": 2,
+      "output": 10,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "priority_multiplier": 2,
+      "note": "Official OpenAI GPT-6.2 Sol Healthcare Standard rates verified 2026-11-25: $2 input / $10 output, cache read $0.10, cache write $2.50 per MTok; >272K request input doubles input/cache and raises output to 1.5x. Fast is 2x Standard; no Ultrafast price is published. Promotional Standard pricing applies at least through 2026-12-31."
     },
     "openai/gpt-6.2-astra-law": {
       "input": 8,

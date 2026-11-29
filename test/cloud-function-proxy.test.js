@@ -128,6 +128,23 @@ async function withProxyFixture(fn) {
   }
 }
 
+test("cross-site cloud proxy requests are rejected before reaching the instance", async () => {
+  await withProxyFixture(async ({ base, upstreamRequests }) => {
+    for (const headers of [
+      { origin: "https://evil.example" },
+      { "sec-fetch-site": "cross-site" },
+    ]) {
+      const resp = await request(`${base}/api/cloud/functions/tokentracker-leaderboard`, { headers });
+      assert.equal(resp.statusCode, 403);
+      assert.deepEqual(resp.body, {
+        code: "untrusted_cloud_origin",
+        error: "Cloud proxy requests must come from the local dashboard.",
+      });
+    }
+    assert.equal(upstreamRequests.length, 0);
+  });
+});
+
 test("GET /api/cloud/functions/<slug> forwards to the instance with its anon key", async () => {
   await withProxyFixture(async ({ base, anonKey, upstreamRequests }) => {
     const resp = await request(

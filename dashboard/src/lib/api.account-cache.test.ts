@@ -13,6 +13,9 @@ vi.mock("./insforge-config", () => ({
   getInsforgeAnonKey: () => "anon-key",
 }));
 vi.mock("./mock-data", () => ({ isMockEnabled: () => false }));
+vi.mock("./local-api-auth", () => ({
+  getLocalApiAuthHeaders: async () => ({ "x-tokentracker-local-auth": "local-token" }),
+}));
 
 function jwt(sub = "one", nonce = 1, exp = Date.now() / 1000 + 3600) {
   const encode = (value: any) => btoa(JSON.stringify(value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
@@ -178,6 +181,17 @@ describe("local API host boundary", () => {
     expect(url.origin).toBe("https://config.example.insforge.app");
     expect(url.pathname).toBe("/functions/tokentracker-account-summary");
     expect((fetch.mock.calls[0] as any)[1]?.headers.Authorization).toBe(`Bearer ${token}`);
+  });
+
+  it.each(["localhost", "127.0.0.1"])("attaches local auth to forced limit refreshes on %s", async (hostname) => {
+    vi.stubGlobal("window", { location: { hostname, origin: `http://${hostname}:7680` } });
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => json({ data: [] }));
+    vi.stubGlobal("fetch", fetch);
+    await getUsageLimits({ refresh: true });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [input, init] = fetch.mock.calls[0];
+    expect(new URL(input).searchParams.get("refresh")).toBe("1");
+    expect((init as any).headers["x-tokentracker-local-auth"]).toBe("local-token");
   });
 
   it.each(["localhost", "127.0.0.1"])("preserves unsigned-out local reads on %s", async (hostname) => {

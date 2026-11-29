@@ -1,3 +1,5 @@
+import { getLocalApiAuthHeaders } from "./local-api-auth";
+
 /**
  * 宠物悬浮窗要显示哪几行限额：用户在「限额」页逐行勾选。
  *
@@ -101,7 +103,10 @@ export async function savePetLimitSelectionRemote(list) {
   try {
     await fetch("/functions/tokentracker-pet-prefs", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(await getLocalApiAuthHeaders()),
+      },
       body: JSON.stringify({ limitRows: normalize(list) || [] }),
     });
   } catch {

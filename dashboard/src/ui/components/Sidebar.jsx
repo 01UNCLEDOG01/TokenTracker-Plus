@@ -650,6 +650,12 @@ export function AppLayout({ children }) {
         nativeEmbed ? "bg-transparent" : "bg-oai-gray-100 dark:bg-oai-gray-950",
       )}
     >
+      <a
+        href="#app-main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-oai-white focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-oai-black focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-oai-brand-500 dark:focus:bg-oai-gray-900 dark:focus:text-oai-white"
+      >
+        {copy("a11y.skip_to_content")}
+      </a>
       {nativeEmbed && (
         <div
           className="h-7 shrink-0"

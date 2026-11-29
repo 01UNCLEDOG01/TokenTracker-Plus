@@ -4069,14 +4069,17 @@ function normalizeAntigravityQuotaSummary(body) {
   };
 }
 
-async function probeAntigravityPort(port, csrfToken, { timeoutMs, requestFn, scheme = "https", signal } = {}) {
+function isAntigravityHttpStatusError(error) {
+  const message = String(error?.message || "");
+  return /^HTTP \d{3}\b/.test(message) || message.startsWith("Invalid JSON response");
+}
+
+async function probeAntigravityPortResult(port, csrfToken, { timeoutMs, requestFn, scheme = "https", signal } = {}) {
+  if (signal?.aborted) return { ok: false, responded: false };
   try {
     await requestLocalJson({
       scheme,
       port,
-      // Antigravity 2.35 hub removed GetUnleashData (404). GetUserStatus is
-      // present on both legacy and hub servers and is also the quota fallback,
-      // so it is the stable liveness probe.
       path: "/exa.language_server_pb.LanguageServerService/GetUserStatus",
       body: antigravityDefaultBody(),
       csrfToken,
@@ -4084,9 +4087,9 @@ async function probeAntigravityPort(port, csrfToken, { timeoutMs, requestFn, sch
       requestFn,
       signal,
     });
-    return true;
-  } catch (_error) {
-    return false;
+    return { ok: true, responded: true };
+  } catch (error) {
+    return { ok: false, responded: isAntigravityHttpStatusError(error) };
   }
 }
 
@@ -4295,6 +4298,84 @@ async function writeAntigravityLinuxSecretRaw(raw, options = {}) {
   return Boolean(result && !result.error && result.status === 0);
 }
 
+const ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET = "gemini:antigravity";
+const WINDOWS_CREDENTIAL_BLOB_PREFIX = "agy-cred-b64:";
+
+function decodeAntigravityWindowsCredentialBlob(bytes) {
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (!buffer.length) return null;
+  const utf8 = buffer.toString("utf8").replace(/\0+$/g, "").trim();
+  if (parseAntigravityCredentialPayload(utf8)) return utf8;
+  if (buffer.length >= 2 && buffer.length % 2 === 0) {
+    const utf16 = buffer.toString("utf16le").replace(/\0+$/g, "").trim();
+    if (parseAntigravityCredentialPayload(utf16)) return utf16;
+  }
+  return null;
+}
+
+function readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs = 2000 } = {}) {
+  const runner = typeof credentialRunner === "function" ? credentialRunner : defaultAntigravityWindowsCredentialRunner;
+  if (runner === defaultAntigravityWindowsCredentialRunner && process.platform !== "win32") return null;
+  try {
+    const result = runner(ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET, { timeoutMs });
+    if (!result || result.error || result.status !== 0) return null;
+    const stdout = typeof result.stdout === "string"
+      ? result.stdout
+      : Buffer.isBuffer(result.stdout)
+        ? result.stdout.toString("utf8")
+        : "";
+    const trimmed = stdout.trim();
+    if (trimmed.startsWith(WINDOWS_CREDENTIAL_BLOB_PREFIX)) {
+      return decodeAntigravityWindowsCredentialBlob(
+        Buffer.from(trimmed.slice(WINDOWS_CREDENTIAL_BLOB_PREFIX.length), "base64"),
+      );
+    }
+    return trimmed || null;
+  } catch {
+    return null;
+  }
+}
+
+function defaultAntigravityWindowsCredentialRunner(target, { timeoutMs = 2000 } = {}) {
+  if (process.platform !== "win32" || target !== ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET) {
+    return { status: 1, stdout: "" };
+  }
+  const script = [
+    "Add-Type -TypeDefinition @'",
+    "using System;",
+    "using System.Runtime.InteropServices;",
+    "using System.Text;",
+    "public static class AgyCred {",
+    "  [DllImport(\"Advapi32.dll\", SetLastError=true, CharSet=CharSet.Unicode)]",
+    "  public static extern bool CredRead(string target, int type, int reservedFlag, out IntPtr credPtr);",
+    "  [DllImport(\"Advapi32.dll\", SetLastError=true)] public static extern void CredFree(IntPtr cred);",
+    "  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]",
+    "  public struct CREDENTIAL { public int Flags; public int Type; public IntPtr TargetName; public IntPtr Comment; public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob; public int Persist; public int AttributeCount; public IntPtr Attributes; public IntPtr TargetAlias; public IntPtr UserName; }",
+    "  public static string ReadGeneric(string target) {",
+    "    IntPtr ptr;",
+    "    if (!CredRead(target, 1, 0, out ptr) || ptr == IntPtr.Zero) return null;",
+    "    try {",
+    "      var cred = Marshal.PtrToStructure<CREDENTIAL>(ptr);",
+    "      if (cred.CredentialBlob == IntPtr.Zero || cred.CredentialBlobSize <= 0) return null;",
+    "      var bytes = new byte[cred.CredentialBlobSize];",
+    "      Marshal.Copy(cred.CredentialBlob, bytes, 0, cred.CredentialBlobSize);",
+    "      return Convert.ToBase64String(bytes);",
+    "    } finally { CredFree(ptr); }",
+    "  }",
+    "}",
+    "'@",
+    "[Console]::Out.Write('agy-cred-b64:' + [AgyCred]::ReadGeneric('gemini:antigravity'))",
+  ].join("\n");
+  return cp.spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script,
+  ], {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+}
+
 /**
  * Select credentials from token files and the platform keyring. Prefer fresh
  * credentials, then unknown expiry, then the most recently expired candidate.
@@ -4306,6 +4387,7 @@ async function loadAntigravityCredentials({
   platform = process.platform,
   securityRunner,
   secretToolRunner,
+  credentialRunner,
   nowMs = Date.now(),
   timeoutMs = 2000,
   signal,
@@ -4315,6 +4397,10 @@ async function loadAntigravityCredentials({
   if ((platform === "darwin" || typeof securityRunner === "function") && timeoutMs > 0 && !signal?.aborted) {
     const parsed = parseAntigravityCredentialPayload(readAntigravityKeychainRaw({ securityRunner, timeoutMs }));
     if (parsed) candidates.push({ ...parsed, source: "keychain", path: null });
+  }
+  if ((platform === "win32" || typeof credentialRunner === "function") && timeoutMs > 0 && !signal?.aborted) {
+    const parsed = parseAntigravityCredentialPayload(readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs }));
+    if (parsed) candidates.push({ ...parsed, source: "credential-manager", path: null });
   }
   if (platform === "linux" || typeof secretToolRunner === "function") {
     const raw = await readAntigravityLinuxSecretRaw({ secretToolRunner, timeoutMs, signal });
@@ -4545,6 +4631,7 @@ async function fetchAntigravityRemoteLimits({
   platform = process.platform,
   securityRunner,
   secretToolRunner,
+  credentialRunner,
   fetchImpl = fetch,
   nowMs = Date.now(),
   signal,
@@ -4553,7 +4640,7 @@ async function fetchAntigravityRemoteLimits({
   if (isAntigravityQuotaDisabled()) return null;
   const resolvedCreds = creds !== undefined
     ? creds
-    : await loadAntigravityCredentials({ home, platform, securityRunner, secretToolRunner, nowMs, signal });
+    : await loadAntigravityCredentials({ home, platform, securityRunner, secretToolRunner, credentialRunner, nowMs, signal });
   if (!resolvedCreds) return null;
 
   const loadWithToken = async (accessToken) => {
@@ -4609,11 +4696,11 @@ function antigravityCredentialsNeedReauth(creds, { nowMs, remoteError } = {}) {
  * credentials for reauthentication even when cached quota remains usable.
  * The provider path passes its selected creds to avoid repeating discovery.
  */
-async function antigravityUnavailableResult({ home, nowMs, platform, securityRunner, secretToolRunner, remoteError, creds } = {}) {
+async function antigravityUnavailableResult({ home, nowMs, platform, securityRunner, secretToolRunner, credentialRunner, remoteError, creds } = {}) {
   const cached = readAntigravityLimitsCache({ home, nowMs });
   const resolvedCreds = creds !== undefined
     ? creds
-    : await loadAntigravityCredentials({ home, platform, securityRunner, secretToolRunner, nowMs });
+    : await loadAntigravityCredentials({ home, platform, securityRunner, secretToolRunner, credentialRunner, nowMs });
   if (cached) {
     return antigravityCredentialsNeedReauth(resolvedCreds, { nowMs, remoteError })
       ? { ...cached, auth_action_required: "reauth" }
@@ -4657,6 +4744,7 @@ async function fetchAntigravityLimits({
   platform = process.platform,
   securityRunner,
   secretToolRunner,
+  credentialRunner,
   signal,
 } = {}) {
   if (isAntigravityQuotaDisabled()) return { configured: false, error: null };
@@ -4681,6 +4769,7 @@ async function fetchAntigravityLimits({
     platform,
     securityRunner,
     secretToolRunner,
+    credentialRunner,
     nowMs,
     timeoutMs: budgetedTimeoutMs(2000),
     signal,
@@ -4716,6 +4805,7 @@ async function fetchAntigravityLimits({
           platform,
           securityRunner,
           secretToolRunner,
+          credentialRunner,
           fetchImpl,
           nowMs,
           signal,
@@ -4752,6 +4842,7 @@ async function fetchAntigravityLimits({
         platform,
         securityRunner,
         secretToolRunner,
+        credentialRunner,
         remoteError,
         creds,
       });
@@ -4781,15 +4872,19 @@ async function fetchAntigravityLimits({
     for (const port of ports) {
       const probeTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_LOCAL_REQUEST_TIMEOUT_MS);
       if (probeTimeoutMs <= 0) break;
-      if (await probeAntigravityPort(port, processInfo.csrfToken, { timeoutMs: probeTimeoutMs, requestFn, signal })) {
+      const httpsProbe = await probeAntigravityPortResult(port, processInfo.csrfToken, { timeoutMs: probeTimeoutMs, requestFn, signal });
+      if (httpsProbe.ok) {
         workingPort = port;
         break;
       }
-      // agy CLI serves both HTTPS and HTTP; no CSRF needed
-      if (!processInfo.csrfToken) {
+      // An HTTP status proves TLS answered; retrying the same port over HTTP
+      // only produces handshake errors. HTTP-only ports still need the fallback.
+      const tryHttp = !httpsProbe.responded && (!processInfo.csrfToken || port === processInfo.httpPort);
+      if (tryHttp) {
         const httpProbeTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_LOCAL_REQUEST_TIMEOUT_MS);
         if (httpProbeTimeoutMs <= 0) break;
-        if (await probeAntigravityPort(port, null, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal })) {
+        const httpProbe = await probeAntigravityPortResult(port, null, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal });
+        if (httpProbe.ok) {
           workingPort = port;
           workingScheme = "http";
           break;
@@ -4865,6 +4960,7 @@ async function fetchAntigravityLimits({
       platform,
       securityRunner,
       secretToolRunner,
+      credentialRunner,
       remoteError: remoteError || error,
       creds,
     });
@@ -5944,6 +6040,9 @@ module.exports = {
   normalizeAntigravityQuotaSummary,
   loadAntigravityCredentials,
   readAntigravityLinuxSecretRaw,
+  readAntigravityWindowsCredentialRaw,
+  decodeAntigravityWindowsCredentialBlob,
+  probeAntigravityPortResult,
   writeAntigravityLinuxSecretRaw,
   refreshAntigravityAccessToken,
   ANTIGRAVITY_OAUTH_CLIENT_ID,

@@ -341,6 +341,7 @@ dashboard.identity.fallback,dashboard,DashboardPage,IdentityCard,handle_fallback
 dashboard.overview.layout.drag_handle,dashboard,DashboardPage,SortableCard,drag_handle_aria_label,Drag to reorder,,active
 dashboard.screenshot.twitter_text,dashboard,DashboardPage,ScreenshotShare,share_text,"{{total_tokens}} tokens on the record.\n{{model_name}} led with {{model_percent}}%.\n\nMy AI usage, unaudited →",,active
 nav.usage,shared,*,Sidebar,nav_usage,Tokens,,active
+a11y.skip_to_content,shared,*,Sidebar,skip_to_content,Skip to main content,,active
 nav.limits,shared,*,Sidebar,nav_limits,Limits,,active
 nav.widgets,shared,*,Sidebar,nav_widgets,Menu Bar & Widgets,,active
 nav.leaderboard,shared,*,Sidebar,nav_leaderboard,Leaderboard,,active

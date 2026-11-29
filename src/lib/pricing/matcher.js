@@ -288,6 +288,7 @@ function lookupContainedExactCaseInsensitive(table, model) {
     // is a separate SKU from Opus 5). Dated and provider suffixes still work.
     const suffix = lower.slice(start + key.length);
     if (/^[.\d]/.test(suffix)) continue;
+    if (/(?:^|-)healthcare(?:-|$)/.test(suffix)) continue;
     return table[key];
   }
   return null;
@@ -366,30 +367,63 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     return { hit: true, source: "litellm:exact-dot", value: litellmDotExact };
   }
 
-  // Unknown GPT-6.2 variants stay unpriced (upstream #1139). Only Astra, Sol
-  // and Astra Law have confirmed Standard rates; every other suffix — dated
-  // snapshots, speculative router tiers — must not inherit the family price
-  // through the contained-exact, fuzzy or LiteLLM substring passes. Astra Law
-  // is exact-only: OpenAI publishes no Fast/Ultrafast tier for it, so appending
-  // a speed decoration is an unknown SKU rather than a decorated law rate.
-  // Check the dot-restored form too: `gpt-6-2-astra-preview` normalizes to
-  // `gpt-6.2-astra-preview`, and the contained-exact pass below would otherwise
-  // price it off the bare `gpt-6.2-astra` key.
+  // Unknown GPT-6.2 variants stay unpriced (upstream #1139). Only Astra, Sol,
+  // Astra Law and the two Healthcare configurations have confirmed rates.
+  // Healthcare accepts reasoning/Fast decorations but publishes no Ultrafast
+  // tier; Law remains exact-only. Check the dot-restored form too.
   const gpt62Candidates = [lower.trim(), dotForm.trim()]
-    .filter((value) => /(?:^|\/)gpt-6\.2-/.test(value));
+    .map((value) => value.match(/(?:^|\/)gpt-6\.2-(.+)$/)?.[1] || null)
+    .filter(Boolean);
   if (gpt62Candidates.length) {
-    const served = gpt62Candidates.some((value) => (
-      /(?:^|\/)gpt-6\.2-(?:astra|sol)(?:-(?:xhigh|high|medium|low|minimal|priority|ultrafast))?(?:-fast)?$/
-        .test(value) || /(?:^|\/)gpt-6\.2-astra-law$/.test(value)
-    ));
-    if (!served) return { hit: false, source: "miss", value: null };
+    for (const suffix of gpt62Candidates) {
+      let key = null;
+      if (suffix === "astra-law") key = "gpt-6.2-astra-law";
+      else if (/^(?:astra|sol)-healthcare(?:-(?:xhigh|high|medium|low|minimal|priority))?(?:-fast)?$/.test(suffix)) {
+        key = suffix.startsWith("astra-") ? "gpt-6.2-astra-healthcare" : "gpt-6.2-sol-healthcare";
+      } else if (/^(?:astra|sol)(?:-(?:xhigh|high|medium|low|minimal|priority|ultrafast))?(?:-fast)?$/.test(suffix)) {
+        key = suffix.startsWith("astra") ? "gpt-6.2-astra" : "gpt-6.2-sol";
+      }
+      const value = key && curated.exact?.[key];
+      if (value) return { hit: true, source: "curated:gpt-6.2", value };
+    }
+    return { hit: false, source: "miss", value: null };
+  }
+
+  // The retired preview alias is valid only as the exact callable id. Provider
+  // prefixes and source-normalized separators are aliases; dated snapshots,
+  // local/custom namespaces, Cline gateways and Batch/Flex delivery ids are not.
+  const rawLower = String(model).toLowerCase();
+  const unpricedByNormalizer =
+    lookupModel === "__tokentracker_unpriced_unsloth_model__" ||
+    (sourceKey === "unsloth" && (rawLower.startsWith("local/") || rawLower.startsWith("unpriced/")));
+  const clineGateway =
+    sourceKey === "cline" &&
+    (/(?:^|\/)cline-(?:free|pass)\//.test(rawLower) ||
+      /(?:^|[^a-z0-9])cline-(?:free|pass)[-/]/.test(lower) ||
+      /(?:^|[^a-z0-9])cline-(?:free|pass)[-/]/.test(rawLower));
+  const deliverySku =
+    /(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(lower) ||
+    /(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(rawLower);
+  const previewCandidate =
+    /(?:^|[\/._-])qwen4-max-preview$/.test(lower.trim()) ||
+    /(?:^|[\/._-])qwen4-max-preview$/.test(rawLower.trim());
+  if (previewCandidate) {
+    if (unpricedByNormalizer || clineGateway || deliverySku) {
+      return { hit: false, source: "miss", value: null };
+    }
+    if (curated.exact?.["qwen4-max-preview"]) {
+      return { hit: true, source: "curated:exact", value: curated.exact["qwen4-max-preview"] };
+    }
+  }
+  if (
+    /(?:^|[\/._-])qwen4-max-preview-/.test(lower) ||
+    /(?:^|[\/._-])qwen4-max-preview-/.test(rawLower)
+  ) {
+    return { hit: false, source: "unverified-preview-snapshot", value: null };
   }
 
   // qwen4-max is exact-SKU only (upstream TT #1145): the bare id and dated
-  // snapshots share the Singapore international card; `qwen4-max-preview` is
-  // a Token-Plan-only SKU and unknown suffixes must not inherit the rate —
-  // the contained-exact pass below would otherwise price them off the bare
-  // `qwen4-max` key.
+  // snapshots share the Singapore international card; unknown suffixes do not.
   const qwen4MaxCandidates = [lower.trim(), dotForm.trim()]
     .filter((value) => /(?:^|\/)qwen4-max/.test(value));
   if (qwen4MaxCandidates.length) {
@@ -491,7 +525,11 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
       } else if (/^mythos-5$/.test(needle)) {
         bounded = new RegExp("mythos-5(?:$|[^0-9.-])");
       }
-      const matches = (value) => (bounded ? bounded.test(value) : value.includes(needle));
+      const matches = (value) => {
+        if (!(bounded ? bounded.test(value) : value.includes(needle))) return false;
+        if (/(?:^|[-/])healthcare(?:-|$)/.test(value) && !/healthcare/.test(needle)) return false;
+        return true;
+      };
       if (matches(lower)) {
         return { hit: true, source: "curated:fuzzy", value: curated.exact[ref] };
       }
@@ -556,6 +594,13 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     const sorted = getSortedKeys(litellm);
     for (const key of sorted) {
       const keyLower = key.toLowerCase();
+      if (
+        (/(?:^|[-/])healthcare(?:-|$)/.test(lower) ||
+          (dotForm && /(?:^|[-/])healthcare(?:-|$)/.test(dotForm))) &&
+        !/healthcare/.test(keyLower)
+      ) {
+        continue;
+      }
       // Only accept if model is a superset of key (model contains key), to
       // avoid e.g. "gpt-5" matching "gpt-5-pro" in the wrong direction.
       if (lower.includes(keyLower) || (dotForm && dotForm.includes(keyLower))) {

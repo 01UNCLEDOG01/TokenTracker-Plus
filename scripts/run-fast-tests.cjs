@@ -3,10 +3,10 @@
 //
 //   npm run test:fast
 //
-// Why the split exists: 15 of 395 test files (3.8%) own 71% of the wall clock,
-// because each of their cases spawns real subprocesses and waits for them.
-// Excluding them takes a full run from ~302s to ~87s. They are not less
-// correct, only slower, so they stay in `npm test` and run at merge and deploy.
+// Why the split exists: a small set of spawn-heavy test files owns most of the
+// wall clock, because their cases spawn real subprocesses and wait for them.
+// Excluding them keeps the fast gate quick. They are not less correct, only
+// slower, so they stay in `npm test` and run at merge and deploy.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");

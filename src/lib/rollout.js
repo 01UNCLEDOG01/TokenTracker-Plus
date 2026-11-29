@@ -1105,6 +1105,10 @@ async function parseClaudeIncremental({
   // (e.g. subagent file created after main session was already parsed).
   const prevHashes = Array.isArray(cursors.claudeHashes) ? cursors.claudeHashes : [];
   const seenMessageHashes = new Set(prevHashes);
+  for (const hash of prevHashes) {
+    const bare = claudeBareMessageId(hash);
+    if (bare) seenMessageHashes.add(bare);
+  }
   const defaultSource = normalizeSourceInput(source) || "claude";
   // Resolve all changed-file lineage before counting: fork files may sort first.
   const forkTimes = new Map();
@@ -3408,8 +3412,8 @@ async function parseClaudeFile({
     const usage = obj?.message?.usage || obj?.usage;
     if (!usage || typeof usage !== "object") continue;
 
-    const dedupHash = seenMessageHashes ? claudeMessageDedupKey(obj) : null;
-    if (dedupHash && seenMessageHashes.has(dedupHash)) continue;
+    const dedupKeys = seenMessageHashes ? claudeMessageDedupKeys(obj) : [];
+    if (claudeMessageAlreadySeen(seenMessageHashes, dedupKeys)) continue;
 
     const model = normalizeModelInput(obj?.message?.model || obj?.model) || DEFAULT_MODEL;
     const tokenTimestamp = typeof obj?.timestamp === "string" ? obj.timestamp : null;
@@ -3426,7 +3430,7 @@ async function parseClaudeFile({
     if (delta.input_tokens === 0 && delta.cached_input_tokens === 0
         && delta.cache_creation_input_tokens === 0) continue;
 
-    if (dedupHash) seenMessageHashes.add(dedupHash);
+    rememberClaudeMessage(seenMessageHashes, dedupKeys);
     delta.conversation_count = 0;
 
     const bucketStart = toUtcHalfHourStart(tokenTimestamp);
@@ -5660,10 +5664,8 @@ function isCodexTotalOnlyResetSentinel(lastUsage, totalUsage) {
 // (DeepSeek/Kimi/Mimo/MiniMax anthropic-compatible endpoints don't return the
 // `request-id` HTTP header, and Claude Code's sub-agent / thinking transport
 // paths drop the field too). The short-circuit caused 1.6–3.7x overcounting on
-// every affected provider — see issue #64. Falling back to msgId-only keeps
-// backward compatibility for the (msgId, reqId) format already persisted in
-// cursors.claudeHashes (msgId strings don't contain `:`, so the two formats
-// share the same Set without collision).
+// every affected provider — see issue #64. Both the composite and bare message
+// id are remembered so legacy `msgId:requestId` cursors also match `sdk-cli`.
 // OmO Native routes Anthropic-subscription turns through the Claude Agent SDK,
 // which mirrors the same usage into ~/.claude/projects with entrypoint "sdk-ts"
 // and userType "external". OmO's passive reader already counts those turns
@@ -5672,11 +5674,30 @@ function isOmOClaudeSdkMirror(obj) {
   return obj?.entrypoint === "sdk-ts" && obj?.userType === "external";
 }
 
-function claudeMessageDedupKey(obj) {
+function claudeBareMessageId(hash) {
+  if (typeof hash !== "string" || !hash || hash.startsWith("u:")) return null;
+  const colon = hash.indexOf(":");
+  return colon > 0 ? hash.slice(0, colon) : null;
+}
+
+function claudeMessageDedupKeys(obj) {
   const msgId = typeof obj?.message?.id === "string" && obj.message.id ? obj.message.id : null;
-  if (!msgId) return null;
+  if (!msgId) return [];
   const reqId = typeof obj?.requestId === "string" && obj.requestId ? obj.requestId : null;
-  return reqId ? `${msgId}:${reqId}` : msgId;
+  return reqId ? [`${msgId}:${reqId}`, msgId] : [msgId];
+}
+
+function claudeMessageDedupKey(obj) {
+  return claudeMessageDedupKeys(obj)[0] || null;
+}
+
+function claudeMessageAlreadySeen(seen, keys) {
+  return Boolean(seen) && (keys || []).some((key) => seen.has(key));
+}
+
+function rememberClaudeMessage(seen, keys) {
+  if (!seen) return;
+  for (const key of keys || []) seen.add(key);
 }
 
 function normalizeClaudeUsage(u) {
@@ -19422,8 +19443,9 @@ function ompEntryTimestampMs(msg, entry) {
 // limit without carrying usage. Skip them without decoding; assistant usage
 // records are orders of magnitude smaller.
 const OMP_LIKE_MAX_RECORD_BYTES = 64 * 1024 * 1024;
+const OMP_USAGE_KEY_BYTES = Buffer.from('"usage"');
 
-async function scanOmpLikeTranscript(filePath, startOffset, maxRecordBytes, onEntry) {
+async function scanOmpLikeTranscript(filePath, startOffset, maxRecordBytes, onEntry, { mustContain = null } = {}) {
   let stream;
   try {
     stream = fssync.createReadStream(filePath, { start: startOffset });
@@ -19435,6 +19457,7 @@ async function scanOmpLikeTranscript(filePath, startOffset, maxRecordBytes, onEn
   for await (const record of physicalJsonlRecords(stream, {
     invalidUtf8: "record",
     maxRecordBytes,
+    mustContain,
   })) {
     scannedEndOffset += record.physicalBytes;
     if (record.terminated) {
@@ -19664,7 +19687,7 @@ async function parseOmpLikeIncremental({
           bucketsQueued: touchedBuckets.size,
         });
       }
-    });
+    }, { mustContain: OMP_USAGE_KEY_BYTES });
 
     fileOffsets[filePath] = {
       size: committedEndOffset,
@@ -19762,7 +19785,7 @@ async function parseOmpLikeIncremental({
           addTotals(projectBucket.totals, delta);
           projectTouchedBuckets.add(projectBucketKey(projectKey, source, bucketStart));
           projectSeenIds.add(entryId);
-        });
+        }, { mustContain: OMP_USAGE_KEY_BYTES });
       }
 
       projectFileOffsets[filePath] = {
@@ -30049,6 +30072,10 @@ module.exports = {
   toUtcHalfHourStart,
   totalsKey,
   claudeMessageDedupKey,
+  claudeMessageDedupKeys,
+  claudeBareMessageId,
+  claudeMessageAlreadySeen,
+  rememberClaudeMessage,
   normalizeClaudeUsage,
   groupBucketKey,
   // Exposed for regression tests covering nested-group remote URLs.

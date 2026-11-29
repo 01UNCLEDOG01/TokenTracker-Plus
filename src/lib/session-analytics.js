@@ -46,6 +46,9 @@ const { qoderIntlRouterNames, qoderCnRouterNames } = require("./qoder-intl-credi
 const readline = require("node:readline");
 const {
   claudeMessageDedupKey,
+  claudeMessageDedupKeys,
+  claudeMessageAlreadySeen,
+  rememberClaudeMessage,
   coerceEpochMs,
   deriveOpencodeMessageFingerprint,
   listClaudeProjectFiles,
@@ -183,7 +186,9 @@ const {
 // chunk finish with error/aborted) from speed samples — the retry span
 // includes failed work and backoff. Tokens were and stay booked; unchanged
 // logs rebuild so historical sessions lose the retry drag.
-const SIDECAR_VERSION = 48;
+// v49 deduplicates Claude cli/sdk-cli copies by both message id and request id,
+// and only claims an id after non-zero usage so stale caches are rebuilt.
+const SIDECAR_VERSION = 49;
 const EDIT_TOOLS = new Set([
   "apply_patch",
   "edit",
@@ -962,8 +967,13 @@ async function scanClaudeSession(filePath, options = {}) {
         for (const obj of recordBatch) {
         const rawTimingKey = claudeMessageDedupKey(obj);
         const timingKey = rawTimingKey ? crypto.createHash("sha256").update(rawTimingKey).digest("hex") : null;
-        const countedUsage = obj.type === "assistant" && obj.message && (!timingKey || !seenMessages.has(timingKey))
-          ? normalizeClaudeUsage(obj.message.usage) : null;
+        const dedupKeys = claudeMessageDedupKeys(obj)
+          .map((key) => crypto.createHash("sha256").update(key).digest("hex"));
+        const usagePreview = obj.type === "assistant" && obj.message
+          ? normalizeClaudeUsage(obj.message.usage)
+          : null;
+        const countedUsage = usagePreview && usagePreview.total_tokens > 0
+          && !claudeMessageAlreadySeen(seenMessages, dedupKeys) ? usagePreview : null;
         performanceCollector.consume(obj, timingKey, countedUsage, normalizeSessionModel(obj.message?.model) || model);
         updateBounds(bounds, obj.timestamp || obj.message?.timestamp);
         if (typeof obj.sessionId === "string" && obj.sessionId) {
@@ -989,17 +999,13 @@ async function scanClaudeSession(filePath, options = {}) {
           continue;
         }
         if (obj.type !== "assistant" || !obj.message) continue;
-        const dedupKey = timingKey;
-        if (dedupKey && seenMessages.has(dedupKey)) continue;
-        if (dedupKey) seenMessages.add(dedupKey);
-        // Claude writes internal summary/observer messages with model
-        // "<synthetic>". They are not a billable model and can appear after the
-        // real assistant messages in the same session. Keep the latest real
-        // model instead of letting that marker overwrite it.
+        if (claudeMessageAlreadySeen(seenMessages, dedupKeys)) continue;
+        // A zero-usage copy must not claim an id needed by the billable record.
+        const usage = usagePreview || normalizeClaudeUsage(obj.message.usage);
+        if (usage.total_tokens > 0) rememberClaudeMessage(seenMessages, dedupKeys);
         const candidateModel = normalizeSessionModel(obj.message.model);
         if (candidateModel) model = candidateModel;
         currentTurnModel = model;
-        const usage = normalizeClaudeUsage(obj.message.usage);
         // Called only for records that survived the response-id dedup, so an
         // adapter's extra per-record accounting matches the token totals exactly.
         if (onUsage) onUsage(obj, usage);
@@ -1011,7 +1017,7 @@ async function scanClaudeSession(filePath, options = {}) {
         }
         addTotals(tokens, usage);
         if (usage.total_tokens > 0) {
-          archiveUsageEvents.push({ hash: dedupKey || crypto.createHash("sha256").update(line).digest("hex"), model, timestamp: obj.timestamp || obj.message?.timestamp, ...usage });
+          archiveUsageEvents.push({ hash: timingKey || crypto.createHash("sha256").update(line).digest("hex"), model, timestamp: obj.timestamp || obj.message?.timestamp, ...usage });
           const modelUsage = modelUsageByModel.get(model) || { model, ...emptyTotals(), usage_events: 0 };
           addTotals(modelUsage, usage);
           modelUsage.usage_events += 1;

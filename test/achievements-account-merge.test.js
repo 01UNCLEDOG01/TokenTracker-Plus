@@ -56,10 +56,22 @@ function startServer(handler) {
   });
 }
 
-async function fetchAchievements(port, { view } = {}) {
-  const suffix = view ? `?view=${view}` : "";
+async function getLocalAuthToken(port) {
   const body = await new Promise((resolve, reject) => {
-    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements${suffix}`, (res) => {
+    http.get(`http://127.0.0.1:${port}/api/local-auth`, (res) => {
+      let data = "";
+      res.on("data", (chunk) => { data += chunk; });
+      res.on("end", () => resolve(data));
+    }).on("error", reject);
+  });
+  return JSON.parse(body).token;
+}
+
+async function fetchAchievements(port, { view, authenticate = true } = {}) {
+  const suffix = view ? `?view=${view}` : "";
+  const headers = authenticate ? { "x-tokentracker-local-auth": await getLocalAuthToken(port) } : {};
+  const body = await new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements${suffix}`, { headers }, (res) => {
       let data = "";
       res.on("data", (chunk) => { data += chunk; });
       res.on("end", () => resolve(data));
@@ -126,7 +138,12 @@ test("achievements merge the account union and mark remote-only raises", async (
   const handler = createLocalApiHandler({ queuePath: path.join(trackerDir, "queue.jsonl") });
   const server = await startServer(handler);
   try {
-    // The first response is local-only (the merge cache fills in the
+    const unauthenticated = await fetchAchievements(server.address().port, { authenticate: false });
+    assert.ok(Array.isArray(unauthenticated.achievements));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(upstreamPosts.length, 0, "unauthenticated reads must not upload badges");
+
+    // The first authenticated response is local-only (the merge cache fills in the
     // background); poll until the union lands.
     let merged = null;
     for (let attempt = 0; attempt < 40 && !merged; attempt += 1) {

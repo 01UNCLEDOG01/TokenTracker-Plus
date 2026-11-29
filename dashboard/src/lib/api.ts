@@ -472,7 +472,14 @@ export async function getLocalAchievements({ timeZone, tzOffsetMinutes, view }: 
   // the usage-scope reader (getRequestedUsageScope reads `scope`), where
   // "local" normalizes to "personal" and would silently drop source rows.
   if (view) params.view = view;
-  return fetchLocalJson(PATHS.achievements, params);
+  const options: AnyRecord = {};
+  if (!view && isLocalhostHost()) {
+    options.headers = {
+      Accept: "application/json",
+      ...(await getLocalApiAuthHeaders()),
+    };
+  }
+  return fetchLocalJson(PATHS.achievements, params, options);
 }
 
 async function fetchInsforgeFunction(slug: string, options: {
@@ -972,7 +979,7 @@ export async function getUsageLimits(
   if (hiddenProviders.length > 0 && isLocalhostHost()) {
     params.hidden = hiddenProviders.join(",");
   }
-  if ((params.devin || params.hidden) && isLocalhostHost()) {
+  if ((params.devin || params.hidden || params.refresh) && isLocalhostHost()) {
     options.headers = {
       Accept: "application/json",
       ...(await getLocalApiAuthHeaders()),

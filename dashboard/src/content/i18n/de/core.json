@@ -151,6 +151,7 @@
   "limits.opencodeGo.setupHint.copied": "Kopiert",
   "limits.status.all_hidden": "Alle Limit-Anbieter sind ausgeblendet. Öffne die Anzeigeeinstellungen, um sie wieder einzublenden.",
   "nav.usage": "Nutzung",
+  "a11y.skip_to_content": "Zum Hauptinhalt springen",
   "nav.limits": "Limits",
   "nav.widgets": "Menüleiste & Widgets",
   "nav.skills": "Skills",
