@@ -12,7 +12,7 @@ import { comparePerks } from "./perks-sort.mjs";
  *
  * badgeType = 福利价值等级。2026-11-12 站主定谳并复核（统一量纲 = 单月 30 天
  * 稳定可白嫖的等效人民币价值；一次性按面额走同档门槛）：
- *   neutral 灰   纯本地网关 / 纯付费订阅，无任何赠送额度
+ *   neutral 灰   纯本地网关 / 纯付费订阅 / 需绑卡且不推荐，无常规免费额度
  *   success 绿   < ¥10/月（或单次 < ¥10）：轻量额度、$1 级免费档
  *   blue    蓝   ¥10–49/月（或单次 ¥10–29）：免费模型月估、小代金券、日签积分小户
  *   purple  紫   ¥50–149/月（或单次 ¥30–99）：日签积分主力、1 亿 token 一次性、中转站折算
@@ -419,21 +419,21 @@ export const PERK_PROVIDERS = [
     ],
     "provider": "cerebras",
     "category": [
-      "permanent_free"
+      "big_quota"
     ],
-    "badge": "每日 100 万 tokens 免费额度",
-    "badgeType": "rose",
+    "badge": "注册赠 $5 · 需绑卡 · 不推荐",
+    "badgeType": "neutral",
     "tags": [
       "晶圆级极速推理",
       "OpenAI 兼容",
       "Llama / GPT-OSS / Qwen",
-      "海外网络"
+      "需绑信用卡"
     ],
-    "description": "Cerebras Inference：主打晶圆级引擎极速推理的海外平台，官方宣布所有开发者每天可获 100 万 tokens 免费额度（单次输出上限约 8192 tokens，免费档另有速率限制，以控制台为准），可免费调用 Llama、GPT-OSS、Qwen 等开源模型；OpenAI 兼容接口，改 base URL 即可接入任意兼容客户端，实测输出速度普遍达数百 tokens/秒。",
-    "tips": "每日额度刷新、超量转付费；免费档与付费档的速率政策可能调整，以官方 Pricing 页为准；国内访问需海外网络。",
+    "description": "Cerebras Inference：主打晶圆级引擎极速推理的海外平台。**2026-11-30 官方定价页与站主实测：注册仅赠 $5 一次性额度，且必须绑定信用卡后才能使用**。可调用 Llama、GPT-OSS、Qwen 等开源模型，OpenAI 兼容接口；但免费门槛低、需承担绑卡与海外访问成本，**不推荐作为常规免费福利**。",
+    "tips": "先确认是否愿意绑卡再注册；$5 为一次性额度，不按月刷新，超额转付费。国内访问需海外网络，免费档速率与模型以控制台为准。",
     "officialUrl": "https://cloud.cerebras.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://www.cerebras.ai/inference"
   },
   {
@@ -722,19 +722,19 @@ export const PERK_PROVIDERS = [
       "big_quota",
       "gateway"
     ],
-    "badge": "新户领 1 亿 Token（30 天）· 0.1 元 5000 万已到期",
-    "badgeType": "purple",
+    "badge": "新户领 1000 万 Token（30 天）· 0.1 元 5000 万秒杀至 11-30",
+    "badgeType": "success",
     "tags": [
       "国家级算力",
       "0.1元5000万",
       "批处理",
       "新客赠1000万GLM-5.3-Flash"
     ],
-    "description": "国家级超算 MaaS 算力与模型聚合平台。现行注册赠额：**新用户在 SCNet 客户端「新人专享」入口可领 1 亿 Token 资源包**（首期默认 GLM-5.3-Flash，到账后 30 天有效，每号限一次；另有 1,000 万 Token 档为限量先到先得，2026-11-10 厂商官方页核实）；限时特惠：**0.1 元秒杀购买 5,000 万 Tokens 资源包**（活动期 2026-08-13 至 2026-11-10，已到期，是否续期以站内为准）。",
-    "tips": "国家超算中心算力储备充沛，适合批处理与大规模推理；0.1 元资源包在控制台特惠区认领，赠额与限时权益以站内实时公告为准。",
+    "description": "国家级超算 MaaS 算力与模型聚合平台。**2026-11-30 官方活动页核对：新客尝鲜为 1,000 万 Token 资源包，到账后 30 天有效，每号限领 1 次**（默认 GLM-5.3-Flash，实际发放模型以到账为准）。**0.1 元秒杀 5,000 万 Tokens 资源包仍在活动期，截止 2026-11-30**，属于付费特惠而非免费赠送，每日库存有限、售完即止。",
+    "tips": "免费新户礼按 1,000 万 Tokens 核算，档位已从 purple 降为 success；0.1 元资源包需实际付费，活动截止与库存以官方页面和站内为准。国家超算中心算力储备充沛，适合批处理与大规模推理。",
     "officialUrl": "https://www.scnet.cn",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://www.scnet.cn/home/subject/maas/index.html"
   },
   {
@@ -860,19 +860,19 @@ export const PERK_PROVIDERS = [
       "big_quota",
       "gateway"
     ],
-    "badge": "实名送 ¥18 · 充值买一送一",
+    "badge": "实名送 ¥18 · 充值最高赠 50%",
     "badgeType": "blue",
     "tags": [
       "实名送18元",
       "有效期一个月",
-      "充值买一送一",
+      "充值最高赠50%",
       "模型特惠"
     ],
-    "description": "实名认证即可获得 ¥18 额度（有效期一个月）。限时充值买一送一回归：2026-11-13 截止，充值 ¥50 档及以上本金一比一赠送（¥10 档仅赠 ¥2.50），活动期可多次充值，本金与赠额均永久有效，付费后可体验专属模型。此前的千问系列半价与 DeepSeek 全天谷价调用已随 2026-10-30 档期结束下线，邀请活动现行是否重开以站内公告为准。",
-    "tips": "登录后在「我的额度」查看实名赠额是否到账（有效期一个月）；充值买一送一档位与截止以首页横幅当期规则为准。",
+    "description": "实名认证即可获得 ¥18 额度（有效期一个月）。**2026-11-30 站主端内截图核对：当前充值福利为满 ¥10 赠 25%、满 ¥50 赠 50%，本金与赠额长期有效**；充值页提供 ¥10、¥50、¥99、¥199 等固定档位及 ¥10–¥100,000 自定义金额，实际赠额以充值页当期规则为准。",
+    "tips": "登录后在「我的额度」查看实名赠额是否到账（有效期一个月）；充值前核对当前档位与到账额度，赠额比例和有效期以充值页规则为准。",
     "officialUrl": "https://tokenrhythm.studio",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://tokenrhythm.studio/"
   },
   {
@@ -1156,21 +1156,24 @@ export const PERK_PROVIDERS = [
     "provider": "qwenwork",
     "category": [
       "client",
-      "monthly_claim"
+      "daily_claim"
     ],
-    "badge": "新户赠 300 积分 · 每月仅 100（福利缩水）",
+    "badge": "新户 1000 · 每日签到 100 · 邀请双方各 1000",
     "badgeType": "success",
     "tags": [
       "阿里大厂",
       "一站式Agent",
-      "直接交付产物",
+      "每日签到100",
+      "邀请各得1000",
       "打通钉钉"
     ],
-    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。官方口径（2026-11-02 定价页与权益文档核对）：新用户注册赠 300 积分（90 天有效），每月 1 号向符合条件账号赠 100 积分（当月有效，发放条件以端内为准）；此前所记「每日登录 100 积分、00:00 刷新」已无官方依据，现行按月赠送。付费档：个人标准版 ¥78/月（原价 ¥98）、个人高级版 ¥158/月（原价 ¥198），档位内另含每月积分。月赠仅 100 积分，福利力度缩水，不推荐作主力（2026-11-02 评测结论）。",
-    "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；剩余可用与每日刷新明细在端内「设置 → 订阅和用量」查看，其他积分经充值或活动获取、有效期以具体规则为准。",
-    "officialUrl": "https://qwenwork.cn",
-    "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。**2026-11-30 站主端内实测：新用户注册合计获得 1,000 积分（站主绑定微信后按 200 + 800 到账），每日签到可得 100 积分**；官方说明 1,000 积分相当于 500 万 Tokens。**邀请活动：每位受邀好友注册并填写邀请码后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人**。按现有积分价值口径，日签 100 积分约 ¥1/日、新户 1,000 积分约 ¥10，仍属小额免费档；付费档与积分有效期以端内为准。",
+    "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；邀请码在「左下角头像 → 权益兑换」填写。剩余积分与签到明细在端内「设置 → 订阅和用量」查看，其他积分经充值或活动获取、有效期以具体规则为准。",
+    "officialUrl": "https://quwork.cn",
+    "inviteUrl": "https://quwork.cn",
+    "inviteCode": "503156",
+    "hasInvite": true,
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://docs.qwenwork.cn/benefits/personal"
   },
   {
@@ -1186,21 +1189,21 @@ export const PERK_PROVIDERS = [
       "permanent_free",
       "big_quota"
     ],
-    "badge": "conatus-free 每日 1 亿（活动至 2026-11-30）",
+    "badge": "conatus-free 认证每日 1 亿（活动至 2026-12-31）",
     "badgeType": "rose",
     "tags": [
       "每日一亿Tokens",
       "用完即停不扣费",
       "邀请返300万",
-      "充值可提至10亿"
+      "单笔超100元提至10亿"
     ],
-    "description": "**conatus-free 自研模型每日赠送 1 亿 Tokens 免费推理额度（活动期至 2026-11-30，用完即停不扣费）**。邀请好友注册双方各返 **300 万 Tokens**；充值任意金额可解锁高并发通道。",
-    "tips": "qiniu/conatus-free 仅消耗活动额度，每日用尽自动熔断停止，无意外扣费风险；活动结束时间以官方活动页为准。",
+    "description": "**conatus-free 自研模型面向认证用户每日赠送 1 亿 Tokens 免费推理额度（活动期至 2026-12-31，用完即停不扣费）**。邀请好友注册双方各返 **300 万 Tokens**；**单笔充值超过 ¥100 可提升至每日 10 亿 Tokens**。",
+    "tips": "qiniu/conatus-free 仅消耗活动额度，每日用尽自动熔断停止，无意外扣费风险；高并发额度需满足单笔充值门槛，活动结束时间以官方活动页为准。",
     "inviteUrl": "https://s.qiniu.com/INbIn2",
     "officialUrl": "https://www.qiniu.com",
     "hasInvite": true,
-    "endsAt": "2026-11-30",
-    "checkedAt": "2026-11-12",
+    "endsAt": "2026-12-31",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://www.qiniu.com/ai/free-models/conatus-2026"
   },
   {
@@ -1559,14 +1562,14 @@ export const PERK_PROVIDERS = [
       "限时3亿额度",
       "邀请有礼"
     ],
-    "description": "Z.ai 官方编程智能体客户端，GLM 系列模型直连、登录即用。**2026-11-12 站主实测当期档期：周一至周四每晚 3 亿 + 周五至周日 5 亿（合计 17 亿/周），国内版与国际版客户端都有**——当期活动、不是长期固定福利；每日加码起始日约在 10 月底/11 月初（站主确认；公开渠道查无确切公告，11-11 观测已在放），此前的档期为零星放送与每周五晚大额（5 亿级）。常驻：**新用户连接 BigModel 账号后首次使用起 5 天内，每天有 GLM-5.3 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-10 官方页核实）**。活动时段与额度一律以端内公告为准（官方文档不收录该类活动）。邀请活动进行中：邀请新用户及每周邀请满 2 位、10 位均有登录卡类梯度奖励（卡型与到账以端内奖励中心为准）。",
+    "description": "Z.ai 官方编程智能体客户端，GLM 系列模型直连、登录即用。**2026-11-12 站主实测当期档期：周一至周四每晚 3 亿 + 周五至周日 5 亿（合计 17 亿/周），国内版与国际版客户端都有**——当期活动、不是长期固定福利；每日加码起始日约在 10 月底/11 月初（站主确认；公开渠道查无确切公告，11-11 观测已在放），此前的档期为零星放送与每周五晚大额（5 亿级）。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。活动时段与额度一律以端内公告为准（官方文档不收录该类活动）。邀请活动进行中：邀请新用户及每周邀请满 2 位、10 位均有登录卡类梯度奖励（卡型与到账以端内奖励中心为准）。",
     "tips": "限时额度类活动不定期出现，近期每晚都有，建议每天晚间登录客户端查看；配合 TokenTracker Plus 的 ZCode 用量卡片可实时核对到账额度与生成速率。邀请奖励在端内「奖励中心」查看进度。",
     "officialUrl": "https://z.ai",
     "inviteUrl": "https://zcode.z.ai/invite/DU7JA29Y",
     "inviteCode": "DU7JA29Y",
     "hasInvite": true,
-    "checkedAt": "2026-11-13",
-    "sourceUrl": "https://z.ai"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://zcode.z.ai/cn/docs/configuration"
   },
   {
     "id": "zcode_intl",
@@ -1589,12 +1592,12 @@ export const PERK_PROVIDERS = [
       "晚间限时福利",
       "限时3亿额度"
     ],
-    "description": "Z.ai 国际版编程智能体客户端（z.ai 国际站账号体系），GLM 系列模型直连、登录即用。**2026-11-12 站主实测：国际版端内同档期 = 周一至周四每晚 3 亿 + 周五至周日 5 亿（17 亿/周）**——当期活动、不是长期固定福利；档期与额度以国际版端内公告为准。常驻：新用户连接 Z.AI 账号后首次使用起 5 天内，每天有 GLM-5.3 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新）。",
+    "description": "Z.ai 国际版编程智能体客户端（z.ai 国际站账号体系），GLM 系列模型直连、登录即用。**2026-11-12 站主实测：国际版端内同档期 = 周一至周四每晚 3 亿 + 周五至周日 5 亿（17 亿/周）**——当期活动、不是长期固定福利；档期与额度以国际版端内公告为准。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。",
     "tips": "国际版与本地下载的国内版是两套账号体系，邀请与奖励不互通；晚间活动建议两端各登录看一下。",
     "officialUrl": "https://zcode.z.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-13",
-    "sourceUrl": "https://zcode.z.ai"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://zcode.z.ai/en/docs/configuration"
   },
   {
     "id": "officeace",

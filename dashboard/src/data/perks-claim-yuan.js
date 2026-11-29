@@ -1,5 +1,5 @@
 // 每张卡「每周期单次领取」的核算价值（¥）——审计表 perks-value-audit.md 的
-// 机器可读版（2026-11-12/13 站主定谳口径）。站主 2026-11-13 拍板：**我们的
+// 机器可读版（2026-11-30 站主定谳口径）。站主 2026-11-13 拍板：**我们的
 // 审计定价是标准**，AIHOT 的 yuan 不再是唯一依据（他们 2026-11-13 的快照 56 条
 // deal 只剩 17 条带 ¥ 换算，且恰好我们映射的卡全被摘价）。
 //
@@ -27,13 +27,12 @@ export const PERKS_CLAIM_YUAN = {
   workbuddy_intl: { daily: 1.49, monthly: 4.95 },   // 日签 30 分；月 100 基础分
   google_ai_studio: { once: 180 },  // ≈¥180/月（永久免费）
   trae_cn: { daily: 5.0, monthly: 25.0 },           // 日 100 分 × ¥0.05；月 500 分
-  cerebras: { once: 170 },          // ≈¥170/月（永久免费）
+  cerebras: { once: 33.34 },        // 注册赠 $5 × 6.6683；需绑卡，不推荐
   huawei_codearts: { daily: 4.9, monthly: 98 },     // 站主当前账号日签 100 分 × ¥0.049；官方免费档 50、尊享版 150（2026-11-30 核）
   qiniu: {},                        // 超大额（每日 1 亿 Token 活动），无单价不入表
   // 🟣 purple
   minimax_code: { daily: 3.56 },    // ¥106.88/月（含周期加码）÷30
   tuanjie_cowork: { daily: 2.57 },  // ¥77.18/月 ÷30
-  scnet: { once: 60 },              // 新户 1 亿 Token = ¥60（一次性）
   sensenova: { once: 60 },          // ≈¥60/月（永久免费）
   deepgram: { once: 1334 },         // 注册送 $200 永久额度 × 6.6683（审计表美元券口径）≈¥1,334（一次性，2026-11-23 官网核实）；档位按保守月化（12 个月摊 ≈¥111/月）归 purple，站主可改
   reducto: { once: 1000 },          // 新户 $150 × 6.6683（美元券口径）≈¥1,000（一次性，2026-11-23 官网核实）；档位同 deepgram 先例归 purple
@@ -62,6 +61,7 @@ export const PERKS_CLAIM_YUAN = {
   longcat: { once: 10 },            // ¥10–30/次 取下限
   ant_ling: { monthly: 10 },        // 每月 1 日自动发 ¥10 券
   // 🟢 success
+  scnet: { once: 6 },               // 新户 1,000 万 Token（30 天）≈¥6
   agnes_web: { daily: 0.3 },        // ¥9–18/月 取下限 ÷30
   trae: { monthly: 7.2 },           // 免费档每月 $1 额度
   joycode: { monthly: 6.8 },        // 月 10,000 积分 = ¥6.80
@@ -69,7 +69,7 @@ export const PERKS_CLAIM_YUAN = {
   juflowai: { once: 5 },            // 实名领 ¥5 体验金
   unisound_maas: { once: 4 },       // ¥4–8 取下限
   volcengine: { once: 1.2 },        // ≈¥1.20/月（永久免费）
-  qwen_work: { monthly: 1 },        // 每月 100 积分 = ¥1
+  qwen_work: { daily: 1, once: 10 },// 日签 100 分≈¥1；新户 1,000 分≈¥10（邀请奖励不入领取账）
   catpaw: { monthly: 1 },           // ¥1–2 取下限
   // —— AIHOT 2026-11-13 吸收的新卡（估值按我方口径保守下限，待站主复核）——
   officeace: { daily: 2 },         // 100 积分/日 × ¥0.02/分（果办无公开单价，保守）

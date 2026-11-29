@@ -116,9 +116,9 @@ export const PERKS_EN = {
   },
   zcode: {
     name: "ZCode (Z.AI Coding Agent)",
-    badge: "300M GLM-5.3-Flash nightly in-app (current promo)",
+    badge: "Nightly in-app quota: 300M–500M (current promo)",
     description:
-      "Z.ai's official coding agent client — direct GLM model access, ready on login. New accounts linked to BigModel get 5 days of free use from first use: 3M GLM-5.3 + 5M GLM-5.3-Flash tokens per day (separate buckets, refreshed daily, verified on the official docs 2026-11-10). As of 2026-11-11 the in-app campaign grants a nightly 300M-token GLM-5.3-Flash quota in both the China and international clients \u2014 a current campaign, not a standing benefit; earlier windows were sporadic drops plus a larger Friday-evening grant (500M class). Windows and amounts follow in-app announcements; the official docs don't list this campaign. An invite program is live: inviting new users, plus weekly tiers at 2 and 10 invites, grants login-card rewards (card types follow the in-app rewards center).",
+      "Z.ai's official coding agent client — direct GLM model access, ready on login. New users can claim a 5-day Start Plan after login: 3M GLM-5.4 + 5M GLM-5.3-Flash tokens per day, in separate daily buckets (verified against the official docs on 2026-11-30). As of 2026-11-11 the in-app campaign grants a nightly 300M-token GLM-5.3-Flash quota in both the China and international clients — a current campaign, not a standing benefit; earlier windows were sporadic drops plus a larger Friday-evening grant (500M class). Windows and amounts follow in-app announcements; the official docs don't list this campaign. An invite program is live: inviting new users, plus weekly tiers at 2 and 10 invites, grants login-card rewards (card types follow the in-app rewards center).",
     tips:
       "These limited-time drops come and go — check the client every Friday evening; TokenTracker Plus's ZCode usage card cross-checks granted quotas and generation rates in real time. Invite progress lives in the in-app rewards center.",
     tags: ["By Zhipu", "Coding agent", "Friday-evening perks", "Limited 300M quota", "Invite rewards"],
@@ -166,12 +166,12 @@ export const PERKS_EN = {
   },
 
   cerebras: {
-    badge: "1,000,000 tokens of free capacity daily",
+    badge: "$5 signup credit · card required · not recommended",
     description:
-      "Cerebras Inference: an overseas platform built on wafer-scale engines for extreme-speed inference. Per the official announcement every developer gets 1,000,000 free tokens per day (single-response output capped at ~8,192 tokens, plus free-tier rate limits — the console is authoritative), covering open models like Llama, GPT-OSS and Qwen. OpenAI-compatible: point the base URL at it from any compatible client; real-world output commonly runs at several hundred tokens per second.",
+      "Cerebras Inference: an overseas platform built on wafer-scale engines for extreme-speed inference. The official pricing page and the owner's 2026-11-30 check now show only a one-time $5 signup credit, and a credit card must be linked before it can be used — not the previously advertised 1,000,000 free tokens per day. Open models such as Llama, GPT-OSS and Qwen are available through an OpenAI-compatible API, but the small one-time grant, card requirement and overseas-access cost make this **not recommended as a regular free perk**.",
     tips:
-      "The daily allowance refreshes and overflows into paid capacity; free- vs paid-tier rate policies can change — the official Pricing page is authoritative; requires an overseas network from mainland China.",
-    tags: ["Wafer-scale speed", "OpenAI-compatible", "Llama / GPT-OSS / Qwen", "Overseas network"],
+      "Decide whether you are willing to link a card before signing up. The $5 grant is one-time, does not refresh monthly, and overages become paid usage. Mainland-China access requires an overseas network; free-tier limits and models follow the console.",
+    tags: ["Wafer-scale speed", "OpenAI-compatible", "Llama / GPT-OSS / Qwen", "Card required"],
   },
   modelscope: {
     badge: "2,000 free API-Inference calls per day",

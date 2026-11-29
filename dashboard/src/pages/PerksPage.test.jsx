@@ -266,8 +266,10 @@ describe("PerksPage", () => {
     // 2026-11-23：移动云 MobileClaw 入册（双11 活动，daily_claim 25→26）。
     // 2026-11-24：MonkeyCode 入册（每日签到，daily_claim 26→27）；EKHOS AI + 小红书 Dots 入册
     //   permanent_free（31→33）；Vyce AI 下架进玻璃柜（计数口径不含 retired 过滤，不变）。
-    expect(screen.getByText("长期免费").closest("button")).toHaveTextContent("33");
-    expect(screen.getByText("每日可领取积分").closest("button")).toHaveTextContent("27");
+    // 2026-11-30：Cerebras 改为 $5 一次性绑卡额度，移出 permanent_free（33→32）；
+    //   QwenWork 从月领改日签，daily_claim 27→28。
+    expect(screen.getByText("长期免费").closest("button")).toHaveTextContent("32");
+    expect(screen.getByText("每日可领取积分").closest("button")).toHaveTextContent("28");
     expect(screen.getByText("个人 AI 助手").closest("button")).toHaveTextContent("3");
   });
 

@@ -103,6 +103,66 @@ test("2026-11-30 福利口径修订不回退", async () => {
   assert.doesNotMatch(vyce.badge, /日签\$10/);
 });
 
+test("2026-11-30 六张福利卡实测修订不回退", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const { PERKS_CLAIM_YUAN } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perks-claim-yuan.js")).href);
+  const byId = new Map(PERK_PROVIDERS.map((row) => [row.id, row]));
+
+  const qiniu = byId.get("qiniu");
+  assert.equal(qiniu.checkedAt, "2026-11-30");
+  assert.equal(qiniu.endsAt, "2026-12-31");
+  assert.match(qiniu.badge, /2026-12-31/);
+  assert.match(qiniu.description, /单笔充值超过 ¥100/);
+  assert.doesNotMatch(qiniu.description, /充值任意金额/);
+
+  const scnet = byId.get("scnet");
+  assert.equal(scnet.badgeType, "success");
+  assert.equal(scnet.checkedAt, "2026-11-30");
+  assert.match(scnet.badge, /1000 万/);
+  assert.match(scnet.description, /1,000 万 Token/);
+  assert.match(scnet.description, /截止 2026-11-30/);
+  assert.doesNotMatch(scnet.description, /1 亿 Token/);
+  assert.equal(PERKS_CLAIM_YUAN.scnet.once, 6);
+
+  const tokenrhythm = byId.get("tokenrhythm");
+  assert.equal(tokenrhythm.checkedAt, "2026-11-30");
+  assert.match(tokenrhythm.badge, /最高赠 50%/);
+  assert.match(tokenrhythm.description, /满 ¥10 赠 25%/);
+  assert.match(tokenrhythm.description, /满 ¥50 赠 50%/);
+  assert.doesNotMatch(tokenrhythm.description, /2026-11-13 截止/);
+
+  const cerebras = byId.get("cerebras");
+  assert.equal(cerebras.badgeType, "neutral");
+  assert.equal(cerebras.checkedAt, "2026-11-30");
+  assert.match(cerebras.badge, /^注册赠 \$5 ·/);
+  assert.match(cerebras.badge, /需绑卡/);
+  assert.match(cerebras.badge, /不推荐/);
+  assert.doesNotMatch(cerebras.description, /每日 100 万/);
+  assert.equal(PERKS_CLAIM_YUAN.cerebras.once, 33.34);
+
+  for (const id of ["zcode", "zcode_intl"]) {
+    const card = byId.get(id);
+    assert.equal(card.checkedAt, "2026-11-30");
+    assert.match(card.description, /GLM-5\.4 300 万/);
+    assert.match(card.description, /GLM-5\.3-Flash 500 万/);
+    assert.doesNotMatch(card.description, /GLM-5\.3 300 万/);
+  }
+
+  const qwenWork = byId.get("qwen_work");
+  assert.equal(qwenWork.badgeType, "success");
+  assert.equal(qwenWork.checkedAt, "2026-11-30");
+  assert.ok(qwenWork.category.includes("daily_claim"));
+  assert.ok(!qwenWork.category.includes("monthly_claim"));
+  assert.match(qwenWork.badge, /新户 1000/);
+  assert.match(qwenWork.badge, /每日签到 100/);
+  assert.match(qwenWork.badge, /邀请双方各 1000/);
+  assert.match(qwenWork.description, /1,000 积分相当于 500 万 Tokens/);
+  assert.equal(qwenWork.hasInvite, true);
+  assert.equal(qwenWork.inviteCode, "503156");
+  assert.equal(PERKS_CLAIM_YUAN.qwen_work.daily, 1);
+  assert.equal(PERKS_CLAIM_YUAN.qwen_work.once, 10);
+});
+
 test("门禁挡住编造信号", () => {
   const cases = [
     ["缺排序品牌名", GOOD_ROW.replace(/\n\s*"sortNames": \["ACME AI"\],/, "")],
