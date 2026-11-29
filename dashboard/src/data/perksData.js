@@ -21,8 +21,10 @@ import { comparePerks } from "./perks-sort.mjs";
  *   「单次」锚点只适用于真一次性额度（90 天内用完的 token 包）。
  *   amber   琥珀 ≥ ¥500/月（或单次 ≥ 5 亿 token）：每晚 3 亿 token 级、每日 ¥20+ 算力
  * 折算口径：真金白银取 AIHOT 官方折算；积分按厂商官方购价；免费模型按月用量估算。
- * 全量核算与逐卡归属见 dashboard/src/data/perks-value-audit.md（2026-11-12 终版）。
- * Qoder 国内/国际版：纸面 ¥216/月 但已无免费模型且排队严重，仅作防衰减备份（卡片正文已标注）。
+ * 全量核算与逐卡归属见 dashboard/src/data/perks-value-audit.md（2026-11-30 修订）。
+ * Qoder 国内/国际版：每日 100 Credits 仅付费/试用期可领；HungerG 限免至
+ *   2026-11-30 24:00（UTC+8），结束后按届时系数计费，不能把临时限免当常态。
+ * Loomy：积分票面约 ¥597/月，但端内仅剩 2 款星火模型，2026-11-30 起按受限实用性保守降为 rose。
  * Agent Router：日签 $25 站内额度，额度含金量约 56.9%（同 token 量站内扣费为
  *   OpenAI 官牌的 1.76 倍，$25 折官牌算力 ≈¥102.88/日，与模型质量无关）；
  *   平台有多次宕机史——站主 2026-11-12 拍板归 rose（粉），不升琥珀。
@@ -201,7 +203,7 @@ export const PERK_PROVIDERS = [
     "tips": "免费额度默认在华北2（北京）地域实时推理生效；各模型额度相互独立不混用，建议在控制台开启「免费额度用完即停」开关，避免额度耗尽后产生按量扣费。",
     "officialUrl": "https://bailian.console.aliyun.com",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://help.aliyun.com/zh/model-studio/new-free-quota"
   },
   {
@@ -251,11 +253,11 @@ export const PERK_PROVIDERS = [
       "按量计费"
     ],
     "description": "蚂蚁集团百灵大模型开放平台，OpenAI 兼容地址 api.ant-ling.com/v1，API 按量计费。原每日 50 万 Tokens 免费额度已于 2026-10-31 停止按日发放；改为每月 1 日向新计费平台账户自动发放 1 张 10 元 Token 抵扣券（适用于全部模型，2026-11-01 实测到账，账内显示有效期至 2026-11-30）；历史计费账户完成升级另得一次 20 元 Token 消费券（自实际到账之日起 60 天内有效，适用于全部模型）；券仅可抵扣模型调用消费，不可提现或转让。",
-    "tips": "到账查看：百灵计费平台 → 财务管理 → 账户充值 → 赠送额度（悬停可见每张券的适用模型/剩余/有效期）；额度按金额抵扣、与原 Token 数量口径不可直接换算；旧模型 Ling-2.6-1T / Ring-2.6-1T / Ling-2.6-flash 将于 2026-11-15 下线，请切换新版模型；新模型 **Ling-3.2-flash（2026-11-05 上线）前两周可经 API 免费调用**（**需绑定支付宝；免费期结束后按量收费**；支持文本/图片/视频输入，约 2026-11-19 截止，结束后恢复计费，首次用 API 须绑支付宝）。",
+    "tips": "到账查看：百灵计费平台 → 财务管理 → 账户充值 → 赠送额度（悬停可见每张券的适用模型/剩余/有效期）；额度按金额抵扣、与原 Token 数量口径不可直接换算。Ling-3.2-flash 的前两周免费活动已结束，当前按量计费；官方现有 Ling-3.1-flash、Ling-3.0-flash 等限时折扣，属于付费优惠而非免费额度。",
     "officialUrl": "https://developer.ant-ling.com",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
-    "sourceUrl": "https://developer.ant-ling.com/zh-CN/docs/models/price"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
     "id": "apigoto",
@@ -456,7 +458,7 @@ export const PERK_PROVIDERS = [
     "tips": "不同模型的 neurons 消耗差异很大，官方每个模型页标注每输入/输出的 neurons 数并有计算器可估算；免费层超量即停不扣费，适合小流量白嫖；国内访问需海外网络。",
     "officialUrl": "https://developers.cloudflare.com/workers-ai/",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://developers.cloudflare.com/workers-ai/platform/pricing/"
   },
   {
@@ -473,7 +475,7 @@ export const PERK_PROVIDERS = [
       "daily_claim",
       "monthly_claim"
     ],
-    "badge": "注册 4,000 + 学生 4,000 + 每日签到 100（赛期 1,100）",
+    "badge": "新户 300 + 学生 4000 + 每日签到 100（按套餐 50–150）",
     "badgeType": "rose",
     "tags": [
       "华为云",
@@ -481,13 +483,13 @@ export const PERK_PROVIDERS = [
       "每日签到100",
       "学生认证4000"
     ],
-    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。实测福利总账：注册 4,000 积分 + 学生认证 4,000 + 邀请 1,000 + 个人版每月 2,000 + 每日签到 100，**累计可达万级**。邀请规则（2026-11-09 官方页核实）：首次使用码道的国内新用户经好友邀请链接注册登录**额外得 1,000 积分**（基础 4,000 另算），邀请人每次有效邀请也得 1,000 积分、累计上限 5 万，奖励到账起 1 个月内有效。每日签到领 100 积分（官方另载个人版每月 2,000 积分额度）；报名 Skill 创新赛一次性 +2,000 积分，**赛期每日签到额外加码 1,000（合计 1,100/日，2026-11-12 站主端内实测）**，具体到账以端内积分明细为准。历史：2026-09-04 起改为积分计费，旧 Tokens 套餐需先免费切换到积分套餐。（各项可叠加：注册 4,000 + 学生认证 4,000 + 邀请 1,000 + 个人版每月 2,000 + 每日签到 100，累计可达万级；报名 Skill 赛再一次性 +2,000、赛期日签合计 1,100/日；具体到账以端内积分明细为准。）",
-    "tips": "支持 IDE 插件与桌面客户端，多模型智能调度（DeepSeek、Kimi、GLM 等）；官方两页口径不一：签到活动页写「当日领取当日有效」，个人订阅计费说明写「自发放之日起 30 天内有效」（签到活动期至 2026-12-31），以端内积分明细实际到期为准、积分按到期先后优先消耗；签到入口在成长中心，随取随用。",
+    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。**2026-11-30 官方页与站主端内截图核对**：新用户注册送 **300 积分**（30 天有效）；完成学生认证一次性领 **4,000 积分**（90 天有效，活动至 2026-12-31）；每日签到按套餐分档：个人体验版/轻享版 **50 积分**，畅享版/优享版 **100 积分**，尊享版 **150 积分**，当日领取当日有效。**站主当前账号截图显示每日签到 100 积分、今日已领**，因此卡面按当前实际可领的 100 分/日核算。Skill 创新赛报名一次性 **2,000 积分**，报名后新开通服务再加 **3,000 积分**，赛期每日签到 **100 积分**，活动至 2026-12-05 23:59，积分有效至 2026-12-26。邀请奖励与历史套餐额度以端内积分明细为准。",
+    "tips": "支持 IDE 插件、桌面端、网页端与小程序；每日签到为 50 / 100 / 150 三档，站主当前账号为 100 积分/日。签到入口在「活动福利」，当日领取当日有效；Skill 赛积分统一有效至 2026-12-26。",
     "inviteUrl": "https://devcloud.cn-north-4.huaweicloud.com/chat?source=dmzntgwlb&sourcead=dmzntgwlb1&invitecode=INV-taWTH2T2JcL8d0esH15UMseSLiQN99qbfeb5Gp50u21Mt01_mokNPORaI_CxM_LrKuoTZOJThp9prEXpEqLKxJIQWyMC6hxkWSbV1qmMNFT6eQVyw-81VuMzAonD1G1z-NMbHhOWdDYCrxKsgZHxDHIuFrDivfsf0lorAf7go8L-Ug",
     "officialUrl": "https://www.huaweicloud.com/product/codearts.html",
     "hasInvite": true,
-    "checkedAt": "2026-11-13",
-    "sourceUrl": "https://www.huaweicloud.com/product/codearts.html"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html"
   },
   {
     "id": "cola",
@@ -704,7 +706,7 @@ export const PERK_PROVIDERS = [
     "officialUrl": "https://cloud.siliconflow.cn",
     "inviteCode": "667oBtc0",
     "hasInvite": true,
-    "checkedAt": "2026-11-23",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://cloud.siliconflow.cn/me/campaigns/real-name"
   },
   {
@@ -942,7 +944,7 @@ export const PERK_PROVIDERS = [
       "daily_claim"
     ],
     "badge": "每日刷新5000 + 任务送1万 + 邀请送5000（每码限1人·每账号奖励上限6次）",
-    "badgeType": "amber",
+    "badgeType": "rose",
     "tags": [
       "科大讯飞",
       "桌面Agent",
@@ -951,13 +953,13 @@ export const PERK_PROVIDERS = [
       "每日5000积分",
       "仅自有模型"
     ],
-    "description": "科大讯飞打造的桌面级 AI 工作搭子。实测新用户注册并完成任务可获得 10,000 积分，每日登录客户端自动刷新为 5,000 算力池（优先消耗）。**邀请规则（站主端内实测 2026-11-23）**：邀请码**每码限 1 人使用**，单个账号的邀请奖励**上限 6 次**，每次邀请双方各得 5,000 积分；站主专属邀请码为 E5UZR8（现每码限 1 人）。**模型范围变化（站主端内实测 2026-11-23）**：端内第三方模型已全部下架，**仅剩讯飞星火自有 2 款模型可用**；官网首页营销文案仍写「支持讯飞星火、DeepSeek、通义千问等模型」，与端内现状不符，以端内为准；公开更新日志未记载下架日期。",
+    "description": "科大讯飞打造的桌面级 AI 工作搭子。实测新用户注册并完成任务可获得 10,000 积分，每日登录客户端自动刷新为 5,000 算力池（优先消耗）。**邀请规则（站主端内实测 2026-11-23）**：邀请码**每码限 1 人使用**，单个账号的邀请奖励**上限 6 次**，每次邀请双方各得 5,000 积分；站主专属邀请码为 E5UZR8（现每码限 1 人）。**模型范围变化（站主端内实测 2026-11-30 复核）**：端内第三方模型已全部下架，**仅剩讯飞星火自有 2 款模型可用**；官网首页营销文案仍写「支持讯飞星火、DeepSeek、通义千问等模型」，与端内现状不符，以端内为准；公开更新日志未记载下架日期。**档位调整（2026-11-30）**：积分票面仍约 ¥597/月，但可消费场景收窄到 2 款模型，按受限实用性从 amber 保守降为 rose，不再列为顶配福利。",
     "tips": "客户端支持目录级隔离与本地数据隐私保障；复制邀请码后在客户端「设置 → 邀请码」处兑换生效（每码限 1 人、每账号奖励上限 6 次）；每日登录赠送积分次日刷新，不跨日累积。",
     "inviteUrl": "https://loomy.xunfei.cn",
     "officialUrl": "https://loomy.xunfei.cn",
     "inviteCode": "E5UZR8",
     "hasInvite": true,
-    "checkedAt": "2026-11-23",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://loomy.xunfei.cn/docs/user-guide/credits"
   },
   {
@@ -1085,12 +1087,12 @@ export const PERK_PROVIDERS = [
       "OpenAI兼容",
       "客户端接入"
     ],
-    "description": "面向终端的 AI 编程平台。限时免费模型档期（2026-11-10 官方页核实）：**MiniMax M3.1 Flash Free、LongCat 2.5 Free、DeepSeek V4.1 Flash Free、GLM-5.3-Flash Free、MiMo-V2.6-Flash Free 等指定免费模型，无需账号即可在 OpenCode 内使用**；其中 LongCat 2.5 自 2026-11-09 起限免两周、每天限 100 次；MiniMax/DeepSeek/GLM 输入不保留、不用于训练，Iceman 与 Inkling 2 Small 数据可能用于训练（Inkling 2 Small 不向欧盟、冰岛、列支敦士登、挪威、古巴、伊朗、朝鲜、俄罗斯、乌克兰和委内瑞拉开放）。另含 **Nemotron 3.5 Lightning / Super VL 免费版（仅限测试）**；**Beam 不向中国大陆及港澳等地区开放**。免费模型需经 OpenCode 客户端接入，不能当通用 API。**各免费模型的每日额度独立计算（如 LongCat 2.5 每日 100 次），多模型可叠加，实际可用量比单看一个模型大得多**——把限免模型都用满的话量级不小，¥30–60 只是保守下限。",
-    "tips": "使用 GitHub 或 Google 账号直接登录即可获取 Key，免费模型会定期轮换，接入前先确认当前档期。",
+    "description": "面向终端的 AI 编程平台。**2026-11-30 官方模型页核对**：Console 当前限免模型包括 **Big Pickle、Tidepool Alpha Free、Seaglass Alpha Free、Iceman Free、DeepSeek V4.1 Flash Free、Beam Free、Flint 40B Free、Hy4 flash Free、MiMo-V2.6-Flash Free、Nemotron 3.5 Lightning Free、Nemotron 3.5 Super VL Free、Jev 1.13 Free**。免费档聊天模型需通过 OpenCode 客户端使用，不能当作通用 API；各模型日额度独立、名单会轮换。隐私边界：Big Pickle、Tidepool、Seaglass、Iceman、Flint 的免费期数据可能用于改进模型；Beam 不用于训练但安全日志保留 30 天，且不向中国大陆及港澳等地区开放；Nemotron 免费端点仅限测试，日志可能用于改进 NVIDIA 产品。",
+    "tips": "使用 GitHub 或 Google 账号登录后获取 Key；免费模型会定期轮换，接入前先确认当前名单。需要通用 API 时改用付费模型或 OpenCode Go。",
     "officialUrl": "https://console.opencode.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-13",
-    "sourceUrl": "https://opencode.ai/v2/docs/console/models"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://opencode.ai/docs/console/models/"
   },
   {
     "id": "opencode_go",
@@ -1204,7 +1206,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "qoder_cn",
     "retired": true,
-    "retiredDeal": {"label":"模型限时免费","detail":"Qoder CN 此前的免费模型调用福利已下线（站主实测）。每日 10:00 领 100 Credits：官方 2026-11-19 10:00 起不再对体验版（免费）用户开放，仅专业版/高级版/旗舰版个人订阅、会员卡与试用期用户可领（官方活动页变更记录，2026-11-21 核对）；已领 Credits 自到账起 30 天内照常可用。"},
+    "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）限时免费，结束后按届时公示系数计费。每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领。"},
     "name": "Qoder CN (国内版)",
     "sortNames": [
       "QODER CN",
@@ -1216,7 +1218,7 @@ export const PERK_PROVIDERS = [
       "client",
       "daily_claim"
     ],
-    "badge": "⚠️ 每日100 Credits仅付费档 · 新户活动送28元礼品卡（至12-21）",
+    "badge": "⚠️ HungerG 限免至 11-30 24:00 · 每日100 Credits仅付费档 · 新户28元礼品卡",
     "badgeType": "success",
     "tags": [
       "阿里通义系",
@@ -1225,19 +1227,19 @@ export const PERK_PROVIDERS = [
       "CLI 可查额度",
       "新户礼品卡活动"
     ],
-    "description": "阿里通义系的 Qoder 国内版（官网 qoder.cn）。**2026-11-19 10:00 起官方调整每日领取资格：每日 10:00 之后主动领取 100 通用 Credits（自到账起 30 天有效）不再对体验版（免费）用户开放，仅专业版/高级版/旗舰版个人订阅、会员卡与试用期用户可领**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新人下载登录送 **300 Credits + 两周 Pro 试用**（高级模型要在 14 天 Pro 试用期内用）；⚠️ **免费模型已下架（原「Qoduck 每日限免」已结束，2026-11-13 站主核实），免费档现在既无免费模型、每日积分也已停发；且响应很慢、经常排队，几乎用不动**——实际只能当备用，别当主力。**邀请活动 2026-11-11 已恢复**（端内活动页核实，三重好礼）：好友注册并下载 Qoder 后 7 天内完成一次对话或任务你得 **50 Credits**；好友注册后 7 天内累计 3 天完成对话或任务你得 **100 Credits**；好友注册后 30 天内完成首次订阅你得 **1,000 Credits**（好友另得 500）。**新户限时礼品卡活动（2026-11-24 官网活动页核实，活动期 2026-11-20 12:00 ~ 2026-12-21 23:59）**：活动期内**首次注册 Qoder CN 的个人版新用户**，在桌面端完成功能体验任务并达到活跃天数要求后，可领 **10 元天猫超市卡**与 **18 元咖啡免单卡**；两项互不冲突、分别达标可**叠加领取**，每项每人限领 1 张。领取路径：桌面端左侧导航「设置 → 权益中心」；**礼品卡每日限量、当日名额发完即止**，当日未领到的用户次日 10:00（北京时间）起资格保留可再领；兑换截止 2026-12-25 23:59，咖啡卡须兑换当日 23:59 前使用，天猫卡有效期至 2030-05。",
-    "tips": "⚠️ 当前已无免费模型；每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领（官方活动页变更记录），免费档停发；生成排队严重、可用性差，仅作防衰减备份。国内网络直连低延迟，官方 CLI 与 TokenTracker 的 Qoder CN 卡片都能读到实时额度，无需手动填 token；错过 10:00 时段不补发，赠额自到账起 30 天有效；邀请奖励在活动页「邀请好友接着赚」进度查看。速度与排队：2026-11-12 站主实测**速度特别慢、最近用的人多、高峰时段经常排队**，赶时间的任务建议错峰或搭配其他路由。新户礼品卡活动：桌面端「设置 → 权益中心」领取，每日限量、当日发完次日 10:00 资格保留；咖啡卡须兑换当日 23:59 前用掉，天猫卡有效期至 2030-05。",
+    "description": "阿里通义系的 Qoder 国内版（官网 qoder.cn）。**2026-11-19 10:00 起官方调整每日领取资格：每日 10:00 之后主动领取 100 通用 Credits（自到账起 30 天有效）不再对体验版（免费）用户开放，仅专业版/高级版/旗舰版个人订阅、会员卡与试用期用户可领**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新人下载登录送 **300 Credits + 两周 Pro 试用**（高级模型要在 14 天 Pro 试用期内用）；**HungerG 匿名模型于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）面向新老个人用户限时免费，调用不消耗 Credits，免费账号、会员卡用户及 0 余额账号均可参与**（2026-11-30 官方活动页核对）；仅 Qoder CN 与 Qoder CN IDE 支持，JetBrains 插件、CLI、Wake、Cloud Agents、移动端与网页端暂不支持；活动结束后按届时公示系数计费，不能把临时限免当常态。此前 Qoduck 每日限免已结束，高峰时段仍可能排队。**邀请活动 2026-11-11 已恢复**（端内活动页核实，三重好礼）：好友注册并下载 Qoder 后 7 天内完成一次对话或任务你得 **50 Credits**；好友注册后 7 天内累计 3 天完成对话或任务你得 **100 Credits**；好友注册后 30 天内完成首次订阅你得 **1,000 Credits**（好友另得 500）。**新户限时礼品卡活动（2026-11-24 官网活动页核实，活动期 2026-11-20 12:00 ~ 2026-12-21 23:59）**：活动期内**首次注册 Qoder CN 的个人版新用户**，在桌面端完成功能体验任务并达到活跃天数要求后，可领 **10 元天猫超市卡**与 **18 元咖啡免单卡**；两项互不冲突、分别达标可**叠加领取**，每项每人限领 1 张。领取路径：桌面端左侧导航「设置 → 权益中心」；**礼品卡每日限量、当日名额发完即止**，当日未领到的用户次日 10:00（北京时间）起资格保留可再领；兑换截止 2026-12-25 23:59，咖啡卡须兑换当日 23:59 前使用，天猫卡有效期至 2030-05。",
+    "tips": "⚠️ HungerG 限免至 2026-11-30 24:00（北京时间），结束后恢复按系数计费；每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领（官方活动页变更记录），免费档停发；生成排队严重、可用性差，仅作防衰减备份。国内网络直连低延迟，官方 CLI 与 TokenTracker 的 Qoder CN 卡片都能读到实时额度，无需手动填 token；错过 10:00 时段不补发，赠额自到账起 30 天有效；邀请奖励在活动页「邀请好友接着赚」进度查看。速度与排队：2026-11-12 站主实测**速度特别慢、最近用的人多、高峰时段经常排队**，赶时间的任务建议错峰或搭配其他路由。新户礼品卡活动：桌面端「设置 → 权益中心」领取，每日限量、当日发完次日 10:00 资格保留；咖啡卡须兑换当日 23:59 前用掉，天猫卡有效期至 2030-05。",
     "officialUrl": "https://qoder.cn",
     "inviteUrl": "https://qoder.cn/activities?referral_code=HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
     "inviteCode": "HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
     "hasInvite": true,
-    "checkedAt": "2026-11-24",
-    "sourceUrl": "https://docs.qoder.cn/events/task-rewards"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://docs.qoder.cn/events/hungerg-free"
   },
   {
     "id": "qoder",
     "retired": true,
-    "retiredDeal": {"label":"模型限时免费","detail":"Qoder 国际版此前的免费模型调用福利已下线（站主实测）；国际版当前的 Qoduck 每日限免以端内为准。每日领 100 Credits：官方 2026-11-19 10:00（新加坡时区 UTC+8）起仅限 Pro 试用或个人付费订阅（Lite/Pro/Pro+/Ultra）用户，免费用户不再开放，团队与企业订阅亦不适用（官方活动页变更记录，2026-11-21 核对）；已领 Credits 自领取日起 30 天内照常可用。"},
+    "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（新加坡时间 UTC+8）限时免费，结束后按届时公示系数计费。每日领 100 Credits 自 2026-11-19 10:00 起仅 Pro 试用或个人付费订阅用户可领。"},
     "name": "Qoder (国际版)",
     "sortNames": [
       "QODER GUOJIBAN",
@@ -1249,7 +1251,7 @@ export const PERK_PROVIDERS = [
       "client",
       "daily_claim"
     ],
-    "badge": "⚠️ 每日 100 Credits 仅付费/试用期（免费档 2026-11-19 起停发）",
+    "badge": "⚠️ HungerG 限免至 11-30 24:00 · 每日 100 Credits 仅付费/试用期",
     "badgeType": "success",
     "tags": [
       "AI编程",
@@ -1257,14 +1259,14 @@ export const PERK_PROVIDERS = [
       "30天有效",
       "多模型支持"
     ],
-    "description": "面向专业开发者的全流程 AI 编程工具。**2026-11-19 10:00 起（新加坡时区 UTC+8）官方调整每日领取资格：每日 10:00 之后需在客户端 Usage 面板主动领取 100 Credits（30 天有效）仅限 Pro 试用或个人付费订阅（Lite/Pro/Pro+/Ultra）用户，免费用户不再开放，团队与企业订阅亦不适用**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新用户注册另赠初始额度；邀请好友注册并在 7 天内完成任务，你得 **50 Credits**。**免费模型已下架（2026-11-13 站主核实）：无免费模型可用，且响应很慢、经常排队，几乎用不动——实际只能当备用。**",
-    "tips": "⚠️ 当前已无免费模型；每日 100 Credits 自 2026-11-19 10:00 起仅 Pro 试用/个人付费订阅（Lite/Pro/Pro+/Ultra）可领，免费档停发（官方活动页变更记录）；生成排队严重、可用性差，仅作防衰减备份。错过当日 10:00 时段不补发，也不累积；额度构成与消耗明细可在客户端用量页与 TokenTracker 的 Qoder 卡片对照查看。速度与排队：2026-11-12 站主实测**速度特别慢、最近用的人多、高峰时段经常排队**，赶时间的任务建议错峰或搭配其他路由。",
+    "description": "面向专业开发者的全流程 AI 编程工具。**2026-11-19 10:00 起（新加坡时区 UTC+8）官方调整每日领取资格：每日 10:00 之后需在客户端 Usage 面板主动领取 100 Credits（30 天有效）仅限 Pro 试用或个人付费订阅（Lite/Pro/Pro+/Ultra）用户，免费用户不再开放，团队与企业订阅亦不适用**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新用户注册另赠初始额度；邀请好友注册并在 7 天内完成任务，你得 **50 Credits**。**HungerG 匿名模型于 2026-11-23 24:00 至 2026-11-30 24:00（新加坡时间 UTC+8）面向新老个人用户限时免费，调用不消耗 Credits，免费账号及 0 余额账号均可参与**（2026-11-30 官方活动页核对）；仅 Qoder 与 Qoder IDE 支持，JetBrains 插件、CLI、Wake、Cloud Agents、移动端与网页版暂不支持；活动结束后按届时公示系数计费，不能把临时限免当常态。此前 Qoduck 每日限免已结束，高峰时段仍可能排队。",
+    "tips": "⚠️ HungerG 限免至 2026-11-30 24:00（UTC+8），结束后恢复按系数计费；每日 100 Credits 自 2026-11-19 10:00 起仅 Pro 试用/个人付费订阅（Lite/Pro/Pro+/Ultra）可领，免费档停发（官方活动页变更记录）；生成排队严重、可用性差，仅作防衰减备份。错过当日 10:00 时段不补发，也不累积；额度构成与消耗明细可在客户端用量页与 TokenTracker 的 Qoder 卡片对照查看。速度与排队：2026-11-12 站主实测**速度特别慢、最近用的人多、高峰时段经常排队**，赶时间的任务建议错峰或搭配其他路由。",
     "inviteUrl": "https://qoder.com/activities?referral_code=gviloqaY80z3XxsS6W78IIy3uMK3qRlc",
     "officialUrl": "https://qoder.com",
     "inviteCode": "gviloqaY80z3XxsS6W78IIy3uMK3qRlc",
     "hasInvite": true,
-    "checkedAt": "2026-11-21",
-    "sourceUrl": "https://docs.qoder.com/events/100credits"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://docs.qoder.com/events/hungerg-free"
   },
   {
     "id": "raccoon",
@@ -1286,16 +1288,17 @@ export const PERK_PROVIDERS = [
       "代码小浣熊",
       "办公小浣熊",
       "每日300积分",
-      "邀请福利"
+      "邀请福利",
+      "SenseNova 6.8 Flash限免"
     ],
-    "description": "商汤科技旗下全能 AI 助手家族（代码小浣熊 + 办公小浣熊），官网已迁至 xiaohuanxiong.com（旧域名 raccoon.sensetime.com 已解析失败，新站以访问为准）。**新号任务最高 12,000 积分**（2026-11-19 官网与端内任务页实测）：受邀专属注册即领新人福利；每邀请 1 位好友注册可得 1,500 积分，好友完成后续任务可额外获得 1,500 积分（限 20 人）；受邀新人完成全部指定任务最高可得 12,000 积分。免费版每日赠 300 积分：端内积分明细原文为「**每日积分每天 00:00 发放，默认当日 24:00 清零，当天登录后有效期延长至 7 天**」，网页/桌面/手机端共用同一账户（官网定价页另写「每日 0 点重置 · 不累计 · 仅限标准模型」，与端内「登录后延至 7 天」口径不同，以端内为准）。免费档没有签到任务（端内「赚取积分」页只有新人任务与邀请）——注意「500 积分/日」是个人升级版额度（¥29.9/月，含 500 积分/日 + 10,000 积分/月，双 11 期间 11.11 元起），不是免费档签到；个人升级版正价 **¥39.9/月**（¥29.9 为活动价、双 11 最低 11.11 元，站主 2026-11-13 核对）；企业版 1,000/日/人 + 30,000/月。积分到账与到期以端内「积分明细」页为准（2026-11-19 站主实测核对）。",
+    "description": "商汤科技旗下全能 AI 助手家族（代码小浣熊 + 办公小浣熊），官网已迁至 xiaohuanxiong.com（旧域名 raccoon.sensetime.com 已解析失败，新站以访问为准）。**新号任务最高 12,000 积分**（2026-11-19 官网与端内任务页实测）：受邀专属注册即领新人福利；每邀请 1 位好友注册可得 1,500 积分，好友完成后续任务可额外获得 1,500 积分（限 20 人）；受邀新人完成全部指定任务最高可得 12,000 积分。免费版每日赠 300 积分：端内积分明细原文为「**每日积分每天 00:00 发放，默认当日 24:00 清零，当天登录后有效期延长至 7 天**」，网页/桌面/手机端共用同一账户（官网定价页另写「每日 0 点重置 · 不累计 · 仅限标准模型」，与端内「登录后延至 7 天」口径不同，以端内为准）。免费档没有签到任务（端内「赚取积分」页只有新人任务与邀请）——注意「500 积分/日」是个人升级版额度（¥29.9/月，含 500 积分/日 + 10,000 积分/月，双 11 期间 11.11 元起），不是免费档签到；个人升级版正价 **¥39.9/月**（¥29.9 为活动价、双 11 最低 11.11 元，站主 2026-11-13 核对）；企业版 1,000/日/人 + 30,000/月。**SenseNova 6.8 Flash 限时免费至 2026-12-01 23:59（北京时间）**（2026-11-30 AIHOT 快照核对，官方发布页佐证）；限免结束后以端内计费为准。积分到账与到期以端内「积分明细」页为准（2026-11-19 站主实测核对）。",
     "tips": "新用户通过专属链接注册即领新人积分；12,000 任务上限需分别装桌面端与手机端并完成指定任务；邀请好友每位最高可返 3,000 积分（注册 1,500 + 后续任务 1,500，限额 20 人）；免费版每日 300 积分自动到账，别把个人升级版的 500/日 当免费档。",
     "officialUrl": "https://www.xiaohuanxiong.com",
     "inviteUrl": "https://xiaohuanxiong.com/events/refer?code=7d1eee64f46242e0a15bde4f28d4f128&utm_source=friend_invitation_action",
     "inviteCode": "7d1eee64f46242e0a15bde4f28d4f128",
     "hasInvite": true,
-    "checkedAt": "2026-11-19",
-    "sourceUrl": "https://xiaohuanxiong.com/events/refer?code=7d1eee64f46242e0a15bde4f28d4f128&utm_source=friend_invitation_action"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://sensetime.com/cn/news/sensenova-6-8-flash-release-20261103-1421"
   },
   {
     "id": "sensenova",
@@ -1368,20 +1371,20 @@ export const PERK_PROVIDERS = [
       "daily_claim",
       "monthly_claim"
     ],
-    "badge": "新户赠 2,000 · 受邀 3,000 · 每月登录 500",
+    "badge": "新户 1500 · 受邀合计 2500 · 每月登录 500",
     "badgeType": "rose",
     "tags": [
       "字节出品",
       "整合升级",
-      "受邀一次性3000",
+      "受邀合计2500",
       "每月登录送500"
     ],
-    "description": "字节跳动旗下 AI 编程平台，已整合 Trae Work CN 与 Trae Solo CN。官方口径（2026-11-02 计费文档核对）：新用户注册一次性赠 2,000 积分（31 个自然日有效，原 2,500 口径已更新）；受邀新人经邀请链接注册并登录桌面端一次性 3,000 积分（活动页口径 500+2,500；计费文档标准邀请为双方各 500）；新增每月登录赠送 500 积分（当月有效，免费与会员档均有）；每日签到免费档 100、会员档 200。大学生实名认证再送 2,000 一项本轮无官方页佐证，待端内确认。采用动态积分计费，可调多款主流模型。",
-    "tips": "客户端左下角头像或任务中心每日签到领分；积分自发放起 31 天内有效，签到积分为专属消耗积分，受邀奖励以活动页口径为准，学生认证赠额以端内实测为准。",
+    "description": "字节跳动旗下 AI 编程平台，已整合 Trae Work CN 与 Trae Solo CN。**2026-11-30 官方计费页与邀请活动页核对**：新用户注册一次性赠 **1,500 积分**（31 个自然日有效）；经邀请链接注册并登录桌面端，新人合计 **2,500 积分**（邀请奖励 500 + 新人福利 2,000），邀请人每成功邀请 1 人得 500 积分；每月登录赠送 500 积分（当月有效，免费与会员档均有）；每日签到免费档 100、会员档 200。邀请活动期间累计成功邀请 2 人、4 人还可各领 1 张肯德基汉堡券（领取后 60 天有效）。大学生实名认证再送 2,000 一项本轮无官方页佐证，待端内确认。采用动态积分计费，可调多款主流模型。",
+    "tips": "客户端左下角头像或任务中心每日签到领分；积分自发放起 31 天内有效。受邀新人合计 2,500 的构成为 500 邀请积分 + 2,000 新人福利，不再使用旧的「受邀 3,000」口径；学生认证赠额以端内实测为准。",
     "inviteUrl": "https://www.trae.cn/events/code-fission/4D3RZS33QK4N?utm_source=copy_link&utm_medium=code_fission",
     "officialUrl": "https://www.trae.cn",
     "hasInvite": true,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://docs.trae.cn/ide_plans-and-billing"
   },
   {
@@ -1498,7 +1501,7 @@ export const PERK_PROVIDERS = [
     "hasInvite": true,
     "inviteUrl": "https://workbuddy.ai/invite?code=A7CYB69E",
     "inviteCode": "A7CYB69E",
-    "checkedAt": "2026-11-16",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://www.workbuddy.ai"
   },
   {
@@ -1532,7 +1535,7 @@ export const PERK_PROVIDERS = [
     "officialUrl": "https://www.workbuddy.cn",
     "inviteCode": "hppwvxg4sgqw",
     "hasInvite": true,
-    "checkedAt": "2026-11-16",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://www.workbuddy.cn"
   },
   {
@@ -1618,11 +1621,11 @@ export const PERK_PROVIDERS = [
     "badge": "每天登录领 2000 积分 · 新户首月 5000",
     "badgeType": "blue",
     "tags": ["限产品内使用","语言与图像模型"],
-    "description": "秒悟（Meoo）提供语言、图像等模型：**每天登录领 2000 积分**，**新用户首月另送 5000 积分**（2026-11-13 AIHOT 核实）。积分仅限产品内使用。",
+    "description": "秒悟（Meoo）提供语言、图像等模型：**每天登录领 2000 积分**，**新用户首月另送 5000 积分**（2026-11-30 AIHOT 快照核对）。积分仅限产品内使用。",
     "tips": "积分单价未公开，折算按保守下限估算；官网待补。",
     "officialUrl": "https://docs.meoo.com/pricing",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1716,15 +1719,15 @@ export const PERK_PROVIDERS = [
     "sortNames": ["ACE MUSIC"],
     "provider": "ace_music",
     "category": ["client","daily_claim"],
-    "badge": "每天 20 积分，最多生成 10 首歌",
+    "badge": "每天 10 积分 · 2 积分/次 · 每次出 2 版",
     "badgeType": "success",
-    "tags": ["限产品内使用","文生音乐"],
-    "description": "ACE Music：**每天 20 积分、最多生成 10 首歌**，覆盖 ACE Music v1、v1.1 Preview 与 ACE-Step v1.5（2026-11-13 AIHOT 核实）。v1 系列不可下载、限非商用。",
-    "tips": "仅限产品内使用；官网待补。",
-    "officialUrl": "https://acemusic.ai/pricing/",
+    "tags": ["限产品内使用","文生音乐","每日10积分"],
+    "description": "ACE Music：**官方定价页（2026-11-30 核对）免费档每天 10 积分，每次生成消耗 2 积分并请求 2 个歌曲版本**，按官方规则理论上最多 5 次生成 / 10 个版本；免费档使用共享生成队列，不可下载、无商用授权。AIHOT 2026-11-28 快照写「每天可生成 4 首歌」，与官方积分规则推算不一致，实际生成次数以端内为准。",
+    "tips": "仅限产品内使用；免费档每天积分重置、不累积，下载与商用授权需付费套餐。",
+    "officialUrl": "https://acemusic.ai/zh/pricing/",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
-    "sourceUrl": "https://aihot.news/free-tokens"
+    "checkedAt": "2026-11-30",
+    "sourceUrl": "https://acemusic.ai/zh/pricing/"
   },
   {
     "id": "astudio",
@@ -1767,11 +1770,11 @@ export const PERK_PROVIDERS = [
     "badge": "ERNIE 5.5 Flash Preview 限免 · 共享每日 50 次",
     "badgeType": "success",
     "tags": ["限免预览","每分钟 20 次"],
-    "description": "百度文心 **ERNIE 5.5 Flash Preview 限免调用**（模型 ID：baidu/ernie-5.5-flash-preview:free）：**共享每日 50 次、每分钟 20 次**（2026-11-13 AIHOT 核实）。",
+    "description": "百度文心 **ERNIE 5.5 Flash Preview 限免调用**（模型 ID：baidu/ernie-5.5-flash-preview:free）：**共享每日 50 次、每分钟 20 次**（2026-11-30 AIHOT 快照核对）。",
     "tips": "预览期模型，正式收费政策以百度千帆公告为准。",
     "officialUrl": "https://qianfan.cloud.baidu.com",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1783,12 +1786,12 @@ export const PERK_PROVIDERS = [
     "badge": "新用户送 20 元代金券（全平台无门槛）",
     "badgeType": "blue",
     "tags": ["要实名","到 2026-11-30"],
-    "description": "百度千帆智能云：**新用户送 20 元代金券**，官方写「全平台无门槛使用」（2026-11-13 AIHOT 核实，活动至 2026-11-30）。需实名。",
+    "description": "百度千帆智能云：**新用户送 20 元代金券**，官方写「全平台无门槛使用」（2026-11-30 AIHOT 快照核对，活动至 2026-11-30）。需实名。",
     "tips": "券面 20 元按一次性福利计；官网 https://qianfan.cloud.baidu.com。",
     "officialUrl": "https://ernie.baidu.com",
     "hasInvite": false,
     "endsAt": "2026-11-30",
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1800,11 +1803,11 @@ export const PERK_PROVIDERS = [
     "badge": "每月 50 美元语音模型额度",
     "badgeType": "rose",
     "tags": ["无需绑卡","限商业用途","语音"],
-    "description": "Rime 语音模型：**每月赠送 50 美元模型额度**（2026-11-13 AIHOT 核实）。无需绑卡，限商业用途、限评估和开发，需年满 18 岁。按券面 $50 × 官方汇率折算 ≈¥333/月。",
+    "description": "Rime 语音模型：**每月赠送 50 美元模型额度**（2026-11-30 AIHOT 快照核对）。无需绑卡，限商业用途、限评估和开发，需年满 18 岁。按券面 $50 × 官方汇率折算 ≈¥333/月。",
     "tips": "官网待补；额度为美元计价、按官方汇率折算。",
     "officialUrl": "https://rime.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1816,11 +1819,11 @@ export const PERK_PROVIDERS = [
     "badge": "每月 5 美元模型调用额度 · 新人再送 5 美元",
     "badgeType": "blue",
     "tags": ["真人认证","可免绑卡"],
-    "description": "Drex 决策系列（含 Max v1.1、Max Finance、2.0）、文档理解与 Drex Search：**每月 5 美元调用额度**，**新用户另有一次性 5 美元**（2026-11-13 AIHOT 核实）。需真人账号认证、注册满一个月，可免绑卡，免费发放有限额。",
+    "description": "Drex 决策系列（含 Max v1.1、Max Finance、2.0）、文档理解与 Drex Search：**每月 5 美元调用额度**，**新用户另有一次性 5 美元**（2026-11-30 AIHOT 快照核对）。需真人账号认证、注册满一个月，可免绑卡，免费发放有限额。",
     "tips": "官网待补；按券面 $5 × 官方汇率折算 ≈¥33/月。",
     "officialUrl": "https://console.nace.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1880,11 +1883,11 @@ export const PERK_PROVIDERS = [
     "badge": "免费档每月 1 万积分（语音/转写/音效）",
     "badgeType": "success",
     "tags": ["不可商用","公开发布须署名"],
-    "description": "ElevenLabs 免费档：**每月 1 万积分**（2026-11-13 AIHOT 核实），覆盖 Eleven v4、v4 Turbo、v3 等语音模型及转写、音效、音乐功能；不含视频生成、付费档专属声音克隆与商业授权。不可商用、公开发布须署名。",
+    "description": "ElevenLabs 免费档：**每月 1 万积分**（2026-11-30 AIHOT 快照核对），覆盖 Eleven v4、v4 Turbo、v3 等语音模型及转写、音效、音乐功能；不含视频生成、付费档专属声音克隆与商业授权。不可商用、公开发布须署名。",
     "tips": "官网 https://elevenlabs.io；积分价值按保守下限计。",
     "officialUrl": "https://elevenlabs.io",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1932,12 +1935,12 @@ export const PERK_PROVIDERS = [
     "badge": "送 10 亿 Token 与 10 万张生图（云开发内使用）",
     "badgeType": "amber",
     "tags": ["要实名","需微信小程序账号","仅限云开发内使用"],
-    "description": "微信小程序云开发 AI：**送 10 亿 Token 与 10 万张生图**（2026-11-13 AIHOT 核实，活动至 2026-12-31）。生文模型 hn4、hn4-preview（12-07 下线）、hy3、DeepSeek V4.1 Flash／1017；生图 hy-image-v3.5-preview 及旧 HY-Image-3.0（12-01 下线）。部分模型、要实名、仅限云开发内使用，Token 用完扣套餐。",
+    "description": "微信小程序云开发 AI：**送 10 亿 Token 与 10 万张生图**（2026-11-30 AIHOT 快照核对，活动至 2026-12-31）。生文模型 hn4、hn4-preview（12-07 下线）、hy3、DeepSeek V4.1 Flash／1017；生图 hy-image-v3.5-preview 及旧 HY-Image-3.0（12-01 下线）。部分模型、要实名、仅限云开发内使用，Token 用完扣套餐。",
     "tips": "官网 https://developers.weixin.qq.com；10 亿 Token 量级按 amber 档，实际可消耗受云开发场景限制，价值待端内实测后复核。",
     "officialUrl": "https://developers.weixin.qq.com",
     "hasInvite": false,
     "endsAt": "2026-12-31",
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1949,12 +1952,12 @@ export const PERK_PROVIDERS = [
     "badge": "免费用 SWE-2 Flash Medium（至 12-05）",
     "badgeType": "success",
     "tags": ["限时免费","仅电脑端"],
-    "description": "Devin Desktop：**免费使用 SWE-2 Flash Medium**（2026-11-13 AIHOT 核实，至 2026-12-05）。High 与 Max 需付费套餐；不含 Devin 云端会话及其他模型；用量以账户为准，免费期后收费。",
+    "description": "Devin Desktop：**免费使用 SWE-2 Flash Medium**（2026-11-30 AIHOT 快照核对，至 2026-12-05 02:00 北京时间）。High 与 Max 需付费套餐；不含 Devin 云端会话及其他模型；用量以账户为准，免费期后收费。",
     "tips": "官网 https://devin.ai；免费模型限桌面端。",
     "officialUrl": "https://devin.ai",
     "hasInvite": false,
     "endsAt": "2026-12-05",
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1966,11 +1969,11 @@ export const PERK_PROVIDERS = [
     "badge": "MiniCPM-OCR 免费 API",
     "badgeType": "success",
     "tags": ["手机号验证","OCR"],
-    "description": "面壁智能 **MiniCPM-OCR 免费 API**（MiniCPM-OCR 1.0、MiniCPM-OCR Jev，2026-11-13 AIHOT 核实）。部分模型、需手机号验证。",
+    "description": "面壁智能 **MiniCPM-OCR 免费 API**（MiniCPM-OCR 1.0、MiniCPM-OCR Jev，2026-11-30 AIHOT 快照核对）。部分模型、需手机号验证。",
     "tips": "官网待补。",
     "officialUrl": "https://platform.modelbest.cn",
     "hasInvite": false,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {

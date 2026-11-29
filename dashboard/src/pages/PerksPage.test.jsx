@@ -537,9 +537,9 @@ describe("PerksPage", () => {
     for (let idx = 1; idx < cards.length; idx += 1) {
       expect(rankOf(cards[idx - 1])).toBeGreaterThanOrEqual(rankOf(cards[idx]));
     }
-    // 琥珀档并列时 A-Z 收尾：Agent Router 在 AutoClaw 国内版之前
-    expect(cards[0].getAttribute("aria-label")).toMatch(/ZCode|讯飞/);
-    expect(cards[1].getAttribute("aria-label")).toMatch(/ZCode|讯飞/);
+    // 琥珀档全部排在页首；Loomy 降 rose 后当前为 6 家（多周期卡会占多个小卡位）
+    expect(cards[0].getAttribute("aria-label")).toMatch(/讯飞星火/);
+    expect(cards.slice(0, 6).every((card) => rankOf(card) === 5)).toBe(true);
     // 双形态：qoder_cn 日常卡仍在卡册（绝版副本另在玻璃柜）
     // 今天领过 = 翻成正面揭示（AIHOT 图3），×31 画在正面右下
     //（minimax 是蓝档，档位排序后落在后面的页——逐页找）

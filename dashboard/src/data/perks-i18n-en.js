@@ -55,12 +55,12 @@ export const PERKS_EN = {
     tags: ["Official", "Top-tier reasoning", "Low unit price", "Open-source leader"],
   },
   opencode: {
-    badge: "Zen limited-free API (client required)",
+    badge: "Limited-free Console models (OpenCode client required)",
     description:
-      "A terminal-first AI coding platform. The Zen program offers time-limited free API access — OpenAI-compatible and rotating several coding-optimized open-source models. Officially, free models are meant to be consumed through the OpenCode client; using them as a generic API may not be supported. The free tier also carries usage and rate limits; the official schedule and in-app notices prevail.",
+      "A terminal-first AI coding platform. The official model page checked on 2026-11-30 lists Big Pickle, Tidepool Alpha Free, Seaglass Alpha Free, Iceman Free, DeepSeek V4.1 Flash Free, Beam Free, Flint 40B Free, Hy4 flash Free, MiMo-V2.6-Flash Free, Nemotron 3.5 Lightning Free, Nemotron 3.5 Super VL Free and Jev 1.13 Free as limited-time free models. Free chat models require the OpenCode client and are not a generic API. Privacy varies: several stealth/Flint models may use free-period data for training; Beam retains safety logs for 30 days and is unavailable in mainland China, Hong Kong and Macau; NVIDIA free endpoints are trial-only and may log usage for product improvement.",
     tips:
-      "Sign in with a GitHub or Google account to get a key. Free models rotate periodically — confirm the current lineup before wiring up.",
-    tags: ["Coding-focused", "Limited-free models", "OpenAI-compatible", "Client required"],
+      "Sign in with GitHub or Google to get a key. The free lineup rotates; confirm the current list before wiring up. Use paid models or OpenCode Go when you need a general-purpose API.",
+    tags: ["Coding-focused", "Limited-free models", "Client required", "Rotating lineup"],
   },
   openrouter: {
     badge: "A dozen-plus :free models",
@@ -72,12 +72,12 @@ export const PERKS_EN = {
   },
   qoder: {
     name: "Qoder (International)",
-    badge: "Claim 100 credits daily after 10:00",
+    badge: "⚠️ HungerG free until Nov 30, 24:00 UTC+8 · daily 100 credits for paid/trial users",
     description:
-      "A full-lifecycle AI coding tool for professional developers. Every day after 10:00 you must claim 100 credits in-app (it is not auto-granted on login); each grant expires 30 days from arrival. New users get a starter quota sized in-app. Three-tier referral rewards: a friend who registers and downloads, then completes one chat or task within 7 days, earns you 50 credits; a friend completing chats/tasks on 3 separate days within 7 days of registering earns you 100 credits; a friend's first subscription within 30 days earns you 1,000 credits (the friend also gets 500). A limited-time \u201cbuy 1 get 1 free\u201d first-purchase credits offer runs in-app — see the events page for the current window.",
+      "A full-lifecycle AI coding tool for professional developers. Since 2026-11-19 10:00 UTC+8, the daily 100-credit claim is limited to Pro trials and individual paid subscribers (Lite/Pro/Pro+/Ultra); free, team and enterprise users are excluded, and claimed credits remain valid for 30 days. New users receive a starter quota sized in-app; completed referral tasks can earn 50 credits. **HungerG is free from 2026-11-23 24:00 through 2026-11-30 24:00 UTC+8 for all new and existing individual users, including free and zero-balance accounts; calls consume no Credits** (official event page checked 2026-11-30). It works only in Qoder and Qoder IDE, not JetBrains, CLI, Wake, Cloud Agents, mobile or web. After the event, the published multiplier applies; peak-hour queues may still occur.",
     tips:
-      "Miss the 10:00 window and it is gone for the day — no make-ups, no accumulation. Compare the quota breakdown with TokenTracker's Qoder card on the client usage page.",
-    tags: ["AI coding", "Daily manual claim", "30-day validity", "Multi-model"],
+      "HungerG ends at 2026-11-30 24:00 UTC+8. The daily 100-credit claim remains paid/trial-only and does not roll over; miss the 10:00 window and there is no make-up. Compare the quota breakdown with TokenTracker's Qoder card on the client usage page.",
+    tags: ["AI coding", "HungerG limited free", "Daily manual claim", "30-day validity"],
   },
   siliconflow: {
     name: "SiliconFlow",
@@ -109,7 +109,7 @@ export const PERKS_EN = {
     name: "WorkBuddy AI (International)",
     badge: "100 points on the 1st monthly + 30 the day after each chat day",
     description:
-      "WorkBuddy international (workbuddy.ai), with accounts fully separate from the China edition (workbuddy.cn). Current perks: 100 points granted on the 1st of each month, and 30 points auto-credited the next day for each day you chat (verified 2026-11-01). DeepSeek-V4.1-Flash free calls ended (owner verified on 2026-11-02). Hy4 flash is now live in both editions with a free trial from Nov 16 through Nov 30, 23:59 (official announcement, 2026-11-16); HY3 will be retired from the app (official announcement 2026-11-16 \u2014 owner verified it was still free on 2026-11-02). Daily caps and campaign windows follow the in-app terms. Invite program (in-app invite dialog, 2026-11-11): a friend who signs up through your link and completes a first question earns you 100 points, and the friend receives 350 (100 invite + 250 new-user). Note the China edition has switched to a 100-point daily check-in \u2014 the two editions differ.",
+      "WorkBuddy international (workbuddy.ai), with accounts fully separate from the China edition (workbuddy.cn). Current perks: 100 points granted on the 1st of each month, and 30 points auto-credited the next day for each day you chat (verified 2026-11-01). DeepSeek-V4.1-Flash free calls ended (owner verified on 2026-11-02). Hy4 flash is now live in both editions with a free trial from Nov 16 through Nov 30, 23:59 (official announcement, 2026-11-16; rechecked against the 2026-11-30 AIHOT snapshot); HY3 will be retired from the app (official announcement 2026-11-16 \u2014 owner verified it was still free on 2026-11-02). Daily caps and campaign windows follow the in-app terms. Invite program (in-app invite dialog, 2026-11-11): a friend who signs up through your link and completes a first question earns you 100 points, and the friend receives 350 (100 invite + 250 new-user). Note the China edition has switched to a 100-point daily check-in \u2014 the two editions differ.",
     tips:
       "Accounts and points are not shared with the China edition (workbuddy.cn); points validity follows the in-app terms, with usage and grant history on the in-site balance & usage page.",
     tags: ["AI client", "International", "Separate accounts", "Hy4 flash free trial"],
@@ -207,12 +207,12 @@ export const PERKS_EN = {
   },
   qoder_cn: {
     name: "Qoder CN (China edition)",
-    badge: "⚠️ Daily 100 credits for paid tiers only · new-user campaign: ¥28 gift cards (until 12-21)",
+    badge: "⚠️ HungerG free until Nov 30, 24:00 · daily 100 credits for paid/trial users · ¥28 new-user gift cards",
     description:
-      "Alibaba-family Qoder China edition (qoder.cn). **Since 2026-11-19 10:00, the daily 100-credit check-in (valid 30 days from receipt) no longer applies to free/trial-tier users — it is available only to Pro/Ultra/Pro+ individual subscribers, membership-card holders and trial users** (verified on the official activity page, 2026-11-21); credits already claimed keep working for 30 days. New users get **300 credits + a two-week Pro trial** on first login; ⚠️ **free models are gone (the old Qoduck daily free-tier ended 2026-11-13)** — the free tier currently has neither free models nor daily credits, and responses are slow and frequently queued, so treat it as backup only. The referral campaign resumed 2026-11-11 (three tiers: 50 / 100 / 1,000 credits). **New-user gift-card campaign (verified on the official event page 2026-11-24, runs 2026-11-20 12:00 → 2026-12-21 23:59)**: individual new users who register within the campaign window can, after completing on-product feature tasks and meeting activity-day requirements in the desktop client, claim **a ¥10 Tmall supermarket card and a ¥18 coffee voucher**; the two are independent and can be stacked, each capped at one per user. Claim path: desktop client → Settings → Benefits Center; **gift cards are daily-limited — if the day's quota runs out, the claim window reopens next day at 10:00 (Beijing time) with the qualification kept**; redemption closes 2026-12-25 23:59 — the coffee voucher must be used the same day it is redeemed, the Tmall card is valid until 2030-05.",
+      "Alibaba-family Qoder China edition (qoder.cn). Since 2026-11-19 10:00 Beijing time, the daily 100-credit claim (valid 30 days from receipt) is limited to individual Pro/Ultra/Pro+ subscribers, membership-card holders and trial users; free users are excluded. New users get **300 credits + a two-week Pro trial** on first login. **HungerG is free from 2026-11-23 24:00 through 2026-11-30 24:00 Beijing time for all new and existing individual users, including free, membership-card and zero-balance accounts; calls consume no Credits** (official event page checked 2026-11-30). It works only in Qoder CN and Qoder CN IDE, not JetBrains, CLI, Wake, Cloud Agents, mobile or web. After the event, the published multiplier applies; peak-hour queues may still occur. The referral campaign resumed 2026-11-11 (three tiers: 50 / 100 / 1,000 credits). **New-user gift-card campaign (verified on the official event page 2026-11-24, runs 2026-11-20 12:00 → 2026-12-21 23:59)**: individual new users who register within the campaign window can, after completing on-product feature tasks and meeting activity-day requirements in the desktop client, claim **a ¥10 Tmall supermarket card and a ¥18 coffee voucher**; the two are independent and can be stacked, each capped at one per user. Claim path: desktop client → Settings → Benefits Center; **gift cards are daily-limited — if the day's quota runs out, the claim window reopens next day at 10:00 (Beijing time) with the qualification kept**; redemption closes 2026-12-25 23:59 — the coffee voucher must be used the same day it is redeemed, the Tmall card is valid until 2030-05.",
     tips:
-      "Current state: no free models; daily 100 credits since 2026-11-19 10:00 are paid-tier only (verified on the official activity page); free-tier credits stopped. New-user gift cards: claim under desktop Settings → Benefits Center, daily-limited with next-day 10:00 rollover; the coffee voucher must be used on the redemption day, the Tmall card is valid until 2030-05.",
-    tags: ["Alibaba family", "Direct CN access", "Daily claim", "CLI quota", "New-user gift cards"],
+      "HungerG ends at 2026-11-30 24:00 Beijing time. Daily 100 credits remain paid/trial-only. New-user gift cards: claim under desktop Settings → Benefits Center; the coffee voucher must be used on the redemption day, and the Tmall card is valid until 2030-05.",
+    tags: ["Alibaba family", "Direct CN access", "HungerG limited free", "Daily claim", "New-user gift cards"],
   },
   monkeycode: {
     name: "MonkeyCode AI Development Platform",
@@ -245,10 +245,10 @@ export const PERKS_EN = {
     name: "iFlytek Loomy (Desktop AI Companion)",
     badge: "Daily 5,000 refresh + 10,000 tasks + 5,000 per invite (1 user per code · max 6 reward claims)",
     description:
-      "iFlytek's desktop AI companion. New users who sign up and complete tasks earn 10,000 credits, and a daily 5,000-credit pool refreshes each login (spent first). **Invitation rules (owner's in-app check, 2026-11-23): each invitation code works for 1 person only, and a single account can claim invitation rewards at most 6 times** — 5,000 credits each for you and your friend (owner's code: E5UZR8, one user per code). **Model scope change (owner's in-app check, 2026-11-23): third-party models were all removed in-app; only the two iFlytek Spark models remain**. The homepage marketing copy still claims DeepSeek/Qwen support — in-app reality wins; the public changelog does not document the removal date.",
+      "iFlytek's desktop AI companion. New users who sign up and complete tasks earn 10,000 credits, and a daily 5,000-credit pool refreshes each login (spent first). **Invitation rules (owner's in-app check, 2026-11-23): each invitation code works for 1 person only, and a single account can claim invitation rewards at most 6 times** — 5,000 credits each for you and your friend (owner's code: E5UZR8, one user per code). **Model scope (owner's in-app recheck, 2026-11-30): all third-party models were removed; only two iFlytek Spark models remain**. The homepage still advertises DeepSeek/Qwen support, but in-app reality wins and the public changelog does not document the removal date. **Tier change (2026-11-30): the credit face value is still about ¥597/month, but usable model choice has narrowed to two, so the card is conservatively downgraded from amber to rose rather than presented as a top-tier perk.**",
     tips:
       "Codes are redeemed under Settings → Invite code (1 user per code, at most 6 reward claims per account); daily credits refresh next day and do not roll over.",
-    tags: ["By iFlytek", "Desktop agent", "Daily 5,000 credits", "Only own models"],
+    tags: ["By iFlytek", "Desktop agent", "Daily 5,000 credits", "Only two Spark models", "Rose tier"],
   },
   reducto: {
     badge: "$150 free document-parsing credit for new accounts (one-time · API ready)",

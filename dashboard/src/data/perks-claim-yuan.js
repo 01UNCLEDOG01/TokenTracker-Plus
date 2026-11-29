@@ -13,10 +13,10 @@ export const PERKS_CLAIM_YUAN = {
   // 🟡 amber
   zcode: { once: 24.53 },           // 17 亿/周 ÷7 × ¥0.101/M ≈ ¥24.53/晚（审计 §6）
   zcode_intl: { once: 24.53 },
-  loomy: { daily: 19.9 },           // 每日 5,000 积分（¥19.9/5000 分，审计 §7）
   mobileclaw: { daily: 150, monthly: 1500, once: 3750 }, // 活动三档 Token × 输入牌价保守下限 ¥1.5/M（DeepSeek V4.1 Flash $0.30 + GLM-5.3-Flash $0.15 混合，只按输入计）
   spark: { once: 596 },             // Spark-X2.6 送 10 亿 Token ≥¥596（一次性）
   // 🔴 rose
+  loomy: { daily: 19.9 },           // 票面每日 5,000 积分仍值 ¥19.9；2026-11-30 因仅剩 2 款星火模型，档位保守降 rose
   teleagent: { daily: 14.95 },      // 月最高 39,000 分 = ¥448.50 ÷30（月礼与日签同池，月领不重复计价）
   agentrouter: { daily: 102.88 },   // $25 × 56.9% 官牌算力 ≈¥102.88/日（审计 §1）
   qoder_cn: { daily: 7.2, once: 28 }, // ¥216/月 ÷30（2026-11-19 起官方对免费档停发每日领取，仅付费/试用期可领；历史领取照旧计）；once=新户礼品卡活动（10 元天猫卡+18 元咖啡卡，两项叠加，活动期 2026-11-20~12-21，每项限领 1 张）
@@ -28,7 +28,7 @@ export const PERKS_CLAIM_YUAN = {
   google_ai_studio: { once: 180 },  // ≈¥180/月（永久免费）
   trae_cn: { daily: 5.0, monthly: 25.0 },           // 日 100 分 × ¥0.05；月 500 分
   cerebras: { once: 170 },          // ≈¥170/月（永久免费）
-  huawei_codearts: { daily: 4.9, monthly: 98 },     // 日签 100 分 × ¥0.049（§4）；月领=Skill 赛报名礼 2,000 分 ≈¥98
+  huawei_codearts: { daily: 4.9, monthly: 98 },     // 站主当前账号日签 100 分 × ¥0.049；官方免费档 50、尊享版 150（2026-11-30 核）
   qiniu: {},                        // 超大额（每日 1 亿 Token 活动），无单价不入表
   // 🟣 purple
   minimax_code: { daily: 3.56 },    // ¥106.88/月（含周期加码）÷30
@@ -39,11 +39,8 @@ export const PERKS_CLAIM_YUAN = {
   reducto: { once: 1000 },          // 新户 $150 × 6.6683（美元券口径）≈¥1,000（一次性，2026-11-23 官网核实）；档位同 deepgram 先例归 purple
   telnyx: { once: 167 },            // 预试用 $25 × 6.6683 ≈¥167（一次性，2026-11-23 官方支持页核实）
   assemblyai: { once: 333 },        // 新户 $50 × 6.6683 ≈¥333（一次性，2026-11-23 官网核实；官页未写过期条款）
-  // opencode：日签卡（站主 2026-11-13 定谳：5 个限免模型各自独立日额度、可叠加，
-  // 「一天肯定不止 ¥1」——按 LongCat 100 次/日 + 其余 4 模型保守各 30-50 次 ≈ 250 次/日，
-  // 编程单次约 10-15k tokens ≈ 2.5-4M tokens/日，Flash 类混合价 ≈¥2/M ≈ ¥5-8/日，取 ¥6。
-  // 月化 ≈¥180 已触 rose 门槛——改档需站主拍板，暂维持 purple 挂账。
-  // once ¥30 仅供 AIHOT limited deal 的「今天还能领」估值（deal kind=limited→once）。
+  // opencode：2026-11-30 官方当前限免名单已轮换，保守按 ¥6/日估算；once ¥30 仅供
+  // AIHOT limited deal 的「今天还能领」估值（deal kind=limited→once）。
   opencode: { daily: 6, once: 30 },
   opencode_go: {},                  // 纯付费渠道，无免费额度
   autoclaw: { daily: 1.0 },         // 站主折扣口径 ≈¥30/月 ÷30（新户礼数额不锚定，不入单次）
@@ -79,7 +76,7 @@ export const PERKS_CLAIM_YUAN = {
   meoo: { daily: 2 },              // 2000 积分/日，单价未公开 → 保守 ¥2/日
   tencent_ima: { daily: 0.5 },      // 50 算力/日；算力无公开购价 → 保守锚 1 算力 ≈ ¥0.01（2026-11-14）
   tencent_ima_once: { once: 5 },    // 新人 500 算力（3 个月有效），同一算力锚
-  ace_music: { daily: 0.3 },       // 20 积分/日 · 10 首歌
+  ace_music: { daily: 0.15 },      // 官方免费档 10 积分/日（2026-11-30 核），每次 2 积分出 2 版
   astudio: { daily: 0.4 },         // 100 积分/日 × ¥0.004/分
   wps_lingxi: { daily: 0.5 },      // 100 智点/日（第 7 天起 200）
   wenxin: { daily: 0.5 },          // ERNIE 5.5 Flash 共享 50 次/日

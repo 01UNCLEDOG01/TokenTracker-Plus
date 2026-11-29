@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 
 const ROOT = path.resolve(__dirname, "..");
 const VALIDATOR = path.join(ROOT, "scripts", "validate-perks-data.cjs");
@@ -53,6 +54,45 @@ test("线上福利数据通过门禁（每行都有核对时间与来源）", ()
   const res = spawnSync(process.execPath, [VALIDATOR], { encoding: "utf8", cwd: ROOT });
   assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`);
   assert.match(res.stdout, /行福利条目全部带核对时间与来源/);
+});
+
+test("2026-11-30 福利口径修订不回退", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const byId = new Map(PERK_PROVIDERS.map((row) => [row.id, row]));
+  const loomy = byId.get("loomy");
+  assert.equal(loomy.badgeType, "rose");
+  assert.equal(loomy.checkedAt, "2026-11-30");
+  assert.match(loomy.description, /仅剩讯飞星火自有 2 款模型/);
+  assert.match(loomy.description, /从 amber 保守降为 rose/);
+
+  const codearts = byId.get("huawei_codearts");
+  assert.match(codearts.badge, /新户 300/);
+  assert.match(codearts.badge, /每日签到 100/);
+  assert.match(codearts.description, /站主当前账号截图显示每日签到 100 积分/);
+  assert.doesNotMatch(codearts.description, /1,100\/日/);
+
+  const trae = byId.get("trae_cn");
+  assert.match(trae.badge, /新户 1500/);
+  assert.match(trae.badge, /受邀合计 2500/);
+  assert.doesNotMatch(trae.description, /新用户注册一次性赠 2,000/);
+
+  const ace = byId.get("ace_music");
+  assert.match(ace.badge, /每天 10 积分/);
+  assert.match(ace.description, /每次生成消耗 2 积分并请求 2 个歌曲版本/);
+  assert.match(ace.description, /AIHOT .*每天可生成 4 首歌/);
+
+  for (const id of ["qoder_cn", "qoder"]) {
+    const card = byId.get(id);
+    assert.equal(card.checkedAt, "2026-11-30");
+    assert.match(card.description, /HungerG/);
+    assert.match(card.description, /2026-11-30 24:00/);
+    assert.doesNotMatch(card.description, /无免费模型可用|当前已无免费模型/);
+  }
+
+  assert.match(byId.get("opencode").description, /Hy4 flash Free/);
+  assert.doesNotMatch(byId.get("opencode").description, /LongCat 2\.5 Free/);
+  assert.match(byId.get("raccoon").description, /SenseNova 6\.8 Flash/);
+  assert.doesNotMatch(byId.get("ant_ling").tips, /2026-11-19 截止/);
 });
 
 test("门禁挡住编造信号", () => {
