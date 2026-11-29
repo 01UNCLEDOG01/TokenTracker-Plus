@@ -93,6 +93,14 @@ test("2026-11-30 福利口径修订不回退", async () => {
   assert.doesNotMatch(byId.get("opencode").description, /LongCat 2\.5 Free/);
   assert.match(byId.get("raccoon").description, /SenseNova 6\.8 Flash/);
   assert.doesNotMatch(byId.get("ant_ling").tips, /2026-11-19 截止/);
+
+  const vyce = byId.get("vyceai");
+  assert.equal(vyce.retired, true);
+  assert.equal(vyce.badgeType, "neutral");
+  assert.equal(vyce.checkedAt, "2026-11-30");
+  assert.match(vyce.retiredDeal.detail, /无免费模型可用/);
+  assert.match(vyce.description, /签到积分暂时失去实际用途/);
+  assert.doesNotMatch(vyce.badge, /日签\$10/);
 });
 
 test("门禁挡住编造信号", () => {
