@@ -14,7 +14,7 @@
 - **采集：吸收上游 correctness 修复**。Claude CLI/SDK 同一响应按消息 ID 与请求 ID 双键去重，旧会话缓存自动重建；OMP 无用量记录在解码前跳过；WSL 分发列表自动识别 UTF-8/UTF-16LE；Windows Claude hook 可跨 PowerShell/cmd/bash 启动；Antigravity 支持 Windows 凭据管理器，并避免 HTTPS 已应答后误试 HTTP。
 - **工程：退役 `deno.lock` 陈旧遗留**。文件已可恢复归档，仓内无现役 Deno 配置或引用；测试数量注释改为动态描述，不再随用例增长漂移。
 - **云端：7 个受影响的私有定价函数已部署到自建后端**。为保持 stamp 与运行时一致，整组 21 个私有函数包统一重建；部署后 `/healthz` 返回 21 个函数，真实登录态账户汇总与模型分解均返回 200。
-- 发布物：Windows Setup **89,459,876 B**（SHA-256 `a5cc6d9d…`）、便携 ZIP **120,427,913 B**（SHA-256 `8b631fbe…`）；Release `462438590` 已 Publish=Latest。macOS 双资产待 mac 会话按同 tag 打制。
+- 发布物：Windows Setup **89,459,876 B**（SHA-256 `a5cc6d9d…`）、便携 ZIP **120,427,913 B**（SHA-256 `8b631fbe…`）；macOS universal dmg **122,479,236 B**（SHA-256 `460c874b…`）、zip **104,725,487 B**（SHA-256 `047e8e9e…`）。Release `462438590` 已 Publish=Latest，四资产齐。
 
 ## [1.47.1] - 2026-11-27
 
