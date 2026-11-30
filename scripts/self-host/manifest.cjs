@@ -142,6 +142,7 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // Guard both ingest replays and account reads; existing duplicates are
     // removed by a separate backed-up production cleanup, not by this manifest.
     {id:"25-agent2api-antigravity-guard",sql:read("migrations/20261130100000_self-host-agent2api-antigravity-guard.sql")},
+    {id:"26-agent2api-antigravity-alias-guard",sql:read("migrations/20261130110000_self-host-agent2api-antigravity-alias-guard.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

@@ -14,7 +14,9 @@ const { steps } = require("../scripts/self-host/manifest.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const MIGRATION_NAME = "20261130100000_self-host-agent2api-antigravity-guard.sql";
+const ALIAS_MIGRATION_NAME = "20261130110000_self-host-agent2api-antigravity-alias-guard.sql";
 const migration = fs.readFileSync(path.join(ROOT, "migrations", MIGRATION_NAME), "utf8");
+const aliasMigration = fs.readFileSync(path.join(ROOT, "migrations", ALIAS_MIGRATION_NAME), "utf8");
 
 function hourly(source, model, hourStart, total) {
   return {
@@ -49,6 +51,9 @@ async function insertHourly(db, deviceId, userId, row) {
 
 test("Agent2API cloud guard is installed without shipping a production data repair", () => {
   assert.ok(steps().some((step) => step.id === "25-agent2api-antigravity-guard"));
+  assert.ok(steps().some((step) => step.id === "26-agent2api-antigravity-alias-guard"));
+  assert.match(aliasMigration, /tokentracker_hourly_antigravity_model_key_idx/);
+  assert.match(aliasMigration, /regexp_replace\(lower\(ag\.model\), '\[\^a-z0-9\]\+', '', 'g'\)/);
   assert.match(migration, /tokentracker_hourly_antigravity_cover_idx/);
   assert.match(migration, /self_host_skip_agent2api_antigravity_duplicate/);
   assert.match(migration, /h\.source <> 'agent2api'/);
@@ -66,8 +71,8 @@ test("account reads hide Agent2API rows covered by Antigravity but keep real gat
     const deviceId = randomUUID();
     await db.query("INSERT INTO auth.users(id) VALUES($1)", [userId]);
     await db.query("INSERT INTO public.tokentracker_devices(id,user_id,device_name) VALUES($1,$2,$3)", [deviceId, userId, "Guard host"]);
-    await insertHourly(db, deviceId, userId, hourly("agent2api", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 1000));
-    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 900));
+    await insertHourly(db, deviceId, userId, hourly("agent2api", "Gemini 4 Neon", "2026-11-30T12:00:00Z", 1000));
+    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-neon", "2026-11-30T12:00:00Z", 900));
     await insertHourly(db, deviceId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T12:00:00Z", 500));
 
     const result = await db.query(
@@ -77,7 +82,7 @@ test("account reads hide Agent2API rows covered by Antigravity but keep real gat
     const rows = result.rows[0].rows;
     assert.equal(rows.find((row) => row.source === "antigravity")?.total_tokens, 900);
     assert.equal(rows.find((row) => row.source === "agent2api" && row.model === "glm-5.3-flash")?.total_tokens, 500);
-    assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "gemini-4-hydrogen"), false);
+    assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "Gemini 4 Neon"), false);
   } finally {
     await db.close();
   }
@@ -92,8 +97,8 @@ test("one-off cleanup backs up and deletes only covered Agent2API rows", async (
       CREATE TABLE public.tokentracker_account_usage_cache (cache_key text PRIMARY KEY, result jsonb);`);
     const userId = randomUUID();
     const deviceId = randomUUID();
-    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "agent2api", "gemini-4-hydrogen", 1000]);
-    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "antigravity", "gemini-4-hydrogen", 900]);
+    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "agent2api", "Gemini 4 Neon", 1000]);
+    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "antigravity", "gemini-4-neon", 900]);
     await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "agent2api", "glm-5.3-flash", 500]);
   } finally {
     await db.close();
@@ -114,7 +119,7 @@ test("one-off cleanup backs up and deletes only covered Agent2API rows", async (
     try {
       const rows = (await verify.query("SELECT source, model, total_tokens FROM public.tokentracker_hourly ORDER BY source, model")).rows;
       assert.equal(rows.length, 2);
-      assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "gemini-4-hydrogen"), false);
+      assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "Gemini 4 Neon"), false);
       assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "glm-5.3-flash"), true);
       assert.equal((await verify.query("SELECT count(*)::int AS n FROM public.tokentracker_hourly_agent2api_antigravity_backup_20261130")).rows[0].n, 1);
     } finally {
@@ -133,10 +138,10 @@ test("ingest trigger rejects replayed Agent2API rows inside a covered Antigravit
     const deviceId = randomUUID();
     await db.query("INSERT INTO auth.users(id) VALUES($1)", [userId]);
     await db.query("INSERT INTO public.tokentracker_devices(id,user_id,device_name) VALUES($1,$2,$3)", [deviceId, userId, "Replay host"]);
-    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 900));
-    await insertHourly(db, deviceId, userId, hourly("agent2api", "gemini-4-hydrogen", "2026-11-30T11:45:00Z", 2000));
+    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-neon", "2026-11-30T12:00:00Z", 900));
+    await insertHourly(db, deviceId, userId, hourly("agent2api", "Gemini 4 Neon", "2026-11-30T11:45:00Z", 2000));
     const count = await db.query(
-      "SELECT count(*)::int AS n FROM public.tokentracker_hourly WHERE user_id=$1 AND source='agent2api' AND model='gemini-4-hydrogen'",
+      "SELECT count(*)::int AS n FROM public.tokentracker_hourly WHERE user_id=$1 AND source='agent2api' AND model='Gemini 4 Neon'",
       [userId],
     );
     assert.equal(count.rows[0].n, 0);

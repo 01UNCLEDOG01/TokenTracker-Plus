@@ -16,7 +16,8 @@ const dir = process.env.TOKENTRACKER_LOCAL_BACKEND_DIR || "/data";
           SELECT 1 FROM public.tokentracker_hourly a
           WHERE a.user_id = h.user_id
             AND a.source = 'antigravity'
-            AND lower(a.model) = lower(h.model)
+            AND regexp_replace(lower(a.model), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(lower(h.model), '[^a-z0-9]+', '', 'g')
             AND a.hour_start >= h.hour_start
             AND a.hour_start < h.hour_start + interval '1 hour'
         )`);
@@ -34,7 +35,8 @@ const dir = process.env.TOKENTRACKER_LOCAL_BACKEND_DIR || "/data";
           SELECT 1 FROM public.tokentracker_hourly a
           WHERE a.user_id = h.user_id
             AND a.source = 'antigravity'
-            AND lower(a.model) = lower(h.model)
+            AND regexp_replace(lower(a.model), '[^a-z0-9]+', '', 'g')
+              = regexp_replace(lower(h.model), '[^a-z0-9]+', '', 'g')
             AND a.hour_start >= h.hour_start
             AND a.hour_start < h.hour_start + interval '1 hour'
         )`)).rows[0].n);
