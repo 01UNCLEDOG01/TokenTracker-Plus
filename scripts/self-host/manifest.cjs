@@ -137,6 +137,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // CSV replay can carry the same token snapshot with Cost=0. Preserve the
     // positive amount only for an exact snapshot; changed usage still wins.
     {id:"24-cursor-grok-reported-cost",sql:read("migrations/20261127090000_self-host-cursor-grok-reported-cost.sql")},
+
+    // Agent2API rows for Antigravity duplicate the native Antigravity ledger.
+    // Guard both ingest replays and account reads; existing duplicates are
+    // removed by a separate backed-up production cleanup, not by this manifest.
+    {id:"25-agent2api-antigravity-guard",sql:read("migrations/20261130100000_self-host-agent2api-antigravity-guard.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

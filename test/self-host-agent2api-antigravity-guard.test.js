@@ -1,0 +1,146 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
+const { PGlite } = require("@electric-sql/pglite");
+const { platform } = require("./helpers/self-host-fixture.cjs");
+const { install } = require("../scripts/self-host/install.cjs");
+const { steps } = require("../scripts/self-host/manifest.cjs");
+
+const ROOT = path.resolve(__dirname, "..");
+const MIGRATION_NAME = "20261130100000_self-host-agent2api-antigravity-guard.sql";
+const migration = fs.readFileSync(path.join(ROOT, "migrations", MIGRATION_NAME), "utf8");
+
+function hourly(source, model, hourStart, total) {
+  return {
+    source,
+    model,
+    hour_start: hourStart,
+    input_tokens: total,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    output_tokens: 0,
+    reasoning_output_tokens: 0,
+    total_tokens: total,
+    billable_total_tokens: total,
+    total_cost_usd: 0,
+    conversations: 1,
+  };
+}
+
+async function insertHourly(db, deviceId, userId, row) {
+  await db.query(
+    `INSERT INTO public.tokentracker_hourly
+      (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+       cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+       billable_total_tokens,total_cost_usd,conversations)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    [userId, deviceId, row.hour_start, row.source, row.model, row.input_tokens,
+      row.cached_input_tokens, row.cache_creation_input_tokens, row.output_tokens,
+      row.reasoning_output_tokens, row.total_tokens, row.billable_total_tokens,
+      row.total_cost_usd, row.conversations],
+  );
+}
+
+test("Agent2API cloud guard is installed without shipping a production data repair", () => {
+  assert.ok(steps().some((step) => step.id === "25-agent2api-antigravity-guard"));
+  assert.match(migration, /tokentracker_hourly_antigravity_cover_idx/);
+  assert.match(migration, /self_host_skip_agent2api_antigravity_duplicate/);
+  assert.match(migration, /h\.source <> 'agent2api'/);
+  assert.match(migration, /lower\(ag\.model\) = lower\(h\.model\)/);
+  assert.match(migration, /DELETE FROM public\.tokentracker_account_usage_cache/);
+  assert.doesNotMatch(migration, /DELETE FROM public\.tokentracker_hourly/i);
+  assert.doesNotMatch(migration, /CREATE TABLE.*backup/i);
+});
+
+test("account reads hide Agent2API rows covered by Antigravity but keep real gateway traffic", async () => {
+  const db = await platform();
+  try {
+    await install(db);
+    const userId = randomUUID();
+    const deviceId = randomUUID();
+    await db.query("INSERT INTO auth.users(id) VALUES($1)", [userId]);
+    await db.query("INSERT INTO public.tokentracker_devices(id,user_id,device_name) VALUES($1,$2,$3)", [deviceId, userId, "Guard host"]);
+    await insertHourly(db, deviceId, userId, hourly("agent2api", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 1000));
+    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 900));
+    await insertHourly(db, deviceId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T12:00:00Z", 500));
+
+    const result = await db.query(
+      "SELECT public.account_usage_grouped($1,$2,$3,$4,$5,$6,$7) AS rows",
+      [userId, [deviceId], "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z", "hour", "UTC", null],
+    );
+    const rows = result.rows[0].rows;
+    assert.equal(rows.find((row) => row.source === "antigravity")?.total_tokens, 900);
+    assert.equal(rows.find((row) => row.source === "agent2api" && row.model === "glm-5.3-flash")?.total_tokens, 500);
+    assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "gemini-4-hydrogen"), false);
+  } finally {
+    await db.close();
+  }
+});
+
+test("one-off cleanup backs up and deletes only covered Agent2API rows", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-agent2api-cloud-cleanup-"));
+  const db = new PGlite(dir);
+  try {
+    await db.exec(`CREATE TABLE public.tokentracker_hourly (
+      user_id uuid, device_id uuid, hour_start timestamptz, source text, model text, total_tokens bigint);
+      CREATE TABLE public.tokentracker_account_usage_cache (cache_key text PRIMARY KEY, result jsonb);`);
+    const userId = randomUUID();
+    const deviceId = randomUUID();
+    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "agent2api", "gemini-4-hydrogen", 1000]);
+    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "antigravity", "gemini-4-hydrogen", 900]);
+    await db.query("INSERT INTO public.tokentracker_hourly VALUES($1,$2,$3,$4,$5,$6)", [userId, deviceId, "2026-11-30T12:00:00Z", "agent2api", "glm-5.3-flash", 500]);
+  } finally {
+    await db.close();
+  }
+  try {
+    const run = spawnSync(process.execPath, [path.join(ROOT, "scripts/self-host/cleanup-agent2api-antigravity.cjs")], {
+      env: { ...process.env, TOKENTRACKER_LOCAL_BACKEND_DIR: dir },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout.trim()), {
+      backupTable: "tokentracker_hourly_agent2api_antigravity_backup_20261130",
+      before: 1,
+      deleted: 1,
+      remaining: 0,
+    });
+    const verify = new PGlite(dir);
+    try {
+      const rows = (await verify.query("SELECT source, model, total_tokens FROM public.tokentracker_hourly ORDER BY source, model")).rows;
+      assert.equal(rows.length, 2);
+      assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "gemini-4-hydrogen"), false);
+      assert.equal(rows.some((row) => row.source === "agent2api" && row.model === "glm-5.3-flash"), true);
+      assert.equal((await verify.query("SELECT count(*)::int AS n FROM public.tokentracker_hourly_agent2api_antigravity_backup_20261130")).rows[0].n, 1);
+    } finally {
+      await verify.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ingest trigger rejects replayed Agent2API rows inside a covered Antigravity span", async () => {
+  const db = await platform();
+  try {
+    await install(db);
+    const userId = randomUUID();
+    const deviceId = randomUUID();
+    await db.query("INSERT INTO auth.users(id) VALUES($1)", [userId]);
+    await db.query("INSERT INTO public.tokentracker_devices(id,user_id,device_name) VALUES($1,$2,$3)", [deviceId, userId, "Replay host"]);
+    await insertHourly(db, deviceId, userId, hourly("antigravity", "gemini-4-hydrogen", "2026-11-30T12:00:00Z", 900));
+    await insertHourly(db, deviceId, userId, hourly("agent2api", "gemini-4-hydrogen", "2026-11-30T11:45:00Z", 2000));
+    const count = await db.query(
+      "SELECT count(*)::int AS n FROM public.tokentracker_hourly WHERE user_id=$1 AND source='agent2api' AND model='gemini-4-hydrogen'",
+      [userId],
+    );
+    assert.equal(count.rows[0].n, 0);
+  } finally {
+    await db.close();
+  }
+});
