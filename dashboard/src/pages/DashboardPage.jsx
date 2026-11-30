@@ -488,6 +488,7 @@ export function DashboardPage({
     loading: usageLoading,
     error: usageError,
     accountFallback: usageAccountFallback,
+    accountStale: usageAccountStale,
     refresh: refreshUsage,
   } = useUsageData({
     baseUrl,
@@ -538,6 +539,7 @@ export function DashboardPage({
     breakdown: modelBreakdown,
     loading: modelBreakdownLoading,
     accountFallback: modelBreakdownAccountFallback,
+    accountStale: modelBreakdownAccountStale,
     refresh: refreshModelBreakdown,
   } = useUsageModelBreakdown({
     baseUrl,
@@ -1399,6 +1401,12 @@ export function DashboardPage({
   const accountDataFallback = Boolean(
     accountView && (usageAccountFallback || modelBreakdownAccountFallback),
   );
+  // A stale response still carries the account aggregate, only older than the
+  // freshness window. It needs its own badge: reusing the fallback badge would
+  // claim the panel shows this machine's data, which it does not.
+  const accountDataStale = Boolean(
+    accountView && !accountDataFallback && (usageAccountStale || modelBreakdownAccountStale),
+  );
   const fleetData = useMemo(
     // Owner ruling 2026-11-03: TRAE's unknown-cache models are priced at the
     // hit rate the owner achieves on the same model at other sources, so every
@@ -1639,6 +1647,7 @@ export function DashboardPage({
       usageSourceLabel={usageSourceLabel}
       fleetData={fleetData}
       accountDataFallback={accountDataFallback}
+      accountDataStale={accountDataStale}
       hasDetailsActual={hasDetailsActual}
       dailyEmptyPrefix={dailyEmptyPrefix}
       installSyncCmd={installSyncCmd}

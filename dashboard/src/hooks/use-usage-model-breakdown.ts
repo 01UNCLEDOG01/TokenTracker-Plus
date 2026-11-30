@@ -48,6 +48,9 @@ export function useUsageModelBreakdown({
   // must not cache them, and the UI must say so instead of passing local
   // numbers off as the account aggregate.
   const [accountFallback, setAccountFallback] = useState(false);
+  // See use-usage-data: a stale response is still the account aggregate, only
+  // older than the freshness window (server marker `account_view_stale`).
+  const [accountStale, setAccountStale] = useState(false);
   const hasDataRef = useRef(false);
   hasDataRef.current = breakdown != null;
   const mockEnabled = isMockEnabled();
@@ -187,11 +190,13 @@ export function useUsageModelBreakdown({
       // cache it under the cloud scope and never present it unbadged.
       const fallbackReason = useCloud && res ? res.account_view_fallback || null : null;
       setAccountFallback(Boolean(fallbackReason));
+      const staleReason = useCloud && res ? res.account_view_stale || null : null;
+      setAccountStale(Boolean(staleReason));
       setBreakdown(res || null);
       setSource("edge");
-      if (res && cacheAllowed && !fallbackReason) {
+      if (res && cacheAllowed && !fallbackReason && !staleReason) {
         writeCache({ breakdown: res, fetchedAt: new Date().toISOString() });
-      } else if (!cacheAllowed || fallbackReason) {
+      } else if (!cacheAllowed || fallbackReason || staleReason) {
         clearCache();
       }
     } catch (e) {
@@ -296,6 +301,7 @@ export function useUsageModelBreakdown({
     loading,
     error,
     accountFallback,
+    accountStale,
     refresh,
   };
 }

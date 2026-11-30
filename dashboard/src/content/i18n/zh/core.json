@@ -1103,5 +1103,6 @@
   "limits.label.minimax_code_5h": "5 小时",
   "limits.label.minimax_code_weekly": "每周",
   "limits.label.minimax_code_video": "视频生成",
-  "usage.account_fallback_note": "云端汇总暂时不可达，以下暂按本机数据显示，稍后自动恢复。"
+  "usage.account_fallback_note": "云端汇总暂时不可达，以下暂按本机数据显示，稍后自动恢复。",
+  "usage.account_stale_note": "云端汇总暂时不可达，当前显示的是上一次成功获取的云端数据。"
 }

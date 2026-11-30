@@ -3429,12 +3429,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // table, so the cross-device view shows the same money the local view does.
       // Provider-reported spend is skipped inside the helper.
       repriceAccountModelCosts(usageSlug, out.data);
+      // Stale-while-revalidate: the payload came from the cloud, but the last
+      // read failed, so it is older than the freshness window. It is still the
+      // account aggregate — the right scope for an account view — so it is
+      // served with an explicit marker instead of silently dropping the panel
+      // to this machine's own data.
+      const stale = Boolean(out.stale);
+      const payload = stale && out.data && typeof out.data === "object" && !Array.isArray(out.data)
+        ? { ...out.data, account_view_stale: out.staleReason || "transient-upstream" }
+        : out.data;
       res.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
         "X-TokenTracker-Account-View": "1",
+        ...(stale ? { "X-TokenTracker-Account-Stale": "1" } : {}),
       });
-      res.end(JSON.stringify(out.data));
+      res.end(JSON.stringify(payload));
       return "served";
     } catch (e) {
       const currentSession = getCloudAccountSessionGeneration();

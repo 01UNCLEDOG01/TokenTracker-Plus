@@ -36,9 +36,21 @@ function accountSlugFor(usageSlug) {
 // Keep a little headroom for normal slugs; the cross-device model breakdown is
 // still the heaviest aggregate (it re-prices every uploaded row across all
 // devices). An explicit TOKENTRACKER_HTTP_TIMEOUT_MS override still wins.
-const ACCOUNT_VIEW_DEFAULT_TIMEOUT_MS = 8000;
-const ACCOUNT_VIEW_HEAVY_TIMEOUT_MS = 15000;
+// The database side allows the aggregate path 15s (self-host step
+// 31-account-cache-ttl). The client budget has to outlast a slow-but-successful
+// aggregation, otherwise the read aborts and the panel drops to this machine's
+// own data — the 2026-12-01 "云端汇总暂时不可达" report. 12s/20s sit below the
+// database ceiling on purpose: the client gives up first and serves the last
+// good cloud payload (stale-while-revalidate) instead of waiting for a
+// guaranteed error.
+const ACCOUNT_VIEW_DEFAULT_TIMEOUT_MS = 12000;
+const ACCOUNT_VIEW_HEAVY_TIMEOUT_MS = 20000;
 const ACCOUNT_VIEW_HEAVY_SLUGS = new Set(["tokentracker-usage-model-breakdown"]);
+
+// How long a previously successful cloud payload may still stand in for a
+// failed read. Beyond this the panel falls back to this machine's data, so a
+// long outage never shows a silently ancient aggregate.
+const ACCOUNT_STALE_HORIZON_MS = 30 * 60_000;
 function accountViewUpstreamTimeoutMs(usageSlug, envTimeoutMs) {
   if (Number.isFinite(envTimeoutMs) && envTimeoutMs > 0) return envTimeoutMs;
   return ACCOUNT_VIEW_HEAVY_SLUGS.has(usageSlug)
@@ -161,7 +173,8 @@ function payloadCacheGet(key, now) {
   const hit = payloadCache.get(key);
   if (!hit) return null;
   if (hit.expMs <= now()) {
-    payloadCache.delete(key);
+    // Keep the expired entry around: a failed cloud read may still fall back
+    // to it (stale-while-revalidate). The bounded LRU map reclaims it.
     return null;
   }
   // Re-insert so the eviction below drops the coldest entry, not this one.
@@ -183,12 +196,79 @@ function payloadCacheSet(key, data, now, ttlMs) {
     return; // Not serializable: skip the cache rather than fail the read.
   }
   if (body === undefined) return;
-  payloadCache.set(key, { expMs: now() + ttlMs, body });
+  payloadCache.set(key, { expMs: now() + ttlMs, createdAtMs: now(), body });
   while (payloadCache.size > PAYLOAD_CACHE_MAX) {
     const oldest = payloadCache.keys().next();
     if (oldest.done) break;
     payloadCache.delete(oldest.value);
   }
+}
+
+// The last successful payload for one exact key, even when it is past its
+// TTL. Used only when a cloud read fails: the account aggregate is still the
+// right scope, and serving it marked stale beats showing this machine's data
+// under an "account summary" heading.
+function payloadCacheGetStale(key, now) {
+  const hit = payloadCache.get(key);
+  if (!hit) return null;
+  const createdAtMs = Number(hit.createdAtMs ?? hit.expMs);
+  if (!Number.isFinite(createdAtMs) || now() - createdAtMs > ACCOUNT_STALE_HORIZON_MS) return null;
+  try {
+    return JSON.parse(hit.body);
+  } catch {
+    return null;
+  }
+}
+
+// The same, but without knowing the token subject (a failed token mint never
+// yields one). The key shape is (root, subject, slug, params); the subject is
+// skipped, the instance root is not.
+function payloadCacheGetStaleByShape(root, slug, searchParams, now) {
+  const params = accountFunctionParams(slug, searchParams);
+  params.sort();
+  const prefix = `${root} `;
+  const tail = ` ${slug} ${params.toString()}`;
+  for (const [key, hit] of payloadCache) {
+    if (!key.startsWith(prefix) || !key.endsWith(tail)) continue;
+    const createdAtMs = Number(hit.createdAtMs ?? hit.expMs);
+    if (!Number.isFinite(createdAtMs) || now() - createdAtMs > ACCOUNT_STALE_HORIZON_MS) continue;
+    try {
+      const parsed = JSON.parse(hit.body);
+      if (parsed != null) return parsed;
+    } catch {
+      // A corrupt entry must not shadow a healthy one.
+    }
+  }
+  return null;
+}
+
+// The same vocabulary the local server uses for a fallback reason, so a
+// stale payload and a local-data fallback name the failure the same way.
+function classifyTransientFailure(error) {
+  if (!error) return "transient-error";
+  if (error.name === "AbortError" || error.name === "TimeoutError" || error.code === "auth_timeout") {
+    return "transient-timeout";
+  }
+  if (typeof error.code === "string" && error.code.startsWith("cloud_")) return error.code.replaceAll("_", "-");
+  if (error.code === "auth_network") return "transient-network";
+  if (Number.isFinite(error.status) && error.status > 0) return "transient-upstream";
+  return "transient-network";
+}
+
+// Transient = the cloud could not answer right now (timeout, aborted socket,
+// unreachable instance, 5xx/429). Auth failures are NOT transient: a revoked
+// or expired session must never be answered with the previous account's data.
+function isTransientAccountFailure(error) {
+  if (!error) return false;
+  if (error.invalidatedSessionGeneration) return false;
+  if (error.code === "auth_session_changed" || error.code === "auth_session_expired") return false;
+  if (error instanceof AccountAuthError) {
+    return error.code === "auth_timeout" || error.code === "auth_network";
+  }
+  if (typeof error.status === "number") {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return true;
 }
 
 function invalidateCloudAccountPayloadCache({ sessionChanged = false } = {}) {
@@ -489,15 +569,41 @@ async function fetchAccountUsage({
   // `throwOnFailure` keeps "not signed in" (null, handled above) distinct from
   // "signed in but the refresh call failed" (throws) so the caller does not
   // silently downgrade an account view into a this-machine view.
-  const minted = await mintAccessToken({
-    baseUrl,
-    anonKey,
-    refreshToken,
-    fetchImpl,
-    now,
-    timeoutMs: getRemainingTimeout(),
-    throwOnFailure: true,
-  });
+  let minted;
+  try {
+    minted = await mintAccessToken({
+      baseUrl,
+      anonKey,
+      refreshToken,
+      fetchImpl,
+      now,
+      timeoutMs: getRemainingTimeout(),
+      throwOnFailure: true,
+    });
+  } catch (error) {
+    // The instance was unreachable or too slow to mint a token. That is a
+    // transient outage, not a scope change: the last successful payload for
+    // this account and range is still the account aggregate, so serve it
+    // marked stale instead of dropping the panel to this machine's data.
+    if (isTransientAccountFailure(error)) {
+      const stale = payloadCacheGetStaleByShape(
+        String(baseUrl || "").replace(/\/$/, ""),
+        slug,
+        searchParams,
+        now,
+      );
+      if (stale != null) {
+        return {
+          data: stale,
+          stale: true,
+          staleReason: classifyTransientFailure(error),
+          rotatedRefreshToken: null,
+          rotatedCsrfToken: null,
+        };
+      }
+    }
+    throw error;
+  }
   if (!minted) return null;
   if (sessionAtStart !== sessionGeneration) {
     throw new AccountAuthError("auth_session_changed", "account session changed during token refresh");
@@ -538,7 +644,8 @@ async function fetchAccountUsage({
     // A forced read supersedes an older ordinary read of the same account.
     // Keep concurrent forced consumers together without sharing its old flight.
     if (force && cacheKey) {
-      payloadCache.delete(cacheKey);
+      // The forced read does not consult the cache, so the entry is kept: a
+      // failed forced read may still fall back to it as stale data.
       payloadVersions.set(cacheKey, (payloadVersions.get(cacheKey) || 0) + 1);
     }
     const generation = payloadGeneration;
@@ -552,11 +659,26 @@ async function fetchAccountUsage({
         if (generation === payloadGeneration && version === (payloadVersions.get(cacheKey) || 0) && cacheKey && data != null) {
           payloadCacheSet(cacheKey, data, now, slug === "tokentracker-account-summary" ? SUMMARY_PAYLOAD_TTL_MS : PAYLOAD_TTL_MS);
         }
-        return JSON.stringify(data);
+        return { body: JSON.stringify(data), stale: false, reason: null };
       } catch (error) {
         if (error.status === 401 && sessionAtStart === sessionGeneration) {
           invalidateCloudAccountPayloadCache({ sessionChanged: true });
           error.invalidatedSessionGeneration = sessionGeneration;
+        }
+        // Stale-while-revalidate: the account aggregate is the right scope, so
+        // a transient failure serves the last successful payload for the same
+        // key rather than letting the caller fall back to local data.
+        if (isTransientAccountFailure(error)) {
+          const stale = cacheKey
+            ? payloadCacheGetStale(cacheKey, now)
+            : payloadCacheGetStaleByShape(String(baseUrl || "").replace(/\/$/, ""), slug, searchParams, now);
+          if (stale != null) {
+            return {
+              body: JSON.stringify(stale),
+              stale: true,
+              reason: classifyTransientFailure(error),
+            };
+          }
         }
         throw error;
       }
@@ -569,12 +691,19 @@ async function fetchAccountUsage({
       pending.then(cleanup, cleanup);
     }
   }
-  const body = await pending;
+  const result = await pending;
   if (sessionAtStart !== sessionGeneration) {
     throw new AccountAuthError("auth_session_changed", "account session changed during account read");
   }
+  const body = result && typeof result === "object" && "body" in result ? result.body : result;
   const data = body === undefined ? undefined : JSON.parse(body);
-  return { data, rotatedRefreshToken: minted.refreshToken, rotatedCsrfToken: minted.csrfToken };
+  return {
+    data,
+    stale: Boolean(result && typeof result === "object" && result.stale),
+    staleReason: (result && typeof result === "object" && result.reason) || null,
+    rotatedRefreshToken: minted.refreshToken,
+    rotatedCsrfToken: minted.csrfToken,
+  };
 }
 
 module.exports = {

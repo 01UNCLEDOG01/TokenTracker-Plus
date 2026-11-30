@@ -297,6 +297,7 @@ export function UsageOverview({
   onCostInfo,
   fleetData = [],
   accountDataFallback = false,
+  accountDataStale = false,
   onRefresh,
   loading,
   announceLoading = false,
@@ -559,13 +560,17 @@ export function UsageOverview({
           </div>
         </div>
 
-        {accountDataFallback && (
+        {(accountDataFallback || accountDataStale) && (
           <div
             role="alert"
             className="mb-4 flex items-start gap-2 rounded-xl border border-amber-400/70 bg-amber-500/15 px-4 py-3 text-[13px] font-medium leading-snug text-amber-700 dark:border-amber-400/50 dark:bg-amber-400/10 dark:text-amber-300"
           >
             <span aria-hidden="true">⚠️</span>
-            <span>{copy("usage.account_fallback_note")}</span>
+            {accountDataFallback ? (
+              <span>{copy("usage.account_fallback_note")}</span>
+            ) : (
+              <span>{copy("usage.account_stale_note")}</span>
+            )}
           </div>
         )}
 

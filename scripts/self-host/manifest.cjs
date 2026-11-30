@@ -152,6 +152,22 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // Leaderboard snapshots and cloud-computed badge metrics scan hourly rows
     // directly; give them the same Agent2API exact-copy dedup and owner ruling.
     {id:"30-leaderboard-agent2api-dedup",sql:read("migrations/20261130150000_self-host-leaderboard-agent2api-dedup.sql")},
+    // Keep the cross-device account aggregate cache warm (owner report
+    // 2026-12-01, "云端汇总暂时不可达" on every Windows read): the 30s TTL was
+    // shorter than the dashboard's poll interval and every ingest row deleted
+    // the whole per-user aggregate cache, so each read was a cold aggregation
+    // (1.6-3.4s alone, 5.3-6.1s under the 5-way fan-out) and lost the local
+    // proxy's 8s race. The TTL becomes the freshness contract (5min), the
+    // upload paths stop destroying the cache, and corrective deletes keep
+    // invalidating.
+    {id:"31-account-cache-ttl",sql:read("migrations/20261201033000_self-host-account-cache-ttl.sql")},
+    // Step 31 also dropped the write-path invalidation triggers. That broke the
+    // "an upload is visible in the next account read" invariant the suite
+    // encodes (whole-row corrections, the trae-cn evidence fold), and step 31
+    // is already installed with a frozen checksum - so the invalidation is
+    // restored here. The cost fix stays: the 5 minute cache TTL makes the
+    // aggregate reusable between uploads instead of re-scanning on every poll.
+    {id:"32-account-cache-write-invalidation",sql:read("migrations/20261201040000_self-host-account-cache-write-invalidation.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

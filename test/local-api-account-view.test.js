@@ -303,10 +303,14 @@ test("usage-summary?account=1 falls back to local data when not signed in", asyn
 
 test("model-breakdown slug gets the extended upstream timeout", () => {
   const { accountViewUpstreamTimeoutMs } = require("../src/lib/cloud-account");
-  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-model-breakdown", 0), 15000);
-  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-summary", 0), 8000);
+  // The database aggregate path allows 15s (self-host step
+  // 31-account-cache-ttl). The client budget must outlast a slow but
+  // successful aggregation, and it must stay below the database ceiling so
+  // the client can fall back to the last good payload first.
+  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-model-breakdown", 0), 20000);
+  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-summary", 0), 12000);
   assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-summary", 12000), 12000);
-  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-summary", -1), 8000);
+  assert.equal(accountViewUpstreamTimeoutMs("tokentracker-usage-summary", -1), 12000);
 });
 
 test("account-view failures are briefly backed off so refresh fan-out stays responsive", async () => {
@@ -1777,4 +1781,106 @@ test("usage-summary?account=1 folds the local Qoder international credit spend i
     global.fetch = realFetch;
     delete process.env.QODER_PROJECTS_DIR;
   }
+});
+
+// ---------------------------------------------------------------------------
+// Stale-while-revalidate (2026-12-01). The Windows client used to show
+// "云端汇总暂时不可达" on every account read because the cloud aggregate
+// exceeded the local proxy's 8s budget. The budget is now longer, and a
+// failed read serves the last successful account payload marked stale instead
+// of silently downgrading the panel to this machine's data.
+// ---------------------------------------------------------------------------
+
+function staleFixture(t, reply) {
+  const http = require("node:http");
+  const queuePath = path.join(tmpHome, "queue.jsonl");
+  writeQueue(queuePath, [SAMPLE_ROW]);
+  const trackerDir = path.join(tmpHome, ".tokentracker", "tracker");
+  fs.mkdirSync(trackerDir, { recursive: true });
+  fs.writeFileSync(path.join(trackerDir, "cloud-sync-pref.json"), JSON.stringify({ enabled: true }));
+  fs.writeFileSync(
+    path.join(tmpHome, "config.json"),
+    JSON.stringify({ baseUrl: "https://cloud.example", anonKey: freshAnonKey() }),
+  );
+  fs.writeFileSync(path.join(trackerDir, "relay-cookies.json"), JSON.stringify({
+    insforge_refresh_token: "insforge_refresh_token=stale-test; Path=/; HttpOnly; SameSite=Lax",
+  }));
+  const handler = freshHandler(queuePath);
+  const server = http.createServer((req, res) => {
+    handler(req, res, new URL(req.url, "http://localhost")).catch(() => { res.statusCode = 500; res.end(); });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const realFetch = global.fetch;
+      const token = `e30.${Buffer.from(JSON.stringify({ sub: "stale-user", exp: Date.now() / 1000 + 3600 })).toString("base64url")}.sig`;
+      let edgeCalls = 0;
+      global.fetch = async (url) => {
+        if (String(url).includes("/api/auth/refresh")) {
+          return { ok: true, json: async () => ({ accessToken: token }) };
+        }
+        edgeCalls += 1;
+        return reply(edgeCalls);
+      };
+      t.after(() => { global.fetch = realFetch; });
+      t.after(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
+      resolve({
+        root: `http://127.0.0.1:${server.address().port}`,
+        edgeCalls: () => edgeCalls,
+        // The cloud stub replaced global.fetch, so the loopback calls must use
+        // the captured real implementation.
+        fetch: realFetch,
+      });
+    });
+  });
+}
+
+test("a failed account read serves the last good cloud payload marked stale", async (t) => {
+  const fixture = await staleFixture(t, (calls) => {
+    if (calls === 1) return { ok: true, json: async () => ({ totals: { total_tokens: 4242 } }) };
+    throw new TypeError("fetch failed");
+  });
+  const endpoint = "/functions/tokentracker-usage-summary?from=2026-10-01&to=2026-10-02&account=1";
+
+  const first = await fixture.fetch(fixture.root + endpoint);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("x-tokentracker-account-view"), "1");
+  assert.equal((await first.json()).totals.total_tokens, 4242);
+  assert.equal(fixture.edgeCalls(), 1);
+
+  // The cloud is gone. A forced read bypasses the client cache, so this really
+  // hits the cloud - and must still answer with the account payload.
+  const stale = await fixture.fetch(fixture.root + endpoint + "&refresh=1");
+  assert.equal(stale.status, 200);
+  assert.equal(stale.headers.get("x-tokentracker-account-view"), "1", "a stale read is still the account view");
+  assert.equal(stale.headers.get("x-tokentracker-account-stale"), "1", "a stale read must say so");
+  const body = await stale.json();
+  assert.equal(body.totals.total_tokens, 4242, "the last good account payload must be served");
+  assert.equal(body.account_view_stale, "transient-network");
+  assert.equal("account_view_fallback" in body, false, "a stale payload is not a local-data fallback");
+});
+
+test("an account read without a cached payload still falls back to this machine's data", async (t) => {
+  const fixture = await staleFixture(t, () => { throw new TypeError("fetch failed"); });
+  const response = await fixture.fetch(fixture.root + "/functions/tokentracker-usage-summary?from=2026-10-01&to=2026-10-02&account=1");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-tokentracker-account-view"), "0");
+  assert.equal(response.headers.get("x-tokentracker-account-fallback"), "transient-network");
+  const body = await response.json();
+  assert.equal(body.account_view_fallback, "transient-network");
+  assert.equal("account_view_stale" in body, false);
+});
+
+test("a rejected session never falls back to the previous account payload", async (t) => {
+  const fixture = await staleFixture(t, (calls) => {
+    if (calls === 1) return { ok: true, json: async () => ({ totals: { total_tokens: 4242 } }) };
+    return { ok: false, status: 401, json: async () => ({ error: "token expired" }) };
+  });
+  const endpoint = "/functions/tokentracker-usage-summary?from=2026-10-01&to=2026-10-02&account=1";
+  await fixture.fetch(fixture.root + endpoint);
+  const rejected = await fixture.fetch(fixture.root + endpoint + "&refresh=1");
+  assert.equal(rejected.status, 200);
+  assert.notEqual(rejected.headers.get("x-tokentracker-account-stale"), "1", "an auth failure must not serve the old account payload");
+  const body = await rejected.json();
+  assert.equal(body.account_view_fallback, "transient-auth");
+  assert.equal("account_view_stale" in body, false);
 });

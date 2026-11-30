@@ -61,6 +61,12 @@ export function useUsageData({
   // caches must not hold it, and the UI must badge it instead of passing
   // local numbers off as the account aggregate.
   const [accountFallback, setAccountFallback] = useState(false);
+  // True when the account view was served from the last successful cloud
+  // payload because the latest cloud read failed (the server marks such
+  // responses with `account_view_stale`). The numbers are still the account
+  // aggregate, only older — the UI must say that instead of falling back to
+  // this machine's data.
+  const [accountStale, setAccountStale] = useState(false);
   const hasDataRef = useRef(false);
   hasDataRef.current = summary != null || (Array.isArray(daily) && daily.length > 0);
   const mockEnabled = isMockEnabled();
@@ -350,7 +356,11 @@ export function useUsageData({
 
       const accountFallbackReason = useCloud && (summaryRes?.account_view_fallback || dailyRes?.account_view_fallback || null);
       setAccountFallback(Boolean(accountFallbackReason));
-      if ((nextSummary || (!includeSummary && includeDaily)) && cacheAllowed && !accountFallbackReason) {
+      const accountStaleReason = useCloud && (summaryRes?.account_view_stale || dailyRes?.account_view_stale || null);
+      setAccountStale(Boolean(accountStaleReason));
+      // A stale payload must not be cached as if it were fresh: the next load
+      // has to ask the cloud again and badge the age itself.
+      if ((nextSummary || (!includeSummary && includeDaily)) && cacheAllowed && !accountFallbackReason && !accountStaleReason) {
         writeCache({
           summary: nextSummary,
           accountViewFallback: null,
@@ -362,7 +372,7 @@ export function useUsageData({
           includeSummary,
           fetchedAt: nowIso,
         });
-      } else if (!cacheAllowed || accountFallbackReason) {
+      } else if (!cacheAllowed || accountFallbackReason || accountStaleReason) {
         clearCache();
       }
     } catch (e) {
@@ -542,6 +552,7 @@ export function useUsageData({
     loading,
     error,
     accountFallback,
+    accountStale,
     refresh,
   };
 }

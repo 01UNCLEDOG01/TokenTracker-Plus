@@ -729,11 +729,15 @@ describe("PerksPage", () => {
   });
 
   it("补记实际领取日：月领卡把标记日回改到真实领取日，计数不变", () => {
+    // 月领只在本月可见（PerkCard 的月领补记限本月内），所以标记日取当前月：
+    // 写死 2026-11-05 的话，日历跨月后这张卡就不再是「已领取」，测试必红。
+    const today = getPerkClaimDay();
+    const monthStart = `${today.slice(0, 7)}-01`;
     localStorage.setItem(PERKS_CLAIMS_KEY, JSON.stringify({
       schema: 3,
       providers: {
-        // ant_ling 月领 11-05 标记（月领卡只有一张有补记入口）
-        ant_ling: { monthly: { last: "2026-11-05", count: 1 } },
+        // ant_ling 月领标记（月领卡只有一张有补记入口）
+        ant_ling: { monthly: { last: today, count: 1 } },
       },
     }));
     const { container } = render(
@@ -745,9 +749,9 @@ describe("PerksPage", () => {
     const input = container.querySelector('input[type="date"]');
     expect(input).toBeTruthy();
     expect(input.getAttribute("max")).toBe(getPerkClaimDay());
-    fireEvent.change(input, { target: { value: "2026-11-02" } });
+    fireEvent.change(input, { target: { value: monthStart } });
     const stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers.ant_ling.monthly.last).toBe("2026-11-02");
+    expect(stored.providers.ant_ling.monthly.last).toBe(monthStart);
     expect(stored.providers.ant_ling.monthly.count).toBe(1);
   });
 
@@ -922,8 +926,12 @@ describe("PerksPage", () => {
 
     const withDeadline = PERK_PROVIDERS.filter((row) => row.endsAt);
     expect(withDeadline.length).toBeGreaterThan(0);
+    // A card whose deadline has passed renders「已结束」instead of the countdown
+    // (PerkCard: deadline.ended), so only the live deadlines count. This used
+    // to be every endsAt card and broke the day after a deadline passed.
+    const live = withDeadline.filter((row) => !perkDaysLeft(row.endsAt).ended);
     // 本文件的 copy mock 返回未插值模板（house style），所以断言模板文本
-    expect(screen.getAllByText("还剩 {{days}} 天")).toHaveLength(withDeadline.length);
+    expect(screen.getAllByText("还剩 {{days}} 天")).toHaveLength(live.length);
 
     // 未来截止日的卡（qiniu 2026-11-30、devin 2026-12-05 等）不盖章、不进玻璃柜
     //（连 2026-11-21 起「未收集」切换可见的未收集绝版列表也不进——绝版只认

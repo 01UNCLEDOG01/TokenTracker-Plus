@@ -170,6 +170,7 @@ export function DashboardView(props) {
     initialDashboardLoading,
     fleetData,
     accountDataFallback,
+    accountDataStale,
     hasDetailsActual,
     dailyEmptyPrefix,
     installSyncCmd,
@@ -331,6 +332,7 @@ export function DashboardView(props) {
               onCostInfo={costInfoEnabled ? openCostModal : null}
               fleetData={fleetData}
               accountDataFallback={accountDataFallback}
+              accountDataStale={accountDataStale}
               onRefresh={screenshotMode ? null : refreshAll}
               loading={usageLoadingState}
               announceLoading={announceUsageLoading}
