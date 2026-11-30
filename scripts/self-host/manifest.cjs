@@ -143,6 +143,7 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // removed by a separate backed-up production cleanup, not by this manifest.
     {id:"25-agent2api-antigravity-guard",sql:read("migrations/20261130100000_self-host-agent2api-antigravity-guard.sql")},
     {id:"26-agent2api-antigravity-alias-guard",sql:read("migrations/20261130110000_self-host-agent2api-antigravity-alias-guard.sql")},
+    {id:"27-agent2api-antigravity-model-map",sql:read("migrations/20261130120000_self-host-agent2api-antigravity-model-map.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};
