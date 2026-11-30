@@ -5129,7 +5129,8 @@ function fileStillReadable(filePaths) {
 // do not reuse rows on a forced refresh — there are only a handful of these
 // files, and their scan is what detects a held lock.
 function isDatabaseBackedSessionSource(source) {
-  return source === "zcode" || source === "devin" || isOpencodeFamilySource(source) || source === "antigravity";
+  return source === "zcode" || source === "devin" || isOpencodeFamilySource(source)
+    || source === "antigravity" || source === "trae" || source === "trae-cn";
 }
 
 // ── incomplete-scan retry markers (KI-033) ──
@@ -5443,7 +5444,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     let rows = null;
     if (!sourceRetryDue(entry.source) && previousFiles[cacheKey]?.stat_key === statKey &&
         (!force || (!isDatabaseBackedSessionSource(entry.source) && await fileStillReadable(entry.filePath)))) {
-      if (entry.source === "zcode" || entry.source === "devin" || isOpencodeFamilySource(entry.source) || entry.source === "kimi" || entry.source === "omp") {
+      if (entry.source === "zcode" || entry.source === "devin" || isOpencodeFamilySource(entry.source)
+          || entry.source === "trae" || entry.source === "trae-cn"
+          || entry.source === "kimi" || entry.source === "omp") {
         // One db scans to many cached rows; recover them all from the previous
         // pass. An empty recovery means the sidecar lost its rows — rescan.
         const cached = previousRows.filter((row) => row?.source === entry.source && !row.archived);
@@ -5486,7 +5489,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       // so key each by the db path plus its session id; a bare session id as a
       // separate path element would be path.resolve()d against the process cwd
       // and never match across runs.
-      row._cache_key = (entry.source === "zcode" || entry.source === "devin" || isOpencodeFamilySource(entry.source) || entry.source === "kimi" || entry.source === "omp") && (row.session_id || row.session_hash)
+      row._cache_key = (entry.source === "zcode" || entry.source === "devin" || isOpencodeFamilySource(entry.source)
+        || entry.source === "trae" || entry.source === "trae-cn"
+        || entry.source === "kimi" || entry.source === "omp") && (row.session_id || row.session_hash)
         ? `${cacheKey}#${sessionHash(entry.source, row.session_id || row.session_hash)}`
         : cacheKey;
       sessions.push(row);

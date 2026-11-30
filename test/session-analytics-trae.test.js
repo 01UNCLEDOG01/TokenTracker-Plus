@@ -11,6 +11,7 @@ const {
   scanTraeSessions,
   scanTraeCnSessions,
   discoverSessionFiles,
+  buildSessionAnalytics,
   SIDECAR_VERSION,
 } = require("../src/lib/session-analytics");
 
@@ -179,6 +180,34 @@ test("TRAE CN session scan uses the per-request ledger instead of last-call turn
   assert.equal(row.performance.estimated_output_tokens, 600);
   assert.equal(row.performance.estimated_duration_ms, 30000);
   assert.equal(row.performance.estimated_tokens_per_second, 20);
+});
+
+test("TRAE CN database cache keeps every session across forced and warm rebuilds", async (t) => {
+  const { dir, file } = await writeDb(t, (db) => {
+    insertSession(db, [1, "sess-a", null, "A", 1793200000, 1793200010, null]);
+    insertSession(db, [2, "sess-b", null, "B", 1793200000, 1793200010, null]);
+    insertTurn(db, [1, "sess-a", "turn-a", "completed", 1793200000, 1793200010, {}]);
+    insertTurn(db, [2, "sess-b", "turn-b", "completed", 1793200000, 1793200010, {}]);
+    db.run(`CREATE TABLE server_history_info (
+      conversation_id TEXT, created_at INTEGER, updated_at INTEGER,
+      token_usage INTEGER, item_token_usage INTEGER, extra_info TEXT)`);
+    const insert = db.prepare("INSERT INTO server_history_info VALUES (?, ?, ?, ?, ?, ?)");
+    insert.run(["sess-a", 1793200000, 1793200010, 100, 20, JSON.stringify({ config_name: "DeepSeek-V4.1-Flash" })]);
+    insert.run(["sess-b", 1793200000, 1793200010, 200, 40, JSON.stringify({ config_name: "DeepSeek-V4.1-Flash" })]);
+  });
+  const previous = process.env.TOKENTRACKER_TRAE_CN_LOCAL_DB;
+  process.env.TOKENTRACKER_TRAE_CN_LOCAL_DB = file;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TOKENTRACKER_TRAE_CN_LOCAL_DB;
+    else process.env.TOKENTRACKER_TRAE_CN_LOCAL_DB = previous;
+  });
+
+  for (const force of [true, true, false]) {
+    const rows = await buildSessionAnalytics({ home: dir, force, cacheTtlMs: 0 });
+    const cn = rows.filter((row) => row.source === "trae-cn");
+    assert.equal(cn.length, 2, `force=${force} must retain both database sessions`);
+    assert.equal(cn.reduce((sum, row) => sum + row.total_tokens, 0), 300);
+  }
 });
 
 test("TRAE CN session scan falls back to turn totals on older stores", async (t) => {
