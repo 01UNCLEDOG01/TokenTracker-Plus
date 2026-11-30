@@ -16,9 +16,11 @@ const ROOT = path.resolve(__dirname, "..");
 const MIGRATION_NAME = "20261130100000_self-host-agent2api-antigravity-guard.sql";
 const ALIAS_MIGRATION_NAME = "20261130110000_self-host-agent2api-antigravity-alias-guard.sql";
 const MODEL_MAP_MIGRATION_NAME = "20261130120000_self-host-agent2api-antigravity-model-map.sql";
+const CROSS_DEVICE_MIGRATION_NAME = "20261130140000_self-host-agent2api-cross-device-dedup.sql";
 const migration = fs.readFileSync(path.join(ROOT, "migrations", MIGRATION_NAME), "utf8");
 const aliasMigration = fs.readFileSync(path.join(ROOT, "migrations", ALIAS_MIGRATION_NAME), "utf8");
 const modelMapMigration = fs.readFileSync(path.join(ROOT, "migrations", MODEL_MAP_MIGRATION_NAME), "utf8");
+const crossDeviceMigration = fs.readFileSync(path.join(ROOT, "migrations", CROSS_DEVICE_MIGRATION_NAME), "utf8");
 
 function hourly(source, model, hourStart, total) {
   return {
@@ -56,6 +58,11 @@ test("Agent2API cloud guard is installed without shipping a production data repa
   assert.ok(steps().some((step) => step.id === "26-agent2api-antigravity-alias-guard"));
   assert.ok(steps().some((step) => step.id === "27-agent2api-antigravity-model-map"));
   assert.ok(steps().some((step) => step.id === "28-agent2api-antigravity-alias-grants"));
+  assert.ok(steps().some((step) => step.id === "29-agent2api-cross-device-dedup"));
+  assert.match(crossDeviceMigration, /gateway_owner/);
+  assert.match(crossDeviceMigration, /DISTINCT ON \([\s\S]*h\.cache_observed_input_tokens, h\.total_cost_usd/);
+  assert.match(crossDeviceMigration, /h\.source NOT IN \('cursor', 'agent2api'\)/);
+  assert.doesNotMatch(crossDeviceMigration, /DELETE FROM public\.tokentracker_hourly/i);
   assert.match(modelMapMigration, /tokentracker_agent2api_antigravity_model_aliases/);
   assert.match(modelMapMigration, /geminiproorchestratorg1pro/);
   assert.match(aliasMigration, /tokentracker_hourly_antigravity_model_key_idx/);
@@ -151,6 +158,45 @@ test("ingest trigger rejects replayed Agent2API rows inside a covered Antigravit
       [userId],
     );
     assert.equal(count.rows[0].n, 0);
+  } finally {
+    await db.close();
+  }
+});
+
+test("account reads collapse only identical cross-device Agent2API snapshots and keep device totals additive", async () => {
+  const db = await platform();
+  try {
+    await install(db);
+    const userId = randomUUID();
+    const ownerId = randomUUID();
+    const copyId = randomUUID();
+    const differentId = randomUUID();
+    await db.query("INSERT INTO auth.users(id) VALUES($1)", [userId]);
+    await db.query(
+      "INSERT INTO public.tokentracker_devices(id,user_id,device_name,created_at) VALUES($1,$2,$3,$4),($5,$2,$6,$7),($8,$2,$9,$10)",
+      [ownerId, userId, "Owner", "2026-11-01T00:00:00Z", copyId, "Copy", "2026-11-02T00:00:00Z", differentId, "Different", "2026-11-03T00:00:00Z"],
+    );
+    await insertHourly(db, ownerId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T12:00:00Z", 1000));
+    await insertHourly(db, copyId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T12:00:00Z", 1000));
+    await insertHourly(db, differentId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T12:00:00Z", 700));
+    await insertHourly(db, copyId, userId, hourly("agent2api", "glm-5.3-flash", "2026-11-30T13:00:00Z", 300));
+
+    const query = async (deviceIds) => {
+      const result = await db.query(
+        "SELECT public.account_usage_grouped($1,$2,$3,$4,$5,$6,$7) AS rows",
+        [userId, deviceIds, "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z", "hour", "UTC", null],
+      );
+      return result.rows[0].rows;
+    };
+    const sum = (rows) => rows.reduce((total, row) => total + Number(row.total_tokens), 0);
+    const accountRows = await query([ownerId, copyId, differentId]);
+    assert.equal(sum(accountRows), 2000);
+    assert.equal(accountRows.find((row) => row.bucket === "2026-11-30T12:00:00")?.total_tokens, 1700);
+    assert.equal(accountRows.find((row) => row.bucket === "2026-11-30T13:00:00")?.total_tokens, 300);
+    assert.equal(sum(await query([ownerId])), 2000);
+    assert.equal(sum(await query([copyId])), 0);
+    assert.equal(sum(await query([differentId])), 0);
+    assert.equal(sum(await query([])), 2000);
   } finally {
     await db.close();
   }

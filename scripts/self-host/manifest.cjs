@@ -145,6 +145,10 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     {id:"26-agent2api-antigravity-alias-guard",sql:read("migrations/20261130110000_self-host-agent2api-antigravity-alias-guard.sql")},
     {id:"27-agent2api-antigravity-model-map",sql:read("migrations/20261130120000_self-host-agent2api-antigravity-model-map.sql")},
     {id:"28-agent2api-antigravity-alias-grants",sql:read("migrations/20261130130000_self-host-agent2api-antigravity-alias-grants.sql")},
+    // The PC and Mac can upload the same local Agent2API ledger. Collapse only
+    // byte-identical usage buckets across devices and attribute the resulting
+    // account-level set to the oldest active gateway-owning device.
+    {id:"29-agent2api-cross-device-dedup",sql:read("migrations/20261130140000_self-host-agent2api-cross-device-dedup.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};
