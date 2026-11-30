@@ -35,16 +35,20 @@ async function readAllQueueRows(queuePath) {
     return [];
   }
   const rows = [];
+  const byKey = new Map();
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) rows.push(parsed);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const key = `${parsed.source || ""}\0${parsed.model || ""}\0${parsed.hour_start || ""}`;
+      if (!parsed.source || !parsed.model || !parsed.hour_start) rows.push(parsed);
+      else byKey.set(key, parsed);
     } catch {
       // Incomplete/control tail lines are skipped — the upload path does the same.
     }
   }
-  return rows;
+  return [...rows, ...byKey.values()];
 }
 
 async function readWatermark(statePath) {

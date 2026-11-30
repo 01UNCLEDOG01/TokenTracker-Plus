@@ -449,8 +449,45 @@ async function readTraeSessionRows(dbPath, { env = process.env, waitImpl, guardI
   return readStableTraeSnapshot(dbPath, env, projectTraeSessionRows, waitImpl, guardImpl);
 }
 
+async function readTraeCnRequestSessionRows(dbPath, { env = process.env, waitImpl, guardImpl } = {}) {
+  return readStableTraeSnapshot(dbPath, env, async (queryRows) => {
+    const requestData = await projectTraeCnRequestRows(queryRows, 0);
+    if (!requestData) return null;
+    const tables = new Set((await queryRows(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    )).map((row) => row.name));
+    if (!tables.has("chat_session")) return { sessions: [], requests: requestData.rows };
+    const columns = new Set((await queryRows("PRAGMA table_info(chat_session)")).map((row) => row.name));
+    const projectJoin = tables.has("project")
+      ? "LEFT JOIN project p ON p.project_id = cs.project_id"
+      : "";
+    const projectPath = tables.has("project") ? "p.absolute_path" : "NULL";
+    const title = columns.has("session_title") ? "cs.session_title" : "NULL";
+    const created = columns.has("created_at") ? "cs.created_at" : "NULL";
+    const updated = columns.has("updated_at") ? "cs.updated_at" : "NULL";
+    const turnCount = tables.has("chat_turn")
+      ? "(SELECT COUNT(*) FROM chat_turn t WHERE t.session_id = cs.session_id)"
+      : "0";
+    const rows = await queryRows(`SELECT cs.session_id AS session_id, ${title} AS session_title,
+      ${created} AS created_at, ${updated} AS updated_at, ${projectPath} AS absolute_path,
+      ${turnCount} AS turn_count
+      FROM chat_session cs ${projectJoin} ORDER BY cs.rowid ASC`);
+    return {
+      sessions: rows.map((row) => ({
+        sessionId: String(row?.session_id || "").trim(),
+        title: typeof row?.session_title === "string" ? row.session_title : null,
+        createdMs: row?.created_at,
+        updatedMs: row?.updated_at,
+        turnCount: Number(row?.turn_count) || 0,
+        projectPath: typeof row?.absolute_path === "string" ? row.absolute_path : null,
+      })),
+      requests: requestData.rows,
+    };
+  }, waitImpl, guardImpl);
+}
+
 module.exports = {
-  resolveTraeDbPaths, readTraeUsageRows, resolveTraeCnLocalDbPath, readTraeCnLocalRows, readTraeCnUsageRows, readTraeSessionRows,
+  resolveTraeDbPaths, readTraeUsageRows, resolveTraeCnLocalDbPath, readTraeCnLocalRows, readTraeCnUsageRows, readTraeSessionRows, readTraeCnRequestSessionRows,
   // Test seam: the exact_* split extraction and its identity validation.
   extractRequestUsageFields,
   // Test seam: the fallback warning is once-per-process; tests reset it to

@@ -224,6 +224,30 @@ sqliteTest("OpenCode discovery respects HOME, XDG_DATA_HOME, OPENCODE_HOME and W
   }
 });
 
+sqliteTest("CodeArts Agent sessions reuse the OpenCode schema under their own source", async (t) => {
+  const f = fixture(t);
+  session(f, "ses_codearts");
+  message(f, { sessionId: "ses_codearts", id: "user", role: "user", start: T0 - 1000, end: T0 - 1000 });
+  message(f, { sessionId: "ses_codearts" });
+  f.db.close();
+
+  const codeartsPath = path.join(f.home, ".codeartsdoer", "codearts-data", "opencode.db");
+  fs.mkdirSync(path.dirname(codeartsPath), { recursive: true });
+  fs.copyFileSync(f.dbPath, codeartsPath);
+
+  const discovered = await discoverSessionFiles(f.home, {}, { platform: "darwin", probeWsl: false });
+  assert.deepEqual(discovered.codearts, [codeartsPath]);
+
+  const sessions = await buildSessionAnalytics({ home: f.home, force: true, cacheTtlMs: 0 });
+  const row = sessions.find((session) => session.source === "codearts");
+  assert.ok(row, "CodeArts session must reach the browser");
+  assert.equal(row.session_id, "ses_codearts");
+  assert.equal(row.total_tokens, 190);
+  assert.equal(row.turns, 1);
+  assert.equal(row.performance.estimated_tokens_per_second, 6);
+  assert.equal(listSessionsForBrowser([row]).sessions[0].source, "codearts");
+});
+
 sqliteTest("failed OpenCode rebuild retains complete cache and retries even with unchanged stats", async (t) => {
   const f = fixture(t);
   session(f, "ses_root");

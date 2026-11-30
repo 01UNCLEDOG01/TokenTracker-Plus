@@ -160,6 +160,31 @@ test("a cold mirror with no split is upgraded the same way the warm path splits"
   }
 });
 
+test("stale or cold official feeds fall back to local zero-token request counts", () => {
+  const home = sandbox(healthy);
+  try {
+    const local = [{
+      source: "qoder-cn", model: "hmodel", hour_start: "2026-11-30T04:00:00.000Z",
+      total_tokens: 0, conversation_count: 10,
+    }];
+    const warm = qoderCnEstimatedRows(local, { home });
+    const expected = Math.round(10 * (17235393 / 467));
+    const warmToday = warm.filter((row) => row.hour_start.startsWith("2026-11-30"));
+    assert.equal(warmToday.length, 1);
+    assert.equal(warmToday[0].total_tokens, expected);
+    assert.match(warmToday[0].model, /hmodel.*估算/);
+
+    fs.rmSync(qoderCnLimitsCacheFile({ home }));
+    const cold = qoderCnEstimatedRows(local, { home });
+    const coldToday = cold.filter((row) => row.hour_start.startsWith("2026-11-30"));
+    assert.equal(coldToday.length, 1);
+    assert.equal(coldToday[0].total_tokens, expected);
+    assert.ok(cold.some((row) => row.hour_start.startsWith("2026-10-01")), "cold fallback preserves mirrored history");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a cold cache with no mirror yields nothing and does not throw", () => {
   const home = sandbox(undefined);
   try {

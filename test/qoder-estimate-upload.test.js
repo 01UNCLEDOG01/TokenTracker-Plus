@@ -110,6 +110,29 @@ test("first run lands the full estimate history into the queue", async () => {
   }
 });
 
+test("estimate upload resolves duplicate bucket snapshots before counting local requests", async () => {
+  const home = sandbox(undefined);
+  const queuePath = path.join(home, "queue.jsonl");
+  const statePath = path.join(home, "qoder-estimate.upload.json");
+  try {
+    const bucket = {
+      source: "qoder-cn", model: "hmodel", hour_start: "2026-11-30T04:00:00.000Z",
+      total_tokens: 0, conversation_count: 5,
+    };
+    fs.writeFileSync(queuePath, [bucket, { ...bucket, conversation_count: 7 }].map((row) => JSON.stringify(row)).join("\n") + "\n");
+
+    await persistQoderEstimateRows({ queuePath, statePath, projectsDir: path.join(home, "absent-projects"), home });
+
+    const landed = await readAllQueueRows(queuePath);
+    const estimate = landed.find((row) => row.source === "qoder-cn" && Number(row.total_tokens) > 0);
+    const expected = Math.round(7 * (17235393 / 467));
+    assert.equal(estimate.total_tokens, expected, "only the latest bucket snapshot contributes requests");
+    assert.equal(landed.some((row) => row.source === "qoder-cn" && row.conversation_count === 5), false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("second run is a no-op and the folds retire so nothing double-counts", async () => {
   const home = sandbox({ "qoder-cn-usage-limits-cache.json": HEALTHY_SPEND, "qoder-intl-credit-rows.json": intlMirror(INTL_ROWS) });
   const queuePath = path.join(home, "queue.jsonl");

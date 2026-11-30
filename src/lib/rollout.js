@@ -10977,7 +10977,7 @@ function resolveKimiCodeDefaultModel(env = process.env) {
 function resolveCodeartsDbPath(env = process.env) {
   const explicit = typeof env?.TOKENTRACKER_CODEARTS_DB === "string" ? env.TOKENTRACKER_CODEARTS_DB.trim() : "";
   if (explicit) return path.resolve(explicit);
-  const home = require("node:os").homedir();
+  const home = env?.HOME || env?.USERPROFILE || require("node:os").homedir();
   return path.join(home, ".codeartsdoer", "codearts-data", "opencode.db");
 }
 
@@ -17390,9 +17390,23 @@ const GATEWAY_CLIENT_SOURCES = new Map([
   ["claudecode", "claude"],
   ["codex", "codex"],
   ["codexcli", "codex"],
+  ["amp", "amp"],
+  ["deepai", "deepai"],
+  ["deepaicode", "deepai"],
+  ["devin", "devin"],
+  ["devinci", "devin"],
+  ["devincli", "devin"],
+  ["grok", "grok"],
+  ["grokbuild", "grok"],
+  ["hermes", "hermes"],
+  ["hermesagent", "hermes"],
+  ["jcode", "jcode"],
+  ["opensquilla", "opensquilla"],
+  ["vibe", "vibe"],
   ["zcode", "zcode"],
   ["deepseekharness", "dsh"],
   ["dsh", "dsh"],
+  ["antigravity", "antigravity"],
   ["gemini", "gemini"],
   ["geminicli", "gemini"],
   ["opencode", "opencode"],
@@ -17427,6 +17441,7 @@ const GATEWAY_CLIENT_SOURCES = new Map([
   ["commandcode", "command-code"],
   ["dumate", "dumate"],
   ["workbuddy", "workbuddy"],
+  ["workbuddyai", "workbuddy-ai"],
   ["lmstudio", "lmstudio"],
   ["unsloth", "unsloth"],
   ["anythingllm", "anythingllm"],
@@ -18041,7 +18056,9 @@ async function repairGatewayClientAttribution({ cursors, queuePath, dbPath, maxR
 // replaced, so the card is exactly the unattributable traffic (no zero-token
 // model rows left behind). The queue is rewritten with a backup, like the
 // mimo repair; the uploader offset is reset because the bytes moved.
-const AGENT2API_CARD_REBUILD_KEY = "gatewayAgent2ApiCardRebuild_2026_10";
+// 2026-11-30: rerun for Antigravity, whose gateway rows were previously
+// unattributed and therefore duplicated its own ledger.
+const AGENT2API_CARD_REBUILD_KEY = "gatewayAgent2ApiCardRebuild_2026_11";
 
 async function rebuildAgent2ApiCardFromUnknown({ cursors, queuePath, queueStatePath, dbPath } = {}) {
   const alreadyMarked = () => Boolean(

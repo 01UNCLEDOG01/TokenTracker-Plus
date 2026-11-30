@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+- **修复 Agent2API 重复计算 Antigravity 等客户端消耗**：网关归属表补齐 Antigravity、Amp、DeepAI、Devin、Grok、Hermes、JCode、OpenSquilla、Vibe、WorkBuddy AI 等独立账本来源；历史 Agent2API 卡片会在下次同步自动重建，已计入的重复行不再叠加。
+- **会话页补齐 MiniMax、Qoder、CodeArts 与 TRAE CN 数据**：MiniMax 增加明确标注的墙钟速率；Qoder 没有 `usage` 字段的真实助手回合也计入轮次和速率；CodeArts 接入与用量卡同源的 OpenCode 数据库；TRAE CN 改读每次请求账本，不再只统计回合最后一次调用；来源下拉同步补齐这些来源。
+- **修复 Qoder CN 用量卡在官方日结停更后显示 0**：官方每日数据缺失或过旧时，使用本地已记录请求数与历史实测锚点生成明确标注的 token 估算；请求数仍显示真实值，估算不会覆盖已有真实 token。
+- **修复 macOS 成就等级回退**：成就缓存仍在但历史最高等级键缺失时，先用缓存初始化最高等级，避免下一次实时读数回落把已解锁等级改写低；本机与账户并集视图继续使用独立水位。
 - **福利指南按 2026-11-30 最新信息修订**。AIHOT 快照刷新至北京时间 11-30 00:18，43 张映射卡逐条对比；只对现有正文仍被当前证据支持的卡片更新核对日期，未覆盖或映射不适用的卡不盲目刷日期。
 - **福利指南六张卡按站主实测修订**：七牛活动延至 12-31、单笔充值 >¥100 才提至每日 10 亿；SCNet 免费新户礼修正为 1,000 万 Tokens 并由 purple 降 success，0.1 元 5,000 万秒杀仍至 11-30；TokenRhythm 改为满 ¥10 赠 25%、满 ¥50 赠 50%；Cerebras 改为 $5 一次性额度且必须绑卡、列 neutral 不推荐；ZCode 双版 Start Plan 改为 GLM-5.4 300 万 + GLM-5.3-Flash 500 万/日；QwenWork 改为新户 1,000、日签 100、邀请双方各 1,000，仍为 success。
 - **Loomy 取消顶配档**：积分票面仍约 ¥597/月，但端内仅剩 2 款星火模型，按受限实用性从 amber 保守降为 rose。

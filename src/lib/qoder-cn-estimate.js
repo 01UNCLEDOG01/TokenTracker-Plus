@@ -299,9 +299,10 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
   const spend = readQoderCnSpend({ home });
   // KI-030 standard 5: the official 10-21/10-22 duplicates must never enter
   // the ledger; dedupe before any day is turned into a queue row.
-  const daily = Array.isArray(spend?.daily) ? dedupeQoderCnDaily(spend.daily) : null;
+  const daily = Array.isArray(spend?.daily) ? dedupeQoderCnDaily(spend.daily) : [];
   const localByDay = new Map();
   const realByDay = new Map();
+  const localRequestsByDay = new Map();
   for (const row of Array.isArray(allRows) ? allRows : []) {
     if (String(row?.source || "").toLowerCase() !== QODER_CN_SOURCE) continue;
     const day = beijingDayKey(row?.hour_start);
@@ -313,7 +314,24 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
     // the estimate regenerating itself.
     if (String(row?.model || "").includes(QODER_CN_EST_SUFFIX)) continue;
     realByDay.set(day, (realByDay.get(day) || 0) + tokens);
+    const requests = Number(row?.conversation_count) || 0;
+    if (tokens === 0 && requests > 0) {
+      const model = canonicalModelName(String(row?.model || "unknown")) || "unknown";
+      const entry = localRequestsByDay.get(day) || { date: day, messages: 0, by_model: {}, source: "local-requests" };
+      entry.messages += requests;
+      entry.by_model[model] = (entry.by_model[model] || 0) + requests;
+      localRequestsByDay.set(day, entry);
+    }
   }
+  // The official daily feed can be days behind (or cold) while local Qoder CN
+  // transcripts still record every request. Use the larger request count for a
+  // day so today's card cannot stay at zero just because the API cache is stale.
+  for (const [day, local] of localRequestsByDay) {
+    const index = daily.findIndex((entry) => entry?.date === day);
+    if (index < 0) daily.push(local);
+    else if ((Number(daily[index]?.messages) || 0) < local.messages) daily[index] = local;
+  }
+  daily.sort((a, b) => String(a?.date || "").localeCompare(String(b?.date || "")));
   // Machine-local anchor: days where this queue actually holds REAL tokens,
   // paired with the official message counts for exactly those days.
   let anchor = null;
@@ -340,12 +358,12 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
   }
   const anchorTokens = Number(anchor.tokens);
   const anchorMessages = Number(anchor.messages);
-  if (!daily || daily.length === 0 || !(anchorTokens > 0) || !(anchorMessages > 0)) {
+  const mirrored = readQoderCnEstimateMirror({ home }) || [];
+  if (daily.length === 0 || !(anchorTokens > 0) || !(anchorMessages > 0)) {
     // The limits cache is cold, absent, or was written by a failed fetch. Show
     // the last numbers we derived rather than collapsing the card to the raw
     // local rows (which for Qoder CN are effectively zero). Older mirrors have
     // no component split, so they are upgraded from the local rows' shape.
-    const mirrored = readQoderCnEstimateMirror({ home }) || [];
     return upgradeMirroredRows(mirrored, qoderCnTokenShape(allRows));
   }
   // Persist only a genuinely local anchor; a fork-default result must never
@@ -439,6 +457,16 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
       };
       rows.push(row);
     }
+  }
+  if (rows.length > 0 && mirrored.length > 0) {
+    const generatedDays = new Set(rows.map((row) => beijingDayKey(row.hour_start)));
+    for (const row of upgradeMirroredRows(mirrored, shape)) {
+      const day = beijingDayKey(row?.hour_start);
+      if (!day || generatedDays.has(day) || (localByDay.get(day) || 0) > 0) continue;
+      rows.push(row);
+    }
+    rows.sort((a, b) => String(a.hour_start).localeCompare(String(b.hour_start))
+      || String(a.model).localeCompare(String(b.model)));
   }
   writeQoderCnEstimateMirror(rows, { home });
   return rows;

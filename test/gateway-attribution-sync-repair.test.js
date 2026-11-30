@@ -249,10 +249,12 @@ test("agent2api card rebuild keeps exactly the unattributed rows and drops dead 
       [TS, "ZCode", "glm-5.3-flash", "glm-5.3-flash", 300_000, 10_000, 250_000, 200],
       [TS, "deepseek-harness", "sn-sensenova-6-8-flash", "sn-sensenova-6-8-flash", 100_000, 5_000, 0, 200],
       [TS, "Claude Code", "deepseek-flash", "deepseek-v4-1-flash", 600_000, 20_000, 500_000, 200],
+      [TS, "Antigravity", "gemini-4-hydrogen", "gemini-4-hydrogen", 80_000, 2_000, 75_000, 200],
     ]);
     const oldRows = [
       { source: "agent2api", model: "glm-5.3-flash", hour_start: HOUR, total_tokens: 9_999, conversation_count: 9 },
       { source: "agent2api", model: "sn-sensenova-6-8-flash", hour_start: HOUR, total_tokens: 5_555, conversation_count: 5 },
+      { source: "agent2api", model: "gemini-4-hydrogen", hour_start: HOUR, total_tokens: 82_000, conversation_count: 1 },
       { source: "zcode", model: "glm-5.3-flash", hour_start: HOUR, total_tokens: 777, conversation_count: 1 },
       { source: "claude", model: "deepseek-v4.1-flash", hour_start: HOUR, total_tokens: 888, conversation_count: 1 },
     ];
@@ -260,13 +262,17 @@ test("agent2api card rebuild keeps exactly the unattributed rows and drops dead 
     fs.writeFileSync(queueStatePath, JSON.stringify({ offset: 1234 }));
 
     const cursors = {
-      migrations: { [GATEWAY_ATTRIBUTION_REPAIR_KEY]: "done" },
-      agent2api: { version: 1, lastRowId: 5 },
+      migrations: {
+        [GATEWAY_ATTRIBUTION_REPAIR_KEY]: "done",
+        gatewayAgent2ApiCardRebuild_2026_10: "done",
+      },
+      agent2api: { version: 1, lastRowId: 6 },
       hourly: {
         version: 3,
         buckets: {
           [`agent2api|glm-5.3-flash|${HOUR}`]: { totals: totals({ input: 9, output: 1, conv: 9 }) },
           [`agent2api|sn-sensenova-6-8-flash|${HOUR}`]: { totals: totals({ input: 5, output: 1, conv: 5 }) },
+          [`agent2api|gemini-4-hydrogen|${HOUR}`]: { totals: totals({ input: 80_000, cached: 75_000, output: 2_000, conv: 1 }) },
           [`zcode|glm-5.3-flash|${HOUR}`]: { totals: totals({ input: 7, output: 1, conv: 1 }) },
         },
       },
@@ -274,7 +280,7 @@ test("agent2api card rebuild keeps exactly the unattributed rows and drops dead 
 
     const result = await rebuildAgent2ApiCardFromUnknown({ cursors, queuePath, queueStatePath, dbPath });
     assert.equal(result.skipped, false);
-    assert.equal(result.removed, 2, "every historical agent2api row is replaced");
+    assert.equal(result.removed, 3, "every historical agent2api row is replaced");
     assert.equal(result.rebuilt, 2, "two unattributed buckets");
     assert.equal(result.models, 2);
 
@@ -288,6 +294,7 @@ test("agent2api card rebuild keeps exactly the unattributed rows and drops dead 
     assert.equal(glm.total_tokens, 10_500);
     assert.ok(gateway.some((row) => row.model === "spark-x2.6"), "unattributed small model survives");
     assert.ok(!gateway.some((row) => row.model === "sn-sensenova-6-8-flash"), "known-client model is gone");
+    assert.ok(!gateway.some((row) => row.model === "gemini-4-hydrogen"), "Antigravity duplicate is gone");
     assert.ok(rows.some((row) => row.source === "zcode"), "other sources untouched");
     assert.ok(rows.some((row) => row.source === "claude"), "other sources untouched");
 

@@ -16,6 +16,7 @@ const {
   discoverMinimaxSessionFiles,
   readMinimaxCodeSession,
 } = require("../src/lib/minimax-session");
+const { scanMinimaxCodeSession } = require("../src/lib/session-analytics");
 
 function createFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tt-minimax-session-"));
@@ -110,6 +111,10 @@ sqliteTest("reads title/workspace/tokens/calls from MiniMax messages + runtime s
     assert.equal(row.model, "MiniMax-M3.1-Flash");
     assert.equal(row.archived, true);
     assert.equal(row.error, "Cron definition was deleted before execution");
+
+    const finalized = await scanMinimaxCodeSession(messagesPath);
+    assert.equal(finalized.performance_source, "wall-clock");
+    assert.equal(finalized.performance.estimated_tokens_per_second, 3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

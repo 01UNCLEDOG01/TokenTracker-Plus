@@ -27,6 +27,8 @@ test("qoder and qoder-cn transcripts become sessions", async () => {
       { type: "assistant", sessionId: "11111111-1111-4111-8111-111111111111", timestamp: "2026-10-21T01:00:05.000Z", message: { role: "assistant", model: "mmodel", usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 10, output_tokens: 20, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 } } } },
       // A zero-counter assistant line must not invent usage events.
       { type: "assistant", sessionId: "11111111-1111-4111-8111-111111111111", timestamp: "2026-10-21T01:00:09.000Z", message: { role: "assistant", model: "mmodel", usage: { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0 } } },
+      // Qoder can write real assistant turns with credits but no usage object.
+      { type: "assistant", sessionId: "11111111-1111-4111-8111-111111111111", timestamp: "2026-10-21T01:00:12.000Z", message: { role: "assistant", model: "mmodel" } },
     ]);
     writeQoderTranscript(home, ".qoder-cn", "D-QoderCN", "22222222-2222-4222-8222-222222222222", [
       { type: "user", sessionId: "22222222-2222-4222-8222-222222222222", timestamp: "2026-10-22T02:00:00.000Z", message: { role: "user", content: "第二条" } },
@@ -45,9 +47,11 @@ test("qoder and qoder-cn transcripts become sessions", async () => {
     assert.equal(intl.session_id, "11111111-1111-4111-8111-111111111111");
     assert.equal(intl.project_key, "F--work");
     assert.equal(intl.title, "帮我盘点会话层");
-    assert.equal(intl.turns, 2);
+    assert.equal(intl.turns, 3);
     assert.equal(intl.usage_events, 1);
     assert.equal(intl.total_tokens, 180);
+    assert.equal(intl.speed_active_ms, 8000);
+    assert.equal(intl.performance.estimated_tokens_per_second, 2.5);
     assert.equal(intl.usage_precision, "reported");
     assert.equal(intl.model_usage[0].model, "mmodel");
     assert.equal(intl.model_usage[0].usage_events, 1);

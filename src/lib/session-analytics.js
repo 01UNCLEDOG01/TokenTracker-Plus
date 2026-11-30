@@ -63,6 +63,7 @@ const {
   readAgent2ApiGatewayRowsForClient,
   resolveDshSessionFiles,
   resolveDevinDbPath,
+  resolveCodeartsDbPath,
   resolveWorkbuddyDefaultModel,
   resolveWorkbuddyHomes,
   resolveWorkbuddyProjectFiles,
@@ -88,7 +89,7 @@ const { discoverT3Databases, readT3NativeMetadata } = require("./t3-native-metad
 const { USD_TICKS_PER_USD, normalizeGrokUsage } = require("./grok-usage");
 const wsl = require("./wsl-probe");
 const { resolveLoomyDbPaths } = require("./loomy-paths");
-const { readTraeSessionRows, resolveTraeDbPaths, resolveTraeCnLocalDbPath } = require("./trae-db");
+const { readTraeSessionRows, readTraeCnRequestSessionRows, resolveTraeDbPaths, resolveTraeCnLocalDbPath } = require("./trae-db");
 const { normalizeTraeUsage, normalizeTraeModel } = require("./trae-usage");
 const { discoverKimiWireFiles, kimiSessionDependencies, readKimiSessions } = require("./kimi-session");
 const { discoverOmpSessionFiles, ompSessionDependencies, readOmpSessions } = require("./omp-session");
@@ -188,7 +189,9 @@ const {
 // logs rebuild so historical sessions lose the retry drag.
 // v49 deduplicates Claude cli/sdk-cli copies by both message id and request id,
 // and only claims an id after non-zero usage so stale caches are rebuilt.
-const SIDECAR_VERSION = 49;
+// v50 adds MiniMax wall-clock speed, counts Qoder assistant turns without
+// usage, lists CodeArts sessions, and reads TRAE CN's per-request ledger.
+const SIDECAR_VERSION = 50;
 const EDIT_TOOLS = new Set([
   "apply_patch",
   "edit",
@@ -627,7 +630,7 @@ function applyTokenMonitorSessionTotals(record) {
 // coarse turn spans (second-resolution created/updated) feed the collector
 // where they qualify; the wall-clock estimate covers the sessions whose
 // spans never do.
-const WALL_CLOCK_SPEED_SOURCES = new Set(["workbuddy", "workbuddy-ai", "qoder", "qoder-cn", "antigravity", "trae", "trae-cn"]);
+const WALL_CLOCK_SPEED_SOURCES = new Set(["workbuddy", "workbuddy-ai", "qoder", "qoder-cn", "antigravity", "trae", "trae-cn", "minimax-code"]);
 
 function applyWallClockSpeed(record) {
   if (!record || !WALL_CLOCK_SPEED_SOURCES.has(String(record.source || "").toLowerCase())) return record;
@@ -2634,11 +2637,11 @@ function getOpencodeInputCacheStatsForTests() {
 // source labels, and the "one database → many cached rows" bookkeeping below
 // treats them identically.
 function isOpencodeFamilySource(source) {
-  return source === "opencode" || source === "loomy";
+  return source === "opencode" || source === "loomy" || source === "codearts";
 }
 
 async function scanOpencodeSessions(dbPaths, options = {}) {
-  const familySource = options.source === "loomy" ? "loomy" : "opencode";
+  const familySource = isOpencodeFamilySource(options.source) ? options.source : "opencode";
   const paths = [...new Set((Array.isArray(dbPaths) ? dbPaths : [dbPaths]).filter(Boolean))];
   const snapshots = [];
   const inputs = [];
@@ -3418,6 +3421,232 @@ async function scanTraeSessions(dbPaths, { source = "trae" } = {}) {
   return records;
 }
 
+async function scanTraeCnSessions(dbPaths) {
+  const paths = [...new Set((Array.isArray(dbPaths) ? dbPaths : [dbPaths]).filter(Boolean))];
+  const records = [];
+  for (const dbPath of paths) {
+    const data = await readTraeCnRequestSessionRows(dbPath);
+    if (data) records.push(...buildTraeCnRequestSessionRecords(data, dbPath));
+    else records.push(...await scanTraeSessions(dbPath, { source: "trae-cn" }));
+  }
+  return records;
+}
+
+function buildTraeCnRequestSessionRecords({ sessions, requests }, displayPath) {
+  const metadata = new Map((sessions || []).map((row) => [row.sessionId, row]));
+  const groups = new Map();
+  for (const request of requests || []) {
+    const sessionId = String(request?.session_id || "").trim();
+    if (!sessionId) continue;
+    let group = groups.get(sessionId);
+    if (!group) {
+      group = [];
+      groups.set(sessionId, group);
+    }
+    group.push(request);
+  }
+  const records = [];
+  for (const [sessionId, group] of groups) {
+    const row = metadata.get(sessionId) || {};
+    const tokens = emptyTotals();
+    const modelUsageByModel = new Map();
+    const bounds = emptyBounds();
+    const usageBuckets = new Map();
+    const collector = createZcodePerformanceCollector();
+    const spans = [];
+    let usageEvents = 0;
+    let apiDurationMs = 0;
+    let cwd = row.projectPath || null;
+    for (const request of group) {
+      const total = Number(request?.usage?.total);
+      if (!Number.isSafeInteger(total) || total <= 0) continue;
+      const exact = request.usage?.exact && typeof request.usage.exact === "object"
+        ? request.usage.exact
+        : null;
+      let outputTokens;
+      let freshInput;
+      let cachedInput = 0;
+      let reasoningOutput = 0;
+      if (exact && (exact.prompt !== null || exact.output !== null)) {
+        const prompt = exact.prompt !== null ? exact.prompt : Math.max(0, total - (exact.output || 0));
+        outputTokens = exact.output !== null ? exact.output : Math.max(0, total - prompt);
+        cachedInput = Math.min(prompt, exact.cacheRead || 0);
+        reasoningOutput = exact.reasoning || 0;
+        freshInput = prompt - cachedInput;
+      } else {
+        outputTokens = Number.isSafeInteger(request.usage.output) && request.usage.output >= 0
+          ? Math.min(request.usage.output, total)
+          : 0;
+        freshInput = total - outputTokens;
+      }
+      const model = normalizeTraeModel(request.model);
+      const delta = {
+        input_tokens: freshInput,
+        cached_input_tokens: cachedInput,
+        cache_creation_input_tokens: 0,
+        output_tokens: outputTokens,
+        reasoning_output_tokens: reasoningOutput,
+        total_tokens: total,
+      };
+      addTotals(tokens, delta);
+      let usage = modelUsageByModel.get(model);
+      if (!usage) {
+        usage = { model, ...emptyTotals(), usage_events: 0 };
+        modelUsageByModel.set(model, usage);
+      }
+      addTotals(usage, delta);
+      usage.usage_events += 1;
+      usageEvents += 1;
+      const startMs = coerceEpochMs(request.created_at) || coerceEpochMs(request.updated_at);
+      const updatedMs = coerceEpochMs(request.updated_at);
+      const endMs = updatedMs > startMs ? updatedMs : startMs;
+      if (startMs > 0) {
+        updateBounds(bounds, new Date(startMs).toISOString());
+        spans.push([startMs, endMs]);
+        const timestamp = new Date(Math.floor(startMs / 60000) * 60000).toISOString();
+        const key = `${timestamp}\0${model}`;
+        const bucket = usageBuckets.get(key) || { timestamp, model, ...emptyTotals(), usage_events: 0 };
+        addTotals(bucket, delta);
+        bucket.usage_events += 1;
+        usageBuckets.set(key, bucket);
+      }
+      if (startMs > 0 && endMs > startMs) {
+        apiDurationMs += endMs - startMs;
+        // exact_output_tokens_v1 already includes reasoning.
+        collector.consumeUsage({
+          model,
+          outputTokens,
+          durationMs: endMs - startMs,
+        });
+      }
+      if (!cwd && typeof request.absolute_path === "string" && request.absolute_path) cwd = request.absolute_path;
+    }
+    if (!usageEvents) continue;
+    let activeMs = 0;
+    let workingMs = 0;
+    let workStart = null;
+    let workEnd = null;
+    for (const [startMs, endMs] of spans.sort((a, b) => a[0] - b[0])) {
+      if (workStart === null) {
+        workStart = startMs;
+        workEnd = endMs;
+      } else if (startMs <= workEnd) {
+        workEnd = Math.max(workEnd, endMs);
+      } else {
+        workingMs += workEnd - workStart;
+        workStart = startMs;
+        workEnd = endMs;
+      }
+    }
+    if (workStart !== null) workingMs += workEnd - workStart;
+    let interval = null;
+    for (const [startMs, endMs] of spans.sort((a, b) => a[0] - b[0])) {
+      if (!interval) interval = [startMs, endMs];
+      else if (startMs <= interval[1] + IDLE_GAP_MS) interval[1] = Math.max(interval[1], endMs);
+      else {
+        activeMs += interval[1] - interval[0];
+        interval = [startMs, endMs];
+      }
+    }
+    if (interval) activeMs += interval[1] - interval[0];
+    const created = coerceEpochMs(row.createdMs);
+    const updated = coerceEpochMs(row.updatedMs);
+    if (created > 0) updateBounds(bounds, new Date(created).toISOString());
+    if (updated > 0) updateBounds(bounds, new Date(updated).toISOString());
+    if (activeMs === 0 && created > 0 && updated > created) activeMs = updated - created;
+    bounds.active_ms = activeMs;
+    const finished = collector.finish();
+    const modelUsage = [...modelUsageByModel.values()].map((usage) => ({
+      ...usage,
+      performance: finished.byModel.get(usage.model) || finished.performance || normalizePerformance(),
+    }));
+    records.push(finalizeRecord({
+      version: SIDECAR_VERSION,
+      session_hash: sessionHash("trae-cn", sessionId),
+      session_id: sessionId,
+      parent_session_id: null,
+      title: cleanSessionTitle(row.title),
+      source: "trae-cn",
+      project_key: projectKey(cwd && cwd.replace(/\\/g, "/"), displayPath),
+      project_ref: cwd || null,
+      model: modelUsage.length > 1 ? "mixed" : (modelUsage[0]?.model || "unknown"),
+      model_usage: modelUsage,
+      usage_buckets: [...usageBuckets.values()],
+      ...bounds,
+      turns: Number(row.turnCount) || 0,
+      edit_turns: 0,
+      subagent_calls: 0,
+      subagent_types: {},
+      retry_turns: 0,
+      tokens,
+      usage_events: usageEvents,
+      usage_precision: "reported",
+      cost_source: "model_pricing",
+      provider_cost_usd: null,
+      model_calls: usageEvents,
+      api_duration_ms: apiDurationMs,
+      speed_active_ms: workingMs,
+      error_count: 0,
+      compaction_count: 0,
+      performance: finished.performance || normalizePerformance(),
+      provenance: {
+        source: "local-session-log",
+        confidence: "observed",
+        retry_confidence: "unavailable",
+        content_retained: false,
+        usage: "trae-cn-request-ledger",
+      },
+    }));
+  }
+  for (const row of sessions || []) {
+    if (!row?.sessionId || groups.has(row.sessionId)) continue;
+    const bounds = emptyBounds();
+    const created = coerceEpochMs(row.createdMs);
+    const updated = coerceEpochMs(row.updatedMs);
+    if (created > 0) updateBounds(bounds, new Date(created).toISOString());
+    if (updated > 0) updateBounds(bounds, new Date(updated).toISOString());
+    bounds.active_ms = created > 0 && updated > created ? updated - created : 0;
+    records.push(finalizeRecord({
+      version: SIDECAR_VERSION,
+      session_hash: sessionHash("trae-cn", row.sessionId),
+      session_id: row.sessionId,
+      parent_session_id: null,
+      title: cleanSessionTitle(row.title),
+      source: "trae-cn",
+      project_key: projectKey(row.projectPath && row.projectPath.replace(/\\/g, "/"), displayPath),
+      project_ref: row.projectPath || null,
+      model: "unknown",
+      model_usage: [],
+      usage_buckets: [],
+      ...bounds,
+      turns: Number(row.turnCount) || 0,
+      edit_turns: 0,
+      subagent_calls: 0,
+      subagent_types: {},
+      retry_turns: 0,
+      tokens: emptyTotals(),
+      usage_events: 0,
+      usage_precision: "unavailable",
+      cost_source: "model_pricing",
+      provider_cost_usd: null,
+      model_calls: 0,
+      api_duration_ms: 0,
+      speed_active_ms: 0,
+      error_count: 0,
+      compaction_count: 0,
+      performance: normalizePerformance(),
+      provenance: {
+        source: "local-session-log",
+        confidence: "observed",
+        retry_confidence: "unavailable",
+        content_retained: false,
+        usage: "trae-cn-session-metadata",
+      },
+    }));
+  }
+  return records;
+}
+
 function buildTraeSessionRecords({ sessions, turns }, source, displayPath) {
   const turnsBySession = new Map();
   for (const turn of turns) {
@@ -4019,6 +4248,15 @@ async function discoverSessionFiles(home, env = process.env, deps = {}) {
   // Loomy keeps its own embedded OpenCode database, so its conversations are
   // listed next to the standalone OpenCode install but under their own source.
   const loomy = resolveLoomyDbPaths({ env, home }).filter((dbPath) => fs.existsSync(dbPath));
+  // CodeArts Agent embeds the same OpenCode schema in its own profile database.
+  const codearts = (() => {
+    try {
+      const dbPath = resolveCodeartsDbPath({ ...env, HOME: home, USERPROFILE: home });
+      return dbPath && fs.existsSync(dbPath) ? [dbPath] : [];
+    } catch {
+      return [];
+    }
+  })();
   // Qoder international + CN write per-conversation transcripts beside the
   // other agent CLIs; list both editions under their own sources.
   const qoder = listQoderSessionFiles(path.join(home, ".qoder", "projects"), incomplete);
@@ -4105,6 +4343,7 @@ async function discoverSessionFiles(home, env = process.env, deps = {}) {
     zcode,
     opencode,
     loomy,
+    codearts,
     kimi,
     kiro,
     omp,
@@ -4395,7 +4634,7 @@ async function scanQoderSession(filePath, source = "qoder", { home = os.homedir(
     if (row.type === "user" && title === null) {
       title = qoderTitleFromContent(row.message?.content);
     }
-    if (row.type !== "assistant" || !row.message || !row.message.usage) continue;
+    if (row.type !== "assistant" || !row.message) continue;
     turns += 1;
     // Qoder rows are sparse and a session can span days. Count only the gaps
     // between consecutive assistant rows, capped at five minutes, as active
@@ -4405,10 +4644,15 @@ async function scanQoderSession(filePath, source = "qoder", { home = os.homedir(
       else speedActiveMs += Math.min(300000, Math.max(0, tsMs - lastAssistantMs));
       lastAssistantMs = tsMs;
     }
-    const usage = row.message.usage;
     const model = typeof row.message.model === "string" && row.message.model
       ? row.message.model
       : "unknown";
+    // Record the router id even when the row has no usage object: Qoder CN
+    // often writes assistant turns with credits but no token counters at all.
+    const observedKey = model.toLowerCase();
+    observedModels.set(observedKey, (observedModels.get(observedKey) || 0) + 1);
+    const usage = row.message.usage;
+    if (!usage) continue;
     const input = finite(usage.input_tokens);
     const cachedRead = finite(usage.cache_read_input_tokens);
     // Qoder nests the fresh-write breakdown one level down.
@@ -4417,11 +4661,6 @@ async function scanQoderSession(filePath, source = "qoder", { home = os.homedir(
       + finite(cacheWrites.ephemeral_5m_input_tokens)
       + finite(cacheWrites.ephemeral_1h_input_tokens);
     const output = finite(usage.output_tokens);
-    // Record the router id before the zero-usage bail-out below: CN rows carry
-    // a real model and zero tokens, and dropping the id here is what made
-    // every credit-derived CN session unpriceable.
-    const observedKey = model.toLowerCase();
-    observedModels.set(observedKey, (observedModels.get(observedKey) || 0) + 1);
     if (input + cachedRead + cacheWrite + output <= 0) continue;
     usageEvents += 1;
     sawAnyToken = true;
@@ -5061,6 +5300,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...[...(discovered.zcode || []), ...(discovered.opencode || []), ...(discovered.loomy || [])].flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
+    ...(discovered.codearts || []).flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
     ...discoverT3Databases({ home, env: process.env })
       .flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
   ]);
@@ -5099,8 +5339,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     }] : []),
     ...(discovered.opencode.length ? [{ source: "opencode", filePath: discovered.opencode, scan: scanOpencodeSessions }] : []),
     ...((discovered.loomy || []).length ? [{ source: "loomy", filePath: discovered.loomy, scan: (paths) => scanOpencodeSessions(paths, { source: "loomy" }) }] : []),
+    ...((discovered.codearts || []).length ? [{ source: "codearts", filePath: discovered.codearts, scan: (paths) => scanOpencodeSessions(paths, { source: "codearts" }) }] : []),
     ...((discovered.trae || []).length ? [{ source: "trae", filePath: discovered.trae, scan: (paths) => scanTraeSessions(paths, { source: "trae" }) }] : []),
-    ...((discovered.traeCn || []).length ? [{ source: "trae-cn", filePath: discovered.traeCn, scan: (paths) => scanTraeSessions(paths, { source: "trae-cn" }) }] : []),
+    ...((discovered.traeCn || []).length ? [{ source: "trae-cn", filePath: discovered.traeCn, scan: scanTraeCnSessions }] : []),
     ...((discovered.autoclaw || []).length ? [{ source: "autoclaw", filePath: discovered.autoclaw, scan: scanAutoClawSession }] : []),
     ...((discovered.cola || []).length ? [{ source: "cola", filePath: discovered.cola, scan: scanColaSession }] : []),
     ...((discovered.cowork || []).length ? [{ source: "tuanjie-cowork", filePath: discovered.cowork, scan: scanCoworkChat }] : []),
@@ -6036,6 +6277,7 @@ module.exports = {
   scanZcodeSessions,
   reconcileGatewaySessionCredits,
   scanTraeSessions,
+  scanTraeCnSessions,
   scanOpencodeSessions,
   scanKimiSessions,
   scanKiroSessions,

@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { parseClaudeIncremental } = require("../src/lib/rollout");
 const { computeClaudeGroundTruthBuckets } = require("../src/lib/claude-categorizer");
-const { scanClaudeSession, buildSessionAnalytics } = require("../src/lib/session-analytics");
+const { scanClaudeSession, buildSessionAnalytics, SIDECAR_VERSION } = require("../src/lib/session-analytics");
 
 function assistantLine({ entrypoint, requestId, messageId = "msg_example01", ts = "2026-01-01T00:00:00.000Z" }) {
   const row = {
@@ -195,11 +195,11 @@ test("stale Claude session cache is rebuilt after the dedup logic version change
   fs.writeFileSync(queue, `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`);
   const metaPath = `${queue}.meta.json`;
   const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-  meta.version = 48;
+  meta.version = SIDECAR_VERSION - 1;
   fs.writeFileSync(metaPath, `${JSON.stringify(meta)}\n`);
   const rebuilt = await buildSessionAnalytics({ home });
   assert.equal(rebuilt.find((row) => row.source === "claude").total_tokens, 500);
-  assert.equal(JSON.parse(fs.readFileSync(metaPath, "utf8")).version, 49);
+  assert.equal(JSON.parse(fs.readFileSync(metaPath, "utf8")).version, SIDECAR_VERSION);
   const cached = await buildSessionAnalytics({ home });
   assert.equal(cached.find((row) => row.source === "claude").total_tokens, 500);
 });

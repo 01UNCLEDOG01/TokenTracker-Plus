@@ -9,6 +9,7 @@ const initSqlJs = require("sql.js");
 
 const {
   scanTraeSessions,
+  scanTraeCnSessions,
   discoverSessionFiles,
   SIDECAR_VERSION,
 } = require("../src/lib/session-analytics");
@@ -127,6 +128,72 @@ test("TRAE session scan groups turns per session with title, project, usage and 
   assert.equal(second.model_usage[0].pricing.status, "priced");
   assert.equal(second.performance_source, "wall-clock");
   assert.equal(second.performance.estimated_tokens_per_second, 1);
+});
+
+test("TRAE CN session scan uses the per-request ledger instead of last-call turn totals", async (t) => {
+  const { file } = await writeDb(t, (db) => {
+    db.run("INSERT INTO project VALUES ('p1', 'C:\\repo\\trae-cn')");
+    insertSession(db, [1, "sess-requests", "p1", "请求账本会话", 1793280000, 1793280030, null]);
+    insertSession(db, [2, "sess-empty", null, "空会话", 1793280000, 1793280010, null]);
+    insertTurn(db, [1, "sess-requests", "turn-1", "completed", 1793280000, 1793280030, {
+      model_name: "DeepSeek-V4.1-Flash",
+      token_usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }]);
+    db.run(`CREATE TABLE server_history_info (
+      conversation_id TEXT, created_at INTEGER, updated_at INTEGER,
+      token_usage INTEGER, item_token_usage INTEGER, extra_info TEXT)`);
+    const insert = db.prepare("INSERT INTO server_history_info VALUES (?, ?, ?, ?, ?, ?)");
+    insert.run(["sess-requests", 1793280000, 1793280010, 1000, 200, JSON.stringify({
+      config_name: "DeepSeek-V4.1-Flash", workspace_path: "C:\\repo\\trae-cn",
+      exact_prompt_tokens_v1: "800", exact_output_tokens_v1: "200",
+      exact_cache_read_input_tokens_v1: "300", exact_reasoning_tokens_v1: "50",
+    })]);
+    insert.run(["sess-requests", 1793280020, 1793280040, 2000, 400, JSON.stringify({
+      config_name: "DeepSeek-V4.1-Flash", workspace_path: "C:\\repo\\trae-cn",
+      exact_prompt_tokens_v1: "1600", exact_output_tokens_v1: "400",
+      exact_cache_read_input_tokens_v1: "500", exact_reasoning_tokens_v1: "100",
+    })]);
+  });
+
+  const rows = await scanTraeCnSessions(file);
+  assert.equal(rows.length, 2);
+  const row = rows.find((item) => item.session_id === "sess-requests");
+  const empty = rows.find((item) => item.session_id === "sess-empty");
+  assert.equal(empty.total_tokens, 0);
+  assert.equal(empty.usage_precision, "unavailable");
+  assert.equal(row.source, "trae-cn");
+  assert.equal(row.title, "请求账本会话");
+  assert.equal(row.project_ref, "C:\\repo\\trae-cn");
+  assert.equal(row.turns, 1);
+  assert.equal(row.usage_events, 2);
+  assert.equal(row.model_calls, 2);
+  assert.deepEqual(row.tokens, {
+    input_tokens: 1600,
+    cached_input_tokens: 800,
+    cache_creation_input_tokens: 0,
+    output_tokens: 600,
+    reasoning_output_tokens: 150,
+    total_tokens: 3000,
+  });
+  assert.equal(row.provenance.usage, "trae-cn-request-ledger");
+  assert.equal(row.performance.estimated_output_tokens, 600);
+  assert.equal(row.performance.estimated_duration_ms, 30000);
+  assert.equal(row.performance.estimated_tokens_per_second, 20);
+});
+
+test("TRAE CN session scan falls back to turn totals on older stores", async (t) => {
+  const { file } = await writeDb(t, (db) => {
+    insertSession(db, [1, "sess-legacy", null, "旧版会话", 1793200000, 1793200100, null]);
+    insertTurn(db, [1, "sess-legacy", "turn-1", "completed", 1793200000, 1793200010, {
+      model_name: "DeepSeek-V4.1-Flash",
+      token_usage: { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150 },
+    }]);
+  });
+
+  const rows = await scanTraeCnSessions(file);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].tokens.total_tokens, 150);
+  assert.equal(rows[0].provenance.usage, "trae-local-db");
 });
 
 test("TRAE session scan lists a session whose turns carry no usage at all", async (t) => {

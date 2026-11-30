@@ -133,6 +133,20 @@ describe("achievement notification artwork", () => {
     expect(cached.find((b) => b.id === "kill_line").tier).toBe(1);
   });
 
+  it("seeds a missing high-water key from the cached achievement snapshot", async () => {
+    localStorage.setItem("tokentracker:cached_achievements", JSON.stringify([
+      { id: "kill_line", tier: 3, thresholds: [50, 60, 70, 80], next_threshold: 80 },
+    ]));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [{ id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80], next_threshold: 60 }],
+    });
+
+    const result = await pollAchievements();
+
+    expect(result[0]).toMatchObject({ tier: 3, next_threshold: 80 });
+    expect(JSON.parse(localStorage.getItem(BADGE_KEY)).kill_line).toBe(3);
+  });
+
   it("floors to diamond without a next threshold", async () => {
     localStorage.setItem(BADGE_KEY, JSON.stringify({ kill_line: 4 }));
     getLocalAchievements.mockResolvedValue({
@@ -313,6 +327,20 @@ describe("local scope view (成就页「本机」页签)", () => {
       achievements: [{ id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80] }],
     });
     expect((await pollLocalAchievements())[0]).toMatchObject({ tier: 2, next_threshold: 70 });
+  });
+
+  it("seeds the local high-water key from the downgraded local cache", async () => {
+    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify([
+      { id: "kill_line", tier: 3, thresholds: [50, 60, 70, 80], next_threshold: 80 },
+    ]));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [{ id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80], next_threshold: 60 }],
+    });
+
+    const result = await pollLocalAchievements();
+
+    expect(result[0]).toMatchObject({ tier: 3, next_threshold: 80 });
+    expect(JSON.parse(localStorage.getItem(LOCAL_BADGE_KEY)).kill_line).toBe(3);
   });
 
   it("paints from the local cache before the first response", () => {

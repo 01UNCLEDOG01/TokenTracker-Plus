@@ -352,6 +352,15 @@ describe("SessionsPage", () => {
     expect(screen.queryByText("Debug local proxy")).not.toBeInTheDocument();
   });
 
+  it("lists MiniMax, CodeArts and TRAE CN in the source picker", async () => {
+    render(<SessionsPage />);
+    expect(await screen.findByText("Fix authentication flow")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("combobox", { name: "Filter by session source" }));
+    expect(await screen.findByRole("option", { name: "MiniMax Code" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "CodeArts Agent" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "TRAE CN" })).toBeInTheDocument();
+  });
+
   it("filters Kimi sessions from the source picker and URL", async () => {
     const kimi = { ...zcodeRow, session_hash: "kimi-row", source: "kimi", title: "Kimi session", model: "k3-256k" };
     getSessions.mockResolvedValue({ ...response, sessions: [...response.sessions, kimi] });

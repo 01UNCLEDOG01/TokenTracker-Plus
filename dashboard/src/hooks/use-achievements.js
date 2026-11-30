@@ -20,7 +20,7 @@ function getCachedAchievements(cacheKey = ACHIEVEMENTS_CACHE_KEY, tiersKey = TIE
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return floorAchievementsAtHighWater({ achievements: parsed }, tiersKey);
+      return floorAchievementsAtHighWater({ achievements: parsed }, tiersKey, cacheKey);
     }
   } catch {
     // ignore
@@ -28,17 +28,38 @@ function getCachedAchievements(cacheKey = ACHIEVEMENTS_CACHE_KEY, tiersKey = TIE
   return null;
 }
 
-function readHighWaterTiers(tiersKey = TIERS_STORAGE_KEY) {
+function readHighWaterTiers(tiersKey = TIERS_STORAGE_KEY, cacheKey = ACHIEVEMENTS_CACHE_KEY) {
+  let stored = null;
   try {
     const raw = localStorage.getItem(tiersKey);
     const parsed = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    return Object.fromEntries(Object.entries(parsed).filter(([, tier]) =>
-      Number.isInteger(tier) && tier >= 0 && tier <= 4,
-    ));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      stored = Object.fromEntries(Object.entries(parsed).filter(([, tier]) =>
+        Number.isInteger(tier) && tier >= 0 && tier <= 4,
+      ));
+    }
   } catch {
-    return null;
+    // ignore
   }
+  // WKWebView can retain the achievement snapshot while its separate
+  // high-water key is missing after an upgrade/storage reset. Seed the floor
+  // from that snapshot before the first live poll, or the first dip becomes
+  // the new (lower) high-water mark.
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    const cached = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(cached)) {
+      stored ||= {};
+      for (const badge of cached) {
+        const tier = Number(badge?.tier);
+        if (!badge?.id || !Number.isInteger(tier) || tier < 0 || tier > 4) continue;
+        stored[badge.id] = Math.max(stored[badge.id] || 0, tier);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return stored;
 }
 
 // Once unlocked, always unlocked. The server recomputes every badge from the
@@ -49,9 +70,9 @@ function readHighWaterTiers(tiersKey = TIERS_STORAGE_KEY) {
 // achievement. Floor every displayed tier at the best tier this browser has
 // ever observed — toasts stay honest because max(live, highWater) > highWater
 // is exactly "the live reading climbed above the mark".
-function floorAchievementsAtHighWater(data, tiersKey = TIERS_STORAGE_KEY) {
+function floorAchievementsAtHighWater(data, tiersKey = TIERS_STORAGE_KEY, cacheKey = ACHIEVEMENTS_CACHE_KEY) {
   const achievements = Array.isArray(data?.achievements) ? data.achievements : [];
-  const prevTiers = readHighWaterTiers(tiersKey);
+  const prevTiers = readHighWaterTiers(tiersKey, cacheKey);
   if (!prevTiers) return achievements;
   return achievements.map((badge) => {
     if (!badge?.id) return badge;
@@ -76,10 +97,10 @@ function floorAchievementsAtHighWater(data, tiersKey = TIERS_STORAGE_KEY) {
 export async function pollAchievements({ timeZone } = {}) {
   const tz = timeZone || getBrowserTimeZone();
   const data = await getLocalAchievements({ timeZone: tz, tzOffsetMinutes: getBrowserTimeZoneOffsetMinutes() });
-  const achievements = floorAchievementsAtHighWater(data);
+  const achievements = floorAchievementsAtHighWater(data, TIERS_STORAGE_KEY, ACHIEVEMENTS_CACHE_KEY);
 
   try {
-    const prevTiers = readHighWaterTiers();
+    const prevTiers = readHighWaterTiers(TIERS_STORAGE_KEY, ACHIEVEMENTS_CACHE_KEY);
 
     if (prevTiers) {
       for (const b of achievements) {
@@ -198,9 +219,10 @@ export async function pollLocalAchievements({ timeZone } = {}) {
   const achievements = floorAchievementsAtHighWater(
     { achievements: downgraded },
     LOCAL_TIERS_STORAGE_KEY,
+    LOCAL_ACHIEVEMENTS_CACHE_KEY,
   );
   try {
-    const prevTiers = readHighWaterTiers(LOCAL_TIERS_STORAGE_KEY);
+    const prevTiers = readHighWaterTiers(LOCAL_TIERS_STORAGE_KEY, LOCAL_ACHIEVEMENTS_CACHE_KEY);
     const highWaterTiers = {};
     for (const b of achievements) {
       if (b && b.id) highWaterTiers[b.id] = Math.max(b.tier || 0, prevTiers?.[b.id] || 0);

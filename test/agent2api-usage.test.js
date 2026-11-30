@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 
-const { parseAgent2ApiIncremental } = require("../src/lib/rollout.js");
+const { parseAgent2ApiIncremental, gatewayClientSource } = require("../src/lib/rollout.js");
 
 // The gateway's requests table is append-only with inclusive prompt tokens:
 // total_tokens === prompt_tokens + completion_tokens and cache_read_tokens is
@@ -108,7 +108,7 @@ test("agent2api parser tolerates a missing database", async () => {
 });
 
 
-test("agent2api rows are attributed by client: credit claude/zcode, skip dsh, keep unknown", async () => {
+test("agent2api rows are attributed by client: credit claude/zcode, skip dsh/antigravity, keep unknown", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-agent2api-cc-"));
   const dbPath = path.join(dir, "agent2api.db");
   const queuePath = path.join(dir, "queue.jsonl");
@@ -131,13 +131,15 @@ test("agent2api rows are attributed by client: credit claude/zcode, skip dsh, ke
   // DeepSeek Harness records full input+cache in bot/usage.sqlite → dropped
   // from the gateway card instead of credited.
   insert.run(base + 90_000, "deepseek-harness", "glm-5.3-flash", "glm-5.3-flash", 50_000, 5_000, 55_000, 0, 200);
+  // Antigravity has its own exact usage ledger → dropped from the gateway card.
+  insert.run(base + 100_000, "Antigravity", "gemini-4-hydrogen", "gemini-4-hydrogen", 80_000, 2_000, 75_000, 200);
   // A client the parser does not know → gateway card.
   insert.run(base + 120_000, "other", "deepseek-flash", "deepseek-v4-1-flash", 1_000, 100, 1_100, 0, 200);
   db.close();
 
   const cursors = {};
   const first = await parseAgent2ApiIncremental({ cursors, queuePath, dbPath, env: {} });
-  assert.equal(first.eventsAggregated, 3, "dsh is skipped; claude/zcode/other are counted");
+  assert.equal(first.eventsAggregated, 3, "dsh/antigravity are skipped; claude/zcode/other are counted");
 
   const rows = readQueueRows(queuePath);
   const byKey = Object.fromEntries(rows.map((r) => [`${r.source}|${r.model}`, r]));
@@ -155,7 +157,40 @@ test("agent2api rows are attributed by client: credit claude/zcode, skip dsh, ke
     !byKey["agent2api|glm-5.3-flash"],
     "deepseek-harness rows are dropped: its own ledger already meters input",
   );
+  assert.ok(
+    !byKey["agent2api|gemini-4-hydrogen"],
+    "antigravity rows are dropped: its own ledger already meters the same requests",
+  );
   const other = byKey["agent2api|deepseek-flash"];
   assert.ok(other, "unknown clients keep the gateway card (client_model first)");
   assert.equal(other.total_tokens, 1_100);
+});
+
+test("gateway client aliases cover every independently metered sync source", () => {
+  const expected = {
+    amp: "amp",
+    "DeepAI Code": "deepai",
+    devin: "devin",
+    "Devin CLI": "devin",
+    grok: "grok",
+    "Grok Build": "grok",
+    hermes: "hermes",
+    "Hermes Agent": "hermes",
+    jcode: "jcode",
+    opensquilla: "opensquilla",
+    vibe: "vibe",
+    "WorkBuddy AI": "workbuddy-ai",
+  };
+  for (const [client, source] of Object.entries(expected)) {
+    assert.equal(gatewayClientSource(client), source, client);
+  }
+});
+
+test("every sync source with its own ledger has a gateway attribution alias", () => {
+  const sync = fs.readFileSync(path.join(__dirname, "../src/commands/sync.js"), "utf8");
+  const sources = [...new Set([...sync.matchAll(/sourceAllowed\("([^"]+)"\)/g)].map((match) => match[1]))];
+  for (const source of sources) {
+    if (source === "agent2api" || source === "magpie") continue;
+    assert.ok(gatewayClientSource(source), `${source} is missing from GATEWAY_CLIENT_SOURCES`);
+  }
 });
