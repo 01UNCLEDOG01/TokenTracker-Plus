@@ -2,7 +2,9 @@
 
 const { PGlite } = require("@electric-sql/pglite");
 
-const backupTable = "tokentracker_hourly_agent2api_antigravity_backup_20261130";
+const backupTable = process.env.TOKENTRACKER_AGENT2API_BACKUP_TABLE
+  || "tokentracker_hourly_agent2api_antigravity_backup_20261130";
+if (!/^[a-z_][a-z0-9_]*$/.test(backupTable)) throw new Error("Unsafe backup table name");
 const dir = process.env.TOKENTRACKER_LOCAL_BACKEND_DIR || "/data";
 
 (async () => {
