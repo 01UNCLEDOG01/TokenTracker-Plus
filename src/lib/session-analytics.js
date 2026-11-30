@@ -191,7 +191,9 @@ const {
 // and only claims an id after non-zero usage so stale caches are rebuilt.
 // v50 adds MiniMax wall-clock speed, counts Qoder assistant turns without
 // usage, lists CodeArts sessions, and reads TRAE CN's per-request ledger.
-const SIDECAR_VERSION = 50;
+// v51 treats TRAE/TRAE CN as database-backed sources so every session is
+// retained across forced and warm rebuilds.
+const SIDECAR_VERSION = 51;
 const EDIT_TOOLS = new Set([
   "apply_patch",
   "edit",
