@@ -69,6 +69,12 @@ test("provider columns are derived from the same deduped scan as the totals", ()
   assert.match(writer, /bucket\[column\] \+= tokens/);
 });
 
+test("leaderboard snapshots and badge metrics share the Agent2API-deduped hourly scan", () => {
+  assert.equal((writer.match(/self_host_usage_hourly_dedup/g) || []).length, 2);
+  assert.match(writer, /FROM public\.self_host_usage_hourly_dedup\(\$1\)/);
+  assert.match(writer, /WITH hourly AS \(SELECT \* FROM public\.self_host_usage_hourly_dedup\(\$1\)\)/);
+});
+
 test("hosted refresh writes the same fork provider columns as the self-host writer", () => {
   // Two writers fill one table. If only one learns a new source the other
   // leaves that column null, and the leaderboard renders "-" for whoever the

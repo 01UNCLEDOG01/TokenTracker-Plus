@@ -149,6 +149,9 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // byte-identical usage buckets across devices and attribute the resulting
     // account-level set to the oldest active gateway-owning device.
     {id:"29-agent2api-cross-device-dedup",sql:read("migrations/20261130140000_self-host-agent2api-cross-device-dedup.sql")},
+    // Leaderboard snapshots and cloud-computed badge metrics scan hourly rows
+    // directly; give them the same Agent2API exact-copy dedup and owner ruling.
+    {id:"30-leaderboard-agent2api-dedup",sql:read("migrations/20261130150000_self-host-leaderboard-agent2api-dedup.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

@@ -874,24 +874,16 @@ async function main() {
         // per-provider splits and the models map are all folded from it in JS,
         // so a device row and an account row are computed by the same code.
         const grainRows = (await db.query(
-          "WITH hourly AS ("
-          + " SELECT DISTINCT ON (COALESCE(dm.machine_cluster_id, h.device_id::text), h.hour_start, h.source, h.model)"
-          + "   COALESCE(dm.machine_cluster_id, h.device_id::text) AS dev_id,"
-          + "   h.source, h.model, h.total_tokens, h.input_tokens, h.output_tokens,"
-          + "   h.cached_input_tokens, h.conversations, h.total_cost_usd"
-          + " FROM tokentracker_hourly h"
-          + " LEFT JOIN tokentracker_device_machine dm ON dm.device_id = h.device_id"
-          + " WHERE h.user_id = $1 AND h.hour_start >= $2 AND h.hour_start <= $3"
-          + " ORDER BY COALESCE(dm.machine_cluster_id, h.device_id::text), h.hour_start, h.source, h.model, h.total_tokens DESC, h.updated_at DESC"
-          + " )"
-          + " SELECT dev_id, source, model,"
+          "SELECT dev_id, source, model,"
           + " COALESCE(SUM(total_tokens),0)::bigint AS total_tokens,"
           + " COALESCE(SUM(input_tokens),0)::bigint AS input_tokens,"
           + " COALESCE(SUM(output_tokens),0)::bigint AS output_tokens,"
           + " COALESCE(SUM(cached_input_tokens),0)::bigint AS cached_input_tokens,"
           + " COALESCE(SUM(conversations),0)::bigint AS conversations,"
           + " COALESCE(SUM(total_cost_usd),0)::numeric AS estimated_cost_usd"
-          + " FROM hourly GROUP BY dev_id, source, model",
+          + " FROM public.self_host_usage_hourly_dedup($1)"
+          + " WHERE hour_start >= $2 AND hour_start <= $3"
+          + " GROUP BY dev_id, source, model",
           [user.id, fromIso, toIso],
         )).rows;
         const deviceBuckets = new Map();
@@ -964,14 +956,7 @@ async function main() {
       // newly crossed diamond lands one refresh tick later.
       try {
         const metrics = (await db.query(
-          "WITH hourly AS ("
-          + " SELECT DISTINCT ON (COALESCE(dm.machine_cluster_id, h.device_id::text), h.hour_start, h.source, h.model)"
-          + "   h.hour_start, h.source, h.model, h.total_tokens, h.output_tokens"
-          + " FROM tokentracker_hourly h"
-          + " LEFT JOIN tokentracker_device_machine dm ON dm.device_id = h.device_id"
-          + " WHERE h.user_id = $1"
-          + " ORDER BY COALESCE(dm.machine_cluster_id, h.device_id::text), h.hour_start, h.source, h.model, h.total_tokens DESC, h.updated_at DESC"
-          + "), days AS ("
+          "WITH hourly AS (SELECT * FROM public.self_host_usage_hourly_dedup($1)), days AS ("
           + " SELECT (hour_start AT TIME ZONE \'UTC\')::date AS day, SUM(total_tokens)::bigint AS tokens FROM hourly GROUP BY 1"
           + "), weeks AS ("
           + " SELECT date_trunc(\'week\', day) AS wk, SUM(tokens)::bigint AS tokens FROM days GROUP BY 1"

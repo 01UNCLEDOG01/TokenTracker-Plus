@@ -48,7 +48,8 @@ function buildSql({transactional=true}={}) {
       'account_summary_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)',
       'account_daily_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)',
       'account_heatmap_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)',
-      'account_model_breakdown_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)'] LOOP
+      'account_model_breakdown_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)',
+      'self_host_usage_hourly_dedup(uuid)'] LOOP
       IF to_regprocedure('public.'||v_name) IS NULL THEN RAISE EXCEPTION 'Installed function is missing: %',v_name; END IF;
       IF has_function_privilege('anon','public.'||v_name,'EXECUTE') OR
         has_function_privilege('authenticated','public.'||v_name,'EXECUTE') THEN
