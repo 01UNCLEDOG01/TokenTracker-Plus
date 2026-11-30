@@ -14,7 +14,16 @@ test("Windows background sync publishes through the authenticated local API", ()
   const publisher = read("TokenTrackerWin/LocalSyncPublisher.cs");
   const trayContext = read("TokenTrackerWin/TrayApplicationContext.cs");
 
-  assert.match(trayContext, /new\(\)\s*\{\s*Interval\s*=\s*5\s*\*\s*60\s*\*\s*1000\s*\}/);
+  // Ten-minute cadence (2026-12-01): the wake-up scans the local sources
+  // and pushes; the server enforces its own upload interval on top.
+  assert.match(
+    trayContext,
+    /private const int BackgroundSyncIntervalMs = 10 \* 60 \* 1000;/,
+  );
+  assert.match(
+    trayContext,
+    /_syncTimer = new\(\)\s*\{\s*Interval\s*=\s*BackgroundSyncIntervalMs\s*\}/,
+  );
   assert.match(trayContext, /_syncTimer\.Tick \+= \(_, _\) => TriggerBackgroundSync\(\)/);
   assert.match(
     trayContext,

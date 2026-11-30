@@ -67,21 +67,39 @@ async function buildFunctions(directory) {
       define:slug==="tokentracker-account-model-breakdown"?{CompressionStream:"undefined"}:{},
       platform:"neutral",target:"es2022",plugins:[ownDashboard],logLevel:"silent"});
     const imports=Array.from(runtimeImports).sort().map(specifier=>`${JSON.stringify(specifier)}: { __esModule: true, ...await import(${JSON.stringify(specifier)}) }`).join(",\n");
-    const code=`module.exports = async function(req) {
-  return await (async (__selfHostPlatformDeno) => {
-    const Deno = { env: { get(key) {
-      if (key === "INSFORGE_BASE_URL") return __selfHostPlatformDeno.env.get("INSFORGE_INTERNAL_URL") || __selfHostPlatformDeno.env.get(key);
-      if (key === "INSFORGE_SERVICE_ROLE_KEY") return __selfHostPlatformDeno.env.get(key) || __selfHostPlatformDeno.env.get("API_KEY");
-      return __selfHostPlatformDeno.env.get(key);
-    } } };
-    const __selfHostModules = { ${imports} };
-    const require = specifier => {
-      if (!Object.hasOwn(__selfHostModules,specifier)) throw new Error("Unknown self-host runtime module: " + specifier);
-      return __selfHostModules[specifier];
-    };
-    ${output.outputFiles[0].text}
-    return await __selfHostHandler.default(req);
-  })(Deno);
+    // The edge module is evaluated ONCE per process, not per request.
+    // The Deno shim needs an async scope (the runtime modules are imported
+    // with a top-level await), so the bundle text used to be inlined into the
+    // exported handler: every request re-evaluated the module, and with it
+    // the edge cache maps and the SDK import. The account views then had no
+    // edge cache at all on a self-hosted instance - every read paid a full
+    // aggregation (owner report 2026-12-01: the account panel fell back to
+    // local data on every read). Hoisting the module evaluation keeps the
+    // cache alive for the process lifetime, exactly like a Deno edge worker.
+    const code=`let __selfHostModulePromise = null;
+module.exports = async function(req) {
+  if (!__selfHostModulePromise) {
+    __selfHostModulePromise = (async (__selfHostPlatformDeno) => {
+      const Deno = { env: { get(key) {
+        if (key === "INSFORGE_BASE_URL") return __selfHostPlatformDeno.env.get("INSFORGE_INTERNAL_URL") || __selfHostPlatformDeno.env.get(key);
+        if (key === "INSFORGE_SERVICE_ROLE_KEY") return __selfHostPlatformDeno.env.get(key) || __selfHostPlatformDeno.env.get("API_KEY");
+        return __selfHostPlatformDeno.env.get(key);
+      } } };
+      const __selfHostModules = { ${imports} };
+      const require = specifier => {
+        if (!Object.hasOwn(__selfHostModules,specifier)) throw new Error("Unknown self-host runtime module: " + specifier);
+        return __selfHostModules[specifier];
+      };
+      ${output.outputFiles[0].text}
+      return __selfHostHandler.default;
+    })(Deno);
+    // A failed module init must not be sticky: the next request retries it.
+    __selfHostModulePromise.catch(() => { __selfHostModulePromise = null; });
+  }
+  const __selfHostHandlerFn = await __selfHostModulePromise;
+  const __selfHostResult = await __selfHostHandlerFn(req);
+  ${slug === "tokentracker-ingest" ? "if (__selfHostResult && __selfHostResult.status < 400) { globalThis.__ttAccountDataVersion = Number(globalThis.__ttAccountDataVersion || 0) + 1; }" : ""}
+  return __selfHostResult;
 };\n`;
     await fs.writeFile(path.join(directory,slug+".js"),code);
     entries.push({slug,file:slug+".js",public:slug==="tokentracker-device-flow-authorize" || slug==="tokentracker-device-flow-poll"});

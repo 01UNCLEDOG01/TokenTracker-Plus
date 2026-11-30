@@ -881,9 +881,13 @@ async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
 ): Promise<TraeEvidenceState> {
-  const cached = evidenceCache.get(userId);
+  // The fold evidence is cached per account, so the key must carry the data
+  // version as well: an upload that carries new evidence must be visible on
+  // the very next read instead of waiting out the evidence TTL.
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
-  const existing = evidenceInFlight.get(userId);
+  const existing = evidenceInFlight.get(evidenceKey);
   if (existing) return existing;
   const pending = (async () => {
     try {
@@ -920,7 +924,7 @@ async function fetchTraeEvidence(
             : (rates[mid - 1] + rates[mid]) / 2;
         }
       }
-      evidenceCache.set(userId, { fetchedAt: Date.now(), value: state });
+      evidenceCache.set(evidenceKey, { fetchedAt: Date.now(), value: state });
       if (evidenceCache.size > 64) {
         const oldest = evidenceCache.keys().next().value;
         if (oldest) evidenceCache.delete(oldest);
@@ -931,8 +935,8 @@ async function fetchTraeEvidence(
       // missing evidence keeps the ceiling and never fails the request.
       return {};
     }
-  })().finally(() => evidenceInFlight.delete(userId));
-  evidenceInFlight.set(userId, pending);
+  })().finally(() => evidenceInFlight.delete(evidenceKey));
+  evidenceInFlight.set(evidenceKey, pending);
   return pending;
 }
 

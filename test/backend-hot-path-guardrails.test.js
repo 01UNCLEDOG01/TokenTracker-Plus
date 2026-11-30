@@ -86,8 +86,19 @@ test("cloud account reads use the shared cached RPC instead of a device lookup p
     // readers name the symbols COMPACT_* instead of GROUPED_ROWS_*.
     assert.match(source, /const (?:groupedRows|compact)InFlight = new Map/u,
       `${file} must coalesce identical concurrent RPC reads`);
+    // The edge cache shields the database from old-client polling storms, so it
+    // stays SHORT: an upload that lands in another runtime cannot invalidate
+    // this cache, and the account view must show a fresh aggregate right after
+    // an upload. The five-minute freshness contract lives in the shared
+    // database cache (self-host step 31-account-cache-ttl), which IS
+    // invalidated on write.
     assert.match(source, /(?:GROUPED_ROWS|COMPACT)_TTL_MS = 30_000/u,
       `${file} must shield the backend from old-client polling storms`);
+    // The account readers cache their aggregate in-process, so the key must
+    // carry the data version: the self-host ingest handler bumps it after a
+    // successful upload, which drops the cached aggregate immediately.
+    assert.match(source, /__ttAccountDataVersion/u,
+      `${file} must key its aggregate cache by the account data version`);
     assert.match(source, /(?:GROUPED_ROWS|COMPACT)_STALE_IF_ERROR_MS = 5 \* 60_000/u,
       `${file} must retain a bounded stale fallback for transient 5xx responses`);
   }

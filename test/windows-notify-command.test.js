@@ -7,6 +7,22 @@ const cp = require("node:child_process");
 const { buildHookCommand, upsertClaudeUsageHooks, areClaudeUsageHooksConfigured } = require("../src/lib/claude-config");
 const { buildGeminiHookCommand } = require("../src/lib/gemini-config");
 
+// The hook must run in a REAL POSIX shell. On Windows the PATH can point at
+// C:\Windows\System32\bash.exe - the WSL launcher, which is not a shell and
+// cannot run the hook command at all. Prefer Git for Windows' bash when it is
+// installed, so this test measures the hook instead of the PATH order.
+function resolveBash() {
+  if (process.env.SHELL) return process.env.SHELL;
+  const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+  const gitBash = path.join(programFiles, "Git", "bin", "bash.exe");
+  try {
+    require("node:fs").accessSync(gitBash);
+    return gitBash;
+  } catch {
+    return "bash.exe";
+  }
+}
+
 test("Windows notify commands quote PowerShell literals and repair duplicate legacy hooks", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tt-windows-hooks-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -163,7 +179,7 @@ test("Windows portable hook command executes in PowerShell, cmd, and bash", { sk
   const runners = [
     ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]],
     ["cmd.exe", ["/d", "/s", "/c", command], { windowsVerbatimArguments: true }],
-    [process.env.SHELL || "bash.exe", ["-c", command]],
+    [resolveBash(), ["-c", command]],
   ];
   for (const [file, args, options] of runners) {
     const output = cp.execFileSync(file, args, { encoding: "utf8", windowsHide: true, ...options });

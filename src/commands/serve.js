@@ -381,7 +381,7 @@ function startNativeBackgroundSync({
 } = {}) {
   const normalizedShell = String(appShell || "").trim().toLowerCase();
   if (normalizedShell !== "windows") return null;
-  // The Windows tray host owns its five-minute background sync timer and
+  // The Windows tray host owns its ten-minute background sync timer and
   // receives completion events for the UI. Running this server-side fallback
   // as well creates two independent sync producers that contend on sync.lock,
   // leaving refreshes stale and needlessly expensive.

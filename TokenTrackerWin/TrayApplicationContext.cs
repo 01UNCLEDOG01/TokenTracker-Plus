@@ -102,7 +102,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     // Theme and tray state refresh independently of WebView script execution.
     private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 2000 };
-    private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = 5 * 60 * 1000 };
+    // Background cloud sync cadence. The server enforces its own upload
+    // interval (the sync command honours next_allowed_at / sync_interval_seconds),
+    // so this timer only decides how often the machine wakes up to scan the
+    // local sources and push. Every cycle is a full local scan (measured ~51s
+    // on this machine) and it evicts the cross-device aggregate cache on the
+    // cloud, so a shorter cadence only burns CPU and makes the account view
+    // colder. Ten minutes keeps the cross-device view within ~15 minutes
+    // (upload cadence + the 5 minute aggregate cache) while the local view
+    // stays live.
+    private const int BackgroundSyncIntervalMs = 10 * 60 * 1000;
+    private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = BackgroundSyncIntervalMs };
     // Coalesce timer, menu, and poller callbacks into the latest summary.
     private Task? _summaryRefreshTask;
     private bool _summaryRefreshRequested;

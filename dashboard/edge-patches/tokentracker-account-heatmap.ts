@@ -143,6 +143,14 @@ function decodeHeatmapWire(data: unknown): CompactDay[] {
   );
 }
 
+// The edge cache shields the database from old-client polling storms, so it
+// stays SHORT on purpose: an upload that lands in another runtime cannot
+// invalidate this cache, and the account view must show a fresh aggregate
+// right after an upload. The five-minute freshness contract therefore lives
+// in the shared database cache (self-host step 31-account-cache-ttl), which
+// IS invalidated on write. On the self-host backend the ingest handler
+// additionally bumps the in-process data version below, so this cache is
+// dropped the moment usage lands.
 const COMPACT_TTL_MS = 30_000;
 const COMPACT_STALE_IF_ERROR_MS = 5 * 60_000;
 const compactCache = new Map<string, { fetchedAt: number; days: CompactDay[] }>();
@@ -922,9 +930,13 @@ async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
 ): Promise<TraeEvidenceState> {
-  const cached = evidenceCache.get(userId);
+  // The fold evidence is cached per account, so the key must carry the data
+  // version as well: an upload that carries new evidence must be visible on
+  // the very next read instead of waiting out the evidence TTL.
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
-  const existing = evidenceInFlight.get(userId);
+  const existing = evidenceInFlight.get(evidenceKey);
   if (existing) return existing;
   const pending = (async () => {
     try {
@@ -961,21 +973,21 @@ async function fetchTraeEvidence(
             : (rates[mid - 1] + rates[mid]) / 2;
         }
       }
-      evidenceCache.set(userId, { fetchedAt: Date.now(), value: state });
+      evidenceCache.set(evidenceKey, { fetchedAt: Date.now(), value: state });
       if (evidenceCache.size > 64) {
         const oldest = evidenceCache.keys().next().value;
         if (oldest) evidenceCache.delete(oldest);
       }
       return state;
     } catch (error) {
-      const stale = evidenceCache.get(userId);
+      const stale = evidenceCache.get(evidenceKey);
       if (stale && Date.now() - stale.fetchedAt < COMPACT_STALE_IF_ERROR_MS) return stale.value;
       // Missing evidence must never fail the request: rows stay at the ceiling.
       console.error("trae evidence fetch failed", (error as Error).message);
       return {};
     }
-  })().finally(() => evidenceInFlight.delete(userId));
-  evidenceInFlight.set(userId, pending);
+  })().finally(() => evidenceInFlight.delete(evidenceKey));
+  evidenceInFlight.set(evidenceKey, pending);
   return pending;
 }
 
@@ -1109,7 +1121,7 @@ async function fetchDayCosts(
   tz: string | null,
   tzOffsetMinutes: number | null,
 ): Promise<Map<string, number>> {
-  const cacheKey = JSON.stringify([userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = dayCostCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.value;
   const existing = dayCostInFlight.get(cacheKey);
@@ -1193,7 +1205,7 @@ async function fetchHeatmapCompact(
   tz: string | null,
   tzOffsetMinutes: number | null,
 ): Promise<CompactDay[]> {
-  const cacheKey = JSON.stringify([userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = compactCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.days;
   const existing = compactInFlight.get(cacheKey);

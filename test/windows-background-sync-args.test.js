@@ -14,10 +14,21 @@ test("Windows background and manual sync keep separate execution paths", () => {
   const publisher = read("TokenTrackerWin/LocalSyncPublisher.cs");
   const trayContext = read("TokenTrackerWin/TrayApplicationContext.cs");
 
+  // The cadence is a contract: the tray wakes up every ten minutes to scan
+  // the local sources and push. It was five minutes before 2026-12-01; every
+  // cycle is a full local scan (measured ~51s on this machine) and it evicts
+  // the cross-device aggregate cache on the cloud, so a shorter cadence only
+  // burns CPU and makes the account view colder. The cross-device view can
+  // therefore lag up to ~15 minutes; the local view stays live.
   assert.match(
     trayContext,
-    /new\(\)\s*\{\s*Interval\s*=\s*5\s*\*\s*60\s*\*\s*1000\s*\}/,
-    "Windows tray background sync timer should remain a 5-minute timer",
+    /private const int BackgroundSyncIntervalMs = 10 \* 60 \* 1000;/,
+    "Windows tray background sync timer should be a 10-minute cadence",
+  );
+  assert.match(
+    trayContext,
+    /_syncTimer = new\(\)\s*\{\s*Interval\s*=\s*BackgroundSyncIntervalMs\s*\}/,
+    "Windows tray background sync timer should use the shared cadence constant",
   );
   assert.match(
     trayContext,

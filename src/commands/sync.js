@@ -610,7 +610,7 @@ const SYNC_SKIP_MARKER = "sync.skip.json";
 // Mid-run cursor checkpoint cadence (see createCursorCommitThrottle). 30s
 // bounds the worst-case lost progress of a killed run to half a minute while
 // keeping the atomic 20MB+ cursors write rare enough not to matter on a
-// five-minute cadence.
+// ten-minute cadence.
 const CURSOR_CHECKPOINT_INTERVAL_MS = 30_000;
 
 // A skipped sync used to exit 0 with no output whatsoever, so lock debris left
@@ -644,7 +644,7 @@ async function clearSyncSkip(trackerDir) {
 }
 
 // Mid-run cursor checkpoints. A full --all-local-sources sync can outlive the
-// Windows host's five-minute background deadline (stale cursors force slow
+// Windows host's ten-minute background deadline (stale cursors force slow
 // rescans), and a run that dies before the tail commit loses every parser's
 // in-memory progress — cursors.json then stays frozen and every later run
 // rescans from the same old watermark forever. The checkpoint persists
@@ -774,7 +774,7 @@ async function cmdSync(argv, context = {}) {
     const legacyGrokSignalPath = path.join(trackerDir, "tracker", "grok-last-session.json");
 
     // Native publication owns backlog and failure-backoff retries on its next
-    // five-minute tick. Remove any legacy detached retry marker immediately so
+    // ten-minute tick. Remove any legacy detached retry marker immediately so
     // an already-sleeping retry process observes the missing marker and exits.
     if (opts.publishAccount || !canUpload()) {
       await clearAutoRetry(trackerDir);
@@ -912,7 +912,7 @@ async function cmdSync(argv, context = {}) {
     // install. Escalate exactly the first eligible background run: fresh
     // installs have no persisted Codex buckets to repair, while retryable
     // failures remain reserved for an explicit full sync instead of turning
-    // every five-minute refresh into a deep historical scan.
+    // every ten-minute refresh into a deep historical scan.
     const backgroundCodexUsageMigrationEligible = Boolean(
       isBackgroundLightweightSync &&
       sourceAllowed("codex") &&
