@@ -55,6 +55,7 @@ test("Agent2API cloud guard is installed without shipping a production data repa
   assert.ok(steps().some((step) => step.id === "25-agent2api-antigravity-guard"));
   assert.ok(steps().some((step) => step.id === "26-agent2api-antigravity-alias-guard"));
   assert.ok(steps().some((step) => step.id === "27-agent2api-antigravity-model-map"));
+  assert.ok(steps().some((step) => step.id === "28-agent2api-antigravity-alias-grants"));
   assert.match(modelMapMigration, /tokentracker_agent2api_antigravity_model_aliases/);
   assert.match(modelMapMigration, /geminiproorchestratorg1pro/);
   assert.match(aliasMigration, /tokentracker_hourly_antigravity_model_key_idx/);
