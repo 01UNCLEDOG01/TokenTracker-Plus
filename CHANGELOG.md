@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [1.48.1] - 2026-11-30
+
 - **修复 Agent2API 重复计算 Antigravity 等客户端消耗**：网关归属表补齐 Antigravity、Amp、DeepAI、Devin、Grok、Hermes、JCode、OpenSquilla、Vibe、WorkBuddy AI 等独立账本来源；历史 Agent2API 卡片会在下次同步自动重建，已计入的重复行不再叠加。
 - **会话页补齐 MiniMax、Qoder、CodeArts 与 TRAE CN 数据**：MiniMax 增加明确标注的墙钟速率；Qoder 没有 `usage` 字段的真实助手回合也计入轮次和速率；CodeArts 接入与用量卡同源的 OpenCode 数据库；TRAE CN 改读每次请求账本，不再只统计回合最后一次调用；来源下拉同步补齐这些来源。
 - **修复 Qoder CN 用量卡在官方日结停更后显示 0**：官方每日数据缺失或过旧时，使用本地已记录请求数与历史实测锚点生成明确标注的 token 估算；请求数仍显示真实值，估算不会覆盖已有真实 token。
