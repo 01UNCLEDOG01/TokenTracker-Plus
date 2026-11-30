@@ -5,6 +5,7 @@ const fssync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
+const { once } = require("node:events");
 const { isDeepStrictEqual } = require("node:util");
 
 const crypto = require("node:crypto");
@@ -18127,24 +18128,6 @@ async function rebuildAgent2ApiCardFromUnknown({ cursors, queuePath, queueStateP
   }
 
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
-  const raw = fssync.existsSync(queuePath) ? fssync.readFileSync(queuePath, "utf8") : "";
-  const kept = [];
-  let removed = 0;
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      kept.push(line);
-      continue;
-    }
-    if (row && row.source === AGENT2API_SOURCE) {
-      removed += 1;
-      continue;
-    }
-    kept.push(line);
-  }
   const rebuilt = [...desired.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, totals]) => {
     const parsed = parseBucketKey(key);
     return JSON.stringify({
@@ -18163,14 +18146,45 @@ async function rebuildAgent2ApiCardFromUnknown({ cursors, queuePath, queueStateP
     });
   });
 
-  if (removed || rebuilt.length) {
+  if (fssync.existsSync(queuePath)) {
+    fssync.copyFileSync(queuePath, `${queuePath}.bak-agent2api-rebuild-${stamp}`);
+  }
+  const tmp = `${queuePath}.agent2api-rebuild.${process.pid}.${Date.now()}`;
+  const output = fssync.createWriteStream(tmp, { encoding: "utf8" });
+  let removed = 0;
+  try {
     if (fssync.existsSync(queuePath)) {
-      fssync.copyFileSync(queuePath, `${queuePath}.bak-agent2api-rebuild-${stamp}`);
+      const input = readline.createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of input) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          if (!output.write(`${line}\n`)) await once(output, "drain");
+          continue;
+        }
+        if (row && row.source === AGENT2API_SOURCE) {
+          removed += 1;
+          continue;
+        }
+        if (!output.write(`${line}\n`)) await once(output, "drain");
+      }
     }
-    const tmp = `${queuePath}.agent2api-rebuild.${process.pid}.${Date.now()}`;
-    const body = [...kept, ...rebuilt];
-    fssync.writeFileSync(tmp, body.length ? `${body.join("\n")}\n` : "", "utf8");
+    for (const line of rebuilt) {
+      if (!output.write(`${line}\n`)) await once(output, "drain");
+    }
+    const finished = once(output, "finish");
+    output.end();
+    await finished;
     fssync.renameSync(tmp, queuePath);
+  } catch (error) {
+    output.destroy();
+    try { fssync.unlinkSync(tmp); } catch { /* best effort */ }
+    throw error;
   }
 
   const hourlyState = normalizeHourlyState(cursors?.hourly);

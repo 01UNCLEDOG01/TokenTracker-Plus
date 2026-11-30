@@ -235,6 +235,46 @@ test("the repair only touches rows at or below the legacy ceiling", async () => 
   }
 });
 
+test("agent2api card rebuild streams the queue instead of loading it whole", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-gw-rebuild-stream-"));
+  const originalReadFileSync = fs.readFileSync;
+  try {
+    const dbPath = path.join(dir, "agent2api.db");
+    const queuePath = path.join(dir, "queue.jsonl");
+    writeDb(dbPath, [
+      [TS, "Antigravity", "gemini-4-hydrogen", "gemini-4-hydrogen", 80_000, 2_000, 75_000, 200],
+      [TS, "other", "glm-5.3-flash", "glm-5.3-flash", 1_000, 100, 0, 200],
+    ]);
+    fs.writeFileSync(queuePath, [
+      JSON.stringify({ source: "agent2api", model: "gemini-4-hydrogen", hour_start: HOUR, total_tokens: 82_000 }),
+      JSON.stringify({ source: "codex", model: "gpt-6", hour_start: HOUR, total_tokens: 123 }),
+    ].join("\n") + "\n");
+    const cursors = {
+      migrations: { [GATEWAY_ATTRIBUTION_REPAIR_KEY]: "done" },
+      agent2api: { version: 1, lastRowId: 2 },
+      hourly: { version: 3, buckets: {} },
+    };
+    fs.readFileSync = function patchedReadFileSync(file, ...args) {
+      if (path.resolve(String(file)) === path.resolve(queuePath)) {
+        throw new Error("whole-file queue read forbidden");
+      }
+      return originalReadFileSync.call(this, file, ...args);
+    };
+    const result = await rebuildAgent2ApiCardFromUnknown({ cursors, queuePath, dbPath });
+    assert.equal(result.skipped, false);
+    assert.equal(result.removed, 1);
+    assert.equal(result.rebuilt, 1);
+    fs.readFileSync = originalReadFileSync;
+    const rows = fs.readFileSync(queuePath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.ok(rows.some((row) => row.source === "codex" && row.total_tokens === 123));
+    assert.ok(rows.some((row) => row.source === "agent2api" && row.model === "glm-5.3-flash"));
+    assert.ok(!rows.some((row) => row.source === "agent2api" && row.model === "gemini-4-hydrogen"));
+  } finally {
+    fs.readFileSync = originalReadFileSync;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("agent2api card rebuild keeps exactly the unattributed rows and drops dead models", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-gw-rebuild-"));
   try {

@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+- **修复大队列下 Agent2API 历史重建失败**：队列超过 Node 单字符串 512MB 上限时，历史重建改为流式读写，不再一次性加载整队；旧版本已存在重复行的安装会在下次同步自动重建。
+
 ## [1.48.1] - 2026-11-30
 
 - **修复 Agent2API 重复计算 Antigravity 等客户端消耗**：网关归属表补齐 Antigravity、Amp、DeepAI、Devin、Grok、Hermes、JCode、OpenSquilla、Vibe、WorkBuddy AI 等独立账本来源；历史 Agent2API 卡片会在下次同步自动重建，已计入的重复行不再叠加。
