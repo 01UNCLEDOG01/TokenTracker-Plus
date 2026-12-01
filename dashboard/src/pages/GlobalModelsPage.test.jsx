@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import GlobalModelsPage from "./GlobalModelsPage.jsx";
 import { copy } from "../lib/copy";
@@ -31,3 +31,41 @@ it("shows unavailable AIHOT prices and evaluation coverage as dashes", async () 
   expect(within(row).getAllByRole("cell").slice(3).map((cell) => cell.textContent)).toEqual(Array(6).fill("—"));
   expect(within(row).queryByText("null%")).not.toBeInTheDocument();
 });
+
+it("预热 AIHOT 其余分类：只跑一次，且不与当前分类抢同一时刻", async () => {
+  const calls = [];
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const target = String(url);
+    calls.push(target);
+    return {
+      ok: true,
+      json: async () => (target.includes("aihot")
+        ? { category: "overall", items: [{ rank: 1, model: "warm-row", score: 1 }] }
+        : { items: [] }),
+    };
+  }));
+  render(<GlobalModelsPage />);
+  // 默认是 AA 榜：AIHOT 分类一个都不该被预取。
+  expect(calls.filter((u) => u.includes("aihot"))).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("tab", { name: copy("global_models.tab_aihot") }));
+  await screen.findByText("warm-row");
+
+  const aihotCategories = () => calls
+    .filter((u) => u.includes("aihot"))
+    .map((u) => new URL(u, "http://localhost").searchParams.get("category"));
+  await waitFor(() => {
+    expect(new Set(aihotCategories())).toEqual(
+      new Set(["overall", "coding", "reasoning", "professional", "knowledge"]),
+    );
+  });
+  const warmBurst = calls.filter((u) => u.includes("aihot")).length;
+  expect(warmBurst).toBe(5);
+
+  // 再切一个分类：只多发当前这一个请求，不会再来一轮预热。
+  fireEvent.click(screen.getByRole("tab", { name: copy("global_models.aihot_cat_coding") }));
+  await waitFor(() => expect(calls.filter((u) => u.includes("aihot")).length).toBe(warmBurst + 1));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls.filter((u) => u.includes("aihot"))).toHaveLength(warmBurst + 1);
+});
+

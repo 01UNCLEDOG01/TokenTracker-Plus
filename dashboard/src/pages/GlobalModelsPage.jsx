@@ -147,6 +147,23 @@ export default function GlobalModelsPage() {
   // overwrite the current one (the category guard would then park the view on
   // "loading" until the next click — the P2 the adversarial review caught).
   const aihotReqRef = useRef(0);
+  // 其余分类在后台错峰预取（2026-12-01）：点开 AIHOT 榜的人多半会在分类之间横跳，
+  // 而每个分类首次都要等服务端抓一整页（实测约 460ms）。第一个分类渲染完成之后，
+  // 再逐个把剩下的预热进服务端缓存——不等结果、不写组件状态；某个分类失败不影响
+  // 正在看的榜，也不会和当前请求同时去挤上游。
+  const aihotWarmStartedRef = useRef(false);
+  const warmAihotCategories = useCallback(async (currentCategory) => {
+    if (aihotWarmStartedRef.current) return;
+    aihotWarmStartedRef.current = true;
+    for (const category of AIHOT_CATEGORIES) {
+      if (category === currentCategory) continue;
+      try {
+        await fetch(`/functions/tokentracker-global-models-aihot?category=${category}`, { cache: "no-store" });
+      } catch {
+        /* 预热尽力而为：失败就让用户点到时再抓 */
+      }
+    }
+  }, []);
   const loadAihot = useCallback(async ({ force = false, category = "overall" } = {}) => {
     const reqId = ++aihotReqRef.current;
     try {
@@ -158,13 +175,15 @@ export default function GlobalModelsPage() {
       if (reqId !== aihotReqRef.current) return;
       setAihotData(body);
       if (body.error) setAihotError(body.error);
+      // 上游已经报错（断网/被墙）时不再预取其余分类，否则每类各等一次 25s 超时。
+      else void warmAihotCategories(category);
     } catch (err) {
       if (reqId !== aihotReqRef.current) return;
       setAihotError(err?.message || String(err));
     } finally {
       if (reqId === aihotReqRef.current) setAihotLoading(false);
     }
-  }, []);
+  }, [warmAihotCategories]);
 
   useEffect(() => {
     if (board !== "aihot" || aihotStartedRef.current) return;

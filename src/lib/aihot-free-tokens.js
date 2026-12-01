@@ -22,6 +22,16 @@ const SOURCE_NAME = "AIHOT Token 羊毛";
 const SCHEMA = 1;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 25_000;
+// 见 global-models.js 同名字段：上游失败后的冷却窗口 + 单飞刷新。
+const FAILURE_COOLDOWN_MS = 60_000;
+let refreshInFlight = null;
+let recentFailure = null;
+
+// 后台刷新推迟到响应写完之后再起（理由同 global-models.js 的 refreshLater）。
+function refreshLater(run) {
+  const timer = setTimeout(run, 0);
+  timer.unref?.();
+}
 
 function cachePath(home) {
   const override = process.env.TOKENTRACKER_HOME;
@@ -179,11 +189,43 @@ async function fetchAihotFreeTokens({
   nowMs = Date.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
   force = false,
+  // 有快照就立即返回、刷新丢到后台（口径同 global-models.js）。福利指南首屏会
+  // 顺手取这份快照，让它挡在请求路径上只会把页面拖慢。
+  serveStaleImmediately = false,
 } = {}) {
   const cached = readCache(home);
   if (!force && cached && Number.isFinite(Number(cached.fetched_at_ms)) && nowMs - Number(cached.fetched_at_ms) < CACHE_TTL_MS) {
     return { ...cached, stale: false };
   }
+  if (!force && serveStaleImmediately) {
+    if (cached) {
+      refreshLater(() => { void refreshAihotFreeTokens({ home, fetchImpl, nowMs, timeoutMs }); });
+      return { ...cached, stale: false };
+    }
+    if (recentFailure && nowMs - recentFailure.atMs < FAILURE_COOLDOWN_MS) {
+      return {
+        ...emptySnapshot(),
+        stale: false,
+        error: recentFailure.message,
+        retry_after_ms: FAILURE_COOLDOWN_MS - (nowMs - recentFailure.atMs),
+      };
+    }
+  }
+  return fetchAndCacheAihotFreeTokens({ home, fetchImpl, nowMs, timeoutMs, cached });
+}
+
+/** 后台刷新（不经请求等待），并发时只打一次上游。 */
+function refreshAihotFreeTokens({ home, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = fetchAndCacheAihotFreeTokens({ home, fetchImpl, nowMs, timeoutMs, cached: readCache(home) })
+    .catch(() => null)
+    .finally(() => {
+      refreshInFlight = null;
+    });
+  return refreshInFlight;
+}
+
+async function fetchAndCacheAihotFreeTokens({ home, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS, cached = null }) {
   try {
     const res = await fetchImpl(SOURCE_URL, {
       headers: {
@@ -198,15 +240,19 @@ async function fetchAihotFreeTokens({
     const loader = parseFreeTokensPage(html);
     const snapshot = buildSnapshot(loader, cached, nowMs);
     writeCache(home, snapshot);
+    recentFailure = null;
     return { ...snapshot, stale: false };
   } catch (error) {
-    if (cached) return { ...cached, stale: true, error: error?.message || "fetch failed" };
-    return { ...emptySnapshot(), stale: false, error: error?.message || "fetch failed" };
+    const message = error?.message || "fetch failed";
+    recentFailure = { atMs: nowMs, message };
+    if (cached) return { ...cached, stale: true, error: message };
+    return { ...emptySnapshot(), stale: false, error: message };
   }
 }
 
 module.exports = {
   CACHE_TTL_MS,
+  FAILURE_COOLDOWN_MS,
   SCHEMA,
   SOURCE_NAME,
   SOURCE_URL,
@@ -215,6 +261,7 @@ module.exports = {
   emptySnapshot,
   extractEnqueueFragments,
   fetchAihotFreeTokens,
+  refreshAihotFreeTokens,
   normalizeDeal,
   parseFreeTokensPage,
 };

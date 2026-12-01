@@ -26,6 +26,16 @@ const SOURCE_NAME = "AIHOT Leaderboard";
 const SCHEMA = 2;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 25_000;
+// 见 global-models.js 同名字段：上游失败后的冷却窗口 + 单飞刷新。
+const FAILURE_COOLDOWN_MS = 60_000;
+const refreshesInFlight = new Map();
+const recentFailures = new Map();
+
+// 后台刷新推迟到响应写完之后再起（理由同 global-models.js 的 refreshLater）。
+function refreshLater(run) {
+  const timer = setTimeout(run, 0);
+  timer.unref?.();
+}
 
 // AIHOT ships one SSR page per category tab (owner request 2026-11-03: surface
 // all five boards, not just 综合). Key → path segment + zh label; "overall" is
@@ -168,14 +178,63 @@ async function fetchAihotModels({
   nowMs = Date.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
   force = false,
+  // 有快照就立即返回、刷新丢到后台（口径同 global-models.js）。
+  serveStaleImmediately = false,
 } = {}) {
   const key = categoryKey(category);
+  const cacheFile = cachePath(home, key);
   const cached = readCache(home, key);
   if (!force && cached && Number.isFinite(Number(cached.fetched_at_ms)) && nowMs - Number(cached.fetched_at_ms) < CACHE_TTL_MS) {
     // Normalize defensive fields so every served snapshot carries its category
     // even if it was written by a path that somehow omitted them.
     return { ...cached, category: cached.category || key, category_label: cached.category_label || CATEGORIES[key].label, stale: false };
   }
+  if (!force && serveStaleImmediately) {
+    if (cached) {
+      refreshLater(() => { void refreshAihotModels({ home, category: key, fetchImpl, nowMs, timeoutMs }); });
+      return { ...cached, category: cached.category || key, category_label: cached.category_label || CATEGORIES[key].label, stale: false };
+    }
+    const failure = recentFailures.get(cacheFile);
+    if (failure && nowMs - failure.atMs < FAILURE_COOLDOWN_MS) {
+      return {
+        ...emptyBoard(key),
+        error: failure.message,
+        retry_after_ms: FAILURE_COOLDOWN_MS - (nowMs - failure.atMs),
+      };
+    }
+  }
+  return fetchAndCacheAihotModels({ home, key, fetchImpl, nowMs, timeoutMs, cached });
+}
+
+function emptyBoard(key) {
+  return {
+    schema: SCHEMA,
+    fetched_at_ms: null,
+    updated_at: null,
+    source: SOURCE_NAME,
+    source_url: categorySourceUrl(key),
+    category: key,
+    category_label: CATEGORIES[key].label,
+    items: [],
+    stale: false,
+  };
+}
+
+/** 后台刷新（不经请求等待），同一分类并发时只打一次上游。 */
+function refreshAihotModels({ home, category = "overall", fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const key = categoryKey(category);
+  const cacheFile = cachePath(home, key);
+  const running = refreshesInFlight.get(cacheFile);
+  if (running) return running;
+  const promise = fetchAndCacheAihotModels({ home, key, fetchImpl, nowMs, timeoutMs, cached: readCache(home, key) })
+    .catch(() => null)
+    .finally(() => refreshesInFlight.delete(cacheFile));
+  refreshesInFlight.set(cacheFile, promise);
+  return promise;
+}
+
+async function fetchAndCacheAihotModels({ home, key, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS, cached = null }) {
+  const cacheFile = cachePath(home, key);
   const sourceUrl = categorySourceUrl(key);
   try {
     const res = await fetchImpl(sourceUrl, {
@@ -201,26 +260,19 @@ async function fetchAihotModels({
       items,
     };
     writeCache(home, key, snapshot);
+    recentFailures.delete(cacheFile);
     return { ...snapshot, stale: false };
   } catch (error) {
-    if (cached) return { ...cached, category: cached.category || key, category_label: cached.category_label || CATEGORIES[key].label, stale: true, error: error?.message || "fetch failed" };
-    return {
-      schema: SCHEMA,
-      fetched_at_ms: null,
-      updated_at: null,
-      source: SOURCE_NAME,
-      source_url: sourceUrl,
-      category: key,
-      category_label: CATEGORIES[key].label,
-      items: [],
-      stale: false,
-      error: error?.message || "fetch failed",
-    };
+    const message = error?.message || "fetch failed";
+    recentFailures.set(cacheFile, { atMs: nowMs, message });
+    if (cached) return { ...cached, category: cached.category || key, category_label: cached.category_label || CATEGORIES[key].label, stale: true, error: message };
+    return { ...emptyBoard(key), error: message };
   }
 }
 
 module.exports = {
   fetchAihotModels,
+  refreshAihotModels,
   parseAihotBoard,
   parseRow,
   stripTags,
@@ -229,6 +281,7 @@ module.exports = {
   categorySourceUrl,
   CATEGORIES,
   CACHE_TTL_MS,
+  FAILURE_COOLDOWN_MS,
   SCHEMA,
   SOURCE_URL,
   SOURCE_NAME,

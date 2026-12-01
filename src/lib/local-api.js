@@ -2854,6 +2854,39 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
 
   let _achievementsCache = null;
   const ACHIEVEMENTS_CACHE_TTL_MS = 15000;
+  // usage_gaps（三态用量门禁）的输入是本机 session sidecar，实测 54.5MB：同步读 +
+  // JSON.parse 3.2s、聚合 0.4s。这段原本每次请求都重算，而它挂在
+  // /functions/tokentracker-usage-limits 的请求路径上——单线程服务被整段同步占住，
+  // 同一时刻的其它端点（用量日结、模型明细、用户状态）全都跟着卡住，用量页于是
+  // 一直停在「加载中」。这里按 sidecar 版本（mtime+size）+ TTL 缓存这份小结果：
+  // 只有 sidecar 真的变了才重读，门禁口径不变（它本来就是分钟级信号）。
+  let _usageGapsCache = { key: null, atMs: 0, value: null };
+  const USAGE_GAPS_CACHE_TTL_MS = 5 * 60 * 1000;
+  // 返回值里的 sidecarMtimeMs 供调用方判断「索引是否滞后」，0 表示没有 sidecar。
+  async function readUsageGapsCached({ sidecarPath, timeZone, offsetMinutes, readSidecar, computeGaps, loadQueueRows }) {
+    let stamp = "missing";
+    let sidecarMtimeMs = 0;
+    try {
+      const stat = fs.statSync(sidecarPath);
+      stamp = `${Math.round(stat.mtimeMs)}:${stat.size}`;
+      sidecarMtimeMs = stat.mtimeMs;
+    } catch {
+      /* 无 sidecar：仍然走一次空读，结果按 "missing" 缓存，避免每次请求都重试 */
+    }
+    const key = `${stamp}|${timeZone}|${offsetMinutes}`;
+    const nowMs = Date.now();
+    if (_usageGapsCache.key === key && nowMs - _usageGapsCache.atMs < USAGE_GAPS_CACHE_TTL_MS) {
+      return { gaps: _usageGapsCache.value, sidecarMtimeMs };
+    }
+    const gaps = computeGaps({
+      sessions: readSidecar(sidecarPath),
+      queueRows: await loadQueueRows(),
+      timeZone,
+      offsetMinutes,
+    });
+    _usageGapsCache = { key, atMs: nowMs, value: gaps };
+    return { gaps, sidecarMtimeMs };
+  }
   // ── account badge sync (成就跨设备并集, 站主 2026-11-13) ──────────────────
   // Achievements stay computed from THIS device's queue (sessions, projects,
   // JoyCode / raccoon ledgers only exist locally). The instance holds the
@@ -6240,6 +6273,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         home: os.homedir(),
         fetchImpl: fetch,
         force: url.searchParams.get("refresh") === "1",
+        // 过期快照先发、后台再刷：把上游那 1 秒（被墙时 25 秒）从首屏路径上摘掉。
+        serveStaleImmediately: true,
       }));
       return true;
     }
@@ -6252,6 +6287,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         category: url.searchParams.get("category") || "overall",
         fetchImpl: fetch,
         force: url.searchParams.get("refresh") === "1",
+        serveStaleImmediately: true,
       }));
       return true;
     }
@@ -6263,6 +6299,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         home: os.homedir(),
         fetchImpl: fetch,
         force: url.searchParams.get("refresh") === "1",
+        serveStaleImmediately: true,
       }));
       return true;
     }
@@ -6405,18 +6442,17 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           const { computeSourceUsageGaps } = require("./source-usage-gap");
           const { buildSessionAnalytics, readSessionSidecar } = require("./session-analytics");
           const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
-          const gaps = computeSourceUsageGaps({
-            sessions: readSessionSidecar(sidecarPath),
-            queueRows: await loadSessionQueueRows(),
+          const { gaps, sidecarMtimeMs } = await readUsageGapsCached({
+            sidecarPath,
             timeZone: tzCtx.timeZone,
             offsetMinutes: tzCtx.offsetMinutes,
+            readSidecar: readSessionSidecar,
+            computeGaps: computeSourceUsageGaps,
+            loadQueueRows: () => loadSessionQueueRows(),
           });
-          let sidecarStale = true;
-          try {
-            sidecarStale = Date.now() - fs.statSync(sidecarPath).mtimeMs > 15 * 60_000;
-          } catch { /* 无 sidecar 视为陈旧 */ }
-          if (sidecarStale) void buildSessionAnalytics({ force: false }).catch(() => {});
           usageGaps = gaps;
+          const sidecarStale = !sidecarMtimeMs || Date.now() - sidecarMtimeMs > 15 * 60_000;
+          if (sidecarStale) void buildSessionAnalytics({ force: false }).catch(() => {});
         } catch (gapError) {
           console.warn("[LocalAPI] usage gap gate failed:", gapError?.message || gapError);
         }

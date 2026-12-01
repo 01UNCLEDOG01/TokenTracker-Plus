@@ -24,6 +24,21 @@ const SOURCE_NAME = "Artificial Analysis Intelligence Index";
 const SCHEMA = 4;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 25_000;
+// 上游刚失败过的冷却窗口：没有快照时，同一源在窗口内不再重试。
+// 没有它，被墙/断网的用户每开一次页面就要等满 25 秒超时（站主 2026-12-01
+// 反馈「首次加载全球模型榜特别慢」，实测正是这条路径）。
+const FAILURE_COOLDOWN_MS = 60_000;
+
+// 单飞：同一份快照的并发刷新只打一次上游。
+const refreshesInFlight = new Map();
+const recentFailures = new Map();
+
+// 后台刷新推迟到响应写完之后再起：undici 首次初始化连接池要一两百毫秒，
+// 同步起刷新会把这笔开销算到用户那次请求头上（实测过期缓存仍要 331ms）。
+function refreshLater(run) {
+  const timer = setTimeout(run, 0);
+  timer.unref?.();
+}
 
 // AA names the lab behind every model (modelCreatorName) and ships a brand
 // colour per lab. Which mark renders for which lab is decided in the dashboard,
@@ -160,11 +175,61 @@ async function fetchGlobalModels({
   nowMs = Date.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
   force = false,
+  // 有快照就立即返回、刷新丢到后台（stale-while-revalidate）。默认关闭，让
+  // 单元测试保持「调用即决定结果」的确定性；本地服务端会显式打开。
+  serveStaleImmediately = false,
 } = {}) {
+  const cacheFile = cachePath(home);
   const cached = readCache(home);
-  if (!force && cached && Number.isFinite(Number(cached.fetched_at_ms)) && nowMs - Number(cached.fetched_at_ms) < CACHE_TTL_MS) {
+  const cachedAt = Number(cached?.fetched_at_ms);
+  if (!force && cached && Number.isFinite(cachedAt) && nowMs - cachedAt < CACHE_TTL_MS) {
     return { ...cached, stale: false };
   }
+  if (!force && serveStaleImmediately) {
+    if (cached) {
+      refreshLater(() => { void refreshGlobalModels({ home, fetchImpl, nowMs, timeoutMs }); });
+      return { ...cached, stale: false };
+    }
+    const failure = recentFailures.get(cacheFile);
+    if (failure && nowMs - failure.atMs < FAILURE_COOLDOWN_MS) {
+      return { ...emptySnapshot(), error: failure.message, retry_after_ms: FAILURE_COOLDOWN_MS - (nowMs - failure.atMs) };
+    }
+  }
+  return fetchAndCacheGlobalModels({ home, fetchImpl, nowMs, timeoutMs, cached });
+}
+
+function emptySnapshot() {
+  return {
+    schema: SCHEMA,
+    fetched_at_ms: null,
+    updated_at: null,
+    source: SOURCE_NAME,
+    source_url: SOURCE_URL,
+    items: [],
+    stale: false,
+  };
+}
+
+/** 后台刷新（不经请求等待），同一份快照并发时只打一次上游。 */
+function refreshGlobalModels({ home, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  const cacheFile = cachePath(home);
+  const running = refreshesInFlight.get(cacheFile);
+  if (running) return running;
+  const promise = fetchAndCacheGlobalModels({
+    home,
+    fetchImpl,
+    nowMs,
+    timeoutMs,
+    cached: readCache(home),
+  })
+    .catch(() => null)
+    .finally(() => refreshesInFlight.delete(cacheFile));
+  refreshesInFlight.set(cacheFile, promise);
+  return promise;
+}
+
+async function fetchAndCacheGlobalModels({ home, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS, cached = null }) {
+  const cacheFile = cachePath(home);
   try {
     const res = await fetchImpl(SOURCE_URL, {
       headers: {
@@ -190,30 +255,26 @@ async function fetchGlobalModels({
       items,
     };
     writeCache(home, snapshot);
+    recentFailures.delete(cacheFile);
     return { ...snapshot, stale: false };
   } catch (error) {
-    if (cached) return { ...cached, stale: true, error: error?.message || "fetch failed" };
-    return {
-      schema: SCHEMA,
-      fetched_at_ms: null,
-      updated_at: null,
-      source: SOURCE_NAME,
-      source_url: SOURCE_URL,
-      items: [],
-      stale: false,
-      error: error?.message || "fetch failed",
-    };
+    const message = error?.message || "fetch failed";
+    recentFailures.set(cacheFile, { atMs: nowMs, message });
+    if (cached) return { ...cached, stale: true, error: message };
+    return { ...emptySnapshot(), error: message };
   }
 }
 
 module.exports = {
   fetchGlobalModels,
+  refreshGlobalModels,
   buildBoard,
   normalizeModel,
   extractFlightPayload,
   extractInitialModels,
   cachePath,
   CACHE_TTL_MS,
+  FAILURE_COOLDOWN_MS,
   SCHEMA,
   SOURCE_URL,
   SOURCE_NAME,

@@ -1,6 +1,6 @@
 // 详情大卡（从 PerksPage.jsx 拆出，2026-11-14）：福利卡的完整渲染——徽标、
 // 截止日、富文本描述、来源/反馈行、领取按钮与补记日期。
-import React, { useCallback, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Gift,
   ExternalLink,
@@ -126,30 +126,121 @@ function renderRichText(text) {
 /// 差值超过 1px 即有溢出；ResizeObserver 兜宽度变化重排。无布局引擎（jsdom 两值
 /// 皆 0）时退回旧的长度启发式，测试两条路径都可覆盖。展开状态留在卡片实例上——
 /// 切页/筛选项变化重排时按新实例重置，可接受。
+///
+/// 测量分两层收敛（性能，2026-12-01）：
+///   ① 只量**快要出现在视口里**的卡片。一次进页面要挂 88 张卡，全量测量会把
+///      「是否出展开按钮」算成 88 份首屏工作，而用户第一眼只看得到 4 张——量
+///      屏外的没有任何收益。滚动到附近时 IntersectionObserver 再补测。
+///   ② 同一帧内的测量合批：先一次性读完所有高度（中间不写 DOM，浏览器只排版
+///      一次），再统一 setState 让 React 合并成一次渲染。读取由共享的单个
+///      ResizeObserver / IntersectionObserver 触发，卡片再多也只多两个观察器。
+const overflowJobs = new Map(); // 描述元素 → job，卡片卸载时移除
+const overflowHosts = new Map(); // 卡片元素 → 描述元素（观察卡片，不观察它自己）
+const overflowVisible = new WeakSet(); // 当前落在视口（含预取边距）内的描述元素
+let overflowFrame = 0;
+let overflowResizeObserver = null;
+let overflowIntersectionObserver = null;
+
+function flushOverflowMeasurements() {
+  overflowFrame = 0;
+  const jobs = [];
+  for (const [element, job] of overflowJobs) {
+    if (overflowVisible.has(element)) jobs.push(job);
+  }
+  // 先读后写：读取阶段不碰 DOM，整批共用一次布局。
+  const measured = jobs.map((job) => job.read());
+  jobs.forEach((job, index) => job.apply(measured[index]));
+}
+
+function scheduleOverflowMeasurements() {
+  if (overflowFrame) return;
+  overflowFrame = requestAnimationFrame(flushOverflowMeasurements);
+}
+
+function sharedOverflowResizeObserver() {
+  if (typeof ResizeObserver === "undefined") return null;
+  if (!overflowResizeObserver) {
+    overflowResizeObserver = new ResizeObserver((entries) => {
+      // 段落拿到布局盒 = 这张卡已经排过版（视口内、或 content-visibility 放行），
+      // 直接当成可见补一次；宽度变化也走这里重算。
+      for (const entry of entries) {
+        if (entry.contentRect.height > 0) overflowVisible.add(entry.target);
+      }
+      scheduleOverflowMeasurements();
+    });
+  }
+  return overflowResizeObserver;
+}
+
+// 观察的是**卡片**而不是描述段落：卡片带 content-visibility:auto，屏外的卡片连
+// 段落盒子都不会生成，直接观察段落会永远等不到回调（死锁）。卡片的占位盒子一直
+// 在，所以能正常进出视口；描述盒子一出现，ResizeObserver 会再补一次真测量。
+// 预取边距：卡片滚到视口上下各 600px 时就提前算好，滚动时按钮已经在位。
+function sharedOverflowIntersectionObserver() {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!overflowIntersectionObserver) {
+    overflowIntersectionObserver = new IntersectionObserver((entries) => {
+      let becameVisible = false;
+      for (const entry of entries) {
+        const target = overflowHosts.get(entry.target);
+        if (!target) continue;
+        if (entry.isIntersecting) {
+          overflowVisible.add(target);
+          becameVisible = true;
+        } else {
+          overflowVisible.delete(target);
+        }
+      }
+      if (becameVisible) scheduleOverflowMeasurements();
+    }, { rootMargin: "600px 0px" });
+  }
+  return overflowIntersectionObserver;
+}
+
 export function PerkCardDescription({ text }) {
   const [expanded, setExpanded] = useState(false);
   const [hasOverflow, setHasOverflow] = useState(false);
   const textRef = useRef(null);
 
-  const measure = useCallback(() => {
-    const el = textRef.current;
-    if (!el) return;
-    if (el.scrollHeight === 0 && el.clientHeight === 0) {
-      // jsdom/无布局引擎：没有可测的几何，退回长度启发式。
-      setHasOverflow(typeof text === "string" && text.length > 96);
-      return;
-    }
-    setHasOverflow(el.scrollHeight > el.clientHeight + 1);
-  }, [text]);
-
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (expanded) return undefined; // 展开态 clamp 已摘，保留收起时的判定即可
-    measure();
-    if (!textRef.current || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => measure());
-    observer.observe(textRef.current);
-    return () => observer.disconnect();
-  }, [expanded, measure]);
+    const element = textRef.current;
+    if (!element) return undefined;
+    const job = {
+      read: () => {
+        if (element.scrollHeight === 0 && element.clientHeight === 0) {
+          // 无布局引擎（jsdom）：没有可测的几何，退回长度启发式。
+          // 有布局引擎却拿不到几何 = 卡片内容被 content-visibility 跳过，等它
+          // 滚进视口时 ResizeObserver 会再来一次，这里先不要凭空出按钮。
+          if (document.documentElement.clientHeight > 0) return false;
+          return typeof text === "string" && text.length > 96;
+        }
+        return element.scrollHeight > element.clientHeight + 1;
+      },
+      apply: (next) => setHasOverflow(next),
+    };
+    overflowJobs.set(element, job);
+    // 没有 IntersectionObserver 的环境（旧运行时/测试）直接当可见，行为退回
+    // 「注册即测」——判定口径不变，只是全量。
+    const host = element.closest(".perk-card-cv") || element;
+    const intersection = sharedOverflowIntersectionObserver();
+    if (intersection) {
+      overflowHosts.set(host, element);
+      intersection.observe(host);
+    } else {
+      overflowVisible.add(element);
+      scheduleOverflowMeasurements();
+    }
+    const resize = sharedOverflowResizeObserver();
+    resize?.observe(element);
+    return () => {
+      overflowJobs.delete(element);
+      overflowVisible.delete(element);
+      if (overflowHosts.get(host) === element) overflowHosts.delete(host);
+      intersection?.unobserve(host);
+      resize?.unobserve(element);
+    };
+  }, [expanded, text]);
 
   return (
     <div className="mt-3">

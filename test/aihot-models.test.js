@@ -155,6 +155,74 @@ test("fetchAihotModels caches by TTL, serves stale on fetch failure, and honors 
   }
 });
 
+test("serveStaleImmediately answers from the expired snapshot and refreshes behind it", async () => {
+  const home = sandbox();
+  try {
+    const goodHtml = boardHtml([rowHtml({ slug: "m-1", rank: "01", name: "Model One", provider: "L1", score: 70 })]);
+    await fetchAihotModels({ home, nowMs: 1000, fetchImpl: async () => ({ ok: true, status: 200, text: async () => goodHtml }) });
+
+    let calls = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const served = await fetchAihotModels({
+      home,
+      category: "overall",
+      nowMs: 1000 + 2 * CACHE_TTL_MS,
+      serveStaleImmediately: true,
+      fetchImpl: async () => {
+        calls += 1;
+        await gate;
+        return { ok: true, status: 200, text: async () => goodHtml };
+      },
+    });
+    assert.equal(served.stale, false);
+    assert.equal(served.items.length, 1);
+    assert.equal(served.category, "overall");
+    // 刷新推迟到响应之后才起（见 refreshLater）
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(calls, 1, "the refresh runs in the background");
+
+    // Single-flight: a concurrent request rides the refresh already in progress.
+    const again = await fetchAihotModels({
+      home,
+      category: "overall",
+      nowMs: 1000 + 2 * CACHE_TTL_MS + 1,
+      serveStaleImmediately: true,
+      fetchImpl: async () => { calls += 1; return { ok: true, status: 200, text: async () => goodHtml }; },
+    });
+    assert.equal(again.items.length, 1);
+    assert.equal(calls, 1);
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } finally {
+    cleanup(home);
+  }
+});
+
+test("a cold failure is not retried inside the cooldown window", async () => {
+  const home = sandbox();
+  try {
+    let calls = 0;
+    const failing = async () => { calls += 1; throw new Error("offline"); };
+    const first = await fetchAihotModels({ home, nowMs: 1000, serveStaleImmediately: true, fetchImpl: failing });
+    assert.match(first.error, /offline/);
+    assert.deepEqual(first.items, []);
+    assert.equal(calls, 1);
+
+    const second = await fetchAihotModels({ home, nowMs: 2000, serveStaleImmediately: true, fetchImpl: failing });
+    assert.match(second.error, /offline/);
+    assert.equal(calls, 1, "no second upstream attempt inside the cooldown");
+    assert.ok(second.retry_after_ms > 0);
+
+    // 用户点刷新（force）必须仍然打到上游。
+    await fetchAihotModels({ home, nowMs: 2000, force: true, serveStaleImmediately: true, fetchImpl: failing });
+    assert.equal(calls, 2, "force bypasses the cooldown");
+  } finally {
+    cleanup(home);
+  }
+});
+
 test("fetchAihotModels reports an empty board with an error when nothing is cached", async () => {
   const home = sandbox();
   try {

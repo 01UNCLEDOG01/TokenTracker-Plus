@@ -175,6 +175,32 @@ async function cmdServe(argv) {
     (e) => process.stdout.write(`Pricing refresh warning: ${e?.message || e}\n`),
   );
 
+  // 2.2 Warm the three upstream snapshot sources the dashboard reads on demand
+  //     (全球模型榜两个榜 + 福利指南的 AIHOT 羊毛快照). Each one is a full-page
+  //     scrape: ~1.1s for Artificial Analysis, ~0.5s for AIHOT, and up to the
+  //     25s timeout when the host is unreachable. Serving that fetch from the
+  //     request path is exactly what made the first visit to those pages feel
+  //     stuck, so pay it here instead — in the background, after the listener
+  //     is up, and only for the default board (the other four AIHOT categories
+  //     warm on first switch).
+  setTimeout(() => {
+    const warmHome = os.homedir();
+    const warm = [
+      ["global models", () => require("../lib/global-models").fetchGlobalModels({ home: warmHome, fetchImpl: fetch })],
+      ["aihot models", () => require("../lib/aihot-models").fetchAihotModels({ home: warmHome, category: "overall", fetchImpl: fetch })],
+      ["aihot free tokens", () => require("../lib/aihot-free-tokens").fetchAihotFreeTokens({ home: warmHome, fetchImpl: fetch })],
+    ];
+    for (const [label, run] of warm) {
+      try {
+        Promise.resolve(run()).catch(() => {
+          markStartupStage(`snapshot-warmup-failed:${label}`);
+        });
+      } catch (_e) {
+        markStartupStage(`snapshot-warmup-failed:${label}`);
+      }
+    }
+  }, 4000);
+
   if (!dashboardDir) {
     process.stderr.write(
       [

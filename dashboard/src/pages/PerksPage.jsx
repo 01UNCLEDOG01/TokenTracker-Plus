@@ -341,11 +341,20 @@ export function PerksPage() {
     });
   }, [locale, searchQuery, selectedCategory, tierFilter]);
 
-  const claimedCount = matchedItems.filter((item) => isPerkClaimed(item, claims, claimDay, selectedCategory)).length;
-  const filteredItems = matchedItems.filter((item) => {
-    const claimed = isPerkClaimed(item, claims, claimDay, selectedCategory);
-    return claimFilter === "all" || (claimFilter === "claimed" ? claimed : !claimed);
-  });
+  // 稳定引用比省几次过滤更重要：这两个数组往下喂给 albumItems（再喂给卡册的
+  // 图标预取 effect）。以前每次渲染都新建数组 → albumItems 每次都重算 → 预取
+  // effect 每次都新建一批 Image()、重复解码品牌标徽，首屏因此多出上百次布局
+  // （实测 /perks 一次加载 160+ 次 layout）。
+  const { claimedCount, filteredItems } = useMemo(() => {
+    let claimed = 0;
+    const kept = [];
+    for (const item of matchedItems) {
+      const isClaimed = isPerkClaimed(item, claims, claimDay, selectedCategory);
+      if (isClaimed) claimed += 1;
+      if (claimFilter === "all" || (claimFilter === "claimed" ? isClaimed : !isClaimed)) kept.push(item);
+    }
+    return { claimedCount: claimed, filteredItems: kept };
+  }, [matchedItems, claims, claimDay, selectedCategory, claimFilter]);
 
   // 卡册排序：已收亮卡 > 累计亮度档 > A-Z 稳定序（AIHOT「越亮的越靠前」，
   // 截图里第一行亮卡第二行暗卡）。面值/折算值取映射 provider 的最新 AIHOT deal。

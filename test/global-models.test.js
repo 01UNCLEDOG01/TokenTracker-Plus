@@ -215,6 +215,79 @@ test("reports an explicit error when the page format changed", async () => {
   }
 });
 
+test("serveStaleImmediately answers from the expired snapshot and refreshes behind it", async () => {
+  const home = sandbox();
+  try {
+    await fetchGlobalModels({ home, nowMs: 1000, fetchImpl: async () => response(aaHtml(MODELS)) });
+
+    let calls = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const expiredAt = 1000 + 2 * CACHE_TTL_MS;
+    const served = await fetchGlobalModels({
+      home,
+      nowMs: expiredAt,
+      serveStaleImmediately: true,
+      fetchImpl: async () => {
+        calls += 1;
+        await gate;
+        return response(aaHtml(MODELS));
+      },
+    });
+    // The board the user sees is the expired snapshot, returned without waiting
+    // on the upstream page (the request that used to block for ~1s, or 25s when
+    // the host is unreachable).
+    assert.equal(served.stale, false);
+    assert.equal(served.items.length, 3);
+    // The refresh is deliberately deferred past the response, so it starts on
+    // the next tick rather than inside the request.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(calls, 1, "the refresh kicked off in the background");
+
+    // A second request while that refresh is still running reuses it instead of
+    // starting a second scrape — the single-flight guard.
+    const again = await fetchGlobalModels({
+      home,
+      nowMs: expiredAt + 1,
+      serveStaleImmediately: true,
+      fetchImpl: async () => { calls += 1; return response(aaHtml(MODELS)); },
+    });
+    assert.equal(again.items.length, 3);
+    assert.equal(calls, 1);
+
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  } finally {
+    cleanup(home);
+  }
+});
+
+test("a cold failure is not retried on every request", async () => {
+  const home = sandbox();
+  try {
+    let calls = 0;
+    const failing = async () => { calls += 1; throw new Error("offline"); };
+    const first = await fetchGlobalModels({ home, nowMs: 1000, serveStaleImmediately: true, fetchImpl: failing });
+    assert.match(first.error, /offline/);
+    assert.deepEqual(first.items, []);
+    assert.equal(calls, 1);
+
+    // Inside the cooldown window the request answers instantly from the recorded
+    // failure instead of waiting out another 25s timeout.
+    const second = await fetchGlobalModels({ home, nowMs: 2000, serveStaleImmediately: true, fetchImpl: failing });
+    assert.match(second.error, /offline/);
+    assert.equal(calls, 1, "no second upstream attempt inside the cooldown");
+    assert.ok(second.retry_after_ms > 0);
+
+    // Pressing 刷新 (force) must still go to the network.
+    const forced = await fetchGlobalModels({ home, nowMs: 2000, force: true, serveStaleImmediately: true, fetchImpl: failing });
+    assert.match(forced.error, /offline/);
+    assert.equal(calls, 2, "force bypasses the cooldown");
+  } finally {
+    cleanup(home);
+  }
+});
+
 test("flight decoding concatenates chunks before the array is read", () => {
   const models = [MODELS[0], MODELS[1]];
   const flight = `23:["$","div",null,{"initialModels":${JSON.stringify(models)}}]`;

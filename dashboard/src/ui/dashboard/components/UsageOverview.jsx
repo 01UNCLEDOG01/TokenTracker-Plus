@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { ChevronDown, Info, Loader2, RefreshCw, SquareArrowOutUpRight } from "lucide-react";
 
 // Solid (fill-based) monochrome all-tools mark — matches the fill-based
@@ -224,8 +224,6 @@ function UsageScopeSwitcher() {
 
 // Refresh button with rotation animation
 function RefreshButton({ loading, onClick }) {
-  const shouldReduceMotion = useReducedMotion();
-
   return (
     <Button
       variant="secondary"
@@ -235,21 +233,19 @@ function RefreshButton({ loading, onClick }) {
       aria-label={copy("usage.button.refresh")}
       className="w-8 p-0"
     >
-      <motion.span
+      {/* 旋转交给 CSS 动画（合成器跑，不动主线程）：早先用 framer-motion 每帧
+          写一次 inline transform，只要 loading 没落定就 60fps 一直在写——实测
+          用量页稳定态 5 秒内 720 次样式重算就是它，而且接口一旦卡住按钮会一直
+          转圈。视觉（匀速一圈）与减少动效偏好都与原来一致。 */}
+      <span
         aria-hidden="true"
-        animate={loading ? { rotate: 360 } : { rotate: 0 }}
-        transition={
-          loading && !shouldReduceMotion
-            ? { duration: 1, repeat: Infinity, ease: "linear" }
-            : { duration: 0.3 }
-        }
-        style={{ display: "inline-flex" }}
+        className={`inline-flex${loading ? " animate-spin motion-reduce:animate-none" : ""}`}
       >
         {/* Real arc geometry: the previous "↻" text glyph is a non-circular,
             font-dependent shape whose glyph-box center sits off the arc's
             visual center, so the spin wobbled instead of reading as a circle. */}
         <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
-      </motion.span>
+      </span>
     </Button>
   );
 }

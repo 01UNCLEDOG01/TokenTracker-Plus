@@ -177,6 +177,44 @@ test("a page without the stream payload errors, and an empty store stays empty",
   assert.throws(() => aihot.parseFreeTokensPage('<script>window.__reactRouterContext.streamController.enqueue("[1,2]");</script>'), /malformed|missing/);
 });
 
+test("serveStaleImmediately answers from the expired snapshot and refreshes behind it", async () => {
+  sandbox();
+  await aihot.fetchAihotFreeTokens({
+    nowMs: 1000,
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => fixturePage(SAMPLE_LOADER) }),
+  });
+
+  let calls = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const served = await aihot.fetchAihotFreeTokens({
+    nowMs: 1000 + 2 * aihot.CACHE_TTL_MS,
+    serveStaleImmediately: true,
+    fetchImpl: async () => {
+      calls += 1;
+      await gate;
+      return { ok: true, status: 200, text: async () => fixturePage(SAMPLE_LOADER) };
+    },
+  });
+  assert.equal(served.stale, false);
+  assert.equal(served.deal_count, 2, "the expired snapshot is served as-is");
+  // 刷新推迟到响应之后才起（见 refreshLater）
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 1, "the refresh runs in the background");
+
+  // Single-flight: a concurrent request rides the refresh already in progress.
+  const again = await aihot.fetchAihotFreeTokens({
+    nowMs: 1000 + 2 * aihot.CACHE_TTL_MS + 1,
+    serveStaleImmediately: true,
+    fetchImpl: async () => { calls += 1; return { ok: true, status: 200, text: async () => fixturePage(SAMPLE_LOADER) }; },
+  });
+  assert.equal(again.deal_count, 2);
+  assert.equal(calls, 1);
+
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+});
+
 test("multi-fragment streams are concatenated before decode", async () => {
   const flat = toStreamRoot(SAMPLE_LOADER);
   const payload = JSON.stringify(flat);
