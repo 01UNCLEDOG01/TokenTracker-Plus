@@ -121,6 +121,14 @@ test("WorkBuddy 双版保持绝版卡，DeepSeek 窗口与 Hy4 延期写进卡�
   assert.equal(cn.retired, true);
   assert.equal(cn.retiredActivityCount, 2);
   assert.match(cn.description, /Hy4 flash 已首发接入，限时免费延长至 2026-12-31 23:59/);
+  // 2026-12-02：成长计划积分有效期 30→7 天的新规必须留在卡面，旧「约 30 天」含糊口径不得回潮。
+  assert.equal(cn.checkedAt, "2026-12-02");
+  assert.match(cn.description, /成长计划积分有效期调整（2026-12-01 起）/);
+  assert.match(cn.description, /7 个自然日/);
+  assert.match(cn.description, /月初 500 基础积分与每日签到 100 积分不在此次调整范围/);
+  assert.match(cn.tips, /成长计划积分自 2026-12-01 起仅 7 个自然日有效/);
+  assert.match(cn.tags.join(" "), /7天有效/);
+  assert.doesNotMatch(cn.tips, /每日奖励积分约 30 天过期清零/);
 });
 
 test("绝版卡都带绝版活动计数，玻璃柜不再用领取次数代替", async () => {
