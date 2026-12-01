@@ -1,5 +1,6 @@
 import React from "react";
 import { act, fireEvent, render } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // The zoom modal pulls in use-trend-data (a .ts hook imported with a .js
@@ -236,6 +237,37 @@ describe("TrendMonitor", () => {
     const tooltip = container.querySelector('[data-trend-tooltip]');
     fireEvent.scroll(tooltip.querySelector('.overflow-y-auto'));
     expect(container.querySelector('[data-trend-tooltip]')).toBe(tooltip);
+  });
+
+  it("exposes a sessions drilldown for a pinned daily bar and a model link for that day", () => {
+    const models = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`model-${i}`, 100]));
+    const rows = [
+      { day: "2026-07-24", total_tokens: 800, models },
+      { day: "2026-07-25", total_tokens: 20 },
+    ];
+    const onSessionDrilldown = vi.fn();
+    const { container } = render(
+      <MemoryRouter>
+        <TrendMonitor rows={rows} period="week" showTimeZoneLabel={false} onSessionDrilldown={onSessionDrilldown} />
+      </MemoryRouter>,
+    );
+    const bar = container.querySelector('[role="button"]');
+    fireEvent.click(bar);
+    const dayLink = container.querySelector('a[href="/sessions?from=2026-07-24&to=2026-07-24&sort=tokens"]');
+    expect(dayLink).not.toBeNull();
+    const modelLink = container.querySelector('a[href="/sessions?from=2026-07-24&to=2026-07-24&sort=tokens&model=model-0"]');
+    expect(modelLink).not.toBeNull();
+    fireEvent.click(dayLink);
+    expect(onSessionDrilldown).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits the drilldown affordance when no handler is supplied", () => {
+    const { container } = render(
+      <TrendMonitor rows={[{ day: "2026-07-24", total_tokens: 800 }]} period="week" showTimeZoneLabel={false} />,
+    );
+    expect(container.querySelector("[data-trend-chart]")).toBeNull();
+    fireEvent.click(container.querySelector('[role="button"]'));
+    expect(container.querySelector('a[href^="/sessions"]')).toBeNull();
   });
 
   it("merges model segments whose names differ only by case", () => {

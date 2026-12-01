@@ -4,6 +4,12 @@ const { isUtf8 } = require("node:buffer");
 
 const BACKLOG_BYTES = 1_000_000;
 const CHUNK_BYTES = 64 * 1024;
+// The drain raises this marker around each upload request (see sync.js) and the
+// account view's pending overlay reads it (local-api.js): its presence means a
+// batch of local rows may already be applied cloud-side, so the overlay must
+// stand down rather than count those rows a second time. Lives in its own file
+// so queue.state.json's write timing stays the upload checkpoint's contract.
+const UPLOAD_INFLIGHT_FILE = "upload.inflight.json";
 const { TOKEN_COLUMNS } = require("./account-usage-dedup");
 
 function sessionSnapshotMs(row) {
@@ -131,4 +137,4 @@ async function compactPendingQueue({ queuePath, offset = 0, minPendingBytes = BA
   }
 }
 
-module.exports = { BACKLOG_BYTES, compactPendingQueue, iterateQueueLines, sessionSnapshotMs, snapshotKey };
+module.exports = { BACKLOG_BYTES, UPLOAD_INFLIGHT_FILE, compactPendingQueue, iterateQueueLines, sessionSnapshotMs, snapshotKey };

@@ -63,6 +63,8 @@
   "trend.monitor.predicted": "预测值",
   "trend.monitor.in_progress": "在途",
   "trend.monitor.daily_avg": "日均 {{cost}} / 天",
+  "trend.monitor.sessions": "查看当天相关会话",
+  "trend.monitor.model_sessions": "查看 {{model}} 的相关会话",
   "trend.zoom.open_aria": "展开全屏",
   "trend.zoom.close_aria": "关闭",
   "trend.zoom.badge": "趋势洞察",

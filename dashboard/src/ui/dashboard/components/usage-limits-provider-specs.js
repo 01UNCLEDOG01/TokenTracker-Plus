@@ -162,14 +162,16 @@ export const PROVIDER_LIMIT_SPECS = {
   },
   antigravity: {
     windows(data) {
-      // The owner watches the Gemini windows first: gemini weekly, gemini 5h,
-      // then the Claude channel. Order here drives the Limits page and the
-      // desktop surfaces, top to bottom.
+      // The owner watches the Gemini windows first, then the Claude channel,
+      // and within each channel the shorter 5h window sits above the weekly
+      // one because it drains sooner and needs watching (upstream TT #1162).
+      // Order here drives the Limits page and the desktop surfaces, top to
+      // bottom.
       return [
-        { key: "gemini-weekly", labelKey: "limits.label.antigravity_gemini_weekly", window: data.tertiary_window },
         { key: "gemini-5h", labelKey: "limits.label.antigravity_gemini_5h", window: data.quaternary_window },
-        { key: "claude-weekly", labelKey: "limits.label.antigravity_claude_weekly", window: data.primary_window },
+        { key: "gemini-weekly", labelKey: "limits.label.antigravity_gemini_weekly", window: data.tertiary_window },
         { key: "claude-5h", labelKey: "limits.label.antigravity_claude_5h", window: data.secondary_window },
+        { key: "claude-weekly", labelKey: "limits.label.antigravity_claude_weekly", window: data.primary_window },
       ];
     },
   },

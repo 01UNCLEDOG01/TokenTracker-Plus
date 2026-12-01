@@ -63,6 +63,8 @@
   "trend.monitor.predicted": "預測值",
   "trend.monitor.in_progress": "在途",
   "trend.monitor.daily_avg": "日均 {{cost}} / 天",
+  "trend.monitor.sessions": "查看當天相關工作階段",
+  "trend.monitor.model_sessions": "查看 {{model}} 的相關工作階段",
   "trend.zoom.open_aria": "展開全螢幕",
   "trend.zoom.close_aria": "關閉",
   "trend.zoom.badge": "趨勢洞察",

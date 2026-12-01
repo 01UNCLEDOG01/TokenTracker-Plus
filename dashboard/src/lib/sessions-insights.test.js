@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aggregateSessionPerformance, overlapsSessionDates, parseSessionFilters, scopeSessionsToRange, sessionModels, sortSessions, summarizeSessions } from "./sessions-insights";
+import { aggregateSessionPerformance, overlapsSessionDates, parseSessionFilters, scopeSessionsToRange, sessionModels, sortSessions, summarizeSessions, trendSessionsPath } from "./sessions-insights";
 
 describe("session statistics", () => {
   it("scopes cross-day tokens, cost and descendant totals using local calendar boundaries", () => {
@@ -78,5 +78,33 @@ describe("session statistics", () => {
     expect(sortSessions(rows, "cost").map((row) => row.session_hash)).toEqual(["expensive", "large", "recent"]);
     expect(sortSessions(rows, "tokens").map((row) => row.session_hash)).toEqual(["large", "recent", "expensive"]);
     expect(rows[0].session_hash).toBe("recent");
+  });
+
+  it("ranks a model drilldown by that model's usage within mixed sessions", () => {
+    const mixed = { session_hash: "mixed", total_tokens: 900,
+      model_usage: [{ model: "target", total_tokens: 120 }, { model: "TARGET ", total_tokens: 100 }] };
+    const focused = { session_hash: "focused", model: " TARGET", total_tokens: 200 };
+    expect(sortSessions([focused, mixed], "tokens", "Target")).toEqual([mixed, focused]);
+    expect(parseSessionFilters("?sort=tokens").sort).toBe("tokens");
+    expect(parseSessionFilters("?sort=recent").sort).toBeUndefined();
+  });
+
+  it("keeps speed ordering when a model filter is active", () => {
+    // "speed" has no per-model breakdown; a model filter must not silently
+    // downgrade it into a token-count ranking (the mixed session has the larger
+    // model share but the slower rate).
+    const mixed = { session_hash: "mixed", total_tokens: 900,
+      model_usage: [{ model: "target", total_tokens: 800 }],
+      performance: { estimated_output_tokens: 100, estimated_duration_ms: 10_000 } };
+    const focused = { session_hash: "focused", total_tokens: 200,
+      model_usage: [{ model: "target", total_tokens: 200 }],
+      performance: { estimated_output_tokens: 100, estimated_duration_ms: 1_000 } };
+    expect(sortSessions([mixed, focused], "speed", "target").map((row) => row.session_hash))
+      .toEqual(["focused", "mixed"]);
+  });
+
+  it("builds a day-scoped sessions drilldown link", () => {
+    expect(trendSessionsPath("2026-07-24")).toBe("/sessions?from=2026-07-24&to=2026-07-24&sort=tokens");
+    expect(trendSessionsPath("2026-07-24", "gpt-5.6-sol")).toBe("/sessions?from=2026-07-24&to=2026-07-24&sort=tokens&model=gpt-5.6-sol");
   });
 });

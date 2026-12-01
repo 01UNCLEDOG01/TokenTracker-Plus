@@ -101,6 +101,10 @@ export function sessionModels(session) {
   }];
 }
 
+export function sessionModelKey(model) {
+  return typeof model === "string" ? model.trim().toLowerCase() : "";
+}
+
 // Sessions whose own measured ratio falls under this are treated as failed or
 // abandoned wall-clock spans and excluded from the pooled speed (KI: 2026-10-25
 // 站主口径 — 速度为 0 的是失败对话，会污染数据). Real sessions measured 17-117 tok/s.
@@ -176,9 +180,21 @@ export function sessionDateMs(session) {
   return Number.isFinite(date) ? date : 0;
 }
 
-export function sortSessions(sessions, sort) {
+export function sortSessions(sessions, sort, model = "all") {
+  // A model drilldown ranks rows by that model's own share of the session
+  // rather than the session total, so a mixed-model session does not outrank a
+  // single-model one just because of unrelated traffic. Only cost and tokens
+  // have a per-model breakdown; "speed" and "recent" keep their own ordering
+  // even while a model filter is active.
+  const metric = sort === "cost" ? "cost_usd" : "total_tokens";
+  const modelKey = sessionModelKey(model);
+  const values = (sort === "cost" || sort === "tokens") && model !== "all" ? new Map(sessions.map((row) => [
+    row,
+    sessionModels(row).filter((usage) => sessionModelKey(usage.model) === modelKey)
+      .reduce((total, usage) => total + finiteValue(usage[metric]), 0),
+  ])) : null;
   return [...sessions].sort((a, b) => {
-    const difference = sort === "cost"
+    const difference = values ? values.get(b) - values.get(a) : sort === "cost"
       ? sessionOwnCost(b) - sessionOwnCost(a)
       : sort === "tokens"
         ? sessionOwnTokens(b) - sessionOwnTokens(a)
@@ -222,12 +238,20 @@ export function parseSessionFilters(search) {
   };
   const from = dateValue("from");
   const to = dateValue("to");
+  const sort = params.get("sort");
   return {
     source: SESSION_SOURCES.includes(source) ? source : "all",
     model: params.get("model") || "all",
     from,
     to,
+    ...(["cost", "tokens"].includes(sort) ? { sort } : {}),
   };
+}
+
+export function trendSessionsPath(day, model) {
+  const params = new URLSearchParams({ from: day, to: day, sort: "tokens" });
+  if (model) params.set("model", model);
+  return `/sessions?${params}`;
 }
 
 export function overlapsSessionDates(session, from, to) {

@@ -194,7 +194,7 @@ const {
   recordUploadSuccess,
   parseRetryAfterMs,
 } = require("../lib/upload-throttle");
-const { compactPendingQueue, iterateQueueLines, sessionSnapshotMs } = require("../lib/upload-queue");
+const { compactPendingQueue, iterateQueueLines, sessionSnapshotMs, UPLOAD_INFLIGHT_FILE } = require("../lib/upload-queue");
 const { readTraeEvidencePools, evidenceRowsForUpload } = require("../lib/trae-fold-evidence");
 const { persistQoderEstimateRows } = require("../lib/qoder-estimate-upload");
 const { persistVyceaiUsageRows } = require("../lib/vyceai-usage");
@@ -5018,6 +5018,61 @@ const AUTO_RETRY_MAX_DELAY_MS = 2 * 60 * 60 * 1000;
 const INGEST_SLUG = "tokentracker-ingest";
 const MAX_INGEST_BUCKETS = 500;
 
+// The account view must not pad a cloud read with local rows while a batch of
+// those rows may already be in the cloud: queue.state.json only learns about a
+// batch once that batch's response has landed, so the offset alone cannot say
+// "an upload is in flight". This marker is that signal, and its mere presence
+// (including one left behind by a killed process) keeps the overlay off until
+// the next drain clears it. Deliberately a SEPARATE file (UPLOAD_INFLIGHT_FILE,
+// shared with local-api.js): queue.state.json's write timing is a documented
+// contract for the upload checkpoint.
+async function markUploadInFlight(queueStatePath) {
+  try {
+    await writeJson(path.join(path.dirname(queueStatePath), UPLOAD_INFLIGHT_FILE), { since: new Date().toISOString() });
+  } catch {
+    // The overlay only ever loses credit here, never correctness.
+  }
+}
+async function clearUploadInFlight(queueStatePath) {
+  try {
+    await fs.unlink(path.join(path.dirname(queueStatePath), UPLOAD_INFLIGHT_FILE));
+  } catch {
+    // Never uploaded, or already cleared by another drain.
+  }
+}
+
+// queue.state.json's cloudBaselineOffset is the byte position the CLOUD is known
+// to hold this device's rows up to, and only this drain ever writes it. The
+// account view's pending overlay (src/lib/local-api.js + account-pending-overlay.js)
+// subtracts the rows before that position from this device's local delta, so a
+// watermark that disagrees with the offset - which every other cursor writer
+// (replay, repair, owner reset) produces - switches the overlay off instead of
+// letting it count uploaded rows twice.
+// A watermark is only ever established from a drain that actually confirmed a
+// batch with the cloud (`confirmed`). A drain that sent nothing, or that only
+// saw a definitive 4xx, must not reassert the old offset: after a lost response
+// the cloud may already hold rows past it, and reasserting would let the
+// overlay count those rows twice. Withholding the watermark only ever makes the
+// overlay under-report.
+async function markCloudBaseline(queueStatePath, state, { voidBaseline = false, confirmed = true } = {}) {
+  if (voidBaseline) delete state.cloudBaselineOffset;
+  else if (state.cloudBaselineOffset === (Number(state.offset) || 0)) {
+    await clearUploadInFlight(queueStatePath);
+    return;
+  } else if (!confirmed) {
+    await clearUploadInFlight(queueStatePath);
+    return;
+  } else state.cloudBaselineOffset = Number(state.offset) || 0;
+  state.updatedAt = new Date().toISOString();
+  try {
+    await writeJson(queueStatePath, state);
+  } catch {
+    // A state file we cannot write only costs the overlay its next round of
+    // credit; it can never make the overlay report a wrong number.
+  }
+  await clearUploadInFlight(queueStatePath);
+}
+
 async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, queueStatePath, maxBatches = 5, batchSize = 200, maxDurationMs = UPLOAD_BUDGET_MS, canUpload = () => true }) {
   const state = (await readJson(queueStatePath)) || { offset: 0 };
   let offset = Number(state.offset || 0);
@@ -5055,8 +5110,7 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
         if (result.nextOffset > offset) {
           offset = result.nextOffset;
           state.offset = offset;
-          state.updatedAt = new Date().toISOString();
-          await writeJson(queueStatePath, state);
+          await markCloudBaseline(queueStatePath, state);
         }
         break;
       }
@@ -5073,6 +5127,12 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) break;
       requestSignal = AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs)));
+      // Raise the in-flight marker before the request: the account view must not
+      // pad a cloud read with a delta while this batch may already be applied
+      // cloud-side. It stays raised across the rest of the drain (the next batch
+      // raises it again) and is cleared by the closing markCloudBaseline, so a
+      // process that dies mid-request leaves it for the next drain to clear.
+      await markUploadInFlight(queueStatePath);
       if (evidenceRows === null) {
         try {
           evidenceRows = evidenceRowsForUpload(await readTraeEvidencePools());
@@ -5117,6 +5177,7 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
 
       offset = result.nextOffset;
       state.offset = offset;
+      state.cloudBaselineOffset = offset;
       state.updatedAt = new Date().toISOString();
       await writeJson(queueStatePath, state);
     }
@@ -5125,11 +5186,25 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
     // offsets or the server cooldown. Other failures retain their retry path.
     const requestTimedOut = requestSignal?.aborted && requestSignal.reason?.name === "TimeoutError" &&
       (error === requestSignal.reason || error.name === "TimeoutError" || error.name === "AbortError");
+    // The pending overlay may only add rows the cloud does NOT hold, and an
+    // ambiguous failure (no response, a 5xx, a timeout) leaves that unknown: the
+    // server may have applied the batch while our offset never moved. Void the
+    // watermark so the overlay stands down. A 4xx is definitive - nothing was
+    // applied - so whatever watermark already stood is left untouched; either
+    // way this drain confirms nothing and must not reassert the offset.
+    const ambiguous = !Number.isFinite(Number(error?.status)) || Number(error.status) >= 500;
+    await markCloudBaseline(queueStatePath, state, { voidBaseline: ambiguous || requestTimedOut, confirmed: false });
     if (!requestTimedOut || batches === 0) {
       error.uploadResult = resultSoFar();
       throw error;
     }
   }
+  // Only a drain that got a confirming response from the cloud reasserts the
+  // watermark (the in-loop write already did when a batch landed). A no-op drain
+  // still calls through to clear a marker a killed process may have left, but
+  // must not rederive the watermark from an offset whose last attempt went
+  // unanswered.
+  await markCloudBaseline(queueStatePath, state, { confirmed: batches > 0 });
   return resultSoFar();
 }
 

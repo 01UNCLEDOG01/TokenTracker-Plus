@@ -72,8 +72,9 @@ function dayKeyOfHourStart(hourStart, offsetMinutes) {
 }
 
 // tokens per Beijing day, and per model within that day, clipped to the window.
-function buildBuckets(queueRows, { from, to, offsetMinutes }) {
-  const rows = qoderCnEstimatedRows(Array.isArray(queueRows) ? queueRows : []);
+// `rows` are already row-shaped; buildBuckets adapts the Qoder CN mirror rows
+// into them first. account-pending-overlay.js feeds this the same way.
+function buildBucketsFromRows(rows, { from, to, offsetMinutes }) {
   const byDay = new Map();
   let grand = 0;
   let grandCost = 0;
@@ -99,6 +100,10 @@ function buildBuckets(queueRows, { from, to, offsetMinutes }) {
     grandCost += cost;
   }
   return { byDay, grand, grandCost };
+}
+
+function buildBuckets(queueRows, options) {
+  return buildBucketsFromRows(qoderCnEstimatedRows(Array.isArray(queueRows) ? queueRows : []), options);
 }
 
 // `models` shows up as a {name: tokens} map in the daily/heatmap payloads and
@@ -326,11 +331,26 @@ function normalizeUsageSlug(usageSlug) {
  * estimate. Never throws: a shape we do not recognise is returned untouched.
  */
 function applyAccountViewQoderMerge(usageSlug, payload, { queueRows, searchParams, offsetMinutes = 480 } = {}) {
+  return applyAccountViewRowsMerge(usageSlug, payload, {
+    rows: qoderCnEstimatedRows(Array.isArray(queueRows) ? queueRows : []),
+    searchParams,
+    offsetMinutes,
+  });
+}
+
+/**
+ * The same fold for rows a caller already has in queue shape (no Qoder CN
+ * mirror involved): account-pending-overlay.js passes the not-yet-uploaded
+ * delta of this device's own rows. Keeping one dispatcher means every surface
+ * (daily, monthly, hourly, heatmap, summary, model breakdown) stays in step
+ * with the shapes it knows how to write into.
+ */
+function applyAccountViewRowsMerge(usageSlug, payload, { rows, searchParams, offsetMinutes = 480 } = {}) {
   try {
     if (!payload || typeof payload !== "object") return payload;
     const from = String(searchParams?.get("from") || payload.from || "");
     const to = String(searchParams?.get("to") || payload.to || "");
-    const buckets = buildBuckets(queueRows, { from, to, offsetMinutes });
+    const buckets = buildBucketsFromRows(rows, { from, to, offsetMinutes });
     if (!buckets.byDay.size) return payload;
     switch (normalizeUsageSlug(usageSlug)) {
       case "tokentracker-usage-model-breakdown": mergeModelBreakdown(payload, buckets); break;
@@ -347,4 +367,4 @@ function applyAccountViewQoderMerge(usageSlug, payload, { queueRows, searchParam
   }
 }
 
-module.exports = { applyAccountViewQoderMerge, buildBuckets, normalizeUsageSlug };
+module.exports = { applyAccountViewQoderMerge, applyAccountViewRowsMerge, buildBuckets, buildBucketsFromRows, normalizeUsageSlug };

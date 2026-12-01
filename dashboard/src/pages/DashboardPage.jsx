@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigationType } from "react-router-dom";
 import { useAccountView } from "../contexts/AccountViewContext.jsx";
 import { useActivityHeatmap } from "../hooks/use-activity-heatmap.js";
 import { useDashboardCardOrder } from "../hooks/use-dashboard-card-order.js";
@@ -75,6 +76,9 @@ import {
 } from "../lib/dashboard-refresh";
 
 const PERIODS = ["day", "week", "month", "total", "custom"];
+// Survives the unmount a Link triggers: records where the user was on the
+// dashboard so a browser Back can restore the same period and scroll offset.
+let trendReturnEntry = null;
 const DETAILS_DATE_KEYS = new Set(["day", "hour", "month"]);
 const DETAILS_PAGED_PERIODS = new Set(["day", "total", "custom"]);
 
@@ -356,9 +360,12 @@ export function DashboardPage({
   const mockNow = useMemo(() => getMockNow(), []);
   const cacheKey = publicMode ? null : auth?.userId || auth?.email || "default";
   // 打开默认「今日」（站主 2026-11-22：每次打开显示当日消耗，不再默认月）。
-  const [selectedPeriod, setSelectedPeriod] = useState("day");
-  const [customFrom, setCustomFrom] = useState(null);
-  const [customTo, setCustomTo] = useState(null);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [trendReturn] = useState(() => navigationType === "POP" && trendReturnEntry?.key === location.key ? trendReturnEntry : null);
+  const [selectedPeriod, setSelectedPeriod] = useState(trendReturn?.period ?? "day");
+  const [customFrom, setCustomFrom] = useState(trendReturn?.from ?? null);
+  const [customTo, setCustomTo] = useState(trendReturn?.to ?? null);
   const [customRangeOpen, setCustomRangeOpen] = useState(false);
   const period = screenshotMode ? "total" : selectedPeriod;
   const range = useMemo(() => {
@@ -785,6 +792,33 @@ export function DashboardPage({
   }, [daily, period, trendRows, useDailyTrend]);
   const trendFromForDisplay = useDailyTrend ? from : trendFrom;
   const trendToForDisplay = useDailyTrend ? to : trendTo;
+  // The sessions page is served only from the loopback API, so the trend
+  // drilldown is offered only when the dashboard itself reads local data: not a
+  // shared public link, the mock dataset, a screenshot render, or the
+  // cross-device account view (whose rows carry no per-session identity).
+  const canDrillIntoSessions = isLocalMode && !publicMode && !accountView && !mockEnabled && !screenshotMode &&
+    !selectedDevice;
+  const rememberTrendLocation = useCallback((event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const chart = event.currentTarget.closest("[data-trend-chart]");
+    trendReturnEntry = {
+      key: location.key, period: selectedPeriod, from: customFrom, to: customTo,
+      y: chart?.getBoundingClientRect().top ?? 0,
+    };
+  }, [location.key, selectedPeriod, customFrom, customTo]);
+
+  useEffect(() => {
+    if (!trendReturn || trendReturnEntry !== trendReturn || trendLoading || !trendRowsForDisplay?.length) return;
+    const frame = window.requestAnimationFrame(() => {
+      const chart = document.querySelector("[data-trend-chart]");
+      if (!chart) return;
+      const delta = chart.getBoundingClientRect().top - trendReturn.y;
+      const scroller = chart.closest("#app-main-content") ?? window;
+      if (delta) scroller.scrollBy({ top: delta, behavior: "instant" });
+      trendReturnEntry = null;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [trendReturn, trendLoading, trendRowsForDisplay, canDrillIntoSessions]);
 
   function renderDetailCell(row, key) {
     if (row?.future) return "—";
@@ -1620,6 +1654,7 @@ export function DashboardPage({
       trendFromForDisplay={trendFromForDisplay}
       trendToForDisplay={trendToForDisplay}
       trendZoomConfig={trendZoomConfig}
+      onSessionDrilldown={canDrillIntoSessions ? rememberTrendLocation : null}
       usageFrom={from}
       usageTo={to}
       earliestUsageDay={identityStartDate}

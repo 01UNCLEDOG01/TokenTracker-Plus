@@ -5,6 +5,8 @@ const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const { setImmediate: yieldToRequests } = require("node:timers/promises");
 const { createAsyncQueueReader } = require("./async-queue-reader");
+const { iterateQueueLines, UPLOAD_INFLIGHT_FILE } = require("./upload-queue");
+const { applyAccountViewPendingOverlay } = require("./account-pending-overlay");
 const { DEFAULT_BASE_URL, resolveRuntimeConfig, assertInsforgeRuntime, normalizeInstanceBaseUrl, clearDeviceIdentity, resetInstanceState } = require("./runtime-config");
 const {
   filterRowsByUsageScope,
@@ -21,6 +23,7 @@ const { getOrCreateMachineId, computeStableMachineId } = require("./machine-id")
 const { functionUrlFor, fetchFunctionResponse } = require("./function-url");
 const { createCloudDeviceTokenStore } = require("./cloud-device-token");
 const { parseBearerToken } = require("./bearer-token");
+const { t3QuotaSourceConfig, isT3QuotaAuthorized, buildT3QuotaResponse } = require("./t3-quota-source");
 const { writeJsonAtomicSync } = require("./atomic-json");
 const { inspectLock } = require("./fs");
 const { captureBadgeEarnedValues } = require("./badge-earned-values");
@@ -826,6 +829,63 @@ const readQueueData = createAsyncQueueReader({
   // wins whenever the new row actually reports usage.
   resolve: resolveQueueRow,
 });
+
+// The cross-device account view can only know what this device has uploaded, so
+// everything after queue.state.json's upload offset is missing from it: a device
+// whose upload window is spent shows a stale Today = 0 all day (upstream TT
+// #1132). This reads the two folds the pending overlay subtracts -
+//
+//   now      = every row, folded with the live reader's own key + supersede rules
+//   atUpload = the same fold limited to rows the cloud already holds
+//
+// One pass, because a key that no row after the watermark touched cancels out and
+// drops out of the delta anyway. The result is memoised per queue signature: the
+// account view fans out to several endpoints per refresh and only one should pay
+// for the parse.
+const overlayRowCache = new Map();
+
+async function readQueueOverlayRows(queuePath, baselineOffset) {
+  if (!Number.isSafeInteger(baselineOffset) || baselineOffset < 0) return null;
+  let handle = null;
+  let memoKey = "";
+  try {
+    const stat = fs.statSync(queuePath);
+    if (!stat.isFile()) return null;
+    memoKey = `${stat.size}:${stat.mtimeMs}:${baselineOffset}`;
+    const cached = overlayRowCache.get(queuePath);
+    if (cached?.key === memoKey) return cached.value;
+    handle = await fs.promises.open(queuePath, "r");
+    const size = Number((await handle.stat()).size);
+    const now = new Map();
+    const atUpload = new Map();
+    let position = 0;
+    for await (const line of iterateQueueLines(handle, 0, size)) {
+      // Leave a half-written tail to the next read, like every other queue reader.
+      if (!line.complete) break;
+      position += line.bytes.length;
+      const text = line.bytes.toString("utf8").trim();
+      if (!text) continue;
+      let raw;
+      try { raw = JSON.parse(text); } catch { continue; }
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+      const key = queueRowFoldKey(raw);
+      if (key === null) continue;
+      const normalized = normalizeQueueRow(raw);
+      now.set(key, resolveQueueRow(now.get(key), normalized));
+      if (position <= baselineOffset) atUpload.set(key, resolveQueueRow(atUpload.get(key), normalized));
+    }
+    const value = { now, atUpload };
+    overlayRowCache.set(queuePath, { key: memoKey, value });
+    if (overlayRowCache.size > 4) overlayRowCache.delete(overlayRowCache.keys().next().value);
+    return value;
+  } catch {
+    // A queue mid-compaction or an unreadable path leaves the overlay off; the
+    // cloud payload is still a correct (if unpadded) account aggregate.
+    return null;
+  } finally {
+    await handle?.close();
+  }
+}
 
 function rowDayKey(row, timeZoneContext) {
   const hs = row.hour_start;
@@ -2823,6 +2883,9 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
     });
   };
   const normalizedServerVersion = typeof serverVersion === "string" ? serverVersion.trim() : "";
+  // Opt-in HTTP quota source for external clients (T3 Code). Null unless an
+  // operator provisioned TOKENTRACKER_T3_QUOTA_TOKEN; see docs/t3-quota-source.md.
+  const t3QuotaSource = t3QuotaSourceConfig(process.env);
 
   // Server-side cookie relay: captures auth cookies from InsForge cloud responses
   // so that both browser and WKWebView share the same login session via the proxy.
@@ -2936,6 +2999,42 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
       return "";
     }
   }
+
+  // queue.state.json as the pending overlay must see it: the byte offset the
+  // cloud holds this device's rows up to, the watermark proving that offset IS
+  // the cloud's own contents, and the in-flight marker a drain raises around
+  // each upload request. `cloudBaselineOffset` is written by drainQueueToCloud
+  // alone and always carries the offset that drain committed, so
+  // `offset === baseline` is the statement "the cloud holds exactly [0, offset)".
+  // Any other cursor writer (replay, repair, owner reset) leaves the watermark
+  // behind - which is exactly the case where an overlay would count our rows
+  // twice - and a missing watermark (legacy state) reads as "no overlay".
+  function readAccountOverlayState() {
+    let state = {};
+    try {
+      state = JSON.parse(fs.readFileSync(path.join(path.dirname(qp), "queue.state.json"), "utf8")) || {};
+    } catch {
+      state = {};
+    }
+    const offset = Number(state.offset);
+    const baseline = Number(state.cloudBaselineOffset);
+    // The in-flight marker is its own file, not a queue.state.json field, so a
+    // drain can raise it without rewriting the upload checkpoint mid-request.
+    // Any read error counts as "in flight": the overlay then stands down, which
+    // only ever loses credit, never correctness.
+    let uploading = true;
+    try {
+      uploading = fs.existsSync(path.join(path.dirname(qp), UPLOAD_INFLIGHT_FILE));
+    } catch {
+      uploading = true;
+    }
+    return {
+      offset: Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
+      baseline: Number.isSafeInteger(baseline) && baseline >= 0 ? baseline : null,
+      uploading,
+    };
+  }
+  const overlayStateKey = (state) => `${state.offset}:${state.baseline ?? "none"}:${state.uploading ? 1 : 0}`;
 
   function invalidateAfterAccountUpload() {
     const state = readAccountUploadState();
@@ -3313,6 +3412,10 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
   const ACCOUNT_FALLBACK_CLOUD_SYNC_OFF = "cloud-sync-off";
   const ACCOUNT_FALLBACK_SIGNED_OUT = "signed-out";
   const ACCOUNT_FALLBACK_SESSION_EXPIRED = "session-expired";
+  // A device-usage reset (cloud rebuild) can move mid-read, so the account read
+  // re-checks its marker before serving (upstream TT #1120). Transient-prefixed
+  // like the rest: the client only branches on the prefix.
+  const ACCOUNT_FALLBACK_REBUILD = "transient-cloud-rebuild";
 
   // Every transient reason is prefixed "transient-"; clients only need the
   // prefix, so new reasons can be added without a client change.
@@ -3329,6 +3432,19 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
     if (err.code === "auth_network") return "transient-network";
     if (Number.isFinite(err.status) && err.status > 0) return "transient-upstream";
     return "transient-network";
+  }
+
+  // A comparable snapshot of the device-usage-reset marker. `null` = no reset
+  // in flight; the operation id + phase make any move during the read visible
+  // without depending on file mtime. A malformed marker collapses to "invalid"
+  // so callers still get a stable value to compare against.
+  function cloudRebuildMarkerKey() {
+    try {
+      const marker = readCloudUsageReset(trackerDataDir);
+      return marker ? `${marker.operationId}:${marker.phase}` : null;
+    } catch {
+      return "invalid";
+    }
   }
 
   // Returns "served" when the cross-device aggregate was written to `res`,
@@ -3348,6 +3464,8 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
     const failureKey = `${runtime.baseUrl}\0${refreshToken}\0${usageSlug}`;
     const sessionAtStart = getCloudAccountSessionGeneration();
     const cloudPrefAtStart = cloudSyncPrefGeneration;
+    const resetMarkerAtStart = cloudRebuildMarkerKey();
+    const overlayStateAtStart = readAccountOverlayState();
     const params = new URLSearchParams(url.searchParams);
     params.sort();
     const requestKey = `${failureKey}\0${sessionAtStart}\0${cloudPrefAtStart}\0${accountUploadState}\0${usageSlug}\0${params}`;
@@ -3413,6 +3531,11 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
         json(res, { error: "Cloud sync preference changed", code: "CLOUD_SYNC_CHANGED" }, 409);
         return "served";
       }
+      // The read began before a device-usage reset could apply, so the payload
+      // may straddle the rebuild (upstream TT #1120). If the marker moved while
+      // the request was in flight, don't serve the mixed aggregate; the next
+      // load reads clean cloud state.
+      if (cloudRebuildMarkerKey() !== resetMarkerAtStart) return ACCOUNT_FALLBACK_REBUILD;
       accountViewFailures.delete(failureKey);
       // Read the local queue once for both merges below; neither mutates the rows.
       const accountQueueRows = await readQueueData(qp);
@@ -3433,6 +3556,28 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         searchParams: url.searchParams,
         offsetMinutes: Number(url.searchParams.get("tz_offset_minutes")) || 480,
       });
+      // Everything the queue holds past the upload watermark is on disk but not
+      // in the cloud yet, so the aggregate understates this device until the
+      // next drain (upstream TT #1132/#1164). Fold the difference in on the way
+      // out. Guarded three ways: the watermark must still be exactly the offset
+      // (proving the cloud holds this device's rows up to it), no upload may be
+      // in flight (its batches would land in the cloud mid-request), and the
+      // state must not have moved since the read began (a drain that committed
+      // while we waited already uploaded part of the delta).
+      const overlayNow = readAccountOverlayState();
+      if (overlayStateKey(overlayNow) === overlayStateKey(overlayStateAtStart) &&
+          overlayNow.baseline !== null && overlayNow.baseline === overlayNow.offset &&
+          !overlayNow.uploading) {
+        const overlayRows = await readQueueOverlayRows(qp, overlayNow.baseline);
+        if (overlayRows) {
+          applyAccountViewPendingOverlay(usageSlug, out.data, {
+            now: overlayRows.now,
+            atUpload: overlayRows.atUpload,
+            searchParams: url.searchParams,
+            offsetMinutes: Number(url.searchParams.get("tz_offset_minutes")) || 480,
+          });
+        }
+      }
       // The cloud priced every row with whatever table it held at upload time
       // and returns those figures untouched, so a model this machine can price
       // arrives as zero money. Reprice per-model rows here, with the local
@@ -6147,6 +6292,42 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return true;
     }
 
+    // --- T3 Code quota source (opt-in HTTP surface for external clients) ---
+    // Read-only: relays the freshly-read Kimi coding-plan windows in the T3
+    // Code v1 quota schema. Disabled (404) until TOKENTRACKER_T3_QUOTA_TOKEN is
+    // provisioned; every other caller is rejected with 401. See
+    // docs/t3-quota-source.md.
+    if (p === "/functions/tokentracker-t3-quota") {
+      if (!t3QuotaSource) {
+        json(res, { error: "Quota source is disabled" }, 404);
+      } else if (String(req.method).toUpperCase() !== "GET") {
+        res.setHeader("Allow", "GET");
+        json(res, { error: "Method Not Allowed" }, 405);
+      } else if (!isT3QuotaAuthorized(req.headers?.authorization, t3QuotaSource)) {
+        json(res, { error: "Unauthorized" }, 401);
+      } else {
+        try {
+          const { getUsageLimits, USAGE_LIMITS_PROVIDER_IDS } = require("./usage-limits");
+          const snapshot = await getUsageLimits({
+            home: os.homedir(),
+            trackerDir: trackerDataDir,
+            env: process.env,
+            platform: process.platform,
+            // Only Kimi is needed here; skip every other provider probe so the
+            // external request never reads unrelated credentials.
+            hiddenProviders: USAGE_LIMITS_PROVIDER_IDS.filter((id) => id !== "kimi"),
+            providerTimeoutMs: 6500,
+          });
+          const report = buildT3QuotaResponse(snapshot.kimi, t3QuotaSource.providerInstanceId);
+          if (report) json(res, report);
+          else json(res, { error: "Fresh Kimi quota unavailable" }, 503);
+        } catch {
+          json(res, { error: "Fresh Kimi quota unavailable" }, 503);
+        }
+      }
+      return true;
+    }
+
     // --- usage-limits ---
     if (p === "/functions/tokentracker-usage-limits") {
       const { getUsageLimits, resetUsageLimitsCache, normalizeHiddenProviders } = require("./usage-limits");
@@ -6549,6 +6730,9 @@ module.exports = {
   // Compaction tool reuses the exact reader hooks so a compacted queue is
   // byte-equivalent in semantics to what the live readers fold.
   readQueueData,
+  // The pending overlay's own view of the queue (now vs. at-upload folds), kept
+  // next to the reader so both fold with identical key + supersede rules.
+  readQueueOverlayRows,
   resolveQueueRow,
   normalizeQueueRow,
   queueRowFoldKey,

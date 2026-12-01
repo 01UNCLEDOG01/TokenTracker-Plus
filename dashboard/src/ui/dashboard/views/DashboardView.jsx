@@ -135,6 +135,7 @@ export function DashboardView(props) {
     trendFromForDisplay,
     trendToForDisplay,
     trendZoomConfig,
+    onSessionDrilldown,
     usageFrom,
     usageTo,
     earliestUsageDay,
@@ -290,6 +291,7 @@ export function DashboardView(props) {
               timeZoneLabel={trendTimeZoneLabel}
               showTimeZoneLabel={false}
               zoomConfig={trendZoomConfig}
+              onSessionDrilldown={onSessionDrilldown}
             />
           </FadeIn>
         );

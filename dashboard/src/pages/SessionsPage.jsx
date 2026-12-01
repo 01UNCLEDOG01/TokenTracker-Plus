@@ -17,7 +17,7 @@ import { useTokenFormat } from "../hooks/useTokenFormat.js";
 import { useLocale } from "../hooks/useLocale";
 import { isLocalDashboardHost } from "../lib/host-mode";
 import { isMockEnabled } from "../lib/mock-data";
-import { groupSessions, overlapsSessionDates, parseSessionFilters, scopeSessionsToRange, sessionDayKey, sessionModels, sortSessions, summarizeSessions } from "../lib/sessions-insights";
+import { groupSessions, overlapsSessionDates, parseSessionFilters, scopeSessionsToRange, sessionDayKey, sessionModelKey, sessionModels, sortSessions, summarizeSessions } from "../lib/sessions-insights";
 import { SessionDetailModal } from "../ui/dashboard/components/SessionDetailModal.jsx";
 import { SessionPerformance } from "../ui/dashboard/components/SessionPerformance.jsx";
 import "./sessions-layout.css";
@@ -436,7 +436,7 @@ export function SessionsPage() {
   });
   const [refreshing, setRefreshing] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(initialFilters.source);
-  const [modelFilter, setModelFilter] = useState(initialFilters.model);
+  const [modelFilter, setModelFilter] = useState(() => sessionModelKey(initialFilters.model) || "all");
   // 仅真实活跃: list-level twin of the summary speed lens — keep only sessions
   // with precise request-window timing (performance_source is not wall-clock)
   // and a live generation ratio.
@@ -446,7 +446,7 @@ export function SessionsPage() {
   const [customTo, setCustomTo] = useState(initialFilters.to);
   const [projectFilter, setProjectFilter] = useState("all");
   const [groupMode, setGroupMode] = useState("time");
-  const [sortMode, setSortMode] = useState("recent");
+  const [sortMode, setSortMode] = useState(initialFilters.sort ?? "recent");
   const [detailSession, setDetailSession] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -526,13 +526,16 @@ export function SessionsPage() {
     return options.sort((a, b) => a.label.localeCompare(b.label));
   }, [allSessions]);
   const modelOptions = useMemo(() => {
-    const models = new Set();
+    // Deduplicate by normalized key so a drilldown link written in one casing
+    // ("GPT-5.6-SOL") still matches the option built from another spelling.
+    const labels = new Map();
     for (const session of allSessions) {
       for (const usage of sessionModels(session)) {
-        if (usage.model) models.add(usage.model);
+        const key = sessionModelKey(usage.model);
+        if (key && !labels.has(key)) labels.set(key, String(usage.model).trim());
       }
     }
-    return [...models].sort().map((model) => ({ value: model, label: model }));
+    return [...labels].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [allSessions]);
 
   // Typing stays responsive on long lists: the filter runs against a deferred
@@ -559,7 +562,7 @@ export function SessionsPage() {
     return scopedSessions.filter((row) => {
       if (sourceFilter !== "all" && row.source !== sourceFilter) return false;
       if (projectFilter !== "all" && row.project_key !== projectFilter) return false;
-      if (modelFilter !== "all" && !sessionModels(row).some((usage) => usage.model === modelFilter)) return false;
+      if (modelFilter !== "all" && !sessionModels(row).some((usage) => sessionModelKey(usage.model) === modelFilter)) return false;
       // 仅真实活跃: drop wall-clock fallback sessions (spans covering days of
       // idle time) and anything without a usable timing sample at all.
       if (activityFilter === "active" && (String(row.performance_source || "") === "wall-clock" || !(row.performance && Number(row.performance.estimated_tokens_per_second) > 0))) return false;
@@ -595,7 +598,7 @@ export function SessionsPage() {
     const childrenByRoot = new Map();
     const roots = [];
 
-    for (const row of sortSessions(filtered, sortMode)) {
+    for (const row of sortSessions(filtered, sortMode, modelFilter)) {
       const rootHash = row.root_session_hash || row.parent_session_hash;
       if (row.parent_session_hash && rootHash && visibleHashes.has(rootHash)) {
         const children = childrenByRoot.get(rootHash) || [];
@@ -613,7 +616,7 @@ export function SessionsPage() {
       childrenByRoot,
       foldedCount: filtered.length - roots.length,
     };
-  }, [filtered, sortMode]);
+  }, [filtered, sortMode, modelFilter]);
 
   const anyFilter = sourceFilter !== "all" || modelFilter !== "all" || rangeFilter !== "all" || projectFilter !== "all" || searchQuery.trim() !== "";
 
