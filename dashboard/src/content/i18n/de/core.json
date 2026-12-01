@@ -705,7 +705,7 @@
   "perks.album.retired_until": "Diese Aktion endete am {{date}}",
   "perks.album.vitrine_close": "Schließen",
   "perks.album.vitrine_detail": "Details zur eingestellten Aktion",
-  "perks.album.vitrine_claims": "{{count}}× erhalten",
+  "perks.album.vitrine_claims": "{{count}} beendete Aktionen",
   "perks.album.vitrine_uncollected": "{{count}} nicht eingesammelt",
   "perks.album.vitrine_uncollected_chip": "Nicht eingesammelt",
   "perks.album.vitrine_backfill": "Nachgetragen",

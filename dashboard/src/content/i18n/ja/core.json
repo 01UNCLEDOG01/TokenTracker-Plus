@@ -708,7 +708,7 @@
   "perks.album.retired_until": "この特典は {{date}} に終了しました",
   "perks.album.vitrine_close": "閉じる",
   "perks.album.vitrine_detail": "絶版特典の詳細を見る",
-  "perks.album.vitrine_claims": "{{count}} 回受け取り済み",
+  "perks.album.vitrine_claims": "{{count}} 件の終了特典",
   "perks.album.vitrine_uncollected": "未取得 {{count}} 枚",
   "perks.album.vitrine_uncollected_chip": "未取得",
   "perks.album.vitrine_backfill": "事後記録",

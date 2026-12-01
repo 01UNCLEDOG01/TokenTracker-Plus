@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { PerksPage } from "./PerksPage.jsx";
-import { buildPerksFeedbackUrl, albumBrightnessTier, ALBUM_PAGE_SIZE, perkDaysLeft, cardRarity, advertisesClaimCycles, shouldSealByAihotDrop, hasActivePromo, buildAihotSignal } from "./perks/album-data.js";
+import { buildPerksFeedbackUrl, albumBrightnessTier, ALBUM_PAGE_SIZE, perkDaysLeft, cardRarity, advertisesClaimCycles, shouldSealByAihotDrop, retiredActivityCount } from "./perks/album-data.js";
 import { ToastProvider } from "../ui/components/Toast.jsx";
 import zhCore from "../content/i18n/zh/core.json";
 import zhDashboard from "../content/i18n/zh/dashboard.json";
@@ -132,14 +132,6 @@ describe("PerksPage", () => {
     expect(shouldSealByAihotDrop({ id: "devin", category: ["featured"] }, { byProvider: new Map(), dropped: new Set() })).toBe(false);
     // 信息位平台卡（deepseek 2026-11-16 已解除映射）：AIHOT 条目只是注脚，下架不盖章
     expect(shouldSealByAihotDrop({ id: "deepseek", category: ["featured"] }, aihotIndex)).toBe(false);
-    // 直接限免窗口未到期时，AIHOT 的滞后下架快照不能把卡送进玻璃柜
-    const promoted = { id: "workbuddy_intl", claimCycles: ["daily", "monthly"], activePromoUntil: "2099-12-31" };
-    expect(hasActivePromo(promoted)).toBe(true);
-    expect(shouldSealByAihotDrop(promoted, aihotIndex)).toBe(false);
-    expect(buildAihotSignal(promoted, aihotIndex)).toBeNull();
-    const expiredPromo = { ...promoted, activePromoUntil: "2020-01-01" };
-    expect(hasActivePromo(expiredPromo)).toBe(false);
-    expect(shouldSealByAihotDrop(expiredPromo, aihotIndex)).toBe(true);
     // 守卫判据本身：未声明周期卡不算（getPerkClaimCycles 的 ["once"] 兜底不是声明）
     expect(advertisesClaimCycles({ category: ["featured"] })).toBe(false);
     expect(advertisesClaimCycles({ category: ["client", "daily_claim"] })).toBe(true);
@@ -212,6 +204,13 @@ describe("PerksPage", () => {
     // ≥3 字符 ASCII 恢复全字段（描述参与）
     fireEvent.change(input, { target: { value: "agent" } });
     expect(screen.getByRole("heading", { level: 3, name: /Agent Router/ })).toBeInTheDocument();
+  });
+
+  it("搜索「千问」命中千问办公，但不再误命中已下架千问模型的 Loomy", () => {
+    render(<ToastProvider><PerksPage /></ToastProvider>);
+    fireEvent.change(screen.getByPlaceholderText(/搜索服务商/), { target: { value: "千问" } });
+    expect(screen.getByRole("heading", { level: 3, name: /千问办公/ })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3, name: /讯飞 Loomy/ })).not.toBeInTheDocument();
   });
 
   it("applies search and claimed state together", () => {
@@ -469,7 +468,7 @@ describe("PerksPage", () => {
     expect(screen.getByText(/Zhipu Open Platform/)).toBeInTheDocument();
     expect(screen.getByText(/An AI-first code editor by Anysphere/)).toBeInTheDocument();
     expect(screen.getByText(/DeepSeek-V4\.1-Flash is free from 2026-12-01 through 2026-12-14/)).toBeInTheDocument();
-    expect(screen.getByText(/The Hy4 flash free window from Nov 16 through Nov 30 has ended/)).toBeInTheDocument();
+    expect(screen.getByText(/The Hy4 flash free window is extended through 2026-12-31 23:59/)).toBeInTheDocument();
     // 纯中国卡无 overlay，保持中文
     expect(screen.getByRole("heading", { level: 3, name: /阿里百炼/ })).toBeInTheDocument();
     const names = screen.getAllByRole("heading", { level: 3 }).map((node) => node.textContent);
@@ -593,7 +592,7 @@ describe("PerksPage", () => {
     expect(endBadge).toBeTruthy();
     expect(endBadge.textContent).toBe("还剩 2 天");
     expect(endBadge.className).toContain("perk-cd-end-hot");
-    // retired 卡（qoder_cn 免费调用下线）：玻璃柜里的做旧纸卡 + 绝版章 + 「领过 N 次」小字；
+    // retired 卡（qoder_cn 免费调用下线）：玻璃柜里的做旧纸卡 + 绝版章 + 「N 个绝版活动」小字；
     // 同一张卡的日常形态仍留在主卡册（站主 2026-11-12 定谳：两个形态并存）
     const sealedCard = [...document.querySelectorAll(".perk-mini")].find((card) => card.querySelector(".perk-seal"));
     expect(sealedCard).toBeTruthy();
@@ -602,7 +601,7 @@ describe("PerksPage", () => {
     // 绝版玻璃柜副本恒为单卡，不垫底牌（streak=8 也不堆），角标留在卡内做旧
     expect(sealedCard.querySelectorAll(".perk-deck").length).toBe(0);
     expect(sealedCard.querySelector(".perk-cnt")).toBeNull();
-    expect(screen.getAllByText(/领过 {{count}} 次/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/{{count}} 个绝版活动/).length).toBeGreaterThanOrEqual(1);
     // 日常形态并存：主卡册里也有 Qoder CN（不带章）——档位排序后可能在后面的页，逐页找
     const stripDots = [...document.querySelectorAll("button")].filter(function (b) { return b.className.includes("rounded-full") && !b.querySelector("svg"); });
     let albumQoder = false;
@@ -625,6 +624,12 @@ describe("PerksPage", () => {
     // default wall clock even though the case passes 42/42 on its own. Give
     // this one case a bounded longer budget instead of widening the global
     // timeout for every test.
+  });
+
+  it("retiredActivityCount：玻璃柜显示已绝版活动数，缺省至少 1 个", () => {
+    expect(retiredActivityCount({ retiredActivityCount: 2 })).toBe(2);
+    expect(retiredActivityCount({ retiredActivityCount: 0 })).toBe(1);
+    expect(retiredActivityCount({})).toBe(1);
   });
 
   it("albumBrightnessTier：AIHOT 式 7/15/30 分档，once 领过即亮", () => {

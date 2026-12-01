@@ -262,6 +262,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "apigoto",
     "retired": true,
+    "retiredActivityCount": 1,
     "retiredDeal": {"label": "实名赠会员", "detail": "2026-11-01 订阅制改版同时取消「上线后实名赠送会员」活动——此前实名即赠 1 个月会员（含多并发与全模型直连）。该福利已绝版下线，现仅存 FREE 档每周 250 万 TCredits（≈¥10/月）。"},
     "name": "APIGOTO",
     "sortNames": [
@@ -944,22 +945,23 @@ export const PERK_PROVIDERS = [
       "daily_claim"
     ],
     "badge": "每日刷新5000 + 任务送1万 + 邀请送5000（每码限1人·每账号奖励上限6次）",
-    "badgeType": "rose",
+    "badgeType": "purple",
     "tags": [
       "科大讯飞",
       "桌面Agent",
       "任务1万积分",
       "邀请送5000",
       "每日5000积分",
-      "仅自有模型"
+      "仅自有模型",
+      "仅2款模型"
     ],
-    "description": "科大讯飞打造的桌面级 AI 工作搭子。实测新用户注册并完成任务可获得 10,000 积分，每日登录客户端自动刷新为 5,000 算力池（优先消耗）。**邀请规则（站主端内实测 2026-11-23）**：邀请码**每码限 1 人使用**，单个账号的邀请奖励**上限 6 次**，每次邀请双方各得 5,000 积分；站主专属邀请码为 E5UZR8（现每码限 1 人）。**模型范围变化（站主端内实测 2026-11-30 复核）**：端内第三方模型已全部下架，**仅剩讯飞星火自有 2 款模型可用**；官网首页营销文案仍写「支持讯飞星火、DeepSeek、通义千问等模型」，与端内现状不符，以端内为准；公开更新日志未记载下架日期。**档位调整（2026-11-30）**：积分票面仍约 ¥597/月，但可消费场景收窄到 2 款模型，按受限实用性从 amber 保守降为 rose，不再列为顶配福利。",
+    "description": "科大讯飞打造的桌面级 AI 工作搭子。实测新用户注册并完成任务可获得 10,000 积分，每日登录客户端自动刷新为 5,000 算力池（优先消耗）。**邀请规则（站主端内实测 2026-11-23）**：邀请码**每码限 1 人使用**，单个账号的邀请奖励**上限 6 次**，每次邀请双方各得 5,000 积分；站主专属邀请码为 E5UZR8（现每码限 1 人）。**模型范围变化（站主端内实测 2026-12-01 复核）**：端内第三方模型已全部下架，**仅剩讯飞星火自有 2 款模型可用（Spark X2.6 / X2.6 4B）**；官网首页营销文案仍写支持多款第三方模型，与端内现状不符，以端内为准；公开更新日志未记载下架日期。**档位调整（2026-12-01）**：积分票面仍约 ¥597/月，但可消费场景收窄到 2 款模型，按受限实用性从 rose 再降为 purple，不再列为顶配福利。",
     "tips": "客户端支持目录级隔离与本地数据隐私保障；复制邀请码后在客户端「设置 → 邀请码」处兑换生效（每码限 1 人、每账号奖励上限 6 次）；每日登录赠送积分次日刷新，不跨日累积。",
     "inviteUrl": "https://loomy.xunfei.cn",
     "officialUrl": "https://loomy.xunfei.cn",
     "inviteCode": "E5UZR8",
     "hasInvite": true,
-    "checkedAt": "2026-11-30",
+    "checkedAt": "2026-12-01",
     "sourceUrl": "https://loomy.xunfei.cn/docs/user-guide/credits"
   },
   {
@@ -1158,23 +1160,24 @@ export const PERK_PROVIDERS = [
       "client",
       "daily_claim"
     ],
-    "badge": "新户 1000 · 每日签到 100 · 邀请双方各 1000",
+    "badge": "新户 1000 · 每日签到 100 · 邀请双方各 1000 · MiniMax 限免至 12-02",
     "badgeType": "success",
     "tags": [
       "阿里大厂",
       "一站式Agent",
       "每日签到100",
       "邀请各得1000",
-      "打通钉钉"
+      "打通钉钉",
+      "MiniMax限免"
     ],
-    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。**2026-11-30 站主端内实测：新用户注册合计获得 1,000 积分（站主绑定微信后按 200 + 800 到账），每日签到可得 100 积分**；官方说明 1,000 积分相当于 500 万 Tokens。**邀请活动：每位受邀好友注册并填写邀请码后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人**。按现有积分价值口径，日签 100 积分约 ¥1/日、新户 1,000 积分约 ¥10，仍属小额免费档；付费档与积分有效期以端内为准。",
-    "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；邀请码在「左下角头像 → 权益兑换」填写。剩余积分与签到明细在端内「设置 → 订阅和用量」查看，其他积分经充值或活动获取、有效期以具体规则为准。",
-    "officialUrl": "https://quwork.cn",
-    "inviteUrl": "https://quwork.cn",
+    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。**2026-11-30 站主端内实测：新用户注册合计获得 1,000 积分（站主绑定微信后按 200 + 800 到账），每日签到可得 100 积分**；官方说明 1,000 积分相当于 500 万 Tokens。**邀请活动：每位受邀好友注册并填写邀请码后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人**。**MiniMax-M3.1-Flash 限时免费（官方公告）：2026-11-26 11:00 至 2026-12-02 23:59（北京时间）**，个人版/企业标准版在官方渠道使用该模型不消耗积分，其他模型仍按正常规则计费；国际版与企业旗舰版不参与。按现有积分价值口径，日签 100 积分约 ¥1/日、新户 1,000 积分约 ¥10，仍属小额免费档；付费档与积分有效期以端内为准。",
+    "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；邀请码在「左下角头像 → 权益兑换」填写。剩余积分与签到明细在端内「设置 → 订阅和用量」查看，其他积分经充值或活动获取、有效期以具体规则为准。MiniMax-M3.1-Flash 仅限个人版/企业标准版、官方渠道、活动期内文本推理不扣积分；多模态、联网搜索等附加能力仍可能扣积分。",
+    "officialUrl": "https://qwenwork.cn",
+    "inviteUrl": "https://qwenwork.cn",
     "inviteCode": "503156",
     "hasInvite": true,
-    "checkedAt": "2026-11-30",
-    "sourceUrl": "https://docs.qwenwork.cn/benefits/personal"
+    "checkedAt": "2026-12-01",
+    "sourceUrl": "https://docs.qwenwork.cn/activity/minimax-m3-1-flash-free"
   },
   {
     "id": "qiniu",
@@ -1209,6 +1212,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "qoder_cn",
     "retired": true,
+    "retiredActivityCount": 2,
     "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）限时免费，结束后按届时公示系数计费。每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领。"},
     "name": "Qoder CN (国内版)",
     "sortNames": [
@@ -1242,6 +1246,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "qoder",
     "retired": true,
+    "retiredActivityCount": 2,
     "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（新加坡时间 UTC+8）限时免费，结束后按届时公示系数计费。每日领 100 Credits 自 2026-11-19 10:00 起仅 Pro 试用或个人付费订阅用户可领。"},
     "name": "Qoder (国际版)",
     "sortNames": [
@@ -1474,6 +1479,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "vyceai",
     "retired": true,
+    "retiredActivityCount": 1,
     "retiredDeal": {"label":"无免费模型 · 已绝版","detail":"2026-11-30 站主端内复核：Vyce AI 已无免费模型可用，每日签到仍发放积分，但当前没有可免费消耗的模型，签到积分已失去实际用途。此前已因多次网关/模型不可用下架，现按主福利失效直接绝版；仅保留玻璃柜存档与历史领取记录，不再作为可用福利推荐。"},
     "name": "Vyce AI",
     "sortNames": [
@@ -1505,27 +1511,30 @@ export const PERK_PROVIDERS = [
   },
   {
     "id": "workbuddy_intl",
+    "retired": true,
+    "retiredActivityCount": 2,
+    "retiredDeal": {"label":"模型限时免费","detail":"DeepSeek-V4.1-Flash 免费调用 2026-10-31 截止、2026-11-02 站主实测下线；HY3 已公告端内下线（2026-11-16）；2026-12-01 至 2026-12-14 DeepSeek-V4.1-Flash 再次限免（站主 2026-12-01 通知，结束后恢复计费）；Hy4 flash 限免延长至 2026-12-31 23:59；每月积分福利不受影响。"},
     "name": "WorkBuddy AI (国际版)",
     "sortNames": [
       "WORKBUDDY AI GUOJIBAN",
       "WORKBUDDY AI INTERNATIONAL"
     ],
     "provider": "workbuddy-ai",
-    "activePromoUntil": "2026-12-14",
     "category": [
       "client",
       "daily_claim",
       "monthly_claim"
     ],
-    "badge": "每月 1 日 100 分 + 每日 30 分 · DeepSeek V4.1 Flash 限免至 2026-12-14",
+    "badge": "每月 1 日 100 分 + 每日 30 分 · DeepSeek V4.1 Flash 12/1-12/14 限免",
     "badgeType": "blue",
     "tags": [
       "AI客户端",
       "国际版",
       "独立账号体系",
-      "DeepSeek V4.1 Flash 限免"
+      "DeepSeek V4.1 Flash 12/1-12/14 限免",
+      "Hy4 限免至 12/31"
     ],
-    "description": "WorkBuddy 国际版（workbuddy.ai），与国内版（workbuddy.cn）账号体系相互独立。现行福利：每月 1 日发放 100 积分，当日完成对话次日 30 积分自动到账（2026-11-01 端内实测，以端内为准；国内版已改为每日签到 100，两版规则不同，勿混用）；**DeepSeek-V4.1-Flash 于 2026-12-01 至 2026-12-14 限时免费提供**（站主 2026-12-01 通知，具体结束时刻以端内为准，结束后恢复计费）；Hy4 flash 的 2026-11-16 至 11-30 限免已结束；HY3 模型已公告端内下线（2026-11-16 官方公告）。邀请活动（2026-11-11 端内邀请弹窗核对）：好友经你的邀请链接注册并完成首次提问后，**你得 100 积分、好友得 350 积分（100 邀请积分 + 250 新人积分）**；邀请记录在端内「邀请记录」页查看。",
+    "description": "WorkBuddy 国际版（workbuddy.ai），与国内版（workbuddy.cn）账号体系相互独立。现行福利：每月 1 日发放 100 积分，当日完成对话次日 30 积分自动到账（2026-11-01 端内实测，以端内为准；国内版已改为每日签到 100，两版规则不同，勿混用）；**DeepSeek-V4.1-Flash 于 2026-12-01 至 2026-12-14 限时免费提供**（站主 2026-12-01 通知，具体结束时刻以端内为准，结束后恢复计费）；**Hy4 flash 限免延长至 2026-12-31 23:59**；HY3 模型已公告端内下线（2026-11-16 官方公告）。邀请活动（2026-11-11 端内邀请弹窗核对）：好友经你的邀请链接注册并完成首次提问后，**你得 100 积分、好友得 350 积分（100 邀请积分 + 250 新人积分）**；邀请记录在端内「邀请记录」页查看。",
     "tips": "与国内版（workbuddy.cn）互不共享账号与积分；限免窗口结束后恢复计费；TokenTracker 对免费/限免模型仍按 DeepSeek 公开牌价折算算力价值（免费≠0成本）；积分有效期以端内为准，用量与发放记录在站内「余额及用量」页查看。",
     "officialUrl": "https://www.workbuddy.ai",
     "hasInvite": true,
@@ -1537,7 +1546,8 @@ export const PERK_PROVIDERS = [
   {
     "id": "workbuddy",
     "retired": true,
-    "retiredDeal": {"label":"模型限时免费","detail":"DeepSeek-V4.1-Flash 免费调用已停止（2026-10-31 截止）；Hy4 限时免费额度已结束（2026-11-16 官方公告）；HY3 模型已公告端内下线（2026-11-16 官方公告）；每月积分福利不受影响。"},
+    "retiredActivityCount": 2,
+    "retiredDeal": {"label":"模型限时免费","detail":"DeepSeek-V4.1-Flash 免费调用已停止（2026-10-31 截止）；HY3 模型已公告端内下线（2026-11-16 官方公告）；Hy4 flash 限免延长至 2026-12-31 23:59（原 11-30 结束）；每月积分福利不受影响。"},
     "name": "WorkBuddy 国内版",
     "sortNames": [
       "WORKBUDDY GUONEIBAN",
@@ -1550,22 +1560,22 @@ export const PERK_PROVIDERS = [
       "daily_claim",
       "monthly_claim"
     ],
-        "badge": "注册送 250 Credits + 每月发放 500 基础积分 + 每日签到 100（端内实测）",
+        "badge": "注册送 250 Credits + 月 500 分 + 日签 100 · Hy4 限免至 12/31",
     "badgeType": "rose",
     "tags": [
       "AI客户端",
       "每日签到积分",
       "每月基础积分",
       "邀请返利",
-      "Hy4 flash 限免"
+      "Hy4 限免至 12/31"
     ],
-    "description": "全能 AI 工作台国内版：**新用户注册送 250 积分**，**每月发放 500 基础积分**，**每日签到 100 积分**（2026-11-11 端内实测，以端内为准；旧口径「完成对话次日送 30」已废）；**猫猫旅行每日 6–7 积分、月内全勤再领 200 积分**（2026-11-13 站主核对）；新人任务另有大量一次性积分，在端内「任务中心」完成即可领取。积分直接在客户端内抵扣模型消耗。模型侧：**Hy4 flash 已首发接入，2026-11-16 至 11-30 23:59 限时免费体验**（2026-11-16 官方公告）；**HY3 模型已公告端内下线**（2026-11-16 官方公告；此前 2026-11-02 站主实测仍免费）；旧 Hy4 限时免费额度已结束（2026-11-16 官方公告；2026-11-13 AIHOT 曾核实免费额度有限、超额消耗积分，已入绝版档案）；**DeepSeek-V4.1-Flash 免费调用已停止（2026-10-31 截止，已入绝版档案）**。其他模型与 TokenHub API 按各自规则计费。官方现行活动为「双十一限时 · 双倍 Credits」：活动期新购/续费/扩容按账号数与时长赠送等量积分（2026-11-11 官方产品页核对）。",
+    "description": "全能 AI 工作台国内版：**新用户注册送 250 积分**，**每月发放 500 基础积分**，**每日签到 100 积分**（2026-11-11 端内实测，以端内为准；旧口径「完成对话次日送 30」已废）；**猫猫旅行每日 6–7 积分、月内全勤再领 200 积分**（2026-11-13 站主核对）；新人任务另有大量一次性积分，在端内「任务中心」完成即可领取。积分直接在客户端内抵扣模型消耗。模型侧：**Hy4 flash 已首发接入，限时免费延长至 2026-12-31 23:59**（原 2026-11-16 至 11-30 窗口延长）；**HY3 模型已公告端内下线**（2026-11-16 官方公告；此前 2026-11-02 站主实测仍免费）；**DeepSeek-V4.1-Flash 免费调用已停止（2026-10-31 截止，已入绝版档案）**。其他模型与 TokenHub API 按各自规则计费。官方现行活动为「双十一限时 · 双倍 Credits」：活动期新购/续费/扩容按账号数与时长赠送等量积分（2026-11-11 官方产品页核对）。",
     "tips": "客户端/工作台形态，适合日常桌面交互；加入 Buddy One 关联产品可把积分共享到腾讯文档、ima、腾讯网盘 AI 功能（限时再送 100 积分，暂不支持解绑）；每日奖励积分约 30 天过期清零、按到期先后优先消耗（以端内显示为准）。国际版 WorkBuddy AI（workbuddy.ai）与本版账号体系相互独立，另见其卡片。",
     "inviteUrl": "https://www.workbuddy.cn/events/invite?inviteCode=hppwvxg4sgqw",
     "officialUrl": "https://www.workbuddy.cn",
     "inviteCode": "hppwvxg4sgqw",
     "hasInvite": true,
-    "checkedAt": "2026-11-30",
+    "checkedAt": "2026-12-01",
     "sourceUrl": "https://www.workbuddy.cn"
   },
   {
@@ -2009,6 +2019,7 @@ export const PERK_PROVIDERS = [
   {
     "id": "stepaudio",
     "retired": true,
+    "retiredActivityCount": 1,
     "retiredDeal": {"label":"限时免费已结束","detail":"阶跃星辰官文一手确认（2026-11-24，模型文档原文「限时免费已结束」）：StepAudio 3 Realtime/Chat 两款预览模型的限时免费已结束，模型未下架、转收费模式（价格见官方 API 定价页），另两款（gen/music）随批次一并结束。限免福利主体死亡，整卡下架进玻璃柜存档；如官方再出限免活动可议复架。"},
     "name": "阶跃 StepAudio 3",
     "sortNames": ["STEPAUDIO"],

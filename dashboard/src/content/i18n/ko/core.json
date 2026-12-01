@@ -708,7 +708,7 @@
   "perks.album.retired_until": "이 혜택은 {{date}}에 종료되었습니다",
   "perks.album.vitrine_close": "닫기",
   "perks.album.vitrine_detail": "절판 혜택 상세 보기",
-  "perks.album.vitrine_claims": "{{count}}회 수령",
+  "perks.album.vitrine_claims": "{{count}}개의 종료 혜택",
   "perks.album.vitrine_uncollected": "미수집 {{count}}장",
   "perks.album.vitrine_uncollected_chip": "미수집",
   "perks.album.vitrine_backfill": "소급 기록",

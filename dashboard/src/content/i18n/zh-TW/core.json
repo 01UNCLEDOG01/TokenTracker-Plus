@@ -996,7 +996,7 @@
   "perks.album.retired_until": "該福利已於 {{date}} 截止",
   "perks.album.vitrine_close": "關閉",
   "perks.album.vitrine_detail": "查看絕版福利詳情",
-  "perks.album.vitrine_claims": "領過 {{count}} 次",
+  "perks.album.vitrine_claims": "{{count}} 個絕版活動",
   "perks.album.vitrine_uncollected": "未收集 {{count}} 張",
   "perks.album.vitrine_uncollected_chip": "未收集",
   "perks.album.vitrine_backfill": "補錄",

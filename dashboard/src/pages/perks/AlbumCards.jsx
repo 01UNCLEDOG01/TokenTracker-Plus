@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
 import { ProviderIcon, hasProviderIcon, providerLogoSrc } from "../../ui/dashboard/components/ProviderIcon.jsx";
-import { ALBUM_PAGE_SIZE } from "./album-data.js";
+import { ALBUM_PAGE_SIZE, retiredActivityCount } from "./album-data.js";
 import { PERK_TIER_ACCENT } from "./tier-styles.js";
 
 export function TierDot({ className, label }) {
@@ -260,8 +260,8 @@ export function AlbumVitrine({ entries, unclaimedEntries, flipKeys, onSealedClic
             // 成 JSX 文本——用变量绕，同 PerkCard 的 function 表达式先例）。
             const caption = entry.backfilled
               ? { key: "perks.album.vitrine_backfill", cls: "text-[10px] font-medium text-emerald-600 dark:text-emerald-400", params: null }
-              : entry.streak
-                ? { key: "perks.album.vitrine_claims", cls: "text-[10px] text-oai-gray-500 dark:text-oai-gray-400", params: { count: entry.streak } }
+              : entry.collected
+                ? { key: "perks.album.vitrine_claims", cls: "text-[10px] text-oai-gray-500 dark:text-oai-gray-400", params: { count: retiredActivityCount(entry.item) } }
                 : { key: "perks.album.vitrine_uncollected_chip", cls: "text-[10px] text-oai-gray-400 dark:text-oai-gray-500", params: null };
             return (
               <div key={entry.item.id} className="flex flex-col items-center gap-1">

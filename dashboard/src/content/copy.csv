@@ -194,6 +194,8 @@ trend.monitor.label,ui,TrendMonitor,TrendMonitor,label,Usage Trend,,active
 trend.monitor.predicted,ui,TrendMonitor,TrendMonitor,predicted_label,Estimated,,active
 trend.monitor.in_progress,ui,TrendMonitor,TrendMonitor,in_progress,In progress,,active
 trend.monitor.daily_avg,ui,TrendMonitor,TrendMonitor,daily_avg,Daily avg: {{cost}} / day,,active
+trend.monitor.sessions,ui,TrendMonitor,TrendMonitor,sessions,View sessions for this day,,active
+trend.monitor.model_sessions,ui,TrendMonitor,TrendMonitor,model_sessions,View sessions for {{model}},,active
 trend.zoom.open_aria,ui,TrendMonitor,TrendMonitor,zoom_open_aria,Expand to full screen,,active
 trend.zoom.close_aria,ui,TrendMonitorZoomModal,TrendMonitorZoomModal,zoom_close_aria,Close,,active
 trend.zoom.badge,ui,TrendMonitorZoomModal,TrendMonitorZoomModal,zoom_badge,Trend Insight,,active
@@ -2040,7 +2042,7 @@ perks.cycle.daily,ui,PerksPage,PerksPage,daily,D,,active
 perks.album.retired_until,ui,PerksPage,PerksPage,retired_until,This deal ended on {{date}},,active
 perks.album.vitrine_close,ui,PerksPage,PerksPage,vitrine_close,Close,,active
 perks.album.vitrine_detail,ui,PerksPage,PerksPage,vitrine_detail,View retired deal details,,active
-perks.album.vitrine_claims,ui,PerksPage,PerksPage,vitrine_claims,Claimed {{count}} times,,active
+perks.album.vitrine_claims,ui,PerksPage,PerksPage,vitrine_claims,"{{count}} retired offers",,active
 perks.album.vitrine_uncollected,ui,PerksPage,AlbumVitrine,vitrine_uncollected,"Uncollected {{count}}",,active
 perks.album.vitrine_uncollected_chip,ui,PerksPage,AlbumVitrine,vitrine_uncollected_chip,Uncollected,,active
 perks.album.vitrine_backfill,ui,PerksPage,PerksPage,vitrine_backfill,Backfilled,,active

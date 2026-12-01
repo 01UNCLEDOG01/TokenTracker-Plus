@@ -60,10 +60,11 @@ test("2026-11-30 福利口径修订不回退", async () => {
   const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
   const byId = new Map(PERK_PROVIDERS.map((row) => [row.id, row]));
   const loomy = byId.get("loomy");
-  assert.equal(loomy.badgeType, "rose");
-  assert.equal(loomy.checkedAt, "2026-11-30");
+  assert.equal(loomy.badgeType, "purple");
+  assert.equal(loomy.checkedAt, "2026-12-01");
   assert.match(loomy.description, /仅剩讯飞星火自有 2 款模型/);
-  assert.match(loomy.description, /从 amber 保守降为 rose/);
+  assert.match(loomy.description, /从 rose 再降为 purple/);
+  assert.doesNotMatch(loomy.description, /千问/);
 
   const codearts = byId.get("huawei_codearts");
   assert.match(codearts.badge, /新户 300/);
@@ -103,18 +104,50 @@ test("2026-11-30 福利口径修订不回退", async () => {
   assert.doesNotMatch(vyce.badge, /日签\$10/);
 });
 
-test("WorkBuddy AI 国际版 DeepSeek V4.1 Flash 限免窗口恢复卡片", async () => {
+test("WorkBuddy 双版保持绝版卡，DeepSeek 窗口与 Hy4 延期写进卡片", async () => {
   const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
   const card = PERK_PROVIDERS.find((row) => row.id === "workbuddy_intl");
   assert.ok(card);
-  assert.equal(card.retired, undefined);
-  assert.equal(card.retiredDeal, undefined);
-  assert.equal(card.activePromoUntil, "2026-12-14");
+  assert.equal(card.retired, true);
+  assert.equal(card.retiredActivityCount, 2);
+  assert.equal(card.activePromoUntil, undefined);
   assert.equal(card.checkedAt, "2026-12-01");
-  assert.match(card.badge, /DeepSeek V4\.1 Flash 限免至 2026-12-14/);
-  assert.match(card.description, /2026-12-01 至 2026-12-14 限时免费提供/);
-  assert.match(card.description, /Hy4 flash 的 2026-11-16 至 11-30 限免已结束/);
+  assert.match(card.badge, /DeepSeek V4\.1 Flash 12\/1-12\/14 限免/);
+  assert.match(card.retiredDeal.detail, /2026-12-01 至 2026-12-14/);
+  assert.match(card.description, /Hy4 flash 限免延长至 2026-12-31 23:59/);
   assert.match(card.tips, /免费≠0成本/);
+
+  const cn = PERK_PROVIDERS.find((row) => row.id === "workbuddy");
+  assert.equal(cn.retired, true);
+  assert.equal(cn.retiredActivityCount, 2);
+  assert.match(cn.description, /Hy4 flash 已首发接入，限时免费延长至 2026-12-31 23:59/);
+});
+
+test("绝版卡都带绝版活动计数，玻璃柜不再用领取次数代替", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const counts = {
+    apigoto: 1,
+    qoder_cn: 2,
+    qoder: 2,
+    vyceai: 1,
+    workbuddy_intl: 2,
+    workbuddy: 2,
+    stepaudio: 1,
+  };
+  for (const [id, count] of Object.entries(counts)) {
+    const card = PERK_PROVIDERS.find((row) => row.id === id);
+    assert.equal(card?.retired, true, `${id} must stay retired`);
+    assert.equal(card?.retiredActivityCount, count, `${id} retired activity count`);
+  }
+});
+
+test("千问办公卡片写入官方 MiniMax-M3.1-Flash 限免窗口", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const card = PERK_PROVIDERS.find((row) => row.id === "qwen_work");
+  assert.equal(card.checkedAt, "2026-12-01");
+  assert.match(card.description, /2026-11-26 11:00 至 2026-12-02 23:59/);
+  assert.match(card.description, /个人版\/企业标准版/);
+  assert.equal(card.sourceUrl, "https://docs.qwenwork.cn/activity/minimax-m3-1-flash-free");
 });
 
 test("2026-11-30 六张福利卡实测修订不回退", async () => {
@@ -164,7 +197,7 @@ test("2026-11-30 六张福利卡实测修订不回退", async () => {
 
   const qwenWork = byId.get("qwen_work");
   assert.equal(qwenWork.badgeType, "success");
-  assert.equal(qwenWork.checkedAt, "2026-11-30");
+  assert.equal(qwenWork.checkedAt, "2026-12-01");
   assert.ok(qwenWork.category.includes("daily_claim"));
   assert.ok(!qwenWork.category.includes("monthly_claim"));
   assert.match(qwenWork.badge, /新户 1000/);
