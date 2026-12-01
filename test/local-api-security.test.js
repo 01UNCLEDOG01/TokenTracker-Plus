@@ -99,6 +99,34 @@ test("foreign pages cannot consume the one-time native OAuth callback marker", a
   }
 });
 
+test("queue revision endpoint requires local auth and changes only after a queue write", async () => {
+  const { createLocalApiHandler } = require("../src/lib/local-api");
+  const queuePath = path.join(process.env.HOME, "queue.jsonl");
+  fs.writeFileSync(queuePath, "first\n");
+  const handler = createLocalApiHandler({ queuePath });
+  const token = await getLocalAuthToken(handler);
+  const url = new URL("http://127.0.0.1:7680/api/queue-revision");
+
+  const denied = createResponse();
+  await handler(createRequest({ headers: { origin: "https://untrusted.example.invalid" } }), denied, url);
+  assert.equal(denied.statusCode, 401);
+  const unauthed = createResponse();
+  await handler(createRequest(), unauthed, url);
+  assert.equal(unauthed.statusCode, 401);
+
+  const first = createResponse();
+  await handler(createRequest({ headers: { "x-tokentracker-local-auth": token } }), first, url);
+  assert.equal(first.statusCode, 200);
+  const firstRevision = JSON.parse(first.body.toString()).revision;
+  assert.ok(firstRevision);
+
+  fs.appendFileSync(queuePath, "second\n");
+  const second = createResponse();
+  await handler(createRequest({ headers: { "x-tokentracker-local-auth": token } }), second, url);
+  assert.equal(second.statusCode, 200);
+  assert.notEqual(JSON.parse(second.body.toString()).revision, firstRevision);
+});
+
 function loadLocalApiWithSpawn(fakeSpawn) {
   const childProcess = require("node:child_process");
   const cloudAccount = require("../src/lib/cloud-account");

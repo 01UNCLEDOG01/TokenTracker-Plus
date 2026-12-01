@@ -3817,6 +3817,33 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return true;
     }
 
+    if (p === "/api/queue-revision") {
+      if (String(req.method || "GET").toUpperCase() !== "GET") {
+        json(res, { error: "Method Not Allowed" }, 405);
+        return true;
+      }
+      if (req.headers?.["sec-fetch-site"] === "cross-site" || !hasAllowedLoopbackOrigin(req.headers || {})) {
+        json(res, { error: "Unauthorized" }, 401);
+        return true;
+      }
+      if (String(req.headers?.["x-tokentracker-local-auth"] || "") !== localAuthToken) {
+        json(res, { error: "Unauthorized" }, 401);
+        return true;
+      }
+      let stat;
+      try { stat = fs.statSync(qp); }
+      catch {
+        json(res, { revision: "" });
+        return true;
+      }
+      json(res, {
+        revision: `${stat.mtimeMs}:${stat.size}:${readAccountUploadState()}`,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      });
+      return true;
+    }
+
     // --- local Codex-compatible pet assets and package import ---
     const localPetAssetMatch = p.match(/^\/api\/pets\/local\/([a-z0-9-]+)\/spritesheet\.webp$/);
     if (localPetAssetMatch) {

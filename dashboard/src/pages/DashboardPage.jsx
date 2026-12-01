@@ -31,6 +31,7 @@ import { shouldShowInstallCard } from "../lib/install-status";
 import { getMockNow, isMockEnabled } from "../lib/mock-data";
 import { publishUsageLimitsPreloadState } from "../lib/dashboard-preload.js";
 import { startLocalUsageAutoRefresh } from "../lib/local-usage-auto-refresh";
+import { startLocalQueueRevisionWatch } from "../lib/local-queue-revision";
 import { buildDailyBreakdownRange, selectDailyBreakdownRows } from "../lib/daily-breakdown";
 import { formatSummaryCost } from "../lib/summary-cost";
 import { applyTraeEstimatedCosts, buildFleetData, buildTopModels, resolveDisplayTokens } from "../lib/model-breakdown";
@@ -1171,6 +1172,19 @@ export function DashboardPage({
     });
     return () => autoRefresh.stop();
   }, [mockEnabled]);
+
+  // Windows cannot observe queue.jsonl directly. Mirror macOS's queue monitor
+  // with a cheap local revision poll, so new local usage refreshes in place
+  // instead of waiting for the five-minute fallback.
+  useEffect(() => {
+    if (mockEnabled || publicMode || !isLocalDashboardHost()) return undefined;
+    const watch = startLocalQueueRevisionWatch({
+      onChange: () => {
+        void refreshUsageStatsRef.current();
+      },
+    });
+    return () => watch.stop();
+  }, [mockEnabled, publicMode]);
 
   const handleUsageRefresh = useCallback(async () => {
     setManualSyncLoading(true);

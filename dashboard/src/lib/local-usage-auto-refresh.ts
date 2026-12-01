@@ -1,6 +1,8 @@
 import { adaptiveRefreshDelay } from "./adaptive-refresh";
 
-export const LOCAL_USAGE_REFRESH_INTERVAL_MS = 30_000;
+// Aligned with macOS's BackgroundRefreshPolicy: full aggregate reads are a
+// five-minute fallback. Queue writes trigger the near-real-time refresh.
+export const LOCAL_USAGE_REFRESH_INTERVAL_MS = 300_000;
 
 type AutoRefreshOptions = {
   refresh: () => Promise<unknown> | unknown;
