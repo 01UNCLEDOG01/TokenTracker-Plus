@@ -1505,34 +1505,33 @@ export const PERK_PROVIDERS = [
   },
   {
     "id": "workbuddy_intl",
-    "retired": true,
-    "retiredDeal": {"label":"模型限时免费","detail":"DeepSeek-V4.1-Flash 免费调用已停止（2026-10-31 截止，2026-11-02 站主实测下线）；HY3 模型已公告端内下线（2026-11-16 官方公告）；每月积分福利不受影响。"},
     "name": "WorkBuddy AI (国际版)",
     "sortNames": [
       "WORKBUDDY AI GUOJIBAN",
       "WORKBUDDY AI INTERNATIONAL"
     ],
     "provider": "workbuddy-ai",
+    "activePromoUntil": "2026-12-14",
     "category": [
       "client",
       "daily_claim",
       "monthly_claim"
     ],
-    "badge": "每月 1 日送 100 积分 + 每日对话次日送 30（端内实测）",
+    "badge": "每月 1 日 100 分 + 每日 30 分 · DeepSeek V4.1 Flash 限免至 2026-12-14",
     "badgeType": "blue",
     "tags": [
       "AI客户端",
       "国际版",
       "独立账号体系",
-      "Hy4 flash 限免"
+      "DeepSeek V4.1 Flash 限免"
     ],
-    "description": "WorkBuddy 国际版（workbuddy.ai），与国内版（workbuddy.cn）账号体系相互独立。现行福利：每月 1 日发放 100 积分，当日完成对话次日 30 积分自动到账（2026-11-01 端内实测，以端内为准；国内版已改为每日签到 100，两版规则不同，勿混用）；DeepSeek-V4.1-Flash 免费调用已停止（2026-11-02 站主实测；此前 2026-10-31 截止口径 11-01 尚在、现已下线）；**Hy4 flash 已同步首发接入，2026-11-16 至 11-30 23:59 限时免费体验**（2026-11-16 官方公告）；HY3 模型已公告端内下线（2026-11-16 官方公告，此前 2026-11-02 站主实测仍免费）。邀请活动（2026-11-11 端内邀请弹窗核对）：好友经你的邀请链接注册并完成首次提问后，**你得 100 积分、好友得 350 积分（100 邀请积分 + 250 新人积分）**；邀请记录在端内「邀请记录」页查看。",
-    "tips": "与国内版（workbuddy.cn）互不共享账号与积分；积分有效期以端内为准，用量与发放记录在站内「余额及用量」页查看。",
+    "description": "WorkBuddy 国际版（workbuddy.ai），与国内版（workbuddy.cn）账号体系相互独立。现行福利：每月 1 日发放 100 积分，当日完成对话次日 30 积分自动到账（2026-11-01 端内实测，以端内为准；国内版已改为每日签到 100，两版规则不同，勿混用）；**DeepSeek-V4.1-Flash 于 2026-12-01 至 2026-12-14 限时免费提供**（站主 2026-12-01 通知，具体结束时刻以端内为准，结束后恢复计费）；Hy4 flash 的 2026-11-16 至 11-30 限免已结束；HY3 模型已公告端内下线（2026-11-16 官方公告）。邀请活动（2026-11-11 端内邀请弹窗核对）：好友经你的邀请链接注册并完成首次提问后，**你得 100 积分、好友得 350 积分（100 邀请积分 + 250 新人积分）**；邀请记录在端内「邀请记录」页查看。",
+    "tips": "与国内版（workbuddy.cn）互不共享账号与积分；限免窗口结束后恢复计费；TokenTracker 对免费/限免模型仍按 DeepSeek 公开牌价折算算力价值（免费≠0成本）；积分有效期以端内为准，用量与发放记录在站内「余额及用量」页查看。",
     "officialUrl": "https://www.workbuddy.ai",
     "hasInvite": true,
     "inviteUrl": "https://workbuddy.ai/invite?code=A7CYB69E",
     "inviteCode": "A7CYB69E",
-    "checkedAt": "2026-11-30",
+    "checkedAt": "2026-12-01",
     "sourceUrl": "https://www.workbuddy.ai"
   },
   {

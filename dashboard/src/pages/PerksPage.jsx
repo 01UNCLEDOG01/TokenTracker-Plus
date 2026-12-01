@@ -19,7 +19,7 @@ import { localizePerk } from "../data/perks-i18n-en.js";
 import { comparePerks } from "../data/perks-sort.mjs";
 import {
   ALBUM_PAGE_SIZE, TIER_RANK, AIHOT_PROVIDER_TO_CARD, albumBrightnessTier,
-  perkDaysLeft, cardRarity, buildAihotSignal, shouldSealByAihotDrop,
+  perkDaysLeft, cardRarity, buildAihotSignal, shouldSealByAihotDrop, hasActivePromo,
   readPerksClaims, writePerksClaims, buildPerksFeedbackUrl,
   readPerkBackfill, writePerkBackfill,
 } from "./perks/album-data.js";
@@ -409,8 +409,8 @@ export function PerksPage() {
       })();
       const endsDeadline = perkDaysLeft(endsRaw);
       // 绝版 = 活动结束（站主 2026-11-12 口径）：AIHOT 把该 provider 标记为
-      // dropped（下线活动，如 workbuddy 国际版 DeepSeek 免费调用）、或数据里
-      // 写了 endsAt 且已过期、或显式 retired 标记——与是否领取过无关。
+      // dropped（下线活动）、或数据里写了 endsAt 且已过期、或显式 retired
+      // 标记——与是否领取过无关；直接限免窗口未到期时不跟 AIHOT 滞后快照盖章。
       // 2026-11-16 守卫：dropped 分支只对声明领取周期的卡生效（信息位卡不盖章）。
       const sealed = item.retired === true
         || Boolean(perkDaysLeft(item.endsAt)?.ended)
@@ -460,7 +460,7 @@ export function PerksPage() {
       const providers = PERKS_AIHOT_PROVIDERS[item.id];
       const sealed = item.retired === true
         || Boolean(perkDaysLeft(item.endsAt)?.ended)
-        || Boolean(providers && providers.some(function (provider) { return aihotIndex.dropped.has(provider); }));
+        || Boolean(!hasActivePromo(item) && providers && providers.some(function (provider) { return aihotIndex.dropped.has(provider); }));
       if (!sealed) continue;
       const streak = Math.max(...getPerkClaimCycles(item).map(function (cycle) { return getPerkClaimStreak(item, claims, cycle); }), 0);
       const backfilled = Boolean(backfill[item.id]);

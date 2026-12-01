@@ -89,6 +89,17 @@ test("WorkBuddy AI preserves official model prices without guessing auto routing
   assert.ok(getModelPricing("auto", { source: "cursor" }).input > 0);
 });
 
+test("WorkBuddy AI DeepSeek V4.1 Flash keeps official list value during the 2026-12 free window", () => {
+  for (const model of ["deepseek-v4.1-flash", "deepseek-v4.1-flash-free", "deepseek-flash"]) {
+    const rates = getModelPricing(model, { source: "workbuddy-ai" });
+    assert.deepEqual(
+      { input: rates.input, output: rates.output, cache_read: rates.cache_read, cache_write: rates.cache_write },
+      { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 },
+      `${model} must stay at DeepSeek list rates (free != zero cost)`,
+    );
+  }
+});
+
 test("WORKBUDDY_VARIANTS exposes both builds and their env vars", () => {
   assert.deepEqual(Object.keys(WORKBUDDY_VARIANTS).sort(), [
     "workbuddy",

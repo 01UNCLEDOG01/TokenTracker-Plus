@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { PerksPage } from "./PerksPage.jsx";
-import { buildPerksFeedbackUrl, albumBrightnessTier, ALBUM_PAGE_SIZE, perkDaysLeft, cardRarity, advertisesClaimCycles, shouldSealByAihotDrop } from "./perks/album-data.js";
+import { buildPerksFeedbackUrl, albumBrightnessTier, ALBUM_PAGE_SIZE, perkDaysLeft, cardRarity, advertisesClaimCycles, shouldSealByAihotDrop, hasActivePromo, buildAihotSignal } from "./perks/album-data.js";
 import { ToastProvider } from "../ui/components/Toast.jsx";
 import zhCore from "../content/i18n/zh/core.json";
 import zhDashboard from "../content/i18n/zh/dashboard.json";
@@ -132,6 +132,14 @@ describe("PerksPage", () => {
     expect(shouldSealByAihotDrop({ id: "devin", category: ["featured"] }, { byProvider: new Map(), dropped: new Set() })).toBe(false);
     // 信息位平台卡（deepseek 2026-11-16 已解除映射）：AIHOT 条目只是注脚，下架不盖章
     expect(shouldSealByAihotDrop({ id: "deepseek", category: ["featured"] }, aihotIndex)).toBe(false);
+    // 直接限免窗口未到期时，AIHOT 的滞后下架快照不能把卡送进玻璃柜
+    const promoted = { id: "workbuddy_intl", claimCycles: ["daily", "monthly"], activePromoUntil: "2099-12-31" };
+    expect(hasActivePromo(promoted)).toBe(true);
+    expect(shouldSealByAihotDrop(promoted, aihotIndex)).toBe(false);
+    expect(buildAihotSignal(promoted, aihotIndex)).toBeNull();
+    const expiredPromo = { ...promoted, activePromoUntil: "2020-01-01" };
+    expect(hasActivePromo(expiredPromo)).toBe(false);
+    expect(shouldSealByAihotDrop(expiredPromo, aihotIndex)).toBe(true);
     // 守卫判据本身：未声明周期卡不算（getPerkClaimCycles 的 ["once"] 兜底不是声明）
     expect(advertisesClaimCycles({ category: ["featured"] })).toBe(false);
     expect(advertisesClaimCycles({ category: ["client", "daily_claim"] })).toBe(true);
@@ -460,8 +468,8 @@ describe("PerksPage", () => {
     // 国际卡（有英文 overlay）：智谱双站卡显示英文卡名与英文描述
     expect(screen.getByText(/Zhipu Open Platform/)).toBeInTheDocument();
     expect(screen.getByText(/An AI-first code editor by Anysphere/)).toBeInTheDocument();
-    expect(screen.getByText(/DeepSeek-V4\.1-Flash free calls ended/)).toBeInTheDocument();
-    expect(screen.getByText(/Hy4 flash is now live in both editions/)).toBeInTheDocument();
+    expect(screen.getByText(/DeepSeek-V4\.1-Flash is free from 2026-12-01 through 2026-12-14/)).toBeInTheDocument();
+    expect(screen.getByText(/The Hy4 flash free window from Nov 16 through Nov 30 has ended/)).toBeInTheDocument();
     // 纯中国卡无 overlay，保持中文
     expect(screen.getByRole("heading", { level: 3, name: /阿里百炼/ })).toBeInTheDocument();
     const names = screen.getAllByRole("heading", { level: 3 }).map((node) => node.textContent);

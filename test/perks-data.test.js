@@ -103,6 +103,20 @@ test("2026-11-30 福利口径修订不回退", async () => {
   assert.doesNotMatch(vyce.badge, /日签\$10/);
 });
 
+test("WorkBuddy AI 国际版 DeepSeek V4.1 Flash 限免窗口恢复卡片", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const card = PERK_PROVIDERS.find((row) => row.id === "workbuddy_intl");
+  assert.ok(card);
+  assert.equal(card.retired, undefined);
+  assert.equal(card.retiredDeal, undefined);
+  assert.equal(card.activePromoUntil, "2026-12-14");
+  assert.equal(card.checkedAt, "2026-12-01");
+  assert.match(card.badge, /DeepSeek V4\.1 Flash 限免至 2026-12-14/);
+  assert.match(card.description, /2026-12-01 至 2026-12-14 限时免费提供/);
+  assert.match(card.description, /Hy4 flash 的 2026-11-16 至 11-30 限免已结束/);
+  assert.match(card.tips, /免费≠0成本/);
+});
+
 test("2026-11-30 六张福利卡实测修订不回退", async () => {
   const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
   const { PERKS_CLAIM_YUAN } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perks-claim-yuan.js")).href);

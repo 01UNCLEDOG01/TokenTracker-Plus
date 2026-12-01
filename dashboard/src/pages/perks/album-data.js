@@ -118,9 +118,18 @@ export function buildAihotSignal(item, aihotIndex) {
     }
   }
   // 下架提示独立于在架日期：全部 provider 上轮在架、本轮消失也要出信号。
-  const dropped = providers.every((provider) => !aihotIndex.byProvider.has(provider)) && providers.every((provider) => aihotIndex.dropped.has(provider));
+  // 有一个尚未到期的直接限免窗口时不打「已无此家」——官方活动已复活，AIHOT
+  // 的 dropped 快照只是滞后（2026-12-01 WorkBuddy AI DeepSeek 限免）。
+  const dropped = !hasActivePromo(item)
+    && providers.every((provider) => !aihotIndex.byProvider.has(provider))
+    && providers.every((provider) => aihotIndex.dropped.has(provider));
   if (!latest && !dropped) return null;
   return { date: latest ? beijingDate(latest) : "", dropped, endsAt };
+}
+
+export function hasActivePromo(item, nowMs = Date.now()) {
+  const promo = perkDaysLeft(item?.activePromoUntil, nowMs);
+  return Boolean(promo && !promo.ended);
 }
 
 // 站主 2026-11-16 守卫：「AIHOT 下架 → 绝版章」只对声明了领取周期的卡生效
@@ -145,6 +154,7 @@ export function shouldSealByAihotDrop(item, aihotIndex) {
   const providers = PERKS_AIHOT_PROVIDERS[item.id];
   if (!providers) return false;
   if (!providers.some((provider) => aihotIndex.dropped.has(provider))) return false;
+  if (hasActivePromo(item)) return false;
   // 白名单豁免（站主 2026-11-16 拍板：AIHOT 出身卡下架即盖章），
   // 其余未声明领取周期的平台卡被守卫挡住。
   return AIHOT_DROP_SEAL_ALWAYS.has(item.id) || advertisesClaimCycles(item);
