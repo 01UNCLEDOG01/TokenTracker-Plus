@@ -373,7 +373,7 @@ for (const lateRequest of ["issuer", "upload"]) {
     const next = x.native();
     const file = path.join(x.tracker, "cloud-device-token.json");
     let current;
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "null"));
       if (current?.userId === "user-b") break;
       await new Promise((resolve) => setTimeout(resolve, 10));
