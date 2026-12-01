@@ -116,6 +116,16 @@ function resolveQueuePath() {
   return path.join(resolveTrackerPathsSync().trackerDir, "queue.jsonl");
 }
 
+// serve.js rebuilds the cold session sidecar in a CHILD process. While that
+// runs, an in-process build here would duplicate the same ~100s scan and block
+// this server's event loop — exactly the restart-window stall the child was
+// created to avoid. These paths fall back to the stored sidecar (a plain file
+// read) instead; the child writes the same file, so the next request after it
+// exits sees the fresh snapshot.
+function sessionsWarmupInFlight() {
+  return process.env.TOKENTRACKER_SESSIONS_WARMING === "1";
+}
+
 // Pseudo-project written by the pre-fix claude-mem observer attribution;
 // mirrored Claude Code sessions, not a real repository. Excluded at read
 // time so historical rows never surface on the Project Usage panel. Derived
@@ -4559,10 +4569,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Refresh the independent metadata-only sidecars before joining. Any
       // scanner failure degrades to the existing manual outcomes file.
       try {
-        const { buildSessionAnalytics } = require("./session-analytics");
+        const { buildSessionAnalytics, readSessionSidecar } = require("./session-analytics");
         const { buildGitOutcomes } = require("./git-outcomes");
-        const sessions = await buildSessionAnalytics();
-        await buildGitOutcomes(sessions);
+        const warming = sessionsWarmupInFlight();
+        const sessions = warming
+          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          : await buildSessionAnalytics();
+        if (!warming) await buildGitOutcomes(sessions);
       } catch (error) {
         console.error("[outcomes] automatic Git attribution failed:", error?.message || error);
       }
@@ -4583,8 +4596,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const to = url.searchParams.get("to") || "";
       const refresh = ["1", "true"].includes(url.searchParams.get("refresh"));
       try {
-        const { buildSessionAnalytics, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
-        const sessions = await buildSessionAnalytics({ force: refresh });
+        const { buildSessionAnalytics, readSessionSidecar, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        const sessions = sessionsWarmupInFlight()
+          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          : await buildSessionAnalytics({ force: refresh });
         applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
         for (const session of sessions) applyWallClockSpeed(session);
         const wantsCsv = url.searchParams.get("format") === "csv";
@@ -4635,8 +4650,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       }
 
       const buildSessions = async () => {
-        const { buildSessionAnalytics, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
-        const sessions = await buildSessionAnalytics({ force: refresh });
+        const { buildSessionAnalytics, readSessionSidecar, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        const sessions = sessionsWarmupInFlight()
+          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          : await buildSessionAnalytics({ force: refresh });
         applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
         for (const session of sessions) applyWallClockSpeed(session);
         return sessions;
@@ -4657,7 +4674,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         const payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
         _sessionsCache = { key: cacheKey, timestamp: Date.now(), payload };
         await require("./sessions-response").writeSessionsResponse(req, res, payload);
-        if (!_sessionsRebuildPromise) {
+        if (!_sessionsRebuildPromise && !sessionsWarmupInFlight()) {
           _sessionsRebuildPromise = (async () => {
             try {
               await yieldToRequests();
@@ -5962,6 +5979,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Rebuild the session sidecar off the response path, then fold the fresh
       // rows into the cached payload once it lands.
       const refreshSessionsInBackground = () => {
+        if (sessionsWarmupInFlight()) return;
         if (!_achievementsCache || _achievementsCache.recomputing) return;
         _achievementsCache.recomputing = true;
         const cache = _achievementsCache;
@@ -6008,13 +6026,15 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Cold cache. `?refresh=1` is an explicit user action on the page: it may
       // wait for a fresh sidecar build, since the user asked for fresh data.
       if (forceRefresh) {
-        try {
-          const { buildSessionAnalytics } = require("./session-analytics");
-          await buildSessionAnalytics({ force: false });
-        } catch (error) {
-          console.warn("[local-api] achievements refresh session build failed:", error?.message || error);
+        if (!sessionsWarmupInFlight()) {
+          try {
+            const { buildSessionAnalytics } = require("./session-analytics");
+            await buildSessionAnalytics({ force: false });
+          } catch (error) {
+            console.warn("[local-api] achievements refresh session build failed:", error?.message || error);
+          }
         }
-        serveAchievements(await recomputeAchievements());
+        serveAchievements(await recomputeAchievements({ sessionsPending: sessionsWarmupInFlight() }));
         return true;
       }
 

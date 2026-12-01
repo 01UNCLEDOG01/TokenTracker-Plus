@@ -114,15 +114,55 @@ async function cmdServe(argv) {
   // 2.0 Warm the session-analytics cache in the background: the first
   //     /functions/tokentracker-sessions call otherwise rescans every
   //     transcript on the machine (tens of seconds on a cold start).
+  //
+  //     Run it in a CHILD process, not in-process. buildSessionAnalytics()
+  //     reads provider SQLite databases through execFileSync and re-parses
+  //     every transcript; on a cold start after a silent install it measured
+  //     109s on this machine (windows-host.log 2026-12-01 05:55:00-05:56:38).
+  //     In-process that blocks this server's event loop, and the dashboard's
+  //     first account-view fan-out — four reads that started together — blew
+  //     its 12s budget at the same millisecond (05:55:36.403-.407) and fell
+  //     back to this-machine data. The child writes the same on-disk sidecar
+  //     the server reads, so the warm cache still lands; only the blocking
+  //     goes away.
   setTimeout(() => {
     markStartupStage("sessions-warmup-start");
+    let cleared = false;
+    const clearWarmupFlag = () => {
+      if (cleared) return;
+      cleared = true;
+      delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+    };
     try {
-      const { buildSessionAnalytics } = require("../lib/session-analytics");
-      Promise.resolve(buildSessionAnalytics()).then(
-        () => markStartupStage("sessions-warmup-ready"),
-        () => markStartupStage("sessions-warmup-failed"),
+      // Tells local-api to serve the stored sidecar instead of starting a
+      // second in-process scan while the child owns the rebuild.
+      process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+      const child = cp.spawn(
+        process.execPath,
+        [path.join(__dirname, "..", "..", "bin", "tracker.js"), "sessions", "--warm"],
+        {
+          stdio: "ignore",
+          windowsHide: true,
+          // The child must do the work, not inherit the parent's "warming" flag.
+          env: { ...process.env, TOKENTRACKER_SESSIONS_WARMING: "0" },
+        },
       );
-    } catch (_e) { markStartupStage("sessions-warmup-failed"); }
+      child.once("error", () => {
+        clearWarmupFlag();
+        markStartupStage("sessions-warmup-failed");
+      });
+      child.once("exit", (code) => {
+        clearWarmupFlag();
+        markStartupStage(code === 0 ? "sessions-warmup-ready" : "sessions-warmup-failed");
+      });
+      // A hung child must not suppress in-process session builds forever.
+      const guard = setTimeout(clearWarmupFlag, 10 * 60_000);
+      guard.unref?.();
+      child.unref();
+    } catch (_e) {
+      clearWarmupFlag();
+      markStartupStage("sessions-warmup-failed");
+    }
   }, 2500);
 
   // 2.1 Refresh LiteLLM pricing data in the background. The seed snapshot is

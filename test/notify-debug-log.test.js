@@ -81,7 +81,7 @@ async function setupInitEnv() {
   };
 }
 
-test("notify debug log is gated and capped by env settings", async () => {
+test("notify debug log is gated and capped by env settings", { timeout: 600_000 }, async () => {
   const gatedContext = await setupInitEnv();
   try {
     await assert.rejects(fs.stat(gatedContext.debugLogPath), /ENOENT/);

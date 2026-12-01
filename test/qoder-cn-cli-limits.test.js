@@ -31,7 +31,10 @@ function fixtureHome(t, user) {
 }
 
 const USAGE = {
-  user_id: "fixture", user_type: "personal_pro", expires_at: "2026-12-01T00:00:00Z",
+  // A fixed calendar date here is a time bomb: the fixture started failing at
+  // 2026-12-01T00:00Z when the old hardcoded expiry passed, which made the
+  // "fresh cache keeps cli-api provenance" case return an expired result.
+  user_id: "fixture", user_type: "personal_pro", expires_at: new Date(Date.now() + 365 * 86400000).toISOString(),
   user_quota: { total: 100, used: 25, remaining: 75, percentage: 0.25, unit: "credits" },
   total_usage_percentage: 0.25, is_quota_exceeded: false,
 };

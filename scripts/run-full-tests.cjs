@@ -11,6 +11,7 @@
  *
  *   npm run test:all                 # concurrency = cores - 2 (max 12)
  *   TT_TEST_CONCURRENCY=4 npm run test:all
+ *   TT_TEST_TIMEOUT_MS=600000 npm run test:all   # slow disk: raise the per-file budget
  *   npm run test:all -- --keep-tap   # keep the TAP file path in the summary
  */
 const fs = require("node:fs");
@@ -25,13 +26,21 @@ const concurrency = Number.isFinite(requested) && requested > 0
   ? Math.floor(requested)
   : Math.max(4, Math.min(12, cores - 2));
 const keepTap = process.argv.includes("--keep-tap");
+const requestedTimeout = Number(process.env.TT_TEST_TIMEOUT_MS);
+// Node applies this budget to each test file's wrapper as well as to a single
+// test, so a slow disk (this box: F: drive, 5GB free) can cancel a whole file
+// even when every test inside it would pass. The default stays at the release
+// gate's 180s; slow machines opt in to a longer budget.
+const testTimeoutMs = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+  ? Math.floor(requestedTimeout)
+  : 180000;
 const tapPath = path.join(os.tmpdir(), `tt-full-${process.pid}.tap`);
 
 const startedAt = Date.now();
 const run = spawnSync(process.execPath, [
   "--test",
   `--test-concurrency=${concurrency}`,
-  "--test-timeout=180000",
+  "--test-timeout=" + testTimeoutMs,
   "--test-reporter=tap",
   `--test-reporter-destination=${tapPath}`,
   "test/*.test.js",

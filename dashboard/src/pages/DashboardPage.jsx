@@ -61,7 +61,9 @@ import { DashboardView } from "../ui/dashboard/views/DashboardView.jsx";
 import { useAccountDevices } from "../hooks/use-account-devices.js";
 import { DeviceUsageCard } from "../ui/dashboard/components/DeviceUsageCard.jsx";
 import { formatDeviceLabel } from "../lib/device-label.js";
-import { CLOUD_USAGE_SYNCED_EVENT, getCurrentDeviceId } from "../lib/cloud-sync-prefs";
+import { CLOUD_USAGE_SYNCED_EVENT, getCloudSyncEnabled, getCurrentDeviceId, isLocalDashboardHost } from "../lib/cloud-sync-prefs";
+import { runCloudUsageSyncNow } from "../lib/cloud-sync";
+import { useInsforgeAuth } from "../contexts/InsforgeAuthContext.jsx";
 import { recordCloudPromptIntent } from "../lib/cloud-prompt-policy.js";
 import { ShareModal } from "../ui/share/ShareModal";
 import { useShareCardData } from "../ui/share/use-share-card-data";
@@ -140,6 +142,7 @@ export function DashboardPage({
   onMainContentVisible,
 }) {
   const { resolvedLocale } = useLocale();
+  const insforge = useInsforgeAuth();
   const { currency, rate } = useCurrency();
   const { mode: tokenFormatMode, setMode: setTokenFormatMode, formatTokens, formatTokensTooltip } = useTokenFormat();
   const [costModalOpen, setCostModalOpen] = useState(false);
@@ -1138,7 +1141,21 @@ export function DashboardPage({
   const handleUsageRefresh = useCallback(async () => {
     setManualSyncLoading(true);
     try {
-      if (isLocalMode) {
+      if (accountView && isLocalDashboardHost() && getCloudSyncEnabled() && signedIn) {
+        // Cross-device view: the refresh button doubles as "sync now". A plain
+        // local scan (below) is throttled by the CLI's success interval, so
+        // the panel could keep showing the pre-upload aggregate for up to 15
+        // minutes after a click. A forced drain uploads immediately; the
+        // ingest invalidates the account caches and cloudUsageSynced re-reads
+        // the aggregate.
+        try {
+          await runCloudUsageSyncNow(
+            () => insforge?.getAccessToken?.() ?? Promise.resolve(effectiveAuthToken),
+          );
+        } catch (error) {
+          console.warn("[DashboardPage] Manual cloud sync failed:", error);
+        }
+      } else if (isLocalMode) {
         await triggerLocalSync(LOCAL_DASHBOARD_REFRESH_OPTIONS);
       }
       await refreshAll();
@@ -1147,7 +1164,7 @@ export function DashboardPage({
     } finally {
       setManualSyncLoading(false);
     }
-  }, [isLocalMode, refreshAll]);
+  }, [accountView, effectiveAuthToken, insforge, isLocalMode, refreshAll, signedIn]);
 
   const usageLoadingState =
     manualSyncLoading ||

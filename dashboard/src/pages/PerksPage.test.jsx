@@ -19,7 +19,7 @@ const ORDERED_IDS = [
   "astudio", "spark", "intern_inkstone", "joycode", "tokenrhythm", "juflowai", "livekit", "longcat",
   "loomy", "meoo", "minicpm_ocr", "minimax_code", "minimax", "mobileclaw", "modelscope", "monkeycode", "muse_ai", "nvidia_nim", "opencode",
   "opencode_go", "openrouter", "qwen_work", "qiniu", "qoder_cn", "qoder", "raccoon", "reducto", "rime",
-  "sensenova", "somark", "stepaudio", "teleagent", "telnyx", "tencent_adp", "edgeone", "tencent_ima", "tencent_ima_once", "tokenhub", "today_cn",
+  "sensenova", "somark", "stepaudio", "teleagent", "teleai_open", "telnyx", "tencent_adp", "edgeone", "tencent_ima", "tencent_ima_once", "tokenhub", "today_cn",
   "trae_cn", "trae", "unisound_maas", "vyceai", "wechat_miniprogram", "workbuddy_intl", "workbuddy", "wps_lingxi",
   "zcode", "zcode_intl", "zed",
 ];
@@ -469,7 +469,7 @@ describe("PerksPage", () => {
     getCopyLocale.mockReturnValue("zh");
   });
 
-  it("AIHOT 式卡册：常驻页首、统计头、暗卡悬念、收卡进度、圆点翻页", async () => {
+  it("AIHOT 式卡册：常驻页首、统计头、暗卡悬念、收卡进度、圆点翻页", { timeout: 30_000 }, async () => {
     // AIHOT 截止联动（站主 2026-11-14：AIHOT 列表红字「还剩 N 天」同源数据）：
     // mock 一条 2 天后截止的 deal（映射第一页的 ACE Music，从未领取=ghost 正面）
     // → 小卡显示红字「还剩 2 天」
@@ -612,6 +612,11 @@ describe("PerksPage", () => {
     fireEvent.click(dots[2]);
     // 翻到第 3 页仍然有小卡（尾页是 A-Z 尾部品牌）
     expect(album.querySelectorAll(".perk-mini").length).toBeGreaterThan(0);
+    // KI-092: the album case walks several pages and mounts the full 54-provider
+    // card book. Under the full-suite parallel run that exceeds vitest's 5s
+    // default wall clock even though the case passes 42/42 on its own. Give
+    // this one case a bounded longer budget instead of widening the global
+    // timeout for every test.
   });
 
   it("albumBrightnessTier：AIHOT 式 7/15/30 分档，once 领过即亮", () => {

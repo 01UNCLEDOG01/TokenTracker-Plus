@@ -628,6 +628,9 @@ const PROVIDER_LOGO_MAP = {
   // 中国电信 TeleAgent — TeleAI's official shield mark, taken from
   // teleai.com.cn/teleAI.ico (80×89; the bytes are PNG despite the extension).
   TELEAGENT: "/brand-logos/teleagent.png?v=1",
+  // 天翼 AI 开放平台 uses the same TeleAI shield mark; the open platform is a
+  // separate product from the TeleAgent consumer app, so it keeps its own id.
+  TELEAI: "/brand-logos/teleagent.png?v=1",
   // Cline (CLI v3 / desktop app) — the official robot mark.
   CLINE: "/brand-logos/cline.png",
   // International TRAE mark from the installed app's resources/app/out/media/trae-logo.svg.

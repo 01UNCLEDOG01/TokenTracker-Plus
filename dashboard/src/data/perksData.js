@@ -21,7 +21,7 @@ import { comparePerks } from "./perks-sort.mjs";
  *   「单次」锚点只适用于真一次性额度（90 天内用完的 token 包）。
  *   amber   琥珀 ≥ ¥500/月（或单次 ≥ 5 亿 token）：每晚 3 亿 token 级、每日 ¥20+ 算力
  * 折算口径：真金白银取 AIHOT 官方折算；积分按厂商官方购价；免费模型按月用量估算。
- * 全量核算与逐卡归属见 dashboard/src/data/perks-value-audit.md（2026-11-30 修订）。
+ * 全量核算与逐卡归属见 dashboard/src/data/perks-value-audit.md（2026-12-01 修订）。
  * Qoder 国内/国际版：每日 100 Credits 仅付费/试用期可领；HungerG 限免至
  *   2026-11-30 24:00（UTC+8），结束后按届时系数计费，不能把临时限免当常态。
  * Loomy：积分票面约 ¥597/月，但端内仅剩 2 款星火模型，2026-11-30 起按受限实用性保守降为 rose。
@@ -1360,6 +1360,34 @@ export const PERK_PROVIDERS = [
     "hasInvite": true,
     "checkedAt": "2026-11-12",
     "sourceUrl": "https://www.teleai.com.cn/product/teleagent"
+  },
+  {
+    "id": "teleai_open",
+    "name": "天翼 AI 开放平台 (TeleAI)",
+    "sortNames": [
+      "TIANYI AI",
+      "TELEAI"
+    ],
+    "provider": "teleai",
+    "category": [
+      "big_quota"
+    ],
+    "badge": "限时 10 亿 Tokens 资源包券（至 12-15，需 10 天内核销）",
+    "badgeType": "amber",
+    "tags": [
+      "10亿Tokens",
+      "限时领券",
+      "需实名",
+      "10天内核销",
+      "每账号限一次"
+    ],
+    "description": "中国电信天翼 AI 开放平台限时发放 **Xing4.1-Preview 10 亿 Tokens 资源包券**（官方标价 ¥999，活动期 2026-11-27 00:00 至 2026-12-15 23:59，2026-12-01 官方活动页核对）。**每个账号仅可领取一次，重复领取不再发放；领到的是券不是额度，需在领取后 10 天内完成核销，逾期失效**。核销方式：PC 端登录天翼 AI 开放平台 → 星辰 MaaS 模型服务平台 → 开通管理 → 购买价值 ¥999 的 10 亿 Tokens 资源包，用券核销后 0 元购买；额度专用于 Xing4.1-Preview。Xing4.1-Preview 为星辰大模型新一代语义基座（2026-11-23 以 Apache 2.0 开源），兼容 OpenAI Chat Completions，Base URL `https://api-maas.teleai.com.cn/v1`，模型 ID `Xing4.1-Preview`。",
+    "tips": "领取入口：https://console.teleai.com.cn/model-service-web/coupon（手机号登录，PC 端实名）；**券不是额度**，核销后还要在控制台创建 API Key 才算真正到账；购买资源包时**不要勾选后付费**，避免额度用完后自动扣费；10 天内未核销即失效，且每账号仅一次。客服热线 400-8825-332（8:30–17:30）。",
+    "officialUrl": "https://console.teleai.com.cn/model-service-web/coupon",
+    "hasInvite": false,
+    "endsAt": "2026-12-15",
+    "checkedAt": "2026-12-01",
+    "sourceUrl": "https://console.teleai.com.cn/model-service-web/coupon"
   },
   {
     "id": "trae_cn",

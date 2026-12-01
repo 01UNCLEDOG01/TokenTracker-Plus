@@ -13,6 +13,11 @@ async function cmdSessions(args = []) {
   const format = option(args, "--format") || (args.includes("--csv") ? "csv" : "json");
   const out = option(args, "--out");
   const sessions = await buildSessionAnalytics({ force: args.includes("--refresh") });
+  // --warm only rebuilds the on-disk session sidecar. serve.js spawns this in a
+  // child process so the server's event loop stays free during the restart
+  // window; serializing the full summary/CSV here would waste the child's CPU
+  // and produce output nobody reads.
+  if (args.includes("--warm")) return;
   if (!args.includes("--no-git")) await buildGitOutcomes(sessions);
   const summary = summarizeSessions(sessions, { from: option(args, "--from"), to: option(args, "--to") });
   const content = format === "csv"
