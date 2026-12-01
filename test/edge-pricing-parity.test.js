@@ -76,6 +76,14 @@ function extractRowPricing(name) {
   return m[0];
 }
 
+test("account model breakdown marks server-folded TRAE costs so the hero does not discount twice", () => {
+  const source = fs.readFileSync(
+    path.join(ROOT, "dashboard/edge-patches/tokentracker-account-model-breakdown.ts"),
+    "utf8",
+  );
+  assert.match(source, /trae_estimate_applied:\s*true/);
+});
+
 test("MODEL_PRICING + getModelPricing are byte-identical across all 5 edge files", () => {
   const canonical = extractBlock(CANONICAL);
   for (const name of MIRRORS) {

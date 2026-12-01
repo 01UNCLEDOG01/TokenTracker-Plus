@@ -1592,6 +1592,7 @@ test("matcher: 2026-10 unpriced sweep — preview aliases and China vendors reso
     ["qwen3.7-max-preview", 2.5, 7.5, 0.5, "curated:alias"],
     ["qwen3.7-flash", 0.0333, 0.1333, 0.0067, "curated:exact"],
     ["doubao-seed-2.1-turbo", 0.4167, 2.0833, 0.0833, "curated:exact"],
+    ["seed-2.1-turbo", 0.4167, 2.0833, 0.0833, "curated:alias"],
   ];
   for (const [model, input, output, cache_read, source] of cases) {
     const r = matcher.lookupPricing(model, { curated, litellm });

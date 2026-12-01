@@ -769,6 +769,7 @@ function getModelPricing(model: string, source = "") {
   // (curated-overrides.json documents rates and sources).
   if (lower.includes("sensenova-6.8-flash-lite")) return MODEL_PRICING["sensenova-6.8-flash-lite"];
   if (lower.includes("doubao-seed-2.1-turbo")) return MODEL_PRICING["doubao-seed-2.1-turbo"];
+  if (lower.includes("seed-2.1-turbo")) return MODEL_PRICING["doubao-seed-2.1-turbo"];
   if (lower.includes("north-mini-code")) return MODEL_PRICING["north-mini-code-free"];
   if (lower === "openrouter/free") return MODEL_PRICING["openrouter/free"];
   if (lower.includes("grok-4.5") && lower.includes("fast")) return MODEL_PRICING["cursor-grok-4.5-fast"];
@@ -1410,6 +1411,10 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     to,
     days: 0,
     sources,
+    // Server-side foldTraeRowCost already applied here; without this flag the
+    // dashboard subtracts the same ceiling->estimate delta a second time and
+    // the hero cost disagrees with the per-day heatmap cost.
+    trae_estimate_applied: true,
     pricing: {
       model: "per-model",
       pricing_mode: "per_token_type",

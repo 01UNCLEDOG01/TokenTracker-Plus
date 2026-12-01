@@ -26625,7 +26625,9 @@ function isCjkCodePoint(code) {
 // stays in the tuple for auditing only. A v2 ledger stores that remainder as a
 // separate column, so it is bumped to force one clean rebuild instead of
 // mixing two accounting semantics in the same bucket.
-const TRAE_CURSOR_VERSION = 3;
+// v4: display_model_name / Dola aliases must retract rows persisted under the
+// internal deployment id, so bump the ledger once instead of mixing names.
+const TRAE_CURSOR_VERSION = 4;
 const HALF_HOUR_MS = 30 * 60 * 1000;
 const [T_SESSION, T_MODEL, T_BUCKET, T_MODIFIED, T_STORE, T_INPUT, T_CACHED, T_WRITTEN,
   T_OUTPUT, T_REASONING, T_CONVERSATIONS, T_ESTIMATED, T_UNPRICED] = Array.from({ length: 13 }, (_, i) => i);

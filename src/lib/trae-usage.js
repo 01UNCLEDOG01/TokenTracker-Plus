@@ -109,13 +109,20 @@ function normalizeTraeUsage(raw, { model } = {}) {
   return totals;
 }
 
+const TRAE_MODEL_ALIASES = new Map([
+  // TRAE's UI labels this internal deployment "Seed-2.1-Turbo"; older builders
+  // persisted the Dola deployment name, so map the stored id to the public SKU.
+  ["dola-seed-2.0-code", "seed-2.1-turbo"],
+]);
+
 function normalizeTraeModel(value) {
   if (typeof value !== "string") return "trae-unknown";
   const model = value.trim().split("__")[0].toLowerCase().replace(/\s+/g, "-");
+  const canonical = TRAE_MODEL_ALIASES.get(model) || model;
   // TRAE's display alias otherwise fuzzy-matches a regional Sonnet SKU and
   // loses cache pricing. Sonnet 4 has the fixed 2025-05-14 API model id.
-  if (model === "claude-4-sonnet") return "claude-sonnet-4-20250514";
-  return model && model !== "-" && !model.includes("|") ? model : "trae-unknown";
+  if (canonical === "claude-4-sonnet") return "claude-sonnet-4-20250514";
+  return canonical && canonical !== "-" && !canonical.includes("|") ? canonical : "trae-unknown";
 }
 
 function traeTimestamp(value) {

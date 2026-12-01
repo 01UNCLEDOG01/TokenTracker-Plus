@@ -164,6 +164,11 @@ test("TRAE usage rejects malformed, ambiguous, and inconsistent token identities
 test("TRAE model normalization strips internal suffixes and identifies unknown models", () => {
   assert.equal(normalizeTraeModel("gpt-5.2__dollar__dev"), "gpt-5.2");
   assert.equal(normalizeTraeModel("claude-sonnet-4-6"), "claude-sonnet-4-6");
+  assert.equal(
+    normalizeTraeModel("Dola-Seed-2.0-Code__dollar__dev"),
+    "seed-2.1-turbo",
+    "TRAE stores this UI label as its internal Dola deployment id",
+  );
   for (const raw of [null, undefined, "", "   "]) {
     assert.equal(normalizeTraeModel(raw), "trae-unknown");
   }
@@ -247,7 +252,7 @@ test("TRAE parser rebuilds its buckets from an unreadable ledger without duplica
   const rebuilt = await parse(f, [], options);
   assert.equal(reads, 1, "an unchanged store behind an unreadable ledger is reread");
   assert.equal(rebuilt.eventsAggregated, 2, "every turn is re-imported into cleared buckets");
-  assert.equal(f.cursors.trae.version, 3);
+  assert.equal(f.cursors.trae.version, 4);
   assert.equal(latest(f.queuePath).total_tokens, 330, "110 + 220, not 110 on top of the old bucket");
   assert.equal(latest(f.queuePath).input_tokens, 220, "100 + the aggregate's earlier prompt at the inferred split");
   assert.equal(latest(f.queuePath, "claude-4-sonnet").total_tokens, 0, "a key the rebuild no longer produces is retracted");
@@ -285,7 +290,7 @@ test("TRAE parser publishes nothing from a rebuild while a store is unreadable",
     assert.equal(f.cursors.trae.version, 1, "the rebuild is retried on the next sync");
   }
   await parse(f, [], both);
-  assert.equal(f.cursors.trae.version, 3);
+  assert.equal(f.cursors.trae.version, 4);
   assert.equal(latest(f.queuePath).total_tokens, 165, "no double count after the retried rebuild");
 });
 
