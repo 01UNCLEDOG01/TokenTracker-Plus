@@ -168,6 +168,10 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // restored here. The cost fix stays: the 5 minute cache TTL makes the
     // aggregate reusable between uploads instead of re-scanning on every poll.
     {id:"32-account-cache-write-invalidation",sql:read("migrations/20261201040000_self-host-account-cache-write-invalidation.sql")},
+    // account_daily_wire packed source/tier indices but omitted their name
+    // dictionaries. TRAE dims decoded as source=undefined, skipping the cache
+    // fold on daily/heatmap while summary/model-breakdown were folded.
+    {id:"33-account-daily-wire-names",sql:read("migrations/20261201160000_self-host-account-daily-wire-names.sql")},
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

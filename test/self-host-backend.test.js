@@ -424,6 +424,15 @@ test("trae-cn folds with uploaded evidence and stays at the ceiling without it",
   const breakdown=await instance.request("tokentracker-account-model-breakdown?"+Q,undefined,owner);
   const trae=breakdown.data.sources.find((s)=>s.source==="trae-cn");
   assert.equal(Number(trae.totals.total_cost_usd),934.8);
+  // Daily rows and the heatmap read the same fold. They used to decode the
+  // source/tier dictionaries as empty, so TRAE dims skipped the fold and both
+  // surfaces stayed at the 2,850 ceiling (owner report 2026-12-01).
+  const daily=await instance.request("tokentracker-account-daily?"+Q,undefined,owner);
+  assert.equal(daily.response.status,200,daily.data.error);
+  assert.equal(Number(daily.data.data[0].total_cost_usd).toFixed(6),"934.800000");
+  const heatmap=await instance.request("tokentracker-account-heatmap?weeks=4&to=2026-10-01&tz=UTC",undefined,owner);
+  const dayCell=heatmap.data.weeks.flat().find((cell)=>cell?.day==="2026-10-01");
+  assert.equal(Number(dayCell.total_cost_usd).toFixed(6),"934.800000");
   // A well-covered row (observed = whole input side) keeps its ceiling — the
   // fold must never double-discount measured rows.
   const covered=await instance.request("tokentracker-ingest",{buckets:[
