@@ -1438,11 +1438,11 @@ export const PERK_PROVIDERS = [
       "每月免费额度",
       "自动补全"
     ],
-    "description": "字节跳动 AI 编程平台 TRAE 的国际版（trae.ai），与国内版 TRAE CN 账号体系相互独立。免费档每月 $1 模型调用额度与 5,000 次自动补全（2026-11-02 端内 Usage 页实测：Free plan $1.00/月、按月重置；官方价格页已不再标注 $1 字样，以端内实测为准）；无邀请活动。",
-    "tips": "用量与重置时间在站内「Usage」页查看；国内版（trae.cn）的新人积分与签到福利另见其卡片，两版账号互不互通。",
+    "description": "字节跳动 AI 编程平台 TRAE 的国际版（trae.ai），与国内版 TRAE CN 账号体系相互独立。免费档每月 $1 模型调用额度与 5,000 次自动补全（2026-12-01 端内 Usage 页复核：Free plan $1.00/月，当前余额 $0.00，重置时间 2027-01-01 08:00，确认按月重置；官方 FAQ 的一次性说法与实机不一致，以端内为准）；免费账号的模型选择仅开放 Auto Mode 与 Seed-2.1-Turbo，GPT-6.x 等付费模型锁定；无邀请活动。",
+    "tips": "不充值只能使用内置 Auto Mode / Seed-2.1-Turbo；用量与重置时间在站内「Usage」页查看；国内版（trae.cn）的新人积分与签到福利另见其卡片，两版账号互不互通。",
     "officialUrl": "https://www.trae.ai",
     "hasInvite": false,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-12-01",
     "sourceUrl": "https://www.trae.ai/pricing"
   },
   {
