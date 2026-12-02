@@ -46,9 +46,14 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          # Node 24 matches ci.yml and the maintainer's toolchain: the dashboard
+          # build loads src/lib modules that require undici 8, which cannot run
+          # on Node 20 (see the ci.yml note). The bundled runtime stays 22.22.2.
+          node-version: 24
           cache: ${{ inputs.no_cache && '' || 'npm' }}
-          cache-dependency-path: dashboard/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
 
       - uses: actions/setup-dotnet@v6
         with:
