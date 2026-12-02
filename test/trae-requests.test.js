@@ -76,29 +76,46 @@ test("TRAE request rows book every call with the exact cache split", async (t) =
   assert.equal(f.cursors.trae, undefined, "the per-turn ledger is retired");
 });
 
-function parseTraeCnStub(f, rows) {
+function parseTraeCnStub(f, rows, onRead) {
   return parseTraeRequestsIncremental({
     dbPaths: [f.dbPath],
     cursors: f.cursors,
     queuePath: f.queuePath,
-    readStoreRows: async () => rows,
+    readStoreRows: async () => {
+      if (typeof onRead === "function") onRead();
+      return rows;
+    },
   });
 }
 
-test("TRAE unchanged stores are skipped; a grow re-derives the ledger once", async (t) => {
+test("TRAE unchanged stores skip reading; a grow re-derives the ledger once", async (t) => {
   const f = await store(t);
   const rows = [requestRow("h1", { total: 1000, item: 20 })];
-  await parseTraeCnStub(f, rows);
+  let reads = 0;
+  await parseTraeCnStub(f, rows, () => { reads += 1; });
+  assert.equal(reads, 1);
   assert.equal(f.cursors.traeRequests.stores[path.resolve(f.dbPath)].fingerprint.main.length > 0, true);
 
   const before = fs.readFileSync(f.queuePath, "utf8");
-  const skipped = await parseTraeCnStub(f, rows);
+  const skipped = await parseTraeCnStub(f, rows, () => { reads += 1; });
   assert.equal(skipped.skipped, true);
+  assert.equal(reads, 1, "unchanged store fingerprint must skip SQLCipher decryption completely");
   assert.equal(fs.readFileSync(f.queuePath, "utf8"), before);
+
+  // Touching the DB without adding usage rows updates the stored fingerprint so
+  // the subsequent run skips reading instead of rescanning forever.
+  fs.appendFileSync(f.dbPath, "n");
+  const touchedNoRows = await parseTraeCnStub(f, rows, () => { reads += 1; });
+  assert.equal(touchedNoRows.skipped, true);
+  assert.equal(reads, 2);
+  const afterTouchSkip = await parseTraeCnStub(f, rows, () => { reads += 1; });
+  assert.equal(afterTouchSkip.skipped, true);
+  assert.equal(reads, 2);
 
   rows.push(requestRow("h2", { total: 500, item: 10 }));
   fs.appendFileSync(f.dbPath, "x");
-  const grown = await parseTraeCnStub(f, rows);
+  const grown = await parseTraeCnStub(f, rows, () => { reads += 1; });
+  assert.equal(reads, 3);
   assert.equal(grown.recordsProcessed, 2, "a changed store re-derives the full ledger");
   const hourly = latest(readRows(f.queuePath).filter((r) => r.source === "trae"), (r) => `${r.model}|${r.hour_start}`);
   assert.equal(hourly.get("deepseek-v4.1-flash|" + HOUR).total_tokens, 1500);
@@ -179,4 +196,36 @@ test("TRAE timestamp buckets floor to the half-hour and tolerate ms values", asy
   await parseTraeCnStub(f, rows);
   const hourly = latest(readRows(f.queuePath).filter((r) => r.source === "trae"), (r) => `${r.model}|${r.hour_start}`);
   assert.equal(hourly.size, 2, "the second call lands in the next half-hour");
+});
+
+test("TRAE reuses cached entries for unchanged stores when only a sibling store changes", async (t) => {
+  const f = await store(t);
+  const second = path.join(f.dir, "second.db");
+  fs.writeFileSync(second, "store2");
+  const reads = [];
+  const rowsA = [requestRow("shared", { total: 1000, item: 20, offset: 0 })];
+  const rowsB = [requestRow("only-b", { total: 200, item: 5, offset: 0 })];
+  const run = () => parseTraeRequestsIncremental({
+    dbPaths: [f.dbPath, second],
+    cursors: f.cursors,
+    queuePath: f.queuePath,
+    readStoreRows: async (dbPath) => {
+      reads.push(path.basename(dbPath));
+      return dbPath === second ? rowsB : rowsA;
+    },
+  });
+
+  await run();
+  assert.deepEqual(reads, ["database.db", "second.db"]);
+  reads.length = 0;
+
+  // Grow only database.db; unchanged second.db must load from sidecar cache
+  // instead of re-reading/decrypting its store.
+  fs.appendFileSync(f.dbPath, "u");
+  rowsA.push(requestRow("only-a-2", { total: 300, item: 10, offset: 0 }));
+  const res = await run();
+  assert.deepEqual(reads, ["database.db"]);
+  assert.equal(res.recordsProcessed, 3);
+  const hourly = latest(readRows(f.queuePath).filter((r) => r.source === "trae"), (r) => `${r.model}|${r.hour_start}`);
+  assert.equal(hourly.get("deepseek-v4.1-flash|" + HOUR).total_tokens, 1500);
 });

@@ -12,6 +12,9 @@
 
 const { expandHeatmapCompact } = require("./heatmap-compact");
 const { functionUrlFor, fetchFunctionResponse } = require("./function-url");
+const { instanceFetch } = require("./instance-ca");
+
+const defaultFetchImpl = (url, init) => instanceFetch(url, init);
 
 // usage-* (local CLI) → account-* (cloud) slug map. Only these have a
 // cross-device cloud equivalent; project-usage / usage-limits / category
@@ -296,8 +299,8 @@ function __resetCloudAccountCacheForTests() {
 // Failure classes surfaced to local-api so it can tell an intentional local
 // view ("signed out", "cloud sync off") apart from a temporary cloud outage.
 class AccountAuthError extends Error {
-  constructor(code, message) {
-    super(message || code);
+  constructor(code, message, options) {
+    super(message || code, options);
     this.name = "AccountAuthError";
     this.code = code;
   }
@@ -345,6 +348,7 @@ async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeou
     throw new AccountAuthError(
       aborted ? "auth_timeout" : "auth_network",
       e?.message || "token refresh failed",
+      e ? { cause: e } : undefined,
     );
   } finally {
     if (timeoutId) {
@@ -422,7 +426,7 @@ async function mintAccessToken({
   baseUrl,
   anonKey,
   refreshToken,
-  fetchImpl = fetch,
+  fetchImpl = defaultFetchImpl,
   now = Date.now,
   skewMs = 60_000,
   timeoutMs,
@@ -481,7 +485,7 @@ async function fetchAccountFunction({
   // untouched.
   method,
   body,
-  fetchImpl = fetch,
+  fetchImpl = defaultFetchImpl,
   timeoutMs,
 } = {}) {
   const root = String(baseUrl || "").replace(/\/$/, "");
@@ -542,7 +546,7 @@ async function fetchAccountUsage({
   baseUrl = "",
   anonKey = "",
   refreshToken,
-  fetchImpl = fetch,
+  fetchImpl = defaultFetchImpl,
   now = Date.now,
   timeoutMs,
   onSessionRefreshed,

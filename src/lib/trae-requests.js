@@ -21,6 +21,8 @@
 //     caller falls back to the legacy per-turn parser.
 const fs = require("node:fs");
 const path = require("node:path");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
 
 const { openTraeSnapshot } = require("./trae-snapshot");
 const { withTraeSqlite } = require("./trae-sqlite");
@@ -121,6 +123,77 @@ function sameFingerprint(a, b) {
   return a.main === b.main && a.wal === b.wal;
 }
 
+const STORE_CACHE_VERSION = 1;
+
+function storeCachePathOf(queuePath, storeKey) {
+  if (!queuePath) return null;
+  const hash = crypto.createHash("sha256").update(String(storeKey)).digest("hex").slice(0, 16);
+  return path.join(path.dirname(queuePath), "trae-requests-cache", `${hash}.json.gz`);
+}
+
+function packTotals(t) {
+  return [
+    t.input_tokens,
+    t.cached_input_tokens,
+    t.cache_creation_input_tokens,
+    t.output_tokens,
+    t.reasoning_output_tokens,
+    t.total_tokens,
+    t.billable_total_tokens,
+    t.total_cost_usd,
+    t.conversation_count,
+  ];
+}
+
+function unpackTotals(a) {
+  return {
+    input_tokens: a[0],
+    cached_input_tokens: a[1],
+    cache_creation_input_tokens: a[2],
+    output_tokens: a[3],
+    reasoning_output_tokens: a[4],
+    total_tokens: a[5],
+    billable_total_tokens: a[6],
+    total_cost_usd: a[7],
+    conversation_count: a[8],
+  };
+}
+
+function readStoreCache(cachePath, expectedFingerprint) {
+  if (!cachePath) return null;
+  try {
+    const raw = zlib.gunzipSync(fs.readFileSync(cachePath));
+    const parsed = JSON.parse(raw.toString("utf8"));
+    if (
+      parsed?.version !== STORE_CACHE_VERSION ||
+      !sameFingerprint(parsed.fingerprint, expectedFingerprint) ||
+      !Array.isArray(parsed.entries) ||
+      !parsed.entries.every((item) => Array.isArray(item) && item.length >= 5 && Array.isArray(item[4]) && item[4].length >= 9)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoreCache(cachePath, fingerprint, recordsProcessed, entries) {
+  if (!cachePath) return;
+  const tmpPath = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    const gz = zlib.gzipSync(
+      Buffer.from(JSON.stringify({ version: STORE_CACHE_VERSION, fingerprint, recordsProcessed, entries }), "utf8"),
+      { level: 1 },
+    );
+    fs.writeFileSync(tmpPath, gz, { mode: 0o600 });
+    fs.renameSync(tmpPath, cachePath);
+  } catch {
+    try { fs.unlinkSync(tmpPath); } catch { /* ignore cleanup error */ }
+  }
+}
+
 async function readStoreRequests(dbPath) {
   const snap = openTraeSnapshot(dbPath);
   try {
@@ -195,7 +268,8 @@ async function parseTraeRequestsIncremental({
       errors.push({ store: key, message: err?.message || String(err) });
       continue;
     }
-    if (prior && sameFingerprint(prior.stores?.[key], fingerprint)) {
+    const storedFingerprint = prior?.stores?.[key]?.fingerprint || prior?.stores?.[key];
+    if (prior && sameFingerprint(storedFingerprint, fingerprint)) {
       pending.push({ key, fingerprint, unchanged: true });
       continue;
     }
@@ -206,6 +280,26 @@ async function parseTraeRequestsIncremental({
     return { supported: true, recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0, skipped: true, errors: [] };
   }
   for (const entry of pending) {
+    const cachePath = storeCachePathOf(queuePath, entry.key);
+    if (entry.unchanged) {
+      const cached = readStoreCache(cachePath, entry.fingerprint);
+      if (cached) {
+        readable += 1;
+        fingerprints[entry.key] = entry.fingerprint;
+        stores[entry.key] = { fingerprint: entry.fingerprint };
+        recordsProcessed += Number.isFinite(Number(cached.recordsProcessed))
+          ? Number(cached.recordsProcessed)
+          : cached.entries.length;
+        for (const item of cached.entries) {
+          const [identity, model, bucketStart, updated, packedTotals] = item;
+          const previous = merged.get(identity);
+          if (previous && updated <= previous.updated) continue;
+          merged.set(identity, { model, bucketStart, totals: unpackTotals(packedTotals), updated });
+          usageRecords += 1;
+        }
+        continue;
+      }
+    }
     let rows;
     try {
       rows = await readStoreRows(entry.key);
@@ -226,7 +320,10 @@ async function parseTraeRequestsIncremental({
     readable += 1;
     fingerprints[entry.key] = entry.fingerprint;
     stores[entry.key] = { fingerprint: entry.fingerprint };
+    let storeRecords = 0;
+    const storeMerged = new Map();
     for (const row of rows) {
+      storeRecords += 1;
       recordsProcessed += 1;
       const totals = requestTotals(row);
       const created = row.created_at;
@@ -234,13 +331,18 @@ async function parseTraeRequestsIncremental({
       const bucketStart = bucketStartOf(created);
       if (!bucketStart) continue;
       const model = requestModel(row.extra);
-      const identity = String(row.history_id || `${entry.key}:${recordsProcessed}`);
+      const identity = String(row.history_id || `${entry.key}:${storeRecords}`);
       const updated = Number(row.updated_at) || 0;
+      const existingStore = storeMerged.get(identity);
+      if (!existingStore || updated > existingStore[3]) {
+        storeMerged.set(identity, [identity, model, bucketStart, updated, packTotals(totals)]);
+      }
       const previous = merged.get(identity);
       if (previous && updated <= previous.updated) continue;
       merged.set(identity, { model, bucketStart, totals, updated });
       usageRecords += 1;
     }
+    writeStoreCache(cachePath, entry.fingerprint, storeRecords, [...storeMerged.values()]);
   }
   if (lackingRequestLog) {
     return { supported: false, recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
@@ -300,6 +402,11 @@ async function parseTraeRequestsIncremental({
   }
 
   if (rows.length === 0 && prior) {
+    cursors.traeRequests = {
+      version: LEDGER_VERSION,
+      stores: { ...(prior?.stores || {}), ...stores },
+      updatedAt: new Date().toISOString(),
+    };
     return { supported: true, recordsProcessed, eventsAggregated: 0, bucketsQueued: 0, skipped: true };
   }
 

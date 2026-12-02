@@ -31,6 +31,9 @@ const { captureBadgeEarnedValues } = require("./badge-earned-values");
 const { fetchProviderServiceStatus } = require("./provider-status");
 const { getTrackerRootDir, resolveTrackerPathsSync } = require("./tracker-paths");
 const { readTraeEvidencePools } = require("./trae-fold-evidence");
+const { formatUploadError } = require("./upload-throttle");
+
+const instanceFetchFor = (baseUrl) => (url, init) => instanceFetch(url, init, { baseUrl });
 
 const SYNC_TIMEOUT_MS = 120_000;
 // A failed account-view request should not stall every dashboard refresh
@@ -2648,20 +2651,24 @@ function runSyncCommand(extraEnv = {}, opts = {}) {
       finish(reject, Object.assign(e, { stdout: trimOutput(stdout), stderr: trimOutput(stderr) }));
     });
     child.on("close", (code) => {
-      if (timedOut) { finish(reject, Object.assign(new Error("Sync timed out"), { code: "SYNC_TIMEOUT", stdout: trimOutput(stdout), stderr: trimOutput(stderr) })); return; }
+      if (timedOut) { finish(reject, Object.assign(new Error("Sync timed out"), { code: "SYNC_TIMEOUT", status: 503, stdout: trimOutput(stdout), stderr: trimOutput(stderr) })); return; }
       if (opts.signal?.aborted) { finish(reject, Object.assign(new Error("Account session changed"), { code: "auth_session_changed", status: 409 })); return; }
-      const r = { code: code ?? 1, stdout: trimOutput(stdout), stderr: trimOutput(stderr) };
+      const exitCode = code ?? 1;
+      const r = { code: exitCode, stdout: trimOutput(stdout), stderr: trimOutput(stderr) };
       if (code === 0) {
         finish(resolve, r);
         return;
       }
       const error = Object.assign(
-        new Error(r.stderr || r.stdout || `exit ${r.code}`),
+        new Error(r.stderr || r.stdout || `exit ${exitCode}`),
         r,
+        {
+          exitCode,
+          // Keep `error.code` as a string code so callers never inspect numeric
+          // process exit codes as API error codes.
+          code: /\bSYNC_BUSY\b/.test(`${r.stderr}\n${r.stdout}`) ? "SYNC_BUSY" : "SYNC_FAILED",
+        },
       );
-      if (/\bSYNC_BUSY\b/.test(`${r.stderr}\n${r.stdout}`)) {
-        error.code = "SYNC_BUSY";
-      }
       finish(reject, error);
     });
   });
@@ -3078,10 +3085,22 @@ function createLocalApiHandler({
   function currentCloudUploadFailure(syncStartedAt, { backoff = false, deviceToken, attemptId } = {}) {
     try {
       const state = JSON.parse(fs.readFileSync(path.join(path.dirname(qp), "upload.throttle.json"), "utf8"));
-      if (attemptId && state.lastErrorAttemptId === attemptId &&
-          Date.parse(state.lastErrorAt || "") >= syncStartedAt && Number(state.lastErrorStatus) > 0) {
+      const rawStatus = Number(state.lastErrorStatus);
+      const errorStatus = Number.isFinite(rawStatus) && rawStatus >= 0 ? rawStatus : 0;
+      const hasCurrentAttemptFailure = Boolean(
+        attemptId &&
+        state.lastErrorAttemptId === attemptId &&
+        Date.parse(state.lastErrorAt || "") >= syncStartedAt &&
+        (errorStatus > 0 || state.lastError != null || state.lastErrorCode != null),
+      );
+      if (hasCurrentAttemptFailure) {
         if (state.lastErrorCode === "CLOUD_DEVICE_TOKEN_REJECTED") invalidateLocalSyncDeviceToken(deviceToken);
-        return { code: state.lastErrorCode || "CLOUD_UPLOAD_FAILED", status: Number(state.lastErrorStatus), retryAfterMs: Math.max(0, Math.max(Number(state.backoffUntilMs || 0), Number(state.nextAllowedAtMs || 0)) - Date.now()), nextAllowedAt: state.nextAllowedAtMs ? new Date(state.nextAllowedAtMs).toISOString() : null };
+        return {
+          code: state.lastErrorCode || (errorStatus === 0 ? "CLOUD_UPLOAD_NETWORK_ERROR" : "CLOUD_UPLOAD_FAILED"),
+          status: errorStatus > 0 ? errorStatus : 502,
+          retryAfterMs: Math.max(0, Math.max(Number(state.backoffUntilMs || 0), Number(state.nextAllowedAtMs || 0)) - Date.now()),
+          nextAllowedAt: state.nextAllowedAtMs ? new Date(state.nextAllowedAtMs).toISOString() : null,
+        };
       }
       if (backoff && Math.max(Number(state.backoffUntilMs || 0), Number(state.nextAllowedAtMs || 0)) > syncStartedAt) {
         return { code: "SYNC_UPLOAD_BACKOFF", status: 429, retryAfterMs: Math.max(0, Math.max(Number(state.backoffUntilMs || 0), Number(state.nextAllowedAtMs || 0)) - Date.now()), nextAllowedAt: state.nextAllowedAtMs ? new Date(state.nextAllowedAtMs).toISOString() : null };
@@ -3436,7 +3455,7 @@ function createLocalApiHandler({
     const cloudPrefAtStart = cloudSyncPrefGeneration;
     const generationAtStart = localCloudGeneration;
     const minted = options.accessToken ? { accessToken: options.accessToken } : await mintAccessToken({
-      baseUrl, anonKey: runtime.anonKey, refreshToken, timeoutMs: runtime.httpTimeoutMs, throwOnFailure: true,
+      baseUrl, anonKey: runtime.anonKey, refreshToken, fetchImpl: instanceFetchFor(baseUrl), timeoutMs: runtime.httpTimeoutMs, throwOnFailure: true,
     }).catch((error) => {
       if (error.code === "auth_session_expired" && sessionAtStart === getCloudAccountSessionGeneration()) {
         clearRelayCookies("cloud refresh token expired");
@@ -3648,7 +3667,7 @@ function createLocalApiHandler({
           // proxy. Desktop shortcuts normally inherit NODE_EXTRA_CA_CERTS, but
           // script-launched/hot-updated apps do not; global fetch then fails
           // every cloud read with UNABLE_TO_VERIFY_LEAF_SIGNATURE.
-          fetchImpl: (url, init) => instanceFetch(url, init, { baseUrl: runtime.baseUrl }),
+          fetchImpl: instanceFetchFor(runtime.baseUrl),
           timeoutMs,
           onSessionRefreshed: (session) => {
             getRuntime();
@@ -4658,7 +4677,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           } catch (e) {
             if (e?.code?.startsWith("cloud_") || e?.code === "auth_owner_mismatch") throw e;
             if (getRuntime().debug) {
-              console.warn("[LocalAPI] local sync device token issue failed:", e?.message || e);
+              console.warn("[LocalAPI] local sync device token issue failed:", formatUploadError(e));
             }
           }
           if (issuerSessionAtStart !== getCloudAccountSessionGeneration()) {
@@ -6172,8 +6191,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         _badgeSyncInFlight = (async () => {
           try {
             const { runtime, refreshToken } = context;
+            const cloudFetch = instanceFetchFor(runtime.baseUrl);
             const minted = await mintAccessToken({
               baseUrl: runtime.baseUrl, anonKey: runtime.anonKey, refreshToken,
+              fetchImpl: cloudFetch,
               timeoutMs: runtime.httpTimeoutMs,
               throwOnFailure: true,
             });
@@ -6206,12 +6227,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
                 baseUrl: runtime.baseUrl, anonKey: runtime.anonKey, accessToken: minted.accessToken,
                 slug: "tokentracker-badge-sync", method: "POST",
                 body: { badges: unlocked, device_id: getSystemDeviceName() },
+                fetchImpl: cloudFetch,
                 timeoutMs: runtime.httpTimeoutMs,
               });
             }
             const merged = await fetchAccountFunction({
               baseUrl: runtime.baseUrl, anonKey: runtime.anonKey, accessToken: minted.accessToken,
-              slug: "tokentracker-badge-sync", timeoutMs: runtime.httpTimeoutMs,
+              slug: "tokentracker-badge-sync", fetchImpl: cloudFetch, timeoutMs: runtime.httpTimeoutMs,
             });
             if (merged && Array.isArray(merged.badges)) {
               _badgeRemoteCache = { badges: merged.badges, fetchedAt: Date.now() };
@@ -6223,7 +6245,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               clearRelayCookies("cloud refresh token expired");
               return;
             }
-            console.warn("[local-api] account badge sync failed:", error?.message || error);
+            console.warn("[local-api] account badge sync failed:", formatUploadError(error));
           } finally {
             _badgeSyncInFlight = null;
           }

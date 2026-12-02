@@ -536,3 +536,114 @@ test("native background payload reaches ingest with the runtime anon key", async
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test("local-sync classifies non-zero child exits and network upload failures with string error codes", async () => {
+  const { EventEmitter: EE } = require("node:events");
+  const cases = [
+    {
+      name: "child-exit",
+      expectedStatus: 500,
+      expectedCode: "SYNC_FAILED",
+      expectedExitCode: 1,
+      spawnFactory: () => (_cmd, _args, _opts) => {
+        const child = new EE();
+        child.stdout = new EE();
+        child.stderr = new EE();
+        child.kill = () => {};
+        process.nextTick(() => {
+          child.stderr.emit("data", "unexpected disk error");
+          child.emit("close", 1);
+        });
+        return child;
+      },
+    },
+    {
+      name: "sync-timeout",
+      expectedStatus: 503,
+      expectedCode: "SYNC_TIMEOUT",
+      spawnFactory: () => (_cmd, _args, _opts) => {
+        const child = new EE();
+        child.stdout = new EE();
+        child.stderr = new EE();
+        const origSetTimeout = global.setTimeout;
+        global.setTimeout = (fn, ms, ...rest) => {
+          if (ms === 120_000) return origSetTimeout(fn, 10, ...rest);
+          return origSetTimeout(fn, ms, ...rest);
+        };
+        child.kill = () => {
+          global.setTimeout = origSetTimeout;
+          process.nextTick(() => child.emit("close", 1));
+        };
+        return child;
+      },
+    },
+    {
+      name: "network-upload-failure",
+      expectedStatus: 502,
+      expectedCode: "CLOUD_UPLOAD_NETWORK_ERROR",
+      spawnFactory: ({ trackerDir }) => (_cmd, _args, options) => {
+        const child = new EE();
+        child.stdout = new EE();
+        child.stderr = new EE();
+        child.kill = () => {};
+        process.nextTick(() => {
+          fs.writeFileSync(path.join(trackerDir, "upload.throttle.json"), JSON.stringify({
+            version: 1,
+            lastErrorAt: new Date().toISOString(),
+            lastError: "fetch failed; cause: ECONNREFUSED [ECONNREFUSED]",
+            lastErrorStatus: 0,
+            lastErrorCode: null,
+            lastErrorAttemptId: options.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID,
+            nextAllowedAtMs: Date.now() + 60_000,
+            backoffUntilMs: Date.now() + 60_000,
+          }));
+          child.emit("close", 0);
+        });
+        return child;
+      },
+    },
+  ];
+
+  for (const scenario of cases) {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), `tt-local-sync-${scenario.name}-`));
+    const trackerDir = path.join(tmpHome, ".tokentracker", "tracker");
+    fs.mkdirSync(trackerDir, { recursive: true });
+    fs.writeFileSync(path.join(trackerDir, "cloud-sync-pref.json"), JSON.stringify({ enabled: true }));
+    const savedHome = process.env.HOME;
+    const savedUserProfile = process.env.USERPROFILE;
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    const { mod, restore } = loadLocalApiWithSpawn(scenario.spawnFactory({ trackerDir }));
+    try {
+      const handler = mod.createLocalApiHandler({
+        queuePath: path.join(trackerDir, "queue.jsonl"),
+        trackerDataDir: trackerDir,
+        syncContext: { scanSources: [] },
+      });
+      const localAuthToken = await getLocalAuthToken(handler);
+      const req = createRequest({
+        method: "POST",
+        headers: { "x-tokentracker-local-auth": localAuthToken },
+        body: JSON.stringify({ auto: true, background: true }),
+      });
+      const res = createResponse();
+      const handled = await handler(
+        req,
+        res,
+        new URL("http://127.0.0.1/functions/tokentracker-local-sync"),
+      );
+      assert.equal(handled, true);
+      assert.equal(res.statusCode, scenario.expectedStatus, scenario.name);
+      const body = JSON.parse(res.body.toString("utf8"));
+      assert.equal(body.code, scenario.expectedCode, scenario.name);
+      assert.equal(typeof body.code, "string");
+    } finally {
+      restore();
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      if (savedUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = savedUserProfile;
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  }
+});

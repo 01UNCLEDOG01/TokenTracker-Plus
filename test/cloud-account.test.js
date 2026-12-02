@@ -961,3 +961,65 @@ test("Cloud membership denials preserve login and forward the recovery address",
   });
   assert.equal(refreshCount,1,"membership status must not invalidate the valid access-token cache");
 });
+
+test("mintAccessToken preserves underlying cause on network fetch failure", async () => {
+  __resetCloudAccountCacheForTests();
+  const rootCause = Object.assign(new Error("unable to verify leaf signature"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" });
+  const wrapped = Object.assign(new TypeError("fetch failed"), { cause: rootCause });
+  await assert.rejects(
+    mintAccessToken({
+      baseUrl: "https://cloud.example",
+      refreshToken: "r-cause",
+      throwOnFailure: true,
+      fetchImpl: async () => { throw wrapped; },
+    }),
+    (err) => err instanceof AccountAuthError &&
+      err.code === "auth_network" &&
+      err.cause === wrapped &&
+      err.cause.cause?.code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  );
+});
+
+test("mintAccessToken and fetchAccountFunction default to instanceFetch for private-CA transport", async (t) => {
+  const instanceCaPath = require.resolve("../src/lib/instance-ca");
+  const cloudAccountPath = require.resolve("../src/lib/cloud-account");
+  const functionUrlPath = require.resolve("../src/lib/function-url");
+  const origInstanceCa = require(instanceCaPath);
+  const calls = [];
+  const access = makeJwt({ expSeconds: Math.floor(Date.now() / 1000) + 3600 });
+  const stubbedInstanceCa = {
+    ...origInstanceCa,
+    instanceFetch: async (urlStr, init) => {
+      calls.push(String(urlStr));
+      if (String(urlStr).includes("/api/auth/refresh")) return jsonResponse({ accessToken: access });
+      if (String(urlStr).includes("/functions/tokentracker-badge-sync")) return jsonResponse({ badges: [] });
+      throw new Error(`unexpected ${urlStr}`);
+    },
+  };
+  const prevGlobalFetch = global.fetch;
+  global.fetch = async (urlStr) => { throw new Error(`raw global.fetch bypassed instanceFetch for ${urlStr}`); };
+  require.cache[instanceCaPath].exports = stubbedInstanceCa;
+  delete require.cache[cloudAccountPath];
+  delete require.cache[functionUrlPath];
+  t.after(() => {
+    global.fetch = prevGlobalFetch;
+    require.cache[instanceCaPath].exports = origInstanceCa;
+    delete require.cache[cloudAccountPath];
+    delete require.cache[functionUrlPath];
+  });
+  const freshCloudAccount = require(cloudAccountPath);
+  freshCloudAccount.__resetCloudAccountCacheForTests();
+  const minted = await freshCloudAccount.mintAccessToken({
+    baseUrl: "https://192.168.100.1:17682",
+    refreshToken: "r-instance",
+    throwOnFailure: true,
+  });
+  assert.equal(minted.accessToken, access);
+  const badgeRes = await freshCloudAccount.fetchAccountFunction({
+    baseUrl: "https://192.168.100.1:17682",
+    accessToken: minted.accessToken,
+    slug: "tokentracker-badge-sync",
+  });
+  assert.deepEqual(badgeRes, { badges: [] });
+  assert.equal(calls.length, 2);
+});

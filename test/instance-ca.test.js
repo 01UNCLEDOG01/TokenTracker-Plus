@@ -64,6 +64,16 @@ function startServer(t) {
         });
         return;
       }
+      if (req.url?.startsWith("/api/auth/refresh")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ accessToken: "ca-test-access-token" }));
+        return;
+      }
+      if (req.url === "/functions/tokentracker-badge-sync") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ badges: [{ id: "real_money", tier: 1, achieved: { bronze: "2026-01-01T00:00:00Z" } }] }));
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, path: req.url }));
     });
@@ -185,4 +195,38 @@ test("非证书类错误原样抛出，不吞成 200", { skip: !hasOpenssl() }, 
   await assert.rejects(
     () => instanceFetch(`https://127.0.0.1:${port + 1}/api/auth/probe`, {}, { baseUrl: `https://127.0.0.1:${port + 1}` }),
   );
+});
+
+test("mintAccessToken 和 fetchAccountFunction 默认走私有 CA 引导（未设 NODE_EXTRA_CA_CERTS 时徽章同步不报 fetch failed）", { skip: !hasOpenssl() }, async (t) => {
+  const { port } = await startServer(t);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-home-account-ca-"));
+  const previousHome = process.env.TOKENTRACKER_HOME;
+  const previousCa = process.env.NODE_EXTRA_CA_CERTS;
+  process.env.TOKENTRACKER_HOME = home;
+  delete process.env.NODE_EXTRA_CA_CERTS;
+  const cloudAccount = require("../src/lib/cloud-account");
+  cloudAccount.__resetCloudAccountCacheForTests();
+  t.after(() => {
+    cloudAccount.__resetCloudAccountCacheForTests();
+    if (previousHome === undefined) delete process.env.TOKENTRACKER_HOME;
+    else process.env.TOKENTRACKER_HOME = previousHome;
+    if (previousCa === undefined) delete process.env.NODE_EXTRA_CA_CERTS;
+    else process.env.NODE_EXTRA_CA_CERTS = previousCa;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  const baseUrl = `https://127.0.0.1:${port}`;
+  const minted = await cloudAccount.mintAccessToken({
+    baseUrl,
+    refreshToken: "refresh-private-ca",
+    throwOnFailure: true,
+  });
+  assert.equal(minted.accessToken, "ca-test-access-token");
+
+  const badgePayload = await cloudAccount.fetchAccountFunction({
+    baseUrl,
+    accessToken: minted.accessToken,
+    slug: "tokentracker-badge-sync",
+  });
+  assert.equal(badgePayload.badges?.[0]?.id, "real_money");
 });

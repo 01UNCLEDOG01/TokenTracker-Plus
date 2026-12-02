@@ -178,6 +178,7 @@ module.exports = {
   DEFAULTS,
   normalizeState,
   decideAutoUpload,
+  formatUploadError,
   recordUploadSuccess,
   recordUploadFailure,
   parseRetryAfterMs,
