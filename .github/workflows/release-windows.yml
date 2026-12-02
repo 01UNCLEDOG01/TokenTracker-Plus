@@ -76,6 +76,12 @@ jobs:
           Write-Host "Version OK: $env:VERSION"
 
       # 1. Build dashboard.
+      # Root deps too: dashboard/vite.config.js requires src/lib modules
+      # (local-api -> cloud-account -> instance-ca -> undici), so a
+      # dashboard-only install makes the config load fail.
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+
       - name: Install dashboard dependencies
         run: npm ci --prefix dashboard --no-audit --no-fund
 
