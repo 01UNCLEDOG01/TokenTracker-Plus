@@ -4313,11 +4313,15 @@ function decodeAntigravityWindowsCredentialBlob(bytes) {
   return null;
 }
 
-function readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs = 2000 } = {}) {
+// Windows 凭据管理器读取不能走 cp.spawnSync：编译 C# Add-Type + 启动 powershell
+// 在本机实测会同步卡住主事件循环约 2.5s，叠加侧车扫描足以触发宿主的 3s 健康检查
+// 超时并重启本地服务。改为复用异步 runCommand，保留同步/异步注入 runner 兼容。
+async function readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs = 2000, signal } = {}) {
   const runner = typeof credentialRunner === "function" ? credentialRunner : defaultAntigravityWindowsCredentialRunner;
   if (runner === defaultAntigravityWindowsCredentialRunner && process.platform !== "win32") return null;
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || signal?.aborted) return null;
   try {
-    const result = runner(ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET, { timeoutMs });
+    const result = await runner(ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET, { timeoutMs, signal });
     if (!result || result.error || result.status !== 0) return null;
     const stdout = typeof result.stdout === "string"
       ? result.stdout
@@ -4336,9 +4340,9 @@ function readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs = 200
   }
 }
 
-function defaultAntigravityWindowsCredentialRunner(target, { timeoutMs = 2000 } = {}) {
+function defaultAntigravityWindowsCredentialRunner(target, { timeoutMs = 2000, signal } = {}) {
   if (process.platform !== "win32" || target !== ANTIGRAVITY_WINDOWS_CREDENTIAL_TARGET) {
-    return { status: 1, stdout: "" };
+    return Promise.resolve({ status: 1, stdout: "" });
   }
   const script = [
     "Add-Type -TypeDefinition @'",
@@ -4366,13 +4370,13 @@ function defaultAntigravityWindowsCredentialRunner(target, { timeoutMs = 2000 } 
     "'@",
     "[Console]::Out.Write('agy-cred-b64:' + [AgyCred]::ReadGeneric('gemini:antigravity'))",
   ].join("\n");
-  return cp.spawnSync("powershell.exe", [
+  return runCommand(null, "powershell.exe", [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script,
   ], {
     encoding: "utf8",
     timeout: timeoutMs,
     windowsHide: true,
-    stdio: ["ignore", "pipe", "ignore"],
+    signal,
   });
 }
 
@@ -4399,7 +4403,7 @@ async function loadAntigravityCredentials({
     if (parsed) candidates.push({ ...parsed, source: "keychain", path: null });
   }
   if ((platform === "win32" || typeof credentialRunner === "function") && timeoutMs > 0 && !signal?.aborted) {
-    const parsed = parseAntigravityCredentialPayload(readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs }));
+    const parsed = parseAntigravityCredentialPayload(await readAntigravityWindowsCredentialRaw({ credentialRunner, timeoutMs, signal }));
     if (parsed) candidates.push({ ...parsed, source: "credential-manager", path: null });
   }
   if (platform === "linux" || typeof secretToolRunner === "function") {

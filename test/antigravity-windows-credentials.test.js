@@ -141,6 +141,35 @@ describe("Windows Credential Manager blob decoding", () => {
     assert.equal(creds.source, "credential-manager");
   });
 
+  it("supports an async credentialRunner and skips discovery when already aborted", async () => {
+    const creds = await loadAntigravityCredentials({
+      home: path.join(os.tmpdir(), "tokentracker-agy-async"),
+      platform: "win32",
+      async credentialRunner(target) {
+        assert.equal(target, "gemini:antigravity");
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { status: 0, stdout: `${payload}\n` };
+      },
+    });
+    assert.equal(creds.accessToken, "ya29.credential-manager");
+    assert.equal(creds.source, "credential-manager");
+
+    const controller = new AbortController();
+    controller.abort();
+    let invoked = false;
+    const aborted = await loadAntigravityCredentials({
+      home: path.join(os.tmpdir(), "tokentracker-agy-aborted"),
+      platform: "win32",
+      signal: controller.signal,
+      credentialRunner() {
+        invoked = true;
+        return { status: 0, stdout: `${payload}\n` };
+      },
+    });
+    assert.equal(aborted, null);
+    assert.equal(invoked, false);
+  });
+
   it("rejects an unreadable or malformed credential result", async () => {
     for (const result of [
       { status: 1, stdout: payload },

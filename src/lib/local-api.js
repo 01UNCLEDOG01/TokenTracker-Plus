@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
+const readline = require("node:readline");
 const { setImmediate: yieldToRequests } = require("node:timers/promises");
 const { createAsyncQueueReader } = require("./async-queue-reader");
 const { iterateQueueLines, UPLOAD_INFLIGHT_FILE } = require("./upload-queue");
@@ -127,6 +128,47 @@ function resolveQueuePath() {
 // exits sees the fresh snapshot.
 function sessionsWarmupInFlight() {
   return process.env.TOKENTRACKER_SESSIONS_WARMING === "1";
+}
+
+// 57MB+ 会话侧车若在请求路径上同步 fs.readFileSync + 全量 JSON.parse，会连续把
+// 单线程 HTTP 服务事件循环锁死 5 秒以上——导致 Windows 宿主的 3 秒 /healthz 探针
+// 连续超时并强杀重启服务，正在加载的「用量」页直接断流。改为异步分片流式读取并每批
+// yield，让 /healthz 与并发用量端点得以即时响应。
+async function streamSessionSidecarLines(sidecarPath, onRow, { yieldEvery = 100 } = {}) {
+  let stream;
+  try {
+    await fs.promises.access(sidecarPath, fs.constants.R_OK);
+    stream = fs.createReadStream(sidecarPath, { encoding: "utf8", highWaterMark: 256 * 1024 });
+  } catch {
+    return;
+  }
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  let processed = 0;
+  try {
+    for await (const line of rl) {
+      if (!line) continue;
+      let session;
+      try { session = JSON.parse(line); } catch { continue; }
+      if (!session || typeof session !== "object") continue;
+      onRow(session);
+      if (++processed % yieldEvery === 0) await yieldToRequests();
+    }
+  } catch {
+    /* 侧车不可读/截断时降级为空，不影响主接口 */
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+}
+
+async function readSidecarGapRows(sidecarPath) {
+  const rows = [];
+  await streamSessionSidecarLines(sidecarPath, (session) => {
+    if (typeof session.source === "string" && session.source && session.ended_at != null) {
+      rows.push({ source: session.source, ended_at: session.ended_at });
+    }
+  });
+  return rows;
 }
 
 // Pseudo-project written by the pre-fix claude-mem observer attribution;
@@ -2888,7 +2930,43 @@ function createLocalApiHandler({
   // 一直停在「加载中」。这里按 sidecar 版本（mtime+size）+ TTL 缓存这份小结果：
   // 只有 sidecar 真的变了才重读，门禁口径不变（它本来就是分钟级信号）。
   let _usageGapsCache = { key: null, atMs: 0, value: null };
+  const _usageGapsInFlight = new Map();
   const USAGE_GAPS_CACHE_TTL_MS = 5 * 60 * 1000;
+  let _lastSidecarWarmupSpawnAt = 0;
+  const SIDECAR_WARMUP_COOLDOWN_MS = 15 * 60 * 1000;
+  function spawnSessionsWarmupChild() {
+    if (sessionsWarmupInFlight()) return;
+    const nowMs = Date.now();
+    if (nowMs - _lastSidecarWarmupSpawnAt < SIDECAR_WARMUP_COOLDOWN_MS) return;
+    _lastSidecarWarmupSpawnAt = nowMs;
+    let cleared = false;
+    const clearWarmupFlag = () => {
+      if (cleared) return;
+      cleared = true;
+      if (process.env.TOKENTRACKER_SESSIONS_WARMING === "1") {
+        delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+      }
+    };
+    try {
+      process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+      const child = spawn(
+        process.execPath,
+        [path.join(__dirname, "..", "..", "bin", "tracker.js"), "sessions", "--warm"],
+        {
+          stdio: "ignore",
+          windowsHide: true,
+          env: { ...process.env, TOKENTRACKER_SESSIONS_WARMING: "0" },
+        },
+      );
+      child.once("error", clearWarmupFlag);
+      child.once("exit", clearWarmupFlag);
+      const guard = setTimeout(clearWarmupFlag, 10 * 60_000);
+      guard.unref?.();
+      child.unref();
+    } catch {
+      clearWarmupFlag();
+    }
+  }
   // 返回值里的 sidecarMtimeMs 供调用方判断「索引是否滞后」，0 表示没有 sidecar。
   async function readUsageGapsCached({ sidecarPath, timeZone, offsetMinutes, readSidecar, computeGaps, loadQueueRows }) {
     let stamp = "missing";
@@ -2905,14 +2983,28 @@ function createLocalApiHandler({
     if (_usageGapsCache.key === key && nowMs - _usageGapsCache.atMs < USAGE_GAPS_CACHE_TTL_MS) {
       return { gaps: _usageGapsCache.value, sidecarMtimeMs };
     }
-    const gaps = computeGaps({
-      sessions: readSidecar(sidecarPath),
-      queueRows: await loadQueueRows(),
-      timeZone,
-      offsetMinutes,
-    });
-    _usageGapsCache = { key, atMs: nowMs, value: gaps };
-    return { gaps, sidecarMtimeMs };
+    const pending = _usageGapsInFlight.get(key);
+    if (pending) return pending;
+    const run = (async () => {
+      const [sessions, queueRows] = await Promise.all([
+        Promise.resolve(readSidecar(sidecarPath)),
+        loadQueueRows(),
+      ]);
+      const gaps = computeGaps({
+        sessions,
+        queueRows,
+        timeZone,
+        offsetMinutes,
+      });
+      _usageGapsCache = { key, atMs: Date.now(), value: gaps };
+      return { gaps, sidecarMtimeMs };
+    })();
+    _usageGapsInFlight.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (_usageGapsInFlight.get(key) === run) _usageGapsInFlight.delete(key);
+    }
   }
   // ── account badge sync (成就跨设备并集, 站主 2026-11-13) ──────────────────
   // Achievements stay computed from THIS device's queue (sessions, projects,
@@ -6161,7 +6253,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // 成就只消费会话侧车的两个最大值（最长会话 / 最快输出），没必要每次把
       // 54MB 全量解析成几千个完整对象（本机实测 2.8s + 大量临时对象）。逐行
       // 解析后只留两条「冠军」，并按侧车 mtime+size 缓存——侧车没重建就直接复用。
-      const readStoredSessionHighlights = () => {
+      const readStoredSessionHighlights = async () => {
         const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
         let stamp;
         try {
@@ -6176,12 +6268,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         let fastest = null;
         let fastestRate = 0;
         try {
-          const raw = fs.readFileSync(sidecarPath, "utf8");
-          for (const line of raw.split("\n")) {
-            if (!line) continue;
-            let session;
-            try { session = JSON.parse(line); } catch { continue; }
-            if (!session || typeof session !== "object") continue;
+          await streamSessionSidecarLines(sidecarPath, (session) => {
             // 与 computeLocalAchievements 的两个循环同一口径（严格大于先到先得）。
             if (Number(session.total_tokens || 0) > 0) {
               const duration = Number(session.duration_ms || 0);
@@ -6195,7 +6282,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               fastestRate = rate;
               fastest = session;
             }
-          }
+          });
         } catch (error) {
           console.warn("[local-api] stored session rows unavailable:", error?.message || error);
           return [];
@@ -6212,7 +6299,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // Always fold in the stored snapshot: it is a file read, so it costs
         // nothing like a rescan, and it keeps session_marathon/sprinter at their
         // real values instead of dropping them to zero while a rebuild runs.
-        const sessions = readStoredSessionHighlights();
+        const sessions = await readStoredSessionHighlights();
         const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
@@ -6606,19 +6693,20 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         try {
           const tzCtx = getTimeZoneContext(url);
           const { computeSourceUsageGaps } = require("./source-usage-gap");
-          const { buildSessionAnalytics, readSessionSidecar } = require("./session-analytics");
           const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
           const { gaps, sidecarMtimeMs } = await readUsageGapsCached({
             sidecarPath,
             timeZone: tzCtx.timeZone,
             offsetMinutes: tzCtx.offsetMinutes,
-            readSidecar: readSessionSidecar,
+            readSidecar: readSidecarGapRows,
             computeGaps: computeSourceUsageGaps,
             loadQueueRows: () => loadSessionQueueRows(),
           });
           usageGaps = gaps;
           const sidecarStale = !sidecarMtimeMs || Date.now() - sidecarMtimeMs > 15 * 60_000;
-          if (sidecarStale) void buildSessionAnalytics({ force: false }).catch(() => {});
+          if (sidecarStale && !isolatedTrackerDataDir && qp === defaultQueuePath) {
+            spawnSessionsWarmupChild();
+          }
         } catch (gapError) {
           console.warn("[LocalAPI] usage gap gate failed:", gapError?.message || gapError);
         }
