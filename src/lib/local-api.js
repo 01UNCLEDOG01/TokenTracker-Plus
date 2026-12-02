@@ -2854,6 +2854,16 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
 
   let _achievementsCache = null;
   const ACHIEVEMENTS_CACHE_TTL_MS = 15000;
+  // 冷启动/满页进入成就页时，重算要重放整条队列（本机 224MB/1.5s 解析）+ 同步读
+  // 54MB 会话侧车（~2.8s）。这段后台计算会把事件循环占住，而成就页紧接着要拉
+  // 66 张徽章图（同源静态文件）——图片排在计算后面，用户看到的就是一片金色圆片。
+  // 两层收敛：①载荷落盘，冷启动直接出数据；②后台重算延后到页面资源加载之后，
+  // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
+  const ACHIEVEMENTS_DISK_SCHEMA = 1;
+  // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
+  // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
+  const ACHIEVEMENTS_REBUILD_GRACE_MS = 4000;
+  const ACHIEVEMENTS_REBUILD_MIN_INTERVAL_MS = 60_000;
   // usage_gaps（三态用量门禁）的输入是本机 session sidecar，实测 54.5MB：同步读 +
   // JSON.parse 3.2s、聚合 0.4s。这段原本每次请求都重算，而它挂在
   // /functions/tokentracker-usage-limits 的请求路径上——单线程服务被整段同步占住，
@@ -6130,18 +6140,53 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // CPU-heavy rescan) and kicks the build off in the background. That keeps
       // the values stable — the stored snapshot is the same data a rebuild would
       // start from — so no badge flickers down while the refresh runs.
-      const readStoredSessions = () => {
+      //
+      // 成就只消费会话侧车的两个最大值（最长会话 / 最快输出），没必要每次把
+      // 54MB 全量解析成几千个完整对象（本机实测 2.8s + 大量临时对象）。逐行
+      // 解析后只留两条「冠军」，并按侧车 mtime+size 缓存——侧车没重建就直接复用。
+      let _sessionHighlightsCache = { stamp: null, sessions: [] };
+      const readStoredSessionHighlights = () => {
+        const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
+        let stamp;
         try {
-          const { readSessionSidecar } = require("./session-analytics");
-          // The sidecar sits beside the queue this handler serves, so an
-          // isolated home or a test fixture never reads the machine's real
-          // session snapshot (resolveSessionSidecarPath takes the home dir,
-          // not the tracker dir, so it cannot be reused here).
-          return readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"));
+          const stat = fs.statSync(sidecarPath);
+          stamp = `${Math.round(stat.mtimeMs)}:${stat.size}`;
+        } catch {
+          return [];
+        }
+        if (_sessionHighlightsCache.stamp === stamp) return _sessionHighlightsCache.sessions;
+        let longest = null;
+        let longestMs = 0;
+        let fastest = null;
+        let fastestRate = 0;
+        try {
+          const raw = fs.readFileSync(sidecarPath, "utf8");
+          for (const line of raw.split("\n")) {
+            if (!line) continue;
+            let session;
+            try { session = JSON.parse(line); } catch { continue; }
+            if (!session || typeof session !== "object") continue;
+            // 与 computeLocalAchievements 的两个循环同一口径（严格大于先到先得）。
+            if (Number(session.total_tokens || 0) > 0) {
+              const duration = Number(session.duration_ms || 0);
+              if (duration > longestMs) { longestMs = duration; longest = session; }
+            }
+            const perf = session.performance;
+            const rate = Number(perf?.estimated_tokens_per_second || 0);
+            if (Number.isFinite(rate) && rate > fastestRate
+              && Number(perf.estimated_duration_ms || 0) >= 5000
+              && Number(perf.estimated_output_tokens || 0) >= 200) {
+              fastestRate = rate;
+              fastest = session;
+            }
+          }
         } catch (error) {
           console.warn("[local-api] stored session rows unavailable:", error?.message || error);
           return [];
         }
+        const sessions = [longest, fastest].filter(Boolean);
+        _sessionHighlightsCache = { stamp, sessions };
+        return sessions;
       };
 
       const recomputeAchievements = async ({ sessionsPending = false } = {}) => {
@@ -6151,7 +6196,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // Always fold in the stored snapshot: it is a file read, so it costs
         // nothing like a rescan, and it keeps session_marathon/sprinter at their
         // real values instead of dropping them to zero while a rebuild runs.
-        const sessions = readStoredSessions();
+        const sessions = readStoredSessionHighlights();
         const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
@@ -6181,6 +6226,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         return payload;
       };
 
+      // 后台会话重建扫描哪里的 home：生产就是真实 home；测试用隔离 trackerDataDir
+      // 时退回它所在的 home（<home>/.tokentracker/tracker 的上两级），避免测试进程去扫
+      // 整台机器（曾让 cold-path 用例在全量里慢到几分钟）。
+      const achievementsScanHome = () => (isolatedTrackerDataDir
+        ? path.dirname(path.dirname(trackerDataDir))
+        : os.homedir());
+
       // Rebuild the session sidecar off the response path, then fold the fresh
       // rows into the cached payload once it lands.
       const refreshSessionsInBackground = () => {
@@ -6189,7 +6241,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         _achievementsCache.recomputing = true;
         const cache = _achievementsCache;
         const { buildSessionAnalytics } = require("./session-analytics");
-        buildSessionAnalytics({ force: false })
+        buildSessionAnalytics({ force: false, home: achievementsScanHome() })
           .then((sessions) => {
             if (_achievementsCache !== cache) return;
             const achievements = computeLocalAchievements(cache.queueRows, cache.projectRows, { timeZoneContext, sessions });
@@ -6201,11 +6253,74 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             cache.localAchievements = achievements;
             cache.earnedValues = captureBadgeEarnedValues(path.dirname(qp), achievements);
             cache.recomputing = false;
+            persistAchievementsDiskCache();
           })
           .catch((error) => {
             console.warn("[local-api] achievements session refresh failed:", error?.message || error);
             if (_achievementsCache === cache) cache.recomputing = false;
           });
+      };
+
+      // 落盘的只是同一份本机载荷（约 20KB），随队列/侧车一起放在 tracker 目录；
+      // schema 不符或时区变化就忽略旧文件，不会把旧形状硬塞给前端。
+      const achievementsDiskPath = () => path.join(path.dirname(qp), "achievements-cache.json");
+      let _achievementsDiskSignature = "";
+      const readAchievementsDiskCache = () => {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(achievementsDiskPath(), "utf8"));
+          if (parsed?.schema !== ACHIEVEMENTS_DISK_SCHEMA) return null;
+          if (parsed.tzKey !== tzKey) return null;
+          if (!Array.isArray(parsed.payload?.achievements)) return null;
+          return parsed;
+        } catch {
+          return null;
+        }
+      };
+      const persistAchievementsDiskCache = () => {
+        const cache = _achievementsCache;
+        if (!cache) return;
+        try {
+          const body = JSON.stringify({
+            schema: ACHIEVEMENTS_DISK_SCHEMA,
+            tzKey: cache.tzKey,
+            savedAt: Date.now(),
+            payload: cache.payload,
+            earnedValues: cache.earnedValues || {},
+          });
+          if (body === _achievementsDiskSignature) return;
+          _achievementsDiskSignature = body;
+          fs.writeFileSync(achievementsDiskPath(), body);
+        } catch {
+          /* 缓存写失败不影响接口；下次重算会再试 */
+        }
+      };
+
+      // 延后的后台重算：先让页面把徽章图/首屏资源取完，再吃队列重放；
+      // 同一时刻只跑一份，60 秒内不重复。
+      let _achievementsRecomputeTimer = null;
+      let _achievementsRecomputeInFlight = false;
+      let _achievementsLastComputeAt = Date.now();
+      const scheduleAchievementsRecompute = ({ sessions = false } = {}) => {
+        if (_achievementsRecomputeInFlight || _achievementsRecomputeTimer) return;
+        _achievementsRecomputeTimer = setTimeout(() => {
+          _achievementsRecomputeTimer = null;
+          if (_achievementsRecomputeInFlight) return;
+          if (!sessions && Date.now() - _achievementsLastComputeAt < ACHIEVEMENTS_REBUILD_MIN_INTERVAL_MS) return;
+          _achievementsRecomputeInFlight = true;
+          recomputeAchievements({ sessionsPending: sessions })
+            .then(() => {
+              _achievementsLastComputeAt = Date.now();
+              persistAchievementsDiskCache();
+              if (sessions) refreshSessionsInBackground();
+            })
+            .catch((error) => {
+              console.warn("[local-api] achievements background refresh failed:", error?.message || error);
+            })
+            .finally(() => {
+              _achievementsRecomputeInFlight = false;
+            });
+        }, ACHIEVEMENTS_REBUILD_GRACE_MS);
+        _achievementsRecomputeTimer.unref?.();
       };
 
       if (
@@ -6217,15 +6332,31 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           serveAchievements(_achievementsCache.payload);
           return true;
         }
-        if (!_achievementsCache.recomputing) {
-          _achievementsCache.recomputing = true;
-          recomputeAchievements().catch((error) => {
-            console.warn("[local-api] achievements background refresh failed:", error?.message || error);
-            if (_achievementsCache) _achievementsCache.recomputing = false;
-          });
-        }
+        // 先出旧数据，重算延后到页面资源加载之后（见 scheduleAchievementsRecompute）。
+        scheduleAchievementsRecompute();
         serveAchievements(_achievementsCache.payload);
         return true;
+      }
+
+      // 冷启动（进程刚起/首次进成就页）：磁盘上有上一轮的载荷就直接出，
+      // 不用为了一次首屏去重放 224MB 队列 + 读 54MB 侧车。
+      if (!forceRefresh) {
+        const disk = readAchievementsDiskCache();
+        if (disk) {
+          _achievementsCache = {
+            timestamp: Date.now(),
+            tzKey,
+            payload: disk.payload,
+            localAchievements: disk.payload.achievements,
+            earnedValues: disk.earnedValues || {},
+            queueRows: null,
+            projectRows: null,
+            recomputing: false,
+          };
+          serveAchievements(disk.payload);
+          scheduleAchievementsRecompute({ sessions: true });
+          return true;
+        }
       }
 
       // Cold cache. `?refresh=1` is an explicit user action on the page: it may
@@ -6234,19 +6365,25 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         if (!sessionsWarmupInFlight()) {
           try {
             const { buildSessionAnalytics } = require("./session-analytics");
-            await buildSessionAnalytics({ force: false });
+            await buildSessionAnalytics({ force: false, home: achievementsScanHome() });
           } catch (error) {
             console.warn("[local-api] achievements refresh session build failed:", error?.message || error);
           }
         }
-        serveAchievements(await recomputeAchievements({ sessionsPending: sessionsWarmupInFlight() }));
+        const forcedPayload = await recomputeAchievements({ sessionsPending: sessionsWarmupInFlight() });
+        _achievementsLastComputeAt = Date.now();
+        persistAchievementsDiskCache();
+        serveAchievements(forcedPayload);
         return true;
       }
 
       // Implicit first paint: answer from the stored sidecar (a file read) and
       // rebuild behind the response, so a cold or degraded session cache no
       // longer holds the first request open for the whole rescan (KI-033).
-      serveAchievements(await recomputeAchievements({ sessionsPending: true }));
+      const coldPayload = await recomputeAchievements({ sessionsPending: true });
+      _achievementsLastComputeAt = Date.now();
+      persistAchievementsDiskCache();
+      serveAchievements(coldPayload);
       refreshSessionsInBackground();
       return true;
     }

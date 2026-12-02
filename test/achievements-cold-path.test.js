@@ -35,7 +35,7 @@ test("a cold achievements request does not block on the session scan", async (t)
     performance: { estimated_tokens_per_second: 300, estimated_duration_ms: 600000, estimated_output_tokens: 5000 },
   })}\n`);
 
-  const handler = createLocalApiHandler({ queuePath: queue });
+  const handler = createLocalApiHandler({ queuePath: queue, trackerDataDir: path.dirname(queue) });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res, new URL(req.url, "http://127.0.0.1"))).catch((error) => {
       res.statusCode = 500;
@@ -67,4 +67,102 @@ test("a cold achievements request does not block on the session scan", async (t)
   const marathon = payload.achievements.find((badge) => badge.id === "session_marathon");
   assert.equal(sprinter.metric_value, 300, "stored speed sample must survive the cold response");
   assert.equal(marathon.metric_value, 3_600_000, "stored session length must survive the cold response");
+});
+
+function seedTrackerHome(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-ach-disk-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+  const tracker = path.join(home, ".tokentracker", "tracker");
+  fs.mkdirSync(tracker, { recursive: true });
+  const queue = path.join(tracker, "queue.jsonl");
+  fs.writeFileSync(queue, `${JSON.stringify({
+    source: "codex", model: "gpt-6", hour_start: "2026-10-20T10:00:00.000Z",
+    input_tokens: 1000, output_tokens: 500, cached_input_tokens: 0,
+    cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+    total_tokens: 1500, billable_total_tokens: 1500, total_cost_usd: 0.01, conversation_count: 1,
+  })}\n`);
+  fs.writeFileSync(path.join(tracker, "session.queue.jsonl"), `${JSON.stringify({
+    session_id: "kept", session_hash: "abc123", source: "codex", version: 36,
+    total_tokens: 1500, duration_ms: 3_600_000, ended_at: "2026-10-20T11:00:00.000Z",
+    performance: { estimated_tokens_per_second: 300, estimated_duration_ms: 600000, estimated_output_tokens: 5000 },
+  })}\n`);
+  return { home, tracker, queue };
+}
+
+async function serveHandler(t, queuePath) {
+  const handler = createLocalApiHandler({ queuePath, trackerDataDir: path.dirname(queuePath) });
+  const server = http.createServer((req, res) => {
+    Promise.resolve(handler(req, res, new URL(req.url, "http://127.0.0.1"))).catch((error) => {
+      res.statusCode = 500;
+      res.end(String(error));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  return server.address().port;
+}
+
+function getAchievements(port) {
+  return new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements`, (res) => {
+      let data = "";
+      res.on("data", (chunk) => { data += chunk; });
+      res.on("end", () => resolve(JSON.parse(data)));
+    }).on("error", reject);
+  });
+}
+
+test("a restarted server paints from the persisted achievements payload", async (t) => {
+  // Suppress the in-process session rebuild: it resolves against the real home
+  // and could rewrite the persisted payload mid-assertion.
+  const priorWarmup = process.env.TOKENTRACKER_SESSIONS_WARMING;
+  process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+  t.after(() => {
+    if (priorWarmup === undefined) delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+    else process.env.TOKENTRACKER_SESSIONS_WARMING = priorWarmup;
+  });
+  const { tracker, queue } = seedTrackerHome(t);
+  const firstPort = await serveHandler(t, queue);
+  const first = await getAchievements(firstPort);
+
+  const cacheFile = path.join(tracker, "achievements-cache.json");
+  assert.ok(fs.existsSync(cacheFile), "the payload is persisted next to the queue");
+  const persisted = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.equal(persisted.schema, 1);
+  assert.ok(Array.isArray(persisted.payload.achievements));
+
+  // A new handler = a restarted server with an empty in-memory cache. Touch the
+  // queue first: a fresh replay would see the extra row, the disk payload won't.
+  fs.appendFileSync(queue, `${JSON.stringify({
+    source: "codex", model: "gpt-6", hour_start: "2026-10-20T12:00:00.000Z",
+    input_tokens: 900_000, output_tokens: 100_000, cached_input_tokens: 0,
+    cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+    total_tokens: 1_000_000, billable_total_tokens: 1_000_000, total_cost_usd: 9, conversation_count: 1,
+  })}\n`);
+  const secondPort = await serveHandler(t, queue);
+  const startedAt = Date.now();
+  const second = await getAchievements(secondPort);
+  const elapsed = Date.now() - startedAt;
+
+  assert.ok(elapsed < 5_000, `disk-cached first paint should not replay the queue (took ${elapsed}ms)`);
+  assert.equal(
+    JSON.stringify(second.achievements),
+    JSON.stringify(first.achievements),
+    "the restarted server serves the persisted payload before its deferred recompute",
+  );
+});
+
+test("an achievements cache with a foreign timezone is ignored", async (t) => {
+  const { tracker, queue } = seedTrackerHome(t);
+  fs.writeFileSync(path.join(tracker, "achievements-cache.json"), JSON.stringify({
+    schema: 1,
+    tzKey: "Mars/Olympus:0",
+    savedAt: Date.now(),
+    payload: { generated_at: new Date().toISOString(), sessions_pending: false, achievements: [{ id: "bogus_badge", tier: 9, achieved: {} }] },
+    earnedValues: {},
+  }));
+  const port = await serveHandler(t, queue);
+  const body = await getAchievements(port);
+  assert.equal(body.achievements.some((badge) => badge.id === "bogus_badge"), false);
+  assert.ok(body.achievements.some((badge) => badge.id === "sprinter"), "falls back to a real compute");
 });
