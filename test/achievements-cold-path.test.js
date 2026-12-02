@@ -89,8 +89,8 @@ function seedTrackerHome(t) {
   return { home, tracker, queue };
 }
 
-async function serveHandler(t, queuePath) {
-  const handler = createLocalApiHandler({ queuePath, trackerDataDir: path.dirname(queuePath) });
+async function serveHandler(t, queuePath, options = {}) {
+  const handler = createLocalApiHandler({ queuePath, trackerDataDir: path.dirname(queuePath), ...options });
   const server = http.createServer((req, res) => {
     Promise.resolve(handler(req, res, new URL(req.url, "http://127.0.0.1"))).catch((error) => {
       res.statusCode = 500;
@@ -165,4 +165,59 @@ test("an achievements cache with a foreign timezone is ignored", async (t) => {
   const body = await getAchievements(port);
   assert.equal(body.achievements.some((badge) => badge.id === "bogus_badge"), false);
   assert.ok(body.achievements.some((badge) => badge.id === "sprinter"), "falls back to a real compute");
+});
+
+test("expired achievements cache triggers deferred recompute once the rebuild interval elapses", async (t) => {
+  const priorWarmup = process.env.TOKENTRACKER_SESSIONS_WARMING;
+  process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+  t.after(() => {
+    if (priorWarmup === undefined) delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+    else process.env.TOKENTRACKER_SESSIONS_WARMING = priorWarmup;
+  });
+  const { tracker, queue } = seedTrackerHome(t);
+  const port = await serveHandler(t, queue, {
+    achievementsCacheTtlMs: 30,
+    achievementsRebuildGraceMs: 25,
+    achievementsRebuildMinIntervalMs: 60,
+  });
+
+  const first = await getAchievements(port);
+  const baselineTokens = first.achievements.find((b) => b.id === "token_titan")?.metric_value;
+  assert.ok(Number.isFinite(baselineTokens) && baselineTokens >= 1500, "baseline token total must include seeded row");
+
+  fs.appendFileSync(queue, `${JSON.stringify({
+    source: "codex", model: "gpt-6", hour_start: "2026-10-20T12:00:00.000Z",
+    input_tokens: 900_000, output_tokens: 100_000, cached_input_tokens: 0,
+    cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+    total_tokens: 1_000_000, billable_total_tokens: 1_000_000, total_cost_usd: 9, conversation_count: 1,
+  })}\n`);
+
+  // Wait past both the in-memory TTL (30ms) and min rebuild interval (60ms).
+  await new Promise((resolve) => setTimeout(resolve, 100));
+
+  // Two concurrent stale hits serve the cached payload immediately and schedule
+  // a deferred recompute; the handler-scoped _achievementsLastComputeAt must
+  // allow the rebuild to run instead of resetting to Date.now() per request.
+  const [staleA, staleB] = await Promise.all([getAchievements(port), getAchievements(port)]);
+  assert.equal(staleA.achievements.find((b) => b.id === "token_titan")?.metric_value, baselineTokens);
+  assert.equal(staleB.achievements.find((b) => b.id === "token_titan")?.metric_value, baselineTokens);
+
+  const expectedTokens = baselineTokens + 1_000_000;
+  let refreshed = null;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const next = await getAchievements(port);
+    if (next.achievements.find((b) => b.id === "token_titan")?.metric_value === expectedTokens) {
+      refreshed = next;
+      break;
+    }
+  }
+  assert.ok(refreshed, "deferred recompute must refresh the in-memory cache after TTL + minInterval");
+  const disk = JSON.parse(fs.readFileSync(path.join(tracker, "achievements-cache.json"), "utf8"));
+  assert.equal(
+    disk.payload.achievements.find((b) => b.id === "token_titan")?.metric_value,
+    expectedTokens,
+    "persisted achievements payload must also receive the recomputed totals",
+  );
 });

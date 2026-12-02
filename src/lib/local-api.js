@@ -2832,7 +2832,15 @@ function buildProxyHeaders(headers) {
 // Main handler factory
 // ---------------------------------------------------------------------------
 
-function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir: isolatedTrackerDataDir = null, syncContext = null }) {
+function createLocalApiHandler({
+  queuePath,
+  serverVersion = null,
+  trackerDataDir: isolatedTrackerDataDir = null,
+  syncContext = null,
+  achievementsCacheTtlMs = 15000,
+  achievementsRebuildGraceMs = 4000,
+  achievementsRebuildMinIntervalMs = 60_000,
+}) {
   const defaultQueuePath = resolveQueuePath();
   const qp = queuePath || defaultQueuePath;
   // Isolated tests and custom queue paths must not pick up the real JoyCode
@@ -2853,7 +2861,7 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
   }
 
   let _achievementsCache = null;
-  const ACHIEVEMENTS_CACHE_TTL_MS = 15000;
+  const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
   // 冷启动/满页进入成就页时，重算要重放整条队列（本机 224MB/1.5s 解析）+ 同步读
   // 54MB 会话侧车（~2.8s）。这段后台计算会把事件循环占住，而成就页紧接着要拉
   // 66 张徽章图（同源静态文件）——图片排在计算后面，用户看到的就是一片金色圆片。
@@ -2862,8 +2870,17 @@ function createLocalApiHandler({ queuePath, serverVersion = null, trackerDataDir
   const ACHIEVEMENTS_DISK_SCHEMA = 1;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
-  const ACHIEVEMENTS_REBUILD_GRACE_MS = 4000;
-  const ACHIEVEMENTS_REBUILD_MIN_INTERVAL_MS = 60_000;
+  const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
+  const ACHIEVEMENTS_REBUILD_MIN_INTERVAL_MS = achievementsRebuildMinIntervalMs;
+  // 这些状态必须挂在 handler 实例作用域（而非每次请求的 if 分支里）：否则每次请求
+  // 都会把 _achievementsLastComputeAt 重置成 Date.now()，导致 15s 缓存过期后的延后
+  // 重算永远撞上 `< 60s` 早退，且侧车冠军缓存与磁盘签名也无法跨请求复用。
+  let _sessionHighlightsCache = { stamp: null, sessions: [] };
+  let _achievementsDiskSignature = "";
+  let _achievementsRecomputeTimer = null;
+  let _achievementsRecomputeInFlight = false;
+  let _achievementsLastComputeAt = 0;
+  let _achievementsRecomputeTzKey = null;
   // usage_gaps（三态用量门禁）的输入是本机 session sidecar，实测 54.5MB：同步读 +
   // JSON.parse 3.2s、聚合 0.4s。这段原本每次请求都重算，而它挂在
   // /functions/tokentracker-usage-limits 的请求路径上——单线程服务被整段同步占住，
@@ -6144,7 +6161,6 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // 成就只消费会话侧车的两个最大值（最长会话 / 最快输出），没必要每次把
       // 54MB 全量解析成几千个完整对象（本机实测 2.8s + 大量临时对象）。逐行
       // 解析后只留两条「冠军」，并按侧车 mtime+size 缓存——侧车没重建就直接复用。
-      let _sessionHighlightsCache = { stamp: null, sessions: [] };
       const readStoredSessionHighlights = () => {
         const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
         let stamp;
@@ -6264,7 +6280,6 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // 落盘的只是同一份本机载荷（约 20KB），随队列/侧车一起放在 tracker 目录；
       // schema 不符或时区变化就忽略旧文件，不会把旧形状硬塞给前端。
       const achievementsDiskPath = () => path.join(path.dirname(qp), "achievements-cache.json");
-      let _achievementsDiskSignature = "";
       const readAchievementsDiskCache = () => {
         try {
           const parsed = JSON.parse(fs.readFileSync(achievementsDiskPath(), "utf8"));
@@ -6297,18 +6312,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
       // 延后的后台重算：先让页面把徽章图/首屏资源取完，再吃队列重放；
       // 同一时刻只跑一份，60 秒内不重复。
-      let _achievementsRecomputeTimer = null;
-      let _achievementsRecomputeInFlight = false;
-      let _achievementsLastComputeAt = Date.now();
       const scheduleAchievementsRecompute = ({ sessions = false } = {}) => {
-        if (_achievementsRecomputeInFlight || _achievementsRecomputeTimer) return;
+        if (_achievementsRecomputeInFlight) return;
+        if (_achievementsRecomputeTimer) {
+          if (_achievementsRecomputeTzKey === tzKey) return;
+          clearTimeout(_achievementsRecomputeTimer);
+          _achievementsRecomputeTimer = null;
+        }
+        _achievementsRecomputeTzKey = tzKey;
         _achievementsRecomputeTimer = setTimeout(() => {
           _achievementsRecomputeTimer = null;
-          if (_achievementsRecomputeInFlight) return;
+          if (_achievementsRecomputeInFlight || _achievementsRecomputeTzKey !== tzKey) return;
           if (!sessions && Date.now() - _achievementsLastComputeAt < ACHIEVEMENTS_REBUILD_MIN_INTERVAL_MS) return;
           _achievementsRecomputeInFlight = true;
           recomputeAchievements({ sessionsPending: sessions })
             .then(() => {
+              if (_achievementsRecomputeTzKey !== tzKey) return;
               _achievementsLastComputeAt = Date.now();
               persistAchievementsDiskCache();
               if (sessions) refreshSessionsInBackground();
@@ -6362,6 +6381,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Cold cache. `?refresh=1` is an explicit user action on the page: it may
       // wait for a fresh sidecar build, since the user asked for fresh data.
       if (forceRefresh) {
+        if (_achievementsRecomputeTimer && _achievementsRecomputeTzKey !== tzKey) {
+          clearTimeout(_achievementsRecomputeTimer);
+          _achievementsRecomputeTimer = null;
+        }
+        _achievementsRecomputeTzKey = tzKey;
         if (!sessionsWarmupInFlight()) {
           try {
             const { buildSessionAnalytics } = require("./session-analytics");
@@ -6380,6 +6404,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Implicit first paint: answer from the stored sidecar (a file read) and
       // rebuild behind the response, so a cold or degraded session cache no
       // longer holds the first request open for the whole rescan (KI-033).
+      if (_achievementsRecomputeTimer && _achievementsRecomputeTzKey !== tzKey) {
+        clearTimeout(_achievementsRecomputeTimer);
+        _achievementsRecomputeTimer = null;
+      }
+      _achievementsRecomputeTzKey = tzKey;
       const coldPayload = await recomputeAchievements({ sessionsPending: true });
       _achievementsLastComputeAt = Date.now();
       persistAchievementsDiskCache();
