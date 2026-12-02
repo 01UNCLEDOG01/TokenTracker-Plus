@@ -6,7 +6,7 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
-## [Unreleased]
+## [1.49.2] - 2026-12-02
 
 - **修复后台云同步与徽章同步偶发失败（无证书变量报错、120 秒超时、错误码丢失）**：
   - **自建实例证书自适应**：在桌面应用嵌入服务等未继承 `NODE_EXTRA_CA_CERTS`（额外根证书路径环境变量）的环境下，刷新云端访问令牌与成就徽章同步（`syncAccountBadges`）、本地后台发证原本仍调用普通 `fetch`，会报 `fetch failed`（底层为自签名证书不受信任）；现统一默认走 `instanceFetch`（实例私有 CA 引导与缓存传输），并在报错日志中保留底层 `cause` 信息方便排查。
