@@ -67,5 +67,20 @@ test("local-api yields session rebuilds to the warmup child instead of blocking 
     /const refreshSessionsInBackground = \(\) => \{\s*if \(sessionsWarmupInFlight\(\)\) return;/,
   );
   // Explicit session reads fall back to the stored sidecar during the window.
-  assert.match(localApi, /sessionsWarmupInFlight\(\)\s*\?\s*readSessionSidecar/);
+  // 2026-12-04: that fallback is streamed. readSessionSidecar() is one
+  // fs.readFileSync of the whole ~55MB sidecar plus a JSON.parse per line — it
+  // measured 4.3s of blocked event loop, longer than the host's 3s health
+  // probe, so the server was killed mid-fan-out. Guard both halves: the
+  // streamed reader is the one used, and no warm-window branch may go back to
+  // the synchronous read.
+  assert.match(
+    localApi,
+    /sessionsWarmupInFlight\(\)\s*\?\s*await readSessionSidecarRows/,
+    "the warm-window fallback must stream the sidecar",
+  );
+  assert.doesNotMatch(
+    localApi,
+    /\?\s*readSessionSidecar\(/,
+    "no warm-window branch may read the sidecar synchronously",
+  );
 });

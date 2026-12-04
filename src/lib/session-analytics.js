@@ -6270,6 +6270,7 @@ module.exports = {
   SIDECAR_VERSION,
   resolveSessionSidecarPath,
   readSessionSidecar: readSidecar,
+  repriceSessionRecord,
   sessionHash,
   antigravityBlobTitleFromBuffer,
   scanClaudeSession,

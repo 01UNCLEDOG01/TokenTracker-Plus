@@ -174,6 +174,26 @@ async function readSidecarGapRows(sidecarPath) {
   return rows;
 }
 
+// The whole session list, read the same streaming way. The warm-up window
+// needs a FULL list (not just the gap columns), but reading it synchronously
+// is exactly the stall this module exists to avoid: readSessionSidecar() does
+// one fs.readFileSync of the whole ~55MB file plus a JSON.parse per line, and
+// that measured 4.3s of blocked event loop on this machine — longer than the
+// host's 3s health-check threshold, so the server got killed mid-request and
+// every concurrent account read aborted in the same millisecond.
+//
+// The rows are repriced exactly like the synchronous reader does, so a warm
+// fallback and a cold build produce byte-identical session records.
+async function readSessionSidecarRows(sidecarPath) {
+  const { repriceSessionRecord } = require("./session-analytics");
+  const rows = [];
+  await streamSessionSidecarLines(sidecarPath, (session) => {
+    rows.push(repriceSessionRecord(session));
+  });
+  return rows;
+}
+
+
 // Pseudo-project written by the pre-fix claude-mem observer attribution;
 // mirrored Claude Code sessions, not a real repository. Excluded at read
 // time so historical rows never surface on the Project Usage panel. Derived
@@ -4912,11 +4932,14 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // Refresh the independent metadata-only sidecars before joining. Any
       // scanner failure degrades to the existing manual outcomes file.
       try {
-        const { buildSessionAnalytics, readSessionSidecar } = require("./session-analytics");
+        const { buildSessionAnalytics } = require("./session-analytics");
         const { buildGitOutcomes } = require("./git-outcomes");
         const warming = sessionsWarmupInFlight();
+        // Streamed, never readSessionSidecar(): the synchronous whole-file read
+        // blocks the event loop for ~4s on a 55MB sidecar, which kills the
+        // server mid-fan-out and aborts every concurrent account read.
         const sessions = warming
-          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
           : await buildSessionAnalytics();
         if (!warming) await buildGitOutcomes(sessions);
       } catch (error) {
@@ -4939,9 +4962,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const to = url.searchParams.get("to") || "";
       const refresh = ["1", "true"].includes(url.searchParams.get("refresh"));
       try {
-        const { buildSessionAnalytics, readSessionSidecar, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        const { buildSessionAnalytics, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        // Streamed during the warm-up window — see readSessionSidecarRows().
         const sessions = sessionsWarmupInFlight()
-          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
           : await buildSessionAnalytics({ force: refresh });
         applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
         for (const session of sessions) applyWallClockSpeed(session);
@@ -4993,9 +5017,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       }
 
       const buildSessions = async () => {
-        const { buildSessionAnalytics, readSessionSidecar, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        const { buildSessionAnalytics, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+        // Streamed during the warm-up window — see readSessionSidecarRows().
         const sessions = sessionsWarmupInFlight()
-          ? readSessionSidecar(path.join(path.dirname(qp), "session.queue.jsonl"))
+          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
           : await buildSessionAnalytics({ force: refresh });
         applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
         for (const session of sessions) applyWallClockSpeed(session);
