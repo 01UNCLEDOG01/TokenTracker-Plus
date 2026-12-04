@@ -287,11 +287,8 @@ function createSignatureReadMemo({ maxOuterKeys = 8 } = {}) {
 const scopedRowsReadMemo = createSignatureReadMemo();
 const projectRowsReadMemo = createSignatureReadMemo();
 const speedSessionTierReadMemo = createSignatureReadMemo();
-// 速度榜的 session tier 是同步聚合（35MB 侧车 + ~1,500 行重算，实测 2~4s 阻塞事件循环）。
-// 侧车每 append 一行就换签名，按签名缓存等于「每次请求都重算」——实测启动后 16s 内
-// 有 45% 的时间事件循环不可用，懒加载 chunk 只能排队，福利指南首访等到 5s+。
-// 这里改成 TTL 优先：同一 (range,timezone) 60 秒内的结果直接复用，签名变化只记录不快算；
-// 速度榜本身是分钟级参考数据，60s 陈旧完全可接受（前端每次挂载/切周期仍会重新请求）。
+// Retain the short TTL even though cold reads now yield. A sidecar that is
+// actively receiving sessions can change on every visible-tab refresh.
 const SPEED_TIER_TTL_MS = 60_000;
 let speedTierTtl = { key: "", at: 0, value: null };
 async function readSpeedTierWithTtl(cacheKey, signature, innerKey, compute) {
@@ -548,8 +545,6 @@ async function computeProjectUsageEntries({ projectRows, timeZoneContext, from, 
 
 /**
  * Per-model wall-clock speed rows behind /agent2api-speed's session tier.
- * Extracted so the read-memo can reuse it across mounts and period switches
- * (the scan is synchronous and costs ~2s on a large sidecar).
  *
  * A multi-model session carries ONE wall-clock measurement for the whole
  * session (the collector fills every model row with the session-level
@@ -559,17 +554,35 @@ async function computeProjectUsageEntries({ projectRows, timeZoneContext, from, 
  * share; requests take the model row's own event count.
  */
 async function computeSpeedSessionTier({ qp, from, to, timeZoneContext }) {
-  const { readSessionSidecar, listSessionsForBrowser } = require("./session-analytics");
+  const { createSessionSpeedProjection } = require("./session-analytics");
   const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
-  const sessions = readSessionSidecar(sidecarPath);
-  const scoped = listSessionsForBrowser(sessions, { from, to, ...timeZoneContext }).sessions || [];
+  const groups = new Map();
+  await streamSessionSidecarLines(sidecarPath, (fragment) => {
+    let session = groups.get(fragment.session_hash);
+    if (!session) {
+      session = { fragments: [], endedAt: "" };
+      groups.set(fragment.session_hash, session);
+    }
+    session.fragments.push(fragment);
+    if (fragment.ended_at && fragment.ended_at > session.endedAt) session.endedAt = fragment.ended_at;
+  });
+  const projectSpeed = createSessionSpeedProjection({ from, to, ...timeZoneContext });
+  // Preserve the sessions browser's newest-first order, including model order
+  // in the response when no gateway ledger is present.
+  const ordered = [...groups.values()].sort((a, b) => String(b.endedAt).localeCompare(String(a.endedAt)));
   const bySessionModel = new Map();
-  for (const session of scoped) {
-    const usage = Array.isArray(session?.model_usage) ? session.model_usage : [];
-    const sessionPerf = session?.performance || null;
+  let batchStart = performance.now();
+  for (const group of ordered) {
+    if (performance.now() - batchStart >= 16) {
+      await yieldToRequests();
+      batchStart = performance.now();
+    }
+    const session = projectSpeed(group.fragments);
+    if (!session) continue;
+    const { modelUsage: usage, performance: sessionPerf } = session;
     const rows = [];
     for (const mu of usage) {
-      const model = String(mu?.model || session?.model || "").trim();
+      const model = String(mu.model).trim();
       if (!model) continue;
       rows.push({ model, output: Number(mu?.output_tokens) || 0, requests: Math.max(0, Number(mu?.usage_events) || 0) });
     }
@@ -3511,9 +3524,18 @@ function createLocalApiHandler({
     const cachedToken = !options.accessToken && (localSyncDeviceTokenCache.get(cacheKey) ||
       (userId ? localSyncDeviceTokenStore.get(binding) : null));
     if (cachedToken) {
-      localSyncDeviceTokenCache.set(cacheKey, cachedToken);
-      if (userId) localSyncDeviceTokenStore.set(binding, cachedToken);
-      return options.returnSession ? localSyncDeviceMetadata.get(cachedToken) || null : cachedToken;
+      const cachedDeviceId = localSyncDeviceMetadata.get(cachedToken)?.deviceId ||
+        (userId ? localSyncDeviceTokenStore.getDeviceId(binding, cachedToken) : null);
+      // Old disk credentials lack a device ID. Windows needs it in the
+      // verified upload receipt; reissue once through normal account access.
+      if (!options.requireDeviceId || cachedDeviceId) {
+        localSyncDeviceTokenCache.set(cacheKey, cachedToken);
+        if (userId) localSyncDeviceTokenStore.set(binding, cachedToken, cachedDeviceId);
+        if (cachedDeviceId && !localSyncDeviceMetadata.has(cachedToken)) {
+          localSyncDeviceMetadata.set(cachedToken, { token: cachedToken, deviceId: cachedDeviceId });
+        }
+        return options.returnSession ? localSyncDeviceMetadata.get(cachedToken) || null : cachedToken;
+      }
     }
     const inflightToken = localSyncDeviceTokenInflight.get(cacheKey);
     if (inflightToken?.sessionGeneration === sessionAtStart && inflightToken.generation === generationAtStart) {
@@ -3580,7 +3602,7 @@ function createLocalApiHandler({
       if (token) {
         localSyncDeviceMetadata.set(token, { token, deviceId: data.device_id, issuedAt: data.created_at || new Date().toISOString() });
         localSyncDeviceTokenCache.set(cacheKey, token);
-        if (userId) localSyncDeviceTokenStore.set(binding, token);
+        if (userId) localSyncDeviceTokenStore.set(binding, token, data.device_id);
       }
       return token || null;
     })();
@@ -4642,6 +4664,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // upload after the user has explicitly disabled cloud sync.
         const publishAccount =
           background && body.publishAccount === true && getCloudSyncPref();
+        const reportCloudReceipt = publishAccount && body.reportCloudReceipt === true;
         const allLocalSources = background && body.allLocalSources === true;
         if (background) {
           const holder = await inspectLock(path.join(path.dirname(qp), "sync.lock"));
@@ -4693,7 +4716,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           const issuerSessionAtStart = getCloudAccountSessionGeneration();
           const issuerCloudPrefAtStart = cloudSyncPrefGeneration;
           try {
-            issuedToken = await issueDeviceTokenForLocalSync(qp, { baseUrl: localSyncBaseUrl, expectedOwnerId: localCloudSession?.ownerId });
+            issuedToken = await issueDeviceTokenForLocalSync(qp, {
+              baseUrl: localSyncBaseUrl,
+              expectedOwnerId: localCloudSession?.ownerId,
+              requireDeviceId: reportCloudReceipt,
+            });
           } catch (e) {
             if (e?.code?.startsWith("cloud_") || e?.code === "auth_owner_mismatch") throw e;
             if (getRuntime().debug) {
@@ -4747,6 +4774,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         if (extraEnv.TOKENTRACKER_DEVICE_TOKEN) activeCloudSyncs.add(controller);
         const syncStartedAt = Date.now();
         if (localSyncDeviceTokenUserId) extraEnv.TOKENTRACKER_CLOUD_OWNER_ID = localSyncDeviceTokenUserId;
+        const nativeUpload = reportCloudReceipt && !browserSession && extraEnv.TOKENTRACKER_DEVICE_TOKEN &&
+          extraEnv.TOKENTRACKER_CLOUD_OWNER_ID && extraEnv.TOKENTRACKER_CLOUD_DEVICE_ID ? {
+            ownerId: extraEnv.TOKENTRACKER_CLOUD_OWNER_ID,
+            baseUrl: extraEnv.TOKENTRACKER_INSFORGE_BASE_URL.replace(/\/+$/, ""),
+            deviceId: extraEnv.TOKENTRACKER_CLOUD_DEVICE_ID,
+            startedAtMs: syncStartedAt,
+          } : null;
         extraEnv.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID = crypto.randomUUID();
         const syncPromise = runSyncCommand(extraEnv, {
           signal: controller.signal,
@@ -4787,7 +4821,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           const queueState = JSON.parse(fs.readFileSync(path.join(path.dirname(qp), "queue.state.json"), "utf8"));
           cloudAccess.pending = fs.statSync(qp).size > Number(queueState.offset || 0);
         } catch { /* no upload has been attempted yet */ }
-        json(res, { ok: true, ...result, ...cloudAccess });
+        const cloudReceipt = nativeUpload && cloudAccess.uploaded && !cloudAccess.pending ? nativeUpload : null;
+        json(res, { ok: true, ...result, ...cloudAccess, ...(cloudReceipt ? { cloud_receipt: cloudReceipt } : {}) });
       } catch (e) {
         if (e?.code === "SYNC_BUSY") {
           json(res, {
@@ -5360,14 +5395,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // gateway at all still gets the sessions page's numbers here instead of
       // a bare "unavailable". Gateway rows keep priority in the merge below.
       //
-      // The aggregation runs inside a memo keyed on (sidecar file signature,
-      // range+timezone): readSessionSidecar parses ~1,500 session rows and
-      // listSessionsForBrowser re-derives day keys for all of them, ~2s of
-      // SYNCHRONOUS work on this machine (measured), and the endpoint refetches
-      // on every mount and every period switch — uncached that would stall the
-      // HTTP event loop for its full cost on each navigation. A sidecar append
-      // changes the signature and recomputes immediately; the 10s TTL bounds
-      // staleness for in-place rewrites that somehow keep the signature.
+      // Reuse results by sidecar signature, period, and time zone, with a
+      // short TTL to absorb writes while the speed tab is being refreshed.
       let sessionModels = [];
       try {
         const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");

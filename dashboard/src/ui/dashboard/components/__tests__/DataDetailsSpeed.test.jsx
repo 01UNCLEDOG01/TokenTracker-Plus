@@ -1,11 +1,18 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { vi } from "vitest";
 import { copy } from "../../../../lib/copy";
+import { getAgent2ApiSpeed } from "../../../../lib/api";
+import { useAgent2ApiSpeed } from "../../../../hooks/use-agent2api-speed";
 import { DataDetails } from "../DataDetails.jsx";
 
 // Same stub as DataDetailsProjects.test.jsx: never rendered here, but the
 // import graph can't resolve its .js specifier.
 vi.mock("../TrendMonitorZoomModal", () => ({ TrendMonitorZoomModal: () => null }));
+vi.mock("../../../../lib/api", async (importOriginal) => ({
+  ...(await importOriginal()),
+  getAgent2ApiSpeed: vi.fn(),
+}));
 
 const baseProps = {
   copy,
@@ -25,6 +32,55 @@ function openSpeedTab(props = {}) {
   render(<DataDetails {...baseProps} {...props} />);
   fireEvent.click(screen.getByRole("tab", { name: copy("dashboard.speed.title") }));
 }
+
+function InteractiveSpeed({ available = true, from = "2026-12-04" }) {
+  const [tab, setTab] = useState("daily");
+  const speed = useAgent2ApiSpeed({
+    enabled: available && tab === "speed",
+    from,
+    to: "2026-12-04",
+    timeZone: "Asia/Shanghai",
+  });
+  return (
+    <DataDetails
+      {...baseProps}
+      selectedTab={tab}
+      onTabChange={setTab}
+      speedTabAvailable={available}
+      agent2ApiSpeedLoading={speed.loading}
+      agent2ApiSpeedModels={speed.models}
+      agent2ApiSpeedError={speed.error}
+      onAgent2ApiSpeedRetry={speed.refresh}
+    />
+  );
+}
+
+it("waits for the speed tab, retries a failed load, and follows the visible range", async () => {
+  getAgent2ApiSpeed.mockReset()
+    .mockRejectedValueOnce(new Error("temporary failure"))
+    .mockResolvedValue({ models: [] });
+  const { rerender } = render(<InteractiveSpeed />);
+
+  expect(screen.getByRole("tab", { name: copy("dashboard.daily.title") })).toHaveAttribute("aria-selected", "true");
+  expect(getAgent2ApiSpeed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: copy("dashboard.speed.title") }));
+  expect(await screen.findByText(copy("dashboard.speed.fetch_failed"))).toBeInTheDocument();
+  expect(getAgent2ApiSpeed).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(screen.getByRole("button", { name: copy("dashboard.speed.retry") }));
+  expect(await screen.findByText(copy("dashboard.speed.empty"))).toBeInTheDocument();
+  expect(getAgent2ApiSpeed).toHaveBeenCalledTimes(2);
+
+  rerender(<InteractiveSpeed from="2026-12-01" />);
+  await waitFor(() => expect(getAgent2ApiSpeed).toHaveBeenCalledTimes(3));
+  expect(getAgent2ApiSpeed).toHaveBeenLastCalledWith(expect.objectContaining({
+    from: "2026-12-01", to: "2026-12-04", timeZone: "Asia/Shanghai",
+  }));
+
+  rerender(<InteractiveSpeed available={false} from="2026-11-01" />);
+  expect(screen.queryByRole("tab", { name: copy("dashboard.speed.title") })).not.toBeInTheDocument();
+  expect(getAgent2ApiSpeed).toHaveBeenCalledTimes(3);
+});
 
 it("shows a retry-able failure line, not the gateway-blame copy, when the fetch fails", () => {
   const onRetry = vi.fn();

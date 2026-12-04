@@ -561,7 +561,7 @@ test("device creation absorbs concurrent unique-key races without database error
 
 test("desktop auto refresh does not poll cloud account aggregates every 30 seconds", () => {
   const source = read("dashboard/src/pages/DashboardPage.jsx");
-  assert.match(source, /if \(!isLocalMode \|\| mockEnabled \|\| accountView\) return undefined;/u);
+  assert.match(source, /if \(!isLocalMode \|\| mockEnabled \|\| accountView \|\| ownsNativeAutomaticSync\(\)\) return undefined;/u);
 });
 
 test("backend hardening migration adds hot-path RPCs, index, and execute ACLs", () => {

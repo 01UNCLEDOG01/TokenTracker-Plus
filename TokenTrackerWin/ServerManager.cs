@@ -41,6 +41,9 @@ internal sealed class ServerManager : IDisposable
     private Process? _syncProcess;
     private CancellationTokenSource? _backgroundSyncCts;
     private bool _syncInFlight;
+    private bool _manualSyncPending;
+    private CloudUsageReceipt? _lastCloudUsageReceipt;
+    public CloudUsageReceipt? LastCloudUsageReceipt => Volatile.Read(ref _lastCloudUsageReceipt);
     private readonly object _syncLock = new();
     private readonly SemaphoreSlim _serverGate = new(1, 1);
     private readonly object _restartLock = new();
@@ -73,13 +76,9 @@ internal sealed class ServerManager : IDisposable
     // An unbounded client timeout still needs a ceiling on the single-flight
     // slot.  A loopback read can hang forever when the socket dies without an
     // RST -- a suspended laptop overnight is the common case -- and the slot is
-    // only released in RunBackgroundSyncAsync's finally.  While it is held,
-    // TriggerBackgroundSync returns at the _syncInFlight guard and StartDirectSync
-    // returns at the _backgroundSyncCts guard, so the timer AND the "Sync Now"
-    // menu item both become silent no-ops until the app is restarted, even
-    // though `tracker sync` in a terminal still works.  Cancel well above the
-    // local API's own 120s sync-child budget so a slow but live publish is
-    // never cut short.
+    // only released in RunBackgroundSyncAsync's finally. A pending "Sync Now"
+    // waits for the same slot. Cancel well above the local API's own 120s
+    // sync-child budget so a slow but live publish is never cut short.
     private static readonly TimeSpan BackgroundSyncDeadline = TimeSpan.FromMinutes(5);
 
     /// <summary>Raised on the thread-pool when the running state flips. UI must marshal to the UI thread.</summary>
@@ -183,6 +182,7 @@ internal sealed class ServerManager : IDisposable
             if (_stopping || !IsCurrentServerProcess(process)) return;
             Diag.StartupStage("server-ready");
             SetStatus(ServerStatus.Running);
+            lock (_syncLock) TryStartPendingManualSync();
             StartHealthLoop(process, expectedBaseUrl);
 
             // The process can exit between the final probe and the status/event
@@ -211,12 +211,14 @@ internal sealed class ServerManager : IDisposable
     }
 
     /// <summary>Run a quiet, non-overlapping background sync for live tray totals.</summary>
-    public void TriggerBackgroundSync()
+    public bool TriggerBackgroundSync()
     {
         CancellationTokenSource cts;
         lock (_syncLock)
         {
-            if (_stopping || Status != ServerStatus.Running || _syncInFlight) return;
+            if (_stopping || Status != ServerStatus.Running || _syncInFlight
+                || Volatile.Read(ref _serverProcess) is not { } process
+                || !IsCurrentServerProcess(process)) return false;
 
             cts = new CancellationTokenSource();
             cts.CancelAfter(BackgroundSyncDeadline);
@@ -227,31 +229,41 @@ internal sealed class ServerManager : IDisposable
 
         // Keep the timer/UI thread free while the local API runs the sync child.
         _ = RunBackgroundSyncAsync(cts);
+        return true;
     }
 
     private bool StartDirectSync()
     {
-        var runtime = FindEmbeddedServer() ?? FindDevServer() ?? FindRepoDevServer();
-        if (runtime is null) return false;
-
         lock (_syncLock)
         {
+            if (_stopping) return false;
+            if (_backgroundSyncCts is not null)
+            {
+                if (!_manualSyncPending) Log("manual sync queued behind background sync");
+                _manualSyncPending = true;
+                return false;
+            }
             // A process callback disposes the handle as soon as it exits.  Reading
             // HasExited through a property pattern can therefore throw in this
             // critical section and leave a stale sync slot behind.  Treat a
             // disposed/exited instance as idle and clear it before starting the
             // replacement.
-            if (_stopping || _backgroundSyncCts is not null) return false;
             if (_syncProcess is { } existing)
             {
                 if (IsProcessAlive(existing)) return false;
                 _syncProcess = null;
                 _syncInFlight = false;
                 try { existing.Dispose(); } catch { }
+                RaiseSyncCompleted();
             }
             if (_syncInFlight) return false;
 
-            var args = new[] { "sync" };
+            // A loopback error can release the host slot before the API's sync
+            // child releases the file lock. Preserve the user's queued action.
+            var args = _manualSyncPending ? new[] { "sync", "--wait-for-lock" } : new[] { "sync" };
+            _manualSyncPending = false;
+            var runtime = FindEmbeddedServer() ?? FindDevServer() ?? FindRepoDevServer();
+            if (runtime is null) return false;
             var proc = StartTrackerProcess(
                 runtime.Value.NodePath, runtime.Value.EntryPath,
                 false, args);
@@ -264,6 +276,7 @@ internal sealed class ServerManager : IDisposable
             // afterwards loses the only cleanup notification and blocks every
             // later refresh behind a permanently "running" process.
             proc.Exited += (_, _) => OnSyncProcessExited(proc);
+            RaiseSyncStarted();
             try
             {
                 proc.EnableRaisingEvents = true;
@@ -276,14 +289,25 @@ internal sealed class ServerManager : IDisposable
                 {
                     _syncProcess = null;
                     _syncInFlight = false;
+                    RaiseSyncCompleted();
                 }
                 try { proc.Kill(entireProcessTree: true); } catch { }
                 try { proc.Dispose(); } catch { }
                 return false;
             }
-            RaiseSyncStarted();
             return true;
         }
+    }
+
+    // Call with _syncLock held. If the local server was replaced, keep the
+    // user request until its replacement is ready rather than dropping it.
+    private void TryStartPendingManualSync()
+    {
+        if (!_manualSyncPending || _stopping || _backgroundSyncCts is not null
+            || Status != ServerStatus.Running
+            || Volatile.Read(ref _serverProcess) is not { } process
+            || !IsCurrentServerProcess(process)) return;
+        StartDirectSync();
     }
 
     private void OnSyncProcessExited(Process process)
@@ -291,28 +315,26 @@ internal sealed class ServerManager : IDisposable
         try { Log($"sync process exited code={process.ExitCode}"); }
         catch { /* process may already be disposed */ }
 
-        bool wasCurrent;
         lock (_syncLock)
         {
-            wasCurrent = ReferenceEquals(_syncProcess, process);
-            if (wasCurrent)
+            // Only the callback that owns the slot emits a completion, before
+            // another sync can take the slot and emit its start notification.
+            if (ReferenceEquals(_syncProcess, process))
             {
                 _syncProcess = null;
                 _syncInFlight = false;
+                RaiseSyncCompleted();
             }
         }
         try { process.Dispose(); } catch { }
-        // EnableRaisingEvents may report an already-exited process immediately,
-        // and a defensive manual cleanup can race that callback.  Only the
-        // callback that owns the slot emits one completion notification.
-        if (wasCurrent) RaiseSyncCompleted();
     }
 
     private async Task RunBackgroundSyncAsync(CancellationTokenSource cts)
     {
+        CloudUsageReceipt? receipt = null;
         try
         {
-            await new LocalSyncPublisher(LocalSyncHttp, BaseUrl).PublishAsync(cts.Token);
+            receipt = await new LocalSyncPublisher(LocalSyncHttp, BaseUrl).PublishAsync(cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -342,10 +364,13 @@ internal sealed class ServerManager : IDisposable
                 {
                     _backgroundSyncCts = null;
                     _syncInFlight = false;
+                    if (receipt is not null && !_stopping && !cts.IsCancellationRequested)
+                        Volatile.Write(ref _lastCloudUsageReceipt, receipt);
+                    RaiseSyncCompleted();
+                    TryStartPendingManualSync();
                 }
             }
             cts.Dispose();
-            RaiseSyncCompleted();
         }
     }
 
@@ -356,6 +381,7 @@ internal sealed class ServerManager : IDisposable
 
         lock (_syncLock)
         {
+            _manualSyncPending = false;
             if (_syncProcess is { } sync)
             {
                 _syncProcess = null;
@@ -379,13 +405,14 @@ internal sealed class ServerManager : IDisposable
         var healthCts = Interlocked.Exchange(ref _healthCts, null);
         try { healthCts?.Cancel(); } catch { }
 
-        // Cancel publication when its owning server is stopped or replaced.
+        // Detach first so cancellation cannot start manual sync on a retiring server.
+        Process? process;
         lock (_syncLock)
         {
+            process = Interlocked.Exchange(ref _serverProcess, null);
             _backgroundSyncCts?.Cancel();
         }
 
-        var process = Interlocked.Exchange(ref _serverProcess, null);
         if (process is null) return;
 
         try { process.EnableRaisingEvents = false; } catch { }
@@ -666,6 +693,7 @@ internal sealed class ServerManager : IDisposable
         }
 
         CancelHealthLoop();
+        lock (_syncLock) _backgroundSyncCts?.Cancel();
         if (_stopping)
         {
             try { process.Dispose(); } catch { }

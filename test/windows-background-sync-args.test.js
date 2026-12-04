@@ -37,12 +37,12 @@ test("Windows background and manual sync keep separate execution paths", () => {
   );
   assert.match(
     trayContext,
-    /ServerStatus\.Running[\s\S]*_syncTimer\.Start\(\);[\s\S]*TriggerBackgroundSync\(\);/,
-    "Windows server-running path should trigger the same background sync path",
+    /if \(status == ServerManager\.ServerStatus\.Running\)\s*\{[^}]*_initialSyncTimer\.Start\(\);\s*\}/,
+    "Windows server start must arm the first-sync fallback without collecting immediately",
   );
   assert.match(
     serverManager,
-    /public void TriggerBackgroundSync\(\)[\s\S]*RunBackgroundSyncAsync\(cts\)/,
+    /public bool TriggerBackgroundSync\(\)[\s\S]*RunBackgroundSyncAsync\(cts\)/,
     "Windows background sync should select the asynchronous local API path",
   );
   assert.match(
@@ -58,7 +58,7 @@ test("Windows background and manual sync keep separate execution paths", () => {
   assert.match(publisher, /\/functions\/tokentracker-local-sync/);
   assert.match(publisher, /nativeOnlyWsl/);
   const backgroundMethod = serverManager.match(
-    /public void TriggerBackgroundSync\(\)[\s\S]*?\n    \}\r?\n\r?\n    private bool StartDirectSync/,
+    /public bool TriggerBackgroundSync\(\)[\s\S]*?\n    \}\r?\n\r?\n    private bool StartDirectSync/,
   )?.[0];
   assert.ok(backgroundMethod, "background sync method should remain discoverable");
   assert.doesNotMatch(
@@ -73,8 +73,8 @@ test("Windows background and manual sync keep separate execution paths", () => {
   );
   assert.match(
     serverManager,
-    /var args = new\[\] \{ "sync" \};[\s\S]*StartTrackerProcess\([\s\S]*\n\s*false,\s*args\)/,
-    "Manual sync should remain exhaustive plain sync and preserve the user's WSL mode",
+    /var args = _manualSyncPending \? new\[\] \{ "sync", "--wait-for-lock" \} : new\[\] \{ "sync" \};[\s\S]*?StartTrackerProcess\([\s\S]*?\n\s*false,\s*args\)/,
+    "Queued manual sync should wait for the file lock, and both manual paths must preserve the user's WSL mode",
   );
   assert.match(
     serverManager,

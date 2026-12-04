@@ -36,7 +36,22 @@ export function hasNativeCapability(name: string): boolean;
 
 export function isNativeApp(): boolean;
 export function isNativeEmbed(): boolean;
+export function isNativeWindowsApp(): boolean;
+export function ownsNativeAutomaticSync(): boolean;
 export function isBridgeAvailable(): boolean;
+
+export function requestNativeCloudUsageReceipt(syncIntent?: {
+  ownerId: string;
+  baseUrl: string;
+  deviceId: string;
+  cutoffAtMs: number;
+}): boolean;
+export function onNativeCloudUsageReceipt(handler: (receipt: {
+  ownerId?: string;
+  baseUrl?: string;
+  deviceId?: string;
+  startedAtMs?: number;
+}) => void): () => void;
 
 /** True when the host answers the desktop-pet settings channel. */
 export function isPetBridgeAvailable(): boolean;

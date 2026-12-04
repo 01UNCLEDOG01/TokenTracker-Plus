@@ -6,6 +6,8 @@ using System.Text.Json;
 
 namespace TokenTrackerWin;
 
+internal sealed record CloudUsageReceipt(string OwnerId, string BaseUrl, string DeviceId, long StartedAtMs);
+
 internal sealed class LocalSyncRequestException : HttpRequestException
 {
     public LocalSyncRequestException(HttpStatusCode statusCode, string? code, string message)
@@ -28,7 +30,7 @@ internal sealed class LocalSyncPublisher
 {
     private const string LocalAuthHeader = "x-tokentracker-local-auth";
     private const string BackgroundSyncBody =
-        "{\"auto\":true,\"background\":true,\"allLocalSources\":true,\"publishAccount\":true,\"nativeOnlyWsl\":true}";
+        "{\"auto\":true,\"background\":true,\"allLocalSources\":true,\"publishAccount\":true,\"nativeOnlyWsl\":true,\"reportCloudReceipt\":true}";
 
     private readonly HttpClient _httpClient;
     private readonly string _baseUrl;
@@ -41,7 +43,7 @@ internal sealed class LocalSyncPublisher
         _baseUrl = baseUrl.TrimEnd('/');
     }
 
-    public async Task PublishAsync(CancellationToken cancellationToken = default)
+    public async Task<CloudUsageReceipt?> PublishAsync(CancellationToken cancellationToken = default)
     {
         using var authResponse = await _httpClient.GetAsync(
             _baseUrl + "/api/local-auth",
@@ -74,8 +76,34 @@ internal sealed class LocalSyncPublisher
         }
         // The local API writes its response after the sync child exits. Consume
         // it so PublishAsync does not complete before that child is finished.
-        await response.Content.ReadAsStringAsync(cancellationToken);
+        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("uploaded", out var uploaded) || uploaded.ValueKind != JsonValueKind.True ||
+                !root.TryGetProperty("pending", out var pending) || pending.ValueKind != JsonValueKind.False ||
+                !root.TryGetProperty("cloud_receipt", out var receipt) || receipt.ValueKind != JsonValueKind.Object)
+                return null;
+
+            var ownerId = ReadString(receipt, "ownerId");
+            var baseUrl = ReadString(receipt, "baseUrl");
+            var deviceId = ReadString(receipt, "deviceId");
+            if (string.IsNullOrWhiteSpace(ownerId) || string.IsNullOrWhiteSpace(deviceId) ||
+                !Uri.TryCreate(baseUrl, UriKind.Absolute, out var instance) ||
+                instance.Scheme is not ("https" or "http") || !string.IsNullOrEmpty(instance.UserInfo) ||
+                !receipt.TryGetProperty("startedAtMs", out var started) || started.ValueKind != JsonValueKind.Number ||
+                !started.TryGetInt64(out var startedAtMs) || startedAtMs <= 0)
+                return null;
+
+            return new CloudUsageReceipt(ownerId, baseUrl!, deviceId, startedAtMs);
+        }
+        catch (JsonException) { return null; }
     }
+
+    private static string? ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static string ReadLocalAuthToken(string payload)
     {

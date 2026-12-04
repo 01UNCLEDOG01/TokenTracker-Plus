@@ -18,3 +18,11 @@ test("local dashboard reload scans all local sources before refreshing usage sna
     "usage endpoints should be re-read after the reload-triggered sync finishes",
   );
 });
+
+test("the native Windows view leaves startup scanning to the tray while keeping manual sync", () => {
+  const source = fs.readFileSync(pagePath, "utf8");
+  const reloadEffect = source.split("const localReloadSyncPromiseRef = useRef(null);", 2)[1]
+    ?.split("}, [isLocalMode, mockEnabled, accountView]);", 1)[0];
+  assert.match(reloadEffect, /if \([^\n]*ownsNativeAutomaticSync\(\)\) return undefined;[\s\S]*triggerLocalSync\(/);
+  assert.match(source, /else if \(isLocalMode\) \{\s*await triggerLocalSync\(LOCAL_DASHBOARD_REFRESH_OPTIONS\)/);
+});

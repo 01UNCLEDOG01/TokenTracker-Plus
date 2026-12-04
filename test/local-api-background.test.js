@@ -130,7 +130,7 @@ async function runLocalSync(body, options = {}) {
     assert.equal(handled, true);
     assert.equal(res.statusCode, 200);
     assert.equal(calls.length, 1);
-    return calls[0];
+    return { ...calls[0], payload: JSON.parse(res.body.toString("utf8")) };
   } finally {
     restore();
     if (savedHome === undefined) delete process.env.HOME;
@@ -156,14 +156,14 @@ function createCloudSyncHome(prefix) {
   return { tmpHome, trackerDir };
 }
 
-function installDeviceTokenFetch(fetchCalls) {
+function installDeviceTokenFetch(fetchCalls, accessToken = "access-token") {
   global.fetch = async (urlStr, opts = {}) => {
     fetchCalls.push({ url: String(urlStr), opts });
     if (String(urlStr) === "https://cloud.example/api/auth/refresh?client_type=mobile") {
-      return { ok: true, status: 200, json: async () => ({ accessToken: "access-token" }) };
+      return { ok: true, status: 200, json: async () => ({ accessToken }) };
     }
     if (String(urlStr) === "https://cloud.example/functions/tokentracker-device-token-issue") {
-      assert.equal(opts.headers.Authorization, "Bearer access-token");
+      assert.equal(opts.headers.Authorization, "Bearer " + accessToken);
       const body = JSON.parse(String(opts.body || "{}"));
       assert.equal(body.machine_id, "machine-abcdef12");
       return {
@@ -332,6 +332,67 @@ test("explicit account publication mints a cached token for bounded background s
     assert.equal(call.options.env.TOKENTRACKER_DEVICE_TOKEN, "issued-device-token");
     assert.equal(fetchCalls.filter((c) => c.url.endsWith("/api/auth/refresh?client_type=mobile")).length, 1);
     assert.equal(fetchCalls.filter((c) => c.url.endsWith("/functions/tokentracker-device-token-issue")).length, 1);
+  } finally {
+    if (savedBaseUrl === undefined) delete process.env.TOKENTRACKER_INSFORGE_BASE_URL;
+    else process.env.TOKENTRACKER_INSFORGE_BASE_URL = savedBaseUrl;
+    global.fetch = savedFetch;
+    fs.rmSync(fixture.tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("native publication only reports a drained, current upload and retains its verified device across restarts", async () => {
+  const fixture = createCloudSyncHome("tokentracker-local-api-native-receipt-");
+  const queuePath = path.join(fixture.trackerDir, "queue.jsonl");
+  const fetchCalls = [];
+  const savedFetch = global.fetch;
+  const savedBaseUrl = process.env.TOKENTRACKER_INSFORGE_BASE_URL;
+  process.env.TOKENTRACKER_INSFORGE_BASE_URL = "https://cloud.example";
+  const jwt = [
+    Buffer.from('{"alg":"HS256"}').toString("base64url"),
+    Buffer.from(JSON.stringify({ sub: "owner-a", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url"),
+    "fixture-signature",
+  ].join(".");
+  installDeviceTokenFetch(fetchCalls, jwt);
+  const { createCloudDeviceTokenStore } = require("../src/lib/cloud-device-token");
+  createCloudDeviceTokenStore(path.join(fixture.trackerDir, "cloud-device-token.json")).set({
+    userId: "owner-a", baseUrl: "https://cloud.example", machineId: "machine-abcdef12",
+  }, "legacy-token");
+  fs.writeFileSync(queuePath, "{}\n");
+
+  async function publish({ pending, fromCurrentAttempt }) {
+    return runLocalSync(
+      { auto: true, background: true, publishAccount: true, reportCloudReceipt: true },
+      {
+        tmpHome: fixture.tmpHome,
+        queuePath,
+        spawnFactory: calls => (cmd, args, options) => {
+          const child = createSuccessfulSpawn(calls)(cmd, args, options);
+          fs.writeFileSync(path.join(fixture.trackerDir, "queue.state.json"), JSON.stringify({
+            offset: pending ? 0 : fs.statSync(queuePath).size,
+          }));
+          fs.writeFileSync(path.join(fixture.trackerDir, "upload.throttle.json"), JSON.stringify({
+            lastSuccessMs: Date.now(),
+            lastSuccessAttemptId: fromCurrentAttempt ? options.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID : "older-attempt",
+          }));
+          return child;
+        },
+      },
+    );
+  }
+
+  try {
+    const partial = await publish({ pending: true, fromCurrentAttempt: true });
+    assert.equal(partial.options.env.TOKENTRACKER_DEVICE_TOKEN, "issued-device-token");
+    assert.equal(partial.payload.cloud_receipt, undefined);
+    const stale = await publish({ pending: false, fromCurrentAttempt: false });
+    assert.equal(stale.payload.cloud_receipt, undefined);
+    const completed = await publish({ pending: false, fromCurrentAttempt: true });
+    assert.deepEqual(completed.payload.cloud_receipt, {
+      ownerId: "owner-a", baseUrl: "https://cloud.example", deviceId: "device-id",
+      startedAtMs: completed.payload.cloud_receipt?.startedAtMs,
+    });
+    assert.ok(completed.payload.cloud_receipt.startedAtMs > 0);
+    assert.equal(fetchCalls.filter(call => call.url.endsWith("/functions/tokentracker-device-token-issue")).length, 1);
   } finally {
     if (savedBaseUrl === undefined) delete process.env.TOKENTRACKER_INSFORGE_BASE_URL;
     else process.env.TOKENTRACKER_INSFORGE_BASE_URL = savedBaseUrl;

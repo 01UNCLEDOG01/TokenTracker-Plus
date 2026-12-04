@@ -9,42 +9,57 @@ import { useLatestRequestGuard } from "./use-latest-request-guard";
 // still gets the sessions page's numbers here. Local-only: both data sources
 // live on this machine.
 //
-// `error` is deliberately separate from "no rows": a failed fetch used to pin
-// the tab on the gateway-blame empty copy forever, because this hook's only
-// fetch triggers are mount and a period change (no auto-refresh rode along).
+// Only the visible speed tab needs this query. Keep empty and failed results
+// separate so reopening the tab, refreshing, or retrying can recover.
 export function useAgent2ApiSpeed({
   from,
   to,
   timeZone,
   tzOffsetMinutes,
-  enabled = true,
+  enabled = false,
 }: any = {}) {
-  const [models, setModels] = useState<any[]>([]);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const beginRequest = useLatestRequestGuard([from, to, timeZone, tzOffsetMinutes]);
+  const queryKey = JSON.stringify([from, to, timeZone, tzOffsetMinutes]);
+  const [result, setResult] = useState<{
+    queryKey: string;
+    models: any[];
+    error: boolean;
+    loading: boolean;
+  } | null>(null);
+  const beginRequest = useLatestRequestGuard([enabled, queryKey]);
 
   const refresh = useCallback(async () => {
     if (!enabled) return;
     const isCurrent = beginRequest();
-    setLoading(true);
+    setResult((previous) => ({
+      queryKey,
+      models: previous?.queryKey === queryKey ? previous.models : [],
+      error: false,
+      loading: true,
+    }));
     try {
       const payload = await getAgent2ApiSpeed({ from, to, timeZone, tzOffsetMinutes });
       if (!isCurrent()) return;
-      setModels(Array.isArray(payload?.models) ? payload.models : []);
-      setError(false);
+      setResult({
+        queryKey,
+        models: Array.isArray(payload?.models) ? payload.models : [],
+        error: false,
+        loading: false,
+      });
     } catch {
       if (!isCurrent()) return;
-      setModels([]);
-      setError(true);
-    } finally {
-      if (isCurrent()) setLoading(false);
+      setResult({ queryKey, models: [], error: true, loading: false });
     }
-  }, [beginRequest, enabled, from, to, timeZone, tzOffsetMinutes]);
+  }, [beginRequest, enabled, from, to, timeZone, tzOffsetMinutes, queryKey]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
-  return { models, error, loading, refresh };
+  const current = enabled && result?.queryKey === queryKey ? result : null;
+  return {
+    models: current?.models ?? [],
+    error: current?.error ?? false,
+    loading: enabled && (current?.loading ?? true),
+    refresh,
+  };
 }

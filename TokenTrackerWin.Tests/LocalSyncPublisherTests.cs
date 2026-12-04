@@ -39,17 +39,42 @@ public sealed class LocalSyncPublisherTests
         Assert.Equal(baseUrl + "/functions/tokentracker-local-sync", requests[1].Uri.ToString());
         Assert.Equal("local-secret", requests[1].LocalAuth);
         Assert.Equal(
-            "{\"auto\":true,\"background\":true,\"allLocalSources\":true,\"publishAccount\":true,\"nativeOnlyWsl\":true}",
+            "{\"auto\":true,\"background\":true,\"allLocalSources\":true,\"publishAccount\":true,\"nativeOnlyWsl\":true,\"reportCloudReceipt\":true}",
             requests[1].Body);
 
         using var document = JsonDocument.Parse(requests[1].Body);
         var payload = document.RootElement;
-        Assert.Equal(5, payload.EnumerateObject().Count());
+        Assert.Equal(6, payload.EnumerateObject().Count());
         Assert.True(payload.GetProperty("auto").GetBoolean());
         Assert.True(payload.GetProperty("background").GetBoolean());
         Assert.True(payload.GetProperty("allLocalSources").GetBoolean());
         Assert.True(payload.GetProperty("publishAccount").GetBoolean());
         Assert.True(payload.GetProperty("nativeOnlyWsl").GetBoolean());
+        Assert.True(payload.GetProperty("reportCloudReceipt").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(true, false, "device-a", true)]
+    [InlineData(true, true, "device-a", false)]
+    [InlineData(false, false, "device-a", false)]
+    [InlineData(true, false, "", false)]
+    public async Task OnlyACurrentCompletedUploadReturnsADeviceBoundReceipt(
+        bool uploaded, bool pending, string deviceId, bool expectReceipt)
+    {
+        var body = JsonSerializer.Serialize(new
+        {
+            uploaded,
+            pending,
+            cloud_receipt = new { ownerId = "owner-a", baseUrl = "https://backend.test", deviceId, startedAtMs = 1234L },
+        });
+        using var client = new HttpClient(new ScriptedHandler((request, _) =>
+            Task.FromResult(JsonResponse(request.Method == HttpMethod.Get ? "{\"token\":\"local-secret\"}" : body))));
+        var publisher = new LocalSyncPublisher(client, "http://127.0.0.1:17680");
+
+        var receipt = await publisher.PublishAsync();
+
+        if (expectReceipt) Assert.Equal(new CloudUsageReceipt("owner-a", "https://backend.test", "device-a", 1234), receipt);
+        else Assert.Null(receipt);
     }
 
     [Fact]

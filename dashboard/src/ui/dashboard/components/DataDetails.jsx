@@ -124,6 +124,9 @@ export function DataDetails({
   // Provider-oriented fleet rows (buildFleetData output, TRAE estimates
   // already applied upstream) feeding the Models / Tools rankings.
   fleetData = [],
+  selectedTab,
+  onTabChange,
+  speedTabAvailable = true,
   agent2ApiSpeedModels = [],
   agent2ApiSpeedError = false,
   onAgent2ApiSpeedRetry,
@@ -154,7 +157,9 @@ export function DataDetails({
   detailsPage,
   setDetailsPage,
 }) {
-  const [activeTab, setActiveTab] = useState("daily");
+  const [localTab, setLocalTab] = useState("daily");
+  const activeTab = selectedTab ?? localTab;
+  const setActiveTab = onTabChange ?? setLocalTab;
   const [detailEntry, setDetailEntry] = useState(null);
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
   // The Models / Tools cost columns must follow the settings currency (¥ when
@@ -203,19 +208,21 @@ export function DataDetails({
           >
             {copy("dashboard.projects.title")}
           </button>
-          <button
-            role="tab"
-            aria-selected={activeTab === "speed"}
-            type="button"
-            onClick={() => setActiveTab("speed")}
-            className={`text-xs font-medium px-3 py-1.5 rounded transition-colors ${
-              activeTab === "speed"
-                ? "text-oai-black dark:text-oai-white bg-oai-gray-100 dark:bg-oai-gray-800"
-                : "text-oai-gray-500 dark:text-oai-gray-300 hover:text-oai-black dark:hover:text-oai-white hover:bg-oai-gray-50 dark:hover:bg-oai-gray-800/50"
-            }`}
-          >
-            {copy("dashboard.speed.title")}
-          </button>
+          {speedTabAvailable && (
+            <button
+              role="tab"
+              aria-selected={activeTab === "speed"}
+              type="button"
+              onClick={() => setActiveTab("speed")}
+              className={`text-xs font-medium px-3 py-1.5 rounded transition-colors ${
+                activeTab === "speed"
+                  ? "text-oai-black dark:text-oai-white bg-oai-gray-100 dark:bg-oai-gray-800"
+                  : "text-oai-gray-500 dark:text-oai-gray-300 hover:text-oai-black dark:hover:text-oai-white hover:bg-oai-gray-50 dark:hover:bg-oai-gray-800/50"
+              }`}
+            >
+              {copy("dashboard.speed.title")}
+            </button>
+          )}
           <button
             role="tab"
             aria-selected={activeTab === "models"}
@@ -294,10 +301,9 @@ export function DataDetails({
           wall-clock estimates for models the gateway never sees (a machine
           without the gateway at all still gets the session tier). Each row is
           labelled with its evidence tier so the two kinds of number are never
-          read as the same kind of measurement. A failed load is a retry-able
-          error, not "no data": the hook only refetches on mount and period
-          changes otherwise, and a transient failure used to sit here forever. */}
-      {activeTab === "speed" && (() => {
+          read as the same kind of measurement. A failed load has its own retry
+          action, and a successful read with no measurements has an empty state. */}
+      {speedTabAvailable && activeTab === "speed" && (() => {
         if (agent2ApiSpeedError) {
           return (
             <div className="oai-text-body-sm text-oai-gray-500 dark:text-oai-gray-300">

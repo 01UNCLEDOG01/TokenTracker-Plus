@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useInsforgeAuth } from "../contexts/InsforgeAuthContext";
-import { getCloudSyncEnabled, getLastCloudSyncTs, isLocalDashboardHost } from "../lib/cloud-sync-prefs";
+import {
+  acceptNativeCloudUsageReceipt,
+  getCloudSyncEnabled,
+  getCloudUsageReady,
+  getCurrentDeviceId,
+  getLastCloudSyncTs,
+  getNativeCloudUsageReceiptCutoff,
+  isLocalDashboardHost,
+} from "../lib/cloud-sync-prefs";
 import { runCloudUsageSyncIfDue, runCloudUsageSyncNow } from "../lib/cloud-sync";
+import { getInsforgeRemoteUrl } from "../lib/insforge-config";
+import { ownsNativeAutomaticSync, onNativeCloudUsageReceipt, requestNativeCloudUsageReceipt } from "../lib/native-bridge.js";
 
 // Opening (or returning to) the dashboard is the cross-device freshness
 // trigger, mirroring the Mac popover: a due-only check would leave the panel
@@ -41,6 +51,8 @@ export function useCloudUsageSync(): void {
   const location = useLocation();
   const insforge = useInsforgeAuth();
   const runRef = useRef<symbol | null>(null);
+  const lastNativeReceiptMs = useRef(0);
+  const autoSyncRoute = isCloudSyncRoute(location.pathname || "/");
   // The on-open guard must not leak across accounts: a different user opening
   // the dashboard within five minutes still needs a forced sync, otherwise the
   // panel could show the previous account's aggregate.
@@ -61,8 +73,47 @@ export function useCloudUsageSync(): void {
   }, []);
 
   useEffect(() => {
-    if (!isLocalDashboardHost()) return;
-    if (!isCloudSyncRoute(location.pathname || "/")) return;
+    if (!isLocalDashboardHost() || !ownsNativeAutomaticSync() || !syncEnabled ||
+        !insforge.enabled || !insforge.signedIn || insforge.loading || !insforge.user?.id) return;
+    const ownerId = insforge.user.id;
+    const readReceipt = () => { requestNativeCloudUsageReceipt(); };
+    const unsubscribe = onNativeCloudUsageReceipt((receipt) => {
+      if (receipt.ownerId !== ownerId || !receipt.baseUrl ||
+          receipt.baseUrl !== getInsforgeRemoteUrl().replace(/\/+$/, "") ||
+          typeof receipt.deviceId !== "string" || typeof receipt.startedAtMs !== "number" ||
+          receipt.startedAtMs <= lastNativeReceiptMs.current) return;
+      if (acceptNativeCloudUsageReceipt(receipt.deviceId, receipt.startedAtMs)) {
+        lastNativeReceiptMs.current = receipt.startedAtMs;
+      }
+    });
+    // Host sync can complete before WebView creation or account restoration.
+    // A fresh sign-in or opt-in can ask the host to bring its next sync
+    // forward. Only the host can launch the scanner in Windows native mode.
+    const baseUrl = getInsforgeRemoteUrl().replace(/\/+$/, "");
+    // Settings keeps its explicit opt-in/upload action. Limit the automatic
+    // host nudge to the same routes used by the browser's sync schedule.
+    if (autoSyncRoute && !getCloudUsageReady() && baseUrl) {
+      requestNativeCloudUsageReceipt({
+        ownerId,
+        baseUrl,
+        deviceId: getCurrentDeviceId(),
+        cutoffAtMs: getNativeCloudUsageReceiptCutoff(),
+      });
+    } else {
+      readReceipt();
+    }
+    window.addEventListener("focus", readReceipt);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("focus", readReceipt);
+    };
+  }, [autoSyncRoute, syncEnabled, insforge.enabled, insforge.signedIn, insforge.loading, insforge.user?.id]);
+
+  useEffect(() => {
+    // The Windows tray already runs the automatic publisher for this host.
+    // Normal browser tabs and the macOS dashboard still own this schedule.
+    if (!isLocalDashboardHost() || ownsNativeAutomaticSync()) return;
+    if (!autoSyncRoute) return;
     if (!insforge.enabled || !insforge.signedIn || insforge.loading) return;
     if (!syncEnabled) return;
 
@@ -104,6 +155,7 @@ export function useCloudUsageSync(): void {
     };
   }, [
     location.pathname,
+    autoSyncRoute,
     syncEnabled,
     insforge.enabled,
     insforge.signedIn,

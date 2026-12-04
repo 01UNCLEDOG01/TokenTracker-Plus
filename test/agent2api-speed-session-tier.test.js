@@ -194,7 +194,26 @@ test("speed endpoint session tier respects the day range", async (t) => {
     ],
     performance: { estimated_output_tokens: 500, estimated_duration_ms: 2_000, estimated_request_count: 2, estimated_tokens_per_second: 250 },
   };
-  fs.writeFileSync(sidecar, JSON.stringify(session) + "\n");
+  const fragment = {
+    ...session,
+    session_id: "bucketed",
+    session_hash: "bucketed-hash",
+    started_at: "2026-11-07T15:55:00.000Z",
+    ended_at: "2026-11-07T15:55:00.000Z",
+    model_usage: [],
+    usage_buckets: [
+      { model: "bucket-model", timestamp: "2026-11-07T15:55:00.000Z", total_tokens: 500, output_tokens: 500, usage_events: 2 },
+    ],
+  };
+  const resumed = {
+    ...fragment,
+    started_at: "2026-11-07T16:05:00.000Z",
+    ended_at: "2026-11-07T16:05:00.000Z",
+    usage_buckets: [
+      { ...fragment.usage_buckets[0], timestamp: "2026-11-07T16:05:00.000Z", total_tokens: 700, output_tokens: 700 },
+    ],
+  };
+  fs.writeFileSync(sidecar, [session, fragment, resumed].map((row) => JSON.stringify(row)).join("\n") + "\n{");
 
   const handler = createLocalApiHandler({
     queuePath: queue,
@@ -240,4 +259,14 @@ test("speed endpoint session tier respects the day range", async (t) => {
 
   const older = await call("?from=2026-11-06&to=2026-11-06");
   assert.equal(older.models.length, 0);
+
+  const zone = "&tz=Asia%2FShanghai";
+  const firstDay = await call("?from=2026-11-07&to=2026-11-07" + zone);
+  const secondDay = await call("?from=2026-11-08&to=2026-11-08" + zone);
+  const combined = await call("?from=2026-11-07&to=2026-11-08" + zone);
+  const bucketModel = (payload) => payload.models.find((model) => model.model === "bucket-model");
+  assert.equal(bucketModel(firstDay).output_tokens, 500);
+  assert.equal(bucketModel(secondDay).output_tokens, 700);
+  assert.equal(bucketModel(combined).output_tokens, 1200);
+  assert.equal(bucketModel(combined).duration_ms, 4000, "resumed fragments add their measured duration once each");
 });

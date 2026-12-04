@@ -62,7 +62,7 @@ async function buildFunctions(directory) {
         return {contents,loader:"ts",resolveDir:path.dirname(args.path)};
       });
     }};
-    const output=await build({entryPoints:[source],write:false,bundle:true,format:"iife",globalName:"__selfHostHandler",
+    const output=await build({absWorkingDir:root,entryPoints:[source],write:false,bundle:true,format:"iife",globalName:"__selfHostHandler",
       // The self-host worker serializes responses with text(), including binary gzip.
       define:slug==="tokentracker-account-model-breakdown"?{CompressionStream:"undefined"}:{},
       platform:"neutral",target:"es2022",plugins:[ownDashboard],logLevel:"silent"});

@@ -4,6 +4,7 @@ const KEY_DEVICE = "tokentracker_cloud_device_session_v1";
 const KEY_DEVICE_ID = "tokentracker_cloud_device_id_v1";
 const KEY_LAST_SYNC = "tokentracker_cloud_last_sync_ts";
 const KEY_USAGE_READY = "tokentracker_cloud_usage_ready_v1";
+const KEY_CLOUD_RECEIPT_CUTOFF = "tokentracker_cloud_receipt_cutoff_ms";
 export const CLOUD_USAGE_SYNCED_EVENT = "tt.cloudUsageSynced";
 export const CLOUD_LEADERBOARD_REFRESHED_EVENT = "tt.cloudLeaderboardRefreshed";
 let memoryDeviceSession: CloudDeviceSession | null = null;
@@ -161,6 +162,7 @@ export function clearCloudDeviceSession(): void {
   memoryDeviceSession = null;
   setCloudUsageReady(false);
   try {
+    localStorage.setItem(KEY_CLOUD_RECEIPT_CUTOFF, String(Date.now()));
     localStorage.removeItem(KEY_LAST_SYNC);
     localStorage.removeItem(KEY_DEVICE_ID);
   } catch {
@@ -178,6 +180,34 @@ export function emitCloudUsageSynced(): void {
   } catch {
     /* best-effort invalidation for the active dashboard */
   }
+}
+
+export function getNativeCloudUsageReceiptCutoff(): number {
+  try {
+    return Math.max(
+      Number(localStorage.getItem(KEY_CLOUD_RECEIPT_CUTOFF) || 0) || 0,
+      Number(localStorage.getItem(KEY_CHANGED_AT) || 0) || 0,
+    );
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
+/** Accept a verified Windows-host receipt only for the current device and opt-in. */
+export function acceptNativeCloudUsageReceipt(deviceId: string, startedAtMs: number): boolean {
+  if (!deviceId || !Number.isSafeInteger(startedAtMs) || startedAtMs <= 0 ||
+      startedAtMs > Date.now() || startedAtMs <= getNativeCloudUsageReceiptCutoff() ||
+      !getCloudSyncEnabled()) return false;
+  try {
+    const currentDeviceId = getCurrentDeviceId();
+    if (currentDeviceId && currentDeviceId !== deviceId) return false;
+    if (!currentDeviceId) localStorage.setItem(KEY_DEVICE_ID, deviceId);
+  } catch {
+    return false;
+  }
+  setLastCloudSyncTs(Math.max(getLastCloudSyncTs(), startedAtMs));
+  emitCloudUsageSynced();
+  return true;
 }
 
 export function emitCloudLeaderboardRefreshed(): void {

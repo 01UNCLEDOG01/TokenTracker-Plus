@@ -5679,7 +5679,7 @@ function withinDayRange(row, from, to, context) {
   return true;
 }
 
-function scopeSessionUsage(row, from, to, context) {
+function scopeSessionUsage(row, from, to, context, { includeCost = true } = {}) {
   if ((!from && !to) || !Array.isArray(row.usage_buckets)) return { ...row };
   const buckets = row.usage_buckets.filter((bucket) => {
     const day = sessionUsageDay(bucket.timestamp, context);
@@ -5695,9 +5695,10 @@ function scopeSessionUsage(row, from, to, context) {
     if (!bucket.usage_events) model.usage_events += 1;
     byModel.set(bucket.model, model);
   }
-  return repriceSessionRecord({ ...row, tokens, total_tokens: tokens.total_tokens,
+  const scoped = { ...row, tokens, total_tokens: tokens.total_tokens,
     model_usage: [...byModel.values()], usage_buckets: buckets, cost_usd: 0,
-    lifetime_total_tokens: row.total_tokens, lifetime_cost_usd: row.cost_usd });
+    lifetime_total_tokens: row.total_tokens, lifetime_cost_usd: row.cost_usd };
+  return includeCost ? repriceSessionRecord(scoped) : scoped;
 }
 
 function summarizeSessions(sessions, { from = "", to = "", includeSessions = true, timeZone, offsetMinutes } = {}) {
@@ -5994,7 +5995,7 @@ function toSessionBrowserRow(row) {
 // one resumable session for the browser: sum the (non-overlapping) per-file
 // token/turn counts, span the timestamps, and keep the agent-authored title.
 // This also gives the UI a stable, unique key per row.
-function mergeSessionFragments(rows) {
+function mergeSessionFragments(rows, { includeCost = true } = {}) {
   const byHash = new Map();
   for (const row of rows || []) {
     const key = row.session_hash;
@@ -6089,7 +6090,7 @@ function mergeSessionFragments(rows) {
     // Only a complete per-model breakdown can reprice merged usage safely.
     // Claude fragments may use different models: their summed cost is exact,
     // while charging all tokens at the representative model changes that sum.
-    if (row.model_usage.length > 0) repriceSessionRecord(row);
+    if (includeCost && row.model_usage.length > 0) repriceSessionRecord(row);
     else row.cost_per_edit = row.edit_turns > 0 ? finite(row.cost_usd) / row.edit_turns : null;
     merged.push(row);
   }
@@ -6223,6 +6224,21 @@ function annotateThreadUsage(rows) {
 // editions stay listed with an explicit 0 — no synthetic tokens are invented.
 const CREDIT_BILLED_SESSION_SOURCES = new Set(["qoder", "qoder-cn"]);
 
+function isRunningAntigravitySession(row) {
+  return row.source === "antigravity" && row.live_status === "running";
+}
+
+function hasSessionBrowserUsage(row) {
+  return finite(row.total_tokens) > 0 ||
+    CREDIT_BILLED_SESSION_SOURCES.has(row.source) ||
+    isRunningAntigravitySession(row);
+}
+
+function hasScopedSessionBrowserUsage(row) {
+  return !Array.isArray(row.usage_buckets) || finite(row.total_tokens) > 0 ||
+    isRunningAntigravitySession(row);
+}
+
 function listSessionsForBrowser(sessions, { from = "", to = "", limit = 0, timeZone, offsetMinutes } = {}) {
   const context = sessionDayContext({ timeZone, offsetMinutes });
   const filtered = annotateThreadUsage(mergeSessionFragments(sessions)
@@ -6232,13 +6248,10 @@ function listSessionsForBrowser(sessions, { from = "", to = "", limit = 0, timeZ
     // the model replied. Both render as "unknown · 0 tokens · $0.00" rows with
     // no model, no cost and nothing to analyze. Credit-billed sources are
     // exempt: their zero is the honest number, not noise.
-    .filter((row) => finite(row.total_tokens) > 0
-      || CREDIT_BILLED_SESSION_SOURCES.has(row.source)
-      || (row.source === "antigravity" && row.live_status === "running"))
+    .filter(hasSessionBrowserUsage)
     .filter((row) => withinDayRange(row, from, to, context))
     .map((row) => scopeSessionUsage(row, from, to, context))
-    .filter((row) => !Array.isArray(row.usage_buckets) || finite(row.total_tokens) > 0
-      || (row.source === "antigravity" && row.live_status === "running")));
+    .filter(hasScopedSessionBrowserUsage));
   filtered.sort((a, b) => String(b.ended_at || "").localeCompare(String(a.ended_at || "")));
   const cap = Number(limit) > 0 ? Number(limit) : 0;
   const limited = cap > 0 ? filtered.slice(0, cap) : filtered;
@@ -6254,6 +6267,34 @@ function listSessionsForBrowser(sessions, { from = "", to = "", limit = 0, timeZ
       privacy: "metadata-only",
       scope: "local-only",
     },
+  };
+}
+
+// Speed uses the browser's fragment merge and date scope. It does not need to
+// reprice every usage bucket or construct browser rows and thread totals.
+function createSessionSpeedProjection({ from = "", to = "", timeZone, offsetMinutes } = {}) {
+  const context = sessionDayContext({ timeZone, offsetMinutes });
+  return (fragments) => {
+    const normalized = fragments.map((row) => {
+      const modelUsage = normalizeModelUsageRows(row.model_usage);
+      return {
+        ...row,
+        model: modelUsage.length > 1 ? "mixed" : modelUsage[0]?.model || row.model,
+        model_usage: modelUsage,
+      };
+    });
+    const [session] = mergeSessionFragments(normalized, { includeCost: false });
+    if (!session || !hasSessionBrowserUsage(session) || !withinDayRange(session, from, to, context)) return null;
+    const scoped = scopeSessionUsage(session, from, to, context, { includeCost: false });
+    if (!hasScopedSessionBrowserUsage(scoped)) return null;
+    const performance = normalizePerformance(scoped.performance);
+    const usage = normalizeModelUsageRows(scoped.model_usage);
+    const modelUsage = usage.length > 0 ? usage : [{
+      model: normalizeSessionModel(scoped.model) || "unknown",
+      output_tokens: scoped.tokens?.output_tokens,
+      performance,
+    }];
+    return { modelUsage, performance };
   };
 }
 
@@ -6298,6 +6339,7 @@ module.exports = {
   buildSessionAnalytics,
   summarizeSessions,
   listSessionsForBrowser,
+  createSessionSpeedProjection,
   resumeCommandFor,
   sessionsToCsv,
   providerRoots,

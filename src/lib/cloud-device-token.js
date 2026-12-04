@@ -26,6 +26,7 @@ function readCloudDeviceTokenEntry(filePath) {
         baseUrl: data.baseUrl,
         machineId: data.machineId,
         token: data.token,
+        ...(typeof data.deviceId === "string" && data.deviceId ? { deviceId: data.deviceId } : {}),
       };
     }
   } catch { /* missing or invalid cache requires ordinary issuance */ }
@@ -64,9 +65,19 @@ function createCloudDeviceTokenStore(filePath) {
       }
       return value.baseUrl === binding.baseUrl && value.machineId === binding.machineId ? value.token : null;
     },
-    set(binding, token) {
+    getDeviceId(binding, token) {
+      if (!validBinding(binding) || typeof token !== "string") return null;
+      const value = load();
+      return value?.token === token && ["userId", "baseUrl", "machineId"].every(key => value[key] === binding[key])
+        ? value.deviceId || null
+        : null;
+    },
+    set(binding, token, deviceId = null) {
       if (!validBinding(binding) || typeof token !== "string" || !token) return false;
-      const value = { version: 1, userId: binding.userId, baseUrl: binding.baseUrl, machineId: binding.machineId, token };
+      const value = {
+        version: 1, userId: binding.userId, baseUrl: binding.baseUrl, machineId: binding.machineId, token,
+        ...(typeof deviceId === "string" && deviceId ? { deviceId } : {}),
+      };
       if (JSON.stringify(load()) === JSON.stringify(value)) return true;
       loaded = true;
       entry = value;

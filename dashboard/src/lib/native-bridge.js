@@ -102,6 +102,10 @@ export function isNativeWindowsApp() {
   return Boolean(window.chrome?.webview) && isNativeApp();
 }
 
+export function ownsNativeAutomaticSync() {
+  return isNativeWindowsApp() && window.__ttNativeAutomaticSync === true;
+}
+
 /**
  * The handler that opens OAuth in the system browser, or null in a normal
  * browser. Windows exposes it via the WebView2 host bridge.
@@ -231,6 +235,20 @@ export function notifyNative({ title, body, id }) {
 
 export function requestNativeSettings() {
   return post({ type: "getSettings" });
+}
+
+export function requestNativeCloudUsageReceipt(syncIntent) {
+  return ownsNativeAutomaticSync() && post({ type: "getCloudUsageReceipt", syncIntent });
+}
+
+export function onNativeCloudUsageReceipt(handler) {
+  if (!ownsNativeAutomaticSync()) return () => {};
+  const webview = window.chrome.webview;
+  const listener = (event) => {
+    if (event?.data?.type === "cloudUsageReceipt") handler(event.data);
+  };
+  webview.addEventListener?.("message", listener);
+  return () => webview.removeEventListener?.("message", listener);
 }
 
 export function setNativeSetting(key, value) {

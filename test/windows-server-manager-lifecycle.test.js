@@ -114,7 +114,7 @@ test("Windows background sync cannot hold the single-flight slot forever", () =>
   assert.ok(minutes >= 3, `BackgroundSyncDeadline must exceed the server's own 120s budget, got ${minutes}m`);
 
   const trigger = source.slice(
-    source.indexOf("public void TriggerBackgroundSync()"),
+    source.indexOf("public bool TriggerBackgroundSync()"),
     source.indexOf("private bool StartDirectSync()"),
   );
   assert.match(
@@ -122,4 +122,20 @@ test("Windows background sync cannot hold the single-flight slot forever", () =>
     /cts = new CancellationTokenSource\(\);\n\s*cts\.CancelAfter\(BackgroundSyncDeadline\);/,
     "every background sync token must carry the deadline before the slot is claimed",
   );
+});
+
+test("Windows retains one manual sync behind background work and cancels it only at shutdown", () => {
+  const source = readServerManager();
+  assert.match(
+    source,
+    /if \(_backgroundSyncCts is not null\)\s*\{[^}]*_manualSyncPending = true;\s*return false;/,
+    "Busy manual invocations should set the same pending flag without starting another process",
+  );
+  assert.match(
+    source,
+    /if \(ReferenceEquals\(_backgroundSyncCts, cts\)\)\s*\{\s*_backgroundSyncCts = null;\s*_syncInFlight = false;[^}]*?RaiseSyncCompleted\(\);\s*TryStartPendingManualSync\(\);/,
+    "The queued sync must take over after the owning background completion under the same lock",
+  );
+  assert.match(source, /SetStatus\(ServerStatus\.Running\);\s*lock \(_syncLock\) TryStartPendingManualSync\(\);/);
+  assert.match(source, /StopServer\(\)[\s\S]*?_stopping = true;[\s\S]*?lock \(_syncLock\)\s*\{\s*_manualSyncPending = false;/);
 });

@@ -76,6 +76,8 @@ internal sealed class DashboardWindow : Window
     public event Action<string, object?>? NativeSettingChanged;
     /// <summary>Raised when the dashboard invokes a native action.</summary>
     public event Action<string>? NativeActionRequested;
+    public event Action? DashboardDataReady;
+    public event Action<CloudUsageSyncIntent>? CloudUsageSyncRequested;
     public event Action<string, string>? NotificationRequested;
     public DashboardWindow(ServerManager server)
     {
@@ -509,6 +511,17 @@ internal sealed class DashboardWindow : Window
                             || !timeValue.TryGetDouble(out var elapsedMs)
                             || !double.IsFinite(elapsedMs) || elapsedMs < 0 || elapsedMs > 86_400_000) return;
                         Diag.StartupStage(stage, elapsedMs);
+                        if (stage == "dashboard-data-ready" && IsWebViewActive) DashboardDataReady?.Invoke();
+                    }
+                    else if (t.GetString() == "getCloudUsageReceipt")
+                    {
+                        if (ReferenceEquals(sender, core) && ReferenceEquals(core, _webView.CoreWebView2)
+                            && CloudUsageExport.PermitsSource(e.Source, core.Source, _server.BaseUrl))
+                        {
+                            PushCloudUsageReceipt();
+                            if (IsWebViewActive && ReadCloudUsageSyncIntent(doc.RootElement) is { } intent)
+                                CloudUsageSyncRequested?.Invoke(intent);
+                        }
                     }
                     else if (t.GetString() == "saveCloudUsageExport")
                     {
@@ -643,6 +656,7 @@ internal sealed class DashboardWindow : Window
         //  3. Wrap localStorage.setItem to notify native when tray-facing settings change.
         await core.AddScriptToExecuteOnDocumentCreatedAsync(
             "window.__TOKENTRACKER_CLOUD_EXPORT__=true;" +
+            "window.__ttNativeAutomaticSync=true;" +
             "try{if(!localStorage.getItem('tokentracker-theme')){" +
             "localStorage.setItem('tokentracker-theme','dark');" +
             "document.documentElement.classList.add('dark');}" +
@@ -1007,6 +1021,46 @@ internal sealed class DashboardWindow : Window
         catch { /* page is navigating */ }
     }
 
+    public void PushCloudUsageReceipt()
+    {
+        if (!_coreReady || _server.LastCloudUsageReceipt is not { } receipt) return;
+        try
+        {
+            var core = _webView.CoreWebView2;
+            if (core is null || !CloudUsageExport.PermitsSource(core.Source, core.Source, _server.BaseUrl)) return;
+            core.PostWebMessageAsJson(JsonSerializer.Serialize(new
+            {
+                type = "cloudUsageReceipt",
+                ownerId = receipt.OwnerId,
+                baseUrl = receipt.BaseUrl,
+                deviceId = receipt.DeviceId,
+                startedAtMs = receipt.StartedAtMs,
+            }));
+        }
+        catch { /* page is navigating */ }
+    }
+
+    internal sealed record CloudUsageSyncIntent(string OwnerId, string BaseUrl, string DeviceId, long CutoffAtMs);
+
+    private static CloudUsageSyncIntent? ReadCloudUsageSyncIntent(JsonElement message)
+    {
+        if (!message.TryGetProperty("syncIntent", out var intent) || intent.ValueKind != JsonValueKind.Object ||
+            !intent.TryGetProperty("ownerId", out var owner) || owner.ValueKind != JsonValueKind.String ||
+            !intent.TryGetProperty("baseUrl", out var instance) || instance.ValueKind != JsonValueKind.String ||
+            !intent.TryGetProperty("deviceId", out var device) || device.ValueKind != JsonValueKind.String ||
+            !intent.TryGetProperty("cutoffAtMs", out var cutoff) || cutoff.ValueKind != JsonValueKind.Number ||
+            !cutoff.TryGetInt64(out var cutoffAtMs) || cutoffAtMs < 0) return null;
+        var ownerId = owner.GetString();
+        var baseUrl = instance.GetString();
+        var deviceId = device.GetString() ?? "";
+        return string.IsNullOrWhiteSpace(ownerId) || ownerId.Length > 256 || deviceId.Length > 256 ||
+            baseUrl is null || baseUrl.Length > 2048 ||
+            !Uri.TryCreate(baseUrl, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http") ||
+            !string.IsNullOrEmpty(url.UserInfo)
+            ? null
+            : new CloudUsageSyncIntent(ownerId, baseUrl, deviceId, cutoffAtMs);
+    }
+
     private static object? JsonValueToObject(JsonElement value)
     {
         return value.ValueKind switch
@@ -1054,6 +1108,7 @@ internal sealed class DashboardWindow : Window
         // Nudge to the foreground without leaving the window pinned topmost.
         Topmost = true;
         Topmost = false;
+        PushCloudUsageReceipt();
     }
 
     /// <summary>Toggle visibility — used by the tray left-click (popover-like).</summary>

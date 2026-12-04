@@ -65,6 +65,7 @@ import { DeviceUsageCard } from "../ui/dashboard/components/DeviceUsageCard.jsx"
 import { formatDeviceLabel } from "../lib/device-label.js";
 import { CLOUD_USAGE_SYNCED_EVENT, getCloudSyncEnabled, getCurrentDeviceId, isLocalDashboardHost } from "../lib/cloud-sync-prefs";
 import { runCloudUsageSyncNow } from "../lib/cloud-sync";
+import { ownsNativeAutomaticSync } from "../lib/native-bridge.js";
 import { useInsforgeAuth } from "../contexts/InsforgeAuthContext.jsx";
 import { recordCloudPromptIntent } from "../lib/cloud-prompt-policy.js";
 import { ShareModal } from "../ui/share/ShareModal";
@@ -569,6 +570,7 @@ export function DashboardPage({
   });
 
   const [projectUsageLimit, setProjectUsageLimit] = useState(3);
+  const [detailsTab, setDetailsTab] = useState("daily");
   const {
     entries: projectUsageEntries,
     loading: projectUsageLoading,
@@ -582,6 +584,14 @@ export function DashboardPage({
     tzOffsetMinutes,
   });
 
+  // Speed is derived from this device's request and session logs. Neither a
+  // cross-device view nor a screenshot mounts a usable speed tab.
+  const speedTabAvailable = isLocalMode && !accountView && !accountViewResolving &&
+    !publicMode && !mockEnabled && !screenshotMode;
+  const activeDetailsTab = !speedTabAvailable && detailsTab === "speed" ? "daily" : detailsTab;
+  useEffect(() => {
+    if (activeDetailsTab !== detailsTab) setDetailsTab(activeDetailsTab);
+  }, [activeDetailsTab, detailsTab]);
   const {
     models: agent2ApiSpeedModels,
     error: agent2ApiSpeedError,
@@ -592,7 +602,7 @@ export function DashboardPage({
     to,
     timeZone,
     tzOffsetMinutes,
-    enabled: isLocalMode,
+    enabled: speedTabAvailable && activeDetailsTab === "speed",
   });
 
   const shareDailyToTrend = period === "week" || period === "month";
@@ -1002,11 +1012,7 @@ export function DashboardPage({
         refreshModelBreakdown(),
         refreshProjectUsage(),
         refreshDailyBreakdown(),
-        // The speed tab used to fetch exactly once per mount: a transient
-        // failure (app restart, busy event loop) then pinned it on the
-        // gateway-blame empty copy until the next period change. Ride the
-        // same refresh cycle as every other aggregate; no-op in account view
-        // (the hook is local-mode only).
+        // The hook refreshes only while the local speed tab is selected.
         refreshAgent2ApiSpeed(),
       ]);
     });
@@ -1052,7 +1058,8 @@ export function DashboardPage({
   // request instead of starting a duplicate sync.
   const localReloadSyncPromiseRef = useRef(null);
   useEffect(() => {
-    if (!isLocalMode || mockEnabled || accountView) return undefined;
+    // The native Windows tray already starts its own all-source scan.
+    if (!isLocalMode || mockEnabled || accountView || ownsNativeAutomaticSync()) return undefined;
     if (!localReloadSyncPromiseRef.current) {
       localReloadSyncPromiseRef.current = triggerLocalSync({
         auto: true,
@@ -1645,6 +1652,9 @@ export function DashboardPage({
       identityScrambleDurationMs={identityScrambleDurationMs}
       projectUsageEntries={projectUsageEntries}
       projectUsageLimit={projectUsageLimit}
+      detailsTab={activeDetailsTab}
+      onDetailsTabChange={setDetailsTab}
+      speedTabAvailable={speedTabAvailable}
       agent2ApiSpeedModels={agent2ApiSpeedModels}
       agent2ApiSpeedError={agent2ApiSpeedError}
       onAgent2ApiSpeedRetry={refreshAgent2ApiSpeed}

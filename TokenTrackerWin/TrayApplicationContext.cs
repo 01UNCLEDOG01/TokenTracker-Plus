@@ -112,7 +112,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
     // (upload cadence + the 5 minute aggregate cache) while the local view
     // stays live.
     private const int BackgroundSyncIntervalMs = 10 * 60 * 1000;
+    private const int InitialSyncFallbackMs = 15_000;
+    private const int SignedInSyncDelayMs = 2_500;
     private readonly System.Windows.Forms.Timer _syncTimer = new() { Interval = BackgroundSyncIntervalMs };
+    private readonly System.Windows.Forms.Timer _initialSyncTimer = new() { Interval = InitialSyncFallbackMs };
+    private DashboardWindow.CloudUsageSyncIntent? _lastCloudUsageSyncIntent;
     // Coalesce timer, menu, and poller callbacks into the latest summary.
     private Task? _summaryRefreshTask;
     private bool _summaryRefreshRequested;
@@ -303,6 +307,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _poller.LimitsFailed += () => PostToUi(() => _quotaWindow?.MarkFailed());
         _refreshTimer.Tick += (_, _) => RefreshSummary();
         _syncTimer.Tick += (_, _) => TriggerBackgroundSync();
+        _initialSyncTimer.Tick += (_, _) => RunInitialBackgroundSync();
         _refreshTimer.Start();
         _ = _server.EnsureServerRunningAsync();
 
@@ -813,6 +818,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _dashboard.NativeSettingsRequested += () => PostToUi(PushDashboardNativeSettings);
         _dashboard.NativeSettingChanged += (key, value) => PostToUi(() => ApplyDashboardNativeSetting(key, value));
         _dashboard.NativeActionRequested += name => PostToUi(() => RunDashboardNativeAction(name));
+        _dashboard.DashboardDataReady += RunInitialBackgroundSync;
+        _dashboard.CloudUsageSyncRequested += ScheduleSignedInSync;
         _dashboard.NotificationRequested += (title, body) => PostToUi(() =>
             _trayIcon.ShowBalloonTip(7000, title, body, ToolTipIcon.Warning));
     }
@@ -1091,21 +1098,49 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         PostToUi(() =>
         {
+            if (_server.Status != status) return;
             _petWindow?.ApplyConnected(status == ServerManager.ServerStatus.Running);
             if (status == ServerManager.ServerStatus.Running)
             {
                 _poller.Start();   // begin (or resume) polling once the server answers
                 _poller.RefreshNow();
-                _syncTimer.Start();
-                TriggerBackgroundSync();
+                // Give the opening dashboard a chance to draw before a full scan.
+                // A hidden dashboard or a missing paint signal still syncs on time.
+                _initialSyncTimer.Interval = InitialSyncFallbackMs;
+                _initialSyncTimer.Start();
             }
-            else if (status == ServerManager.ServerStatus.Failed)
+            else
             {
+                _initialSyncTimer.Stop();
                 _syncTimer.Stop();
-                var message = _server.LastError ?? "The local server stopped responding.";
-                _trayIcon.ShowBalloonTip(5000, Constants.AppDisplayName, message, ToolTipIcon.Warning);
+                if (status == ServerManager.ServerStatus.Failed)
+                {
+                    var message = _server.LastError ?? "The local server stopped responding.";
+                    _trayIcon.ShowBalloonTip(5000, Constants.AppDisplayName, message, ToolTipIcon.Warning);
+                }
             }
         });
+    }
+
+    private void RunInitialBackgroundSync()
+    {
+        if (!_initialSyncTimer.Enabled || _server.Status != ServerManager.ServerStatus.Running
+            || !_server.TriggerBackgroundSync()) return;
+        _initialSyncTimer.Stop();
+        _syncTimer.Start();
+    }
+
+    private void ScheduleSignedInSync(DashboardWindow.CloudUsageSyncIntent intent)
+    {
+        if (_server.Status != ServerManager.ServerStatus.Running || _lastCloudUsageSyncIntent == intent) return;
+        if (_server.LastCloudUsageReceipt is { } receipt && receipt.OwnerId == intent.OwnerId
+            && receipt.BaseUrl == intent.BaseUrl && receipt.StartedAtMs > intent.CutoffAtMs
+            && (intent.DeviceId.Length == 0 || receipt.DeviceId == intent.DeviceId)) return;
+        _lastCloudUsageSyncIntent = intent;
+        if (_initialSyncTimer.Enabled) return; // an already scheduled first scan covers this account
+        _syncTimer.Stop();
+        _initialSyncTimer.Interval = SignedInSyncDelayMs;
+        _initialSyncTimer.Start();
     }
 
     private void TriggerBackgroundSync()
@@ -1132,6 +1167,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _petWindow?.ApplySyncing(false);
             PushDashboardNativeSettings();
+            _dashboard?.PushCloudUsageReceipt();
         });
     }
 
@@ -1446,6 +1482,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _quotaWindow?.Shutdown();
         _monitorWindow?.Shutdown();
         _refreshTimer.Stop();
+        _initialSyncTimer.Stop();
         _syncTimer.Stop();
         _trayIcon.Visible = false;
         _poller.Dispose();
@@ -1468,6 +1505,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _classicLightningDark?.Dispose();
             _classicLightningLight?.Dispose();
             _refreshTimer.Dispose();
+            _initialSyncTimer.Dispose();
             _syncTimer.Dispose();
             _poller.Dispose();
             SystemEvents.UserPreferenceChanged -= OnSystemUserPreferenceChanged;

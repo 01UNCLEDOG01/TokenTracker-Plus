@@ -116,6 +116,9 @@ export function DashboardView(props) {
     identityScrambleDurationMs,
     projectUsageEntries,
     projectUsageLimit,
+    detailsTab,
+    onDetailsTabChange,
+    speedTabAvailable,
     agent2ApiSpeedModels,
     agent2ApiSpeedError,
     onAgent2ApiSpeedRetry,
@@ -361,6 +364,9 @@ export function DashboardView(props) {
               projectEntries={projectUsageEntries}
               projectLimit={projectUsageLimit}
               fleetData={fleetData}
+              selectedTab={detailsTab}
+              onTabChange={onDetailsTabChange}
+              speedTabAvailable={speedTabAvailable}
               agent2ApiSpeedModels={agent2ApiSpeedModels}
               agent2ApiSpeedError={agent2ApiSpeedError}
               onAgent2ApiSpeedRetry={onAgent2ApiSpeedRetry}

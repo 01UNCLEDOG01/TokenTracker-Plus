@@ -8,23 +8,41 @@ const state = vi.hoisted(() => ({
   signedIn: true,
   loading: false,
   local: true,
+  ownerId: "account-a",
+  baseUrl: "https://cloud.example",
+  ready: false,
+  acceptReceipt: vi.fn(() => true),
   getAccessToken: vi.fn(async () => "jwt"),
   syncNow: vi.fn(async () => { state.lastSync = Date.now(); }),
   syncDue: vi.fn(async () => { state.lastSync = Date.now(); }),
 }));
 vi.mock("react-router-dom", () => ({ useLocation: () => ({ pathname: state.path }) }));
-vi.mock("../contexts/InsforgeAuthContext", () => ({ useInsforgeAuth: () => ({ enabled: true, signedIn: state.signedIn, loading: state.loading, getAccessToken: state.getAccessToken }) }));
-vi.mock("../lib/cloud-sync-prefs", () => ({ getCloudSyncEnabled: () => state.enabled, getLastCloudSyncTs: () => state.lastSync, isLocalDashboardHost: () => state.local }));
+vi.mock("../contexts/InsforgeAuthContext", () => ({ useInsforgeAuth: () => ({
+  enabled: true, signedIn: state.signedIn, loading: state.loading,
+  user: state.signedIn ? { id: state.ownerId } : null, getAccessToken: state.getAccessToken,
+}) }));
+vi.mock("../lib/cloud-sync-prefs", () => ({
+  acceptNativeCloudUsageReceipt: state.acceptReceipt,
+  getCloudSyncEnabled: () => state.enabled,
+  getCloudUsageReady: () => state.ready,
+  getCurrentDeviceId: () => "",
+  getLastCloudSyncTs: () => state.lastSync,
+  getNativeCloudUsageReceiptCutoff: () => 42,
+  isLocalDashboardHost: () => state.local,
+}));
+vi.mock("../lib/insforge-config", () => ({ getInsforgeRemoteUrl: () => state.baseUrl }));
 vi.mock("../lib/cloud-sync", () => ({ runCloudUsageSyncIfDue: state.syncDue, runCloudUsageSyncNow: state.syncNow }));
 beforeEach(() => {
   vi.useFakeTimers(); state.path = "/dashboard"; state.enabled = true; state.signedIn = true; state.loading = false; state.local = true;
   state.lastSync = 0;
+  state.ownerId = "account-a"; state.baseUrl = "https://cloud.example"; state.ready = false;
+  state.acceptReceipt.mockReset().mockReturnValue(true);
   __resetCloudUsageSyncOnOpenGuardForTests();
   state.syncNow.mockReset().mockImplementation(async () => { state.lastSync = Date.now(); });
   state.syncDue.mockReset().mockImplementation(async () => { state.lastSync = Date.now(); });
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe("Cloud automatic sync timer", () => {
   it("forces a sync on entry, then runs the due check every fifteen minutes and clears its timers on unmount", async () => {
     const { unmount } = renderHook(useCloudUsageSync);
@@ -76,6 +94,82 @@ describe("Cloud automatic sync timer", () => {
   }
   it("remote web pages do not attempt to launch a local sync", async () => {
     state.local = false; renderHook(useCloudUsageSync); await act(() => vi.advanceTimersByTimeAsync(30 * 60_000)); expect(state.syncNow).not.toHaveBeenCalled();
+  });
+  it("leaves automatic sync to the Windows tray only inside its WebView", async () => {
+    const appKey = "tokentracker_native_app";
+    const previous = window.localStorage.getItem(appKey);
+    window.localStorage.setItem(appKey, "1");
+    try {
+      vi.stubGlobal("chrome", { webview: { postMessage: vi.fn() } });
+      vi.stubGlobal("__ttNativeAutomaticSync", true);
+      const { unmount } = renderHook(useCloudUsageSync);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      await act(() => vi.advanceTimersByTimeAsync(30 * 60_000));
+      expect(state.syncNow).not.toHaveBeenCalled();
+      expect(state.syncDue).not.toHaveBeenCalled();
+      unmount();
+
+      vi.stubGlobal("__ttNativeAutomaticSync", undefined);
+      const oldHost = renderHook(useCloudUsageSync);
+      await act(() => vi.advanceTimersByTimeAsync(2500));
+      expect(state.syncNow).toHaveBeenCalledTimes(1);
+      oldHost.unmount();
+
+      vi.stubGlobal("__ttNativeAutomaticSync", true);
+      vi.stubGlobal("chrome", undefined);
+      state.lastSync = 0;
+      __resetCloudUsageSyncOnOpenGuardForTests();
+      renderHook(useCloudUsageSync);
+      await act(() => vi.advanceTimersByTimeAsync(2500));
+      expect(state.syncNow).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previous === null) window.localStorage.removeItem(appKey);
+      else window.localStorage.setItem(appKey, previous);
+    }
+  });
+  it("asks the Windows host after sign-in and accepts only the current account and instance", () => {
+    const appKey = "tokentracker_native_app";
+    const previous = window.localStorage.getItem(appKey);
+    window.localStorage.setItem(appKey, "1");
+    const webview = Object.assign(new EventTarget(), { postMessage: vi.fn() });
+    vi.stubGlobal("chrome", { webview });
+    vi.stubGlobal("__ttNativeAutomaticSync", true);
+    const receipt = {
+      type: "cloudUsageReceipt", ownerId: state.ownerId, baseUrl: state.baseUrl,
+      deviceId: "device-a", startedAtMs: 43,
+    };
+    const report = (value = receipt) => act(() => {
+      webview.dispatchEvent(new MessageEvent("message", { data: value }));
+    });
+    try {
+      state.signedIn = false;
+      const { rerender } = renderHook(useCloudUsageSync);
+      report();
+      expect(state.acceptReceipt).not.toHaveBeenCalled();
+      expect(webview.postMessage).not.toHaveBeenCalled();
+
+      state.signedIn = true;
+      rerender();
+      expect(JSON.parse(webview.postMessage.mock.calls[0][0])).toEqual({
+        type: "getCloudUsageReceipt",
+        syncIntent: { ownerId: "account-a", baseUrl: "https://cloud.example", deviceId: "", cutoffAtMs: 42 },
+      });
+      report({ ...receipt, ownerId: "other-account" });
+      report({ ...receipt, baseUrl: "https://other.example" });
+      expect(state.acceptReceipt).not.toHaveBeenCalled();
+
+      report();
+      report();
+      expect(state.acceptReceipt).toHaveBeenCalledExactlyOnceWith("device-a", 43);
+      state.ownerId = "other-account";
+      rerender();
+      report({ ...receipt, startedAtMs: 44 });
+      expect(state.acceptReceipt).toHaveBeenCalledTimes(1);
+      expect(state.syncNow).not.toHaveBeenCalled();
+    } finally {
+      if (previous === null) window.localStorage.removeItem(appKey);
+      else window.localStorage.setItem(appKey, previous);
+    }
   });
   it("schedules the returned jitter deadline without waiting for another fifteen-minute tick", async () => {
     state.syncNow.mockImplementation(async () => { state.lastSync = Date.now() + 30_000; });

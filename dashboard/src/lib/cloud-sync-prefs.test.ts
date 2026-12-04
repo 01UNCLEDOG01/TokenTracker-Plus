@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
+  acceptNativeCloudUsageReceipt,
+  clearCloudDeviceSession,
   emitCloudUsageSynced,
+  getCurrentDeviceId,
+  getNativeCloudUsageReceiptCutoff,
   getCloudSyncEnabled,
   getCloudUsageReady,
   setCloudSyncEnabled,
@@ -71,6 +75,21 @@ describe("cloud usage readiness", () => {
     setCloudUsageReady(true);
     setCloudSyncEnabled(false);
     expect(getCloudUsageReady()).toBe(false);
+  });
+
+  it("only replays a receipt from the active sync window and bound device", () => {
+    localStorage.setItem(KEY_ENABLED, "1");
+    const oldAttempt = Date.now() - 1000;
+    expect(acceptNativeCloudUsageReceipt("device-a", oldAttempt)).toBe(true);
+    expect(getCurrentDeviceId()).toBe("device-a");
+    expect(acceptNativeCloudUsageReceipt("device-b", oldAttempt)).toBe(false);
+    expect(getCloudUsageReady()).toBe(true);
+
+    clearCloudDeviceSession();
+    expect(getNativeCloudUsageReceiptCutoff()).toBeGreaterThan(oldAttempt);
+    expect(acceptNativeCloudUsageReceipt("device-a", oldAttempt)).toBe(false);
+    expect(getCloudUsageReady()).toBe(false);
+    expect(getCurrentDeviceId()).toBe("");
   });
 });
 

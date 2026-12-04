@@ -26,12 +26,8 @@ test("Windows background sync publishes through the authenticated local API", ()
   );
   assert.match(trayContext, /_syncTimer\.Tick \+= \(_, _\) => TriggerBackgroundSync\(\)/);
   assert.match(
-    trayContext,
-    /ServerStatus\.Running[\s\S]*_syncTimer\.Start\(\);[\s\S]*TriggerBackgroundSync\(\);/,
-  );
-  assert.match(
     serverManager,
-    /public void TriggerBackgroundSync\(\)[\s\S]*RunBackgroundSyncAsync\(cts\)/,
+    /public bool TriggerBackgroundSync\(\)[\s\S]*RunBackgroundSyncAsync\(cts\)/,
     "Windows timer sync should run asynchronously through the local API",
   );
   assert.match(
@@ -47,8 +43,8 @@ test("Windows background sync publishes through the authenticated local API", ()
   assert.match(publisher, /x-tokentracker-local-auth/);
   assert.match(
     publisher,
-    /"\{\\"auto\\":true,\\"background\\":true,\\"allLocalSources\\":true,\\"publishAccount\\":true,\\"nativeOnlyWsl\\":true\}"/,
-    "Windows background sync should publish all local sources and request native-only WSL",
+    /"\{\\"auto\\":true,\\"background\\":true,\\"allLocalSources\\":true,\\"publishAccount\\":true,\\"nativeOnlyWsl\\":true,\\"reportCloudReceipt\\":true\}"/,
+    "Windows background sync should request the device-bound receipt with its normal publishing flags",
   );
   assert.match(
     publisher,
@@ -70,7 +66,26 @@ test("Windows background sync publishes through the authenticated local API", ()
   assert.match(serverManager, /public void TriggerSync\(\)[\s\S]*StartDirectSync\(\)/);
   assert.match(
     serverManager,
-    /var args = new\[\] \{ "sync" \};[\s\S]*StartTrackerProcess\([\s\S]*\n\s*false,\s*args\)/,
-    "Manual sync should remain the direct exhaustive plain sync path",
+    /var args = _manualSyncPending \? new\[\] \{ "sync", "--wait-for-lock" \} : new\[\] \{ "sync" \};[\s\S]*?StartTrackerProcess\([\s\S]*?\n\s*false,\s*args\)/,
+    "Manual sync should remain the direct exhaustive sync path",
   );
+});
+
+test("Windows first background sync waits for dashboard data or a bounded fallback", () => {
+  const trayContext = read("TokenTrackerWin/TrayApplicationContext.cs");
+  const dashboardWindow = read("TokenTrackerWin/DashboardWindow.cs");
+
+  assert.match(trayContext, /InitialSyncFallbackMs = 15_000;/);
+  assert.match(trayContext, /_initialSyncTimer = new\(\)\s*\{\s*Interval = InitialSyncFallbackMs\s*\}/);
+  assert.match(trayContext, /_initialSyncTimer\.Tick \+= \(_, _\) => RunInitialBackgroundSync\(\)/);
+  assert.match(trayContext, /DashboardDataReady \+= RunInitialBackgroundSync/);
+  assert.match(dashboardWindow, /if \(stage == "dashboard-data-ready" && IsWebViewActive\) DashboardDataReady\?\.Invoke\(\);/);
+  assert.match(
+    trayContext,
+    /private void RunInitialBackgroundSync\(\)\s*\{[^}]*\|\| !_server\.TriggerBackgroundSync\(\)\) return;\s*_initialSyncTimer\.Stop\(\);\s*_syncTimer\.Start\(\);/,
+    "Keep the first sync armed while busy, then resume the normal cadence after it starts",
+  );
+  assert.match(trayContext, /CloudUsageSyncRequested \+= ScheduleSignedInSync/);
+  assert.match(trayContext, /private void ScheduleSignedInSync[\s\S]*?_initialSyncTimer\.Interval = SignedInSyncDelayMs;\s*_initialSyncTimer\.Start\(\);/);
+  assert.match(dashboardWindow, /"getCloudUsageReceipt"[\s\S]*?CloudUsageExport\.PermitsSource[\s\S]*?PushCloudUsageReceipt\(\)/);
 });

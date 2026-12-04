@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { ErrorBoundary } from "./components/ErrorBoundary.jsx";
 import { useLocale } from "./hooks/useLocale.js";
 import { markStartupStage } from "./lib/startup-performance.js";
+import { ownsNativeAutomaticSync } from "./lib/native-bridge.js";
 import { copy } from "./lib/copy";
 import { ThemeProvider } from "./ui/foundation/ThemeProvider.jsx";
 import { useInsforgeAuth } from "./contexts/InsforgeAuthContext.jsx";
@@ -184,6 +185,8 @@ export default function App() {
   const insforge = useInsforgeAuth();
   useCloudUsageSync();
   const dashboardMainContentVisibleRef = useRef(false);
+  const dashboardDataReadyReportedRef = useRef(false);
+  const dashboardPaintFrameRef = useRef(null);
   const dashboardResourcePreloadStartedRef = useRef(false);
   const leaderboardStatePreloadContextKeysRef = useRef(new Set());
   const mockEnabled = isMockEnabled();
@@ -261,8 +264,23 @@ export default function App() {
     if (!isDashboardDefaultPath) return;
     if (!dashboardMainContentVisibleRef.current) {
       dashboardMainContentVisibleRef.current = true;
-      markStartupStage("dashboard-data-ready");
       markDashboardMainContentVisible();
+    }
+    if (!dashboardDataReadyReportedRef.current && dashboardPaintFrameRef.current === null) {
+      const reportDataReady = () => {
+        dashboardPaintFrameRef.current = null;
+        dashboardDataReadyReportedRef.current = true;
+        markStartupStage("dashboard-data-ready");
+      };
+      if (ownsNativeAutomaticSync()) {
+        // Give the data-bearing DOM a frame to paint before the native host
+        // starts its disk-heavy first sync. Hidden windows have a host fallback.
+        dashboardPaintFrameRef.current = window.requestAnimationFrame(() => {
+          dashboardPaintFrameRef.current = window.requestAnimationFrame(reportDataReady);
+        });
+      } else {
+        reportDataReady();
+      }
     }
     if (!dashboardResourcePreloadStartedRef.current) {
       dashboardResourcePreloadStartedRef.current = true;
@@ -273,6 +291,13 @@ export default function App() {
     isDashboardDefaultPath,
     tryPreloadLeaderboardDefaultState,
   ]);
+
+  useEffect(() => () => {
+    if (dashboardPaintFrameRef.current !== null) {
+      window.cancelAnimationFrame(dashboardPaintFrameRef.current);
+      dashboardPaintFrameRef.current = null;
+    }
+  }, [isDashboardDefaultPath]);
 
   useEffect(() => {
     tryPreloadLeaderboardDefaultState();
