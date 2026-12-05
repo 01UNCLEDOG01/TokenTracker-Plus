@@ -282,7 +282,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - npm test：5030 个测试，5006 通过，24 跳过，0 失败
 - dashboard：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 通过
-- CI：待本轮推送后重新运行（上一轮 38012ffd 的四项检查已全绿；本轮改动会重新触发）
+- CI（5959a561）：test + validate + build、Windows build、CodeQL / Analyze 四项全绿。
 
 **跨账号迁移说明**
 
