@@ -221,6 +221,9 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - f497438e fix(privacy): enforce leaderboard consent server-side and correct perk math
 - 64aaa3de fix(perks): queue claim sync, merge device conflicts, and separate estimates from cash
 - 2f226f18 feat(perks): split first-batch offers and make leaderboard counts explicit
-- 最新提交：服务端领取记录合并、截图与本报告
+- 7d052fcf fix(perks): merge claim blobs server-side and document the remediation
+- c631d7b8 docs: record the final test count
+- 分支已推送：origin/fix/perks-privacy-accuracy-2026-12-05
+- PR：https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/10
 
 回滚建议：按提交逆序 revert 即可；数据库迁移可保留（附加列与只读 RPC），edge 函数回滚后旧接口仍可工作，但会失去实时隐私门禁，不建议在隐私修复后回滚 P0。
