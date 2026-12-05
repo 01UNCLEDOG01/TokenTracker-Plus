@@ -204,3 +204,35 @@ test("a pending write from account A is never replayed to account B", async () =
   await tick();
   assert.equal(sent.length, 0, "account A's payload must not be sent as account B");
 });
+test("a stopped account's late success cannot clear the next account's queue", async () => {
+  const { createPerksSyncController, readPendingPerksSyncState } = await import(MODULE);
+  const store = storage();
+  let releaseA;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const a = createPerksSyncController({
+    storage: store,
+    owner: "user-a",
+    send: async () => { await gateA; },
+  });
+  a.enqueue({ schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 1 } } } });
+  await tick();
+
+  let releaseB;
+  const gateB = new Promise((resolve) => { releaseB = resolve; });
+  const b = createPerksSyncController({
+    storage: store,
+    owner: "user-b",
+    send: async () => { await gateB; },
+  });
+  b.enqueue({ schema: 3, providers: { b: { daily: { last: "2026-12-05", count: 2 } } } });
+  await tick();
+
+  a.stop();
+  releaseA();
+  await tick();
+  await tick();
+  const pending = readPendingPerksSyncState(store, "user-b");
+  assert.equal(pending.state, "inflight");
+  assert.equal(pending.payload.providers.b.daily.count, 2);
+  releaseB();
+});
