@@ -225,6 +225,8 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - c631d7b8 docs: record the final test count
 - 190e01fb fix(privacy,perks): close review findings A-I
 - aed6b6be fix(sync): converge new-row CAS and protect the next account
+- f2330b07 fix(perks): isolate account ledgers and harden CAS/revisions
+- 最新提交（报告落盘）：final CI gate commit
 - 分支已推送：origin/fix/perks-privacy-accuracy-2026-12-05
 - PR：https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/10
 
