@@ -274,15 +274,17 @@ export function createPerksSyncController({
         pending = null;
         await send(payload);
         attempt = 0;
-        if (pending) persist("pending");
-        else persist(null);
+        if (!stopped) {
+          if (pending) persist("pending");
+          else persist(null);
+        }
         status(pending ? "syncing" : "synced");
       }
     } catch (error) {
       // A newer payload may have arrived while the failed one was in flight;
       // keep the newer one, otherwise restore the failed payload.
       if (!pending) pending = error?.payload ?? lastAttempted;
-      persist("pending");
+      if (!stopped) persist("pending");
       if (pending && !error?.noRetry && !stopped) {
         const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
         attempt += 1;

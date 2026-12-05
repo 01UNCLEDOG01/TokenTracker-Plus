@@ -263,7 +263,9 @@ async function saveClaimsWithCas(
         { user_id: userId, perks_claims: merged, updated_at: stamp },
         { onConflict: "user_id" },
       );
-      if (!insertError) return merged;
+      // Do not return the local merge: another device may have created the row
+      // concurrently. Loop once more so the CAS path re-reads and merges both.
+      if (!insertError) continue;
     }
   }
   const conflict = new Error("Concurrent claim update");
