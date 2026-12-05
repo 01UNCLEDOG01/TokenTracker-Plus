@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-11-11 · Applies to TokenTracker Plus: the Windows and macOS desktop apps, the CLI, and the bundled dashboard._
+_Last updated: 2026-12-05 · Applies to TokenTracker Plus: the Windows and macOS desktop apps, the CLI, and the bundled dashboard._
 
 This build ships **no first-party cloud service**. There is no TokenTracker-operated backend, account system, or leaderboard server, and no shared key is bundled. Cloud-only features are inactive unless you explicitly configure your own compatible instance (`--base-url` with your own public anon key, or `TOKENTRACKER_INSFORGE_BASE_URL`). Local usage works offline. Provider quota reads, public model rankings, service-status pages and other optional requests below can still use the network without a cloud account.
 
@@ -116,7 +116,16 @@ Signing in is **entirely optional**. Local history, local achievements and sessi
 - Per-project breakdowns — `project.queue.jsonl` is never uploaded
 - Any provider credential
 
-**Public visibility:** your profile appears on the public leaderboard only while `Settings → Account → Public profile` is on. Turning it off removes you from the leaderboard and turns badges into a "private" placeholder.
+**Public visibility:** public exposure is controlled by the live `leaderboard_public` setting on your instance. The server applies it before ranking, paging and counting, so:
+
+- turning `Settings → Account → Public profile` off removes you from the list, the total count and the rank numbering immediately — it does not wait for the next snapshot refresh;
+- a direct profile URL, badge SVG or embed card returns 404/403 for other people once you are private;
+- the `leaderboard_anonymous` mode keeps you listed as an anonymous aggregate but returns no display name, avatar, GitHub link, user id or device id to other viewers, and hides per-day activity and achievement badges;
+- your own signed-in view keeps your own statistics.
+
+The snapshot table is a service-role-only materialisation used to compute ranks; it is never readable with the public/anon key. Rows are retained so a private user's own history and rank stay available to them.
+
+**Self-hosted default:** the self-host schema reconstructed by this fork defaults `leaderboard_public` to `true` for compatibility with existing installations. If you operate an instance and prefer opt-in exposure, set the column default to `false` and review existing rows before inviting users.
 
 **Deleting cloud data:** use your own instance's account controls or contact its operator. This fork's maintainers do not operate that instance and cannot delete its rows. Local data is managed separately under `~/.tokentracker/`. Do not include account credentials or receipts in a public issue.
 

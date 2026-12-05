@@ -264,9 +264,18 @@ export default async function (req: Request): Promise<Response> {
   if (!row) {
     return svgResponse(renderErrorBadge("tokentracker", "not found"), 404, 0);
   }
-  if (row.is_public === false) {
-    // Privacy gate: anonymous badge for non-public profiles.
+  // Privacy gate: live consent, not the snapshot flag. A snapshot survives an
+  // opt-out for one refresh cycle, and a badge is a per-user data surface.
+  const { data: privacy } = await client.database
+    .from("tokentracker_user_settings")
+    .select("leaderboard_public, leaderboard_anonymous")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (privacy?.leaderboard_public !== true) {
     return svgResponse(renderErrorBadge("tokentracker", "private"), 403, 0);
+  }
+  if (privacy?.leaderboard_anonymous) {
+    row.display_name = "Anonymous";
   }
 
   let value: string;

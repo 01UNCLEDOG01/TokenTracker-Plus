@@ -473,10 +473,9 @@ export const PERK_PROVIDERS = [
     "category": [
       "featured",
       "client",
-      "daily_claim",
-      "monthly_claim"
+      "daily_claim"
     ],
-    "badge": "新户 300 + 学生 4000 + 每日签到 100（按套餐 50–150）",
+    "badge": "新户 300 + 学生 4000 + 每日签到 50（免费档；付费档 100–150）",
     "badgeType": "rose",
     "tags": [
       "华为云",
@@ -484,8 +483,8 @@ export const PERK_PROVIDERS = [
       "每日签到100",
       "学生认证4000"
     ],
-    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。**2026-11-30 官方页与站主端内截图核对**：新用户注册送 **300 积分**（30 天有效）；完成学生认证一次性领 **4,000 积分**（90 天有效，活动至 2026-12-31）；每日签到按套餐分档：个人体验版/轻享版 **50 积分**，畅享版/优享版 **100 积分**，尊享版 **150 积分**，当日领取当日有效。**站主当前账号截图显示每日签到 100 积分、今日已领**，因此卡面按当前实际可领的 100 分/日核算。Skill 创新赛报名一次性 **2,000 积分**，报名后新开通服务再加 **3,000 积分**，赛期每日签到 **100 积分**，活动至 2026-12-05 23:59，积分有效至 2026-12-26。邀请奖励与历史套餐额度以端内积分明细为准。",
-    "tips": "支持 IDE 插件、桌面端、网页端与小程序；每日签到为 50 / 100 / 150 三档，站主当前账号为 100 积分/日。签到入口在「活动福利」，当日领取当日有效；Skill 赛积分统一有效至 2026-12-26。",
+    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。**2026-11-30 官方页与站主端内截图核对**：新用户注册送 **300 积分**（30 天有效）；完成学生认证一次性领 **4,000 积分**（90 天有效，活动至 2026-12-31）；每日签到按套餐分档：个人体验版/轻享版 **50 积分**，畅享版/优享版 **100 积分**，尊享版 **150 积分**，当日领取当日有效。**站主当前账号截图显示每日签到 100 积分、今日已领，但该账号属付费档；免费档按 50 分/日核算估值**（付费套餐权益不计入免费领取账本）。Skill 创新赛报名一次性 **2,000 积分**，报名后新开通服务再加 **3,000 积分**，赛期每日签到 **100 积分**，活动至 2026-12-05 23:59，积分有效至 2026-12-26。邀请奖励与历史套餐额度以端内积分明细为准。",
+    "tips": "支持 IDE 插件、桌面端、网页端与小程序；每日签到为 50 / 100 / 150 三档（免费档 50、付费档 100–150），估值按免费档 50 分/日。签到入口在「活动福利」，当日领取当日有效；Skill 赛积分统一有效至 2026-12-26。",
     "inviteUrl": "https://devcloud.cn-north-4.huaweicloud.com/chat?source=dmzntgwlb&sourcead=dmzntgwlb1&invitecode=INV-taWTH2T2JcL8d0esH15UMseSLiQN99qbfeb5Gp50u21Mt01_mokNPORaI_CxM_LrKuoTZOJThp9prEXpEqLKxJIQWyMC6hxkWSbV1qmMNFT6eQVyw-81VuMzAonD1G1z-NMbHhOWdDYCrxKsgZHxDHIuFrDivfsf0lorAf7go8L-Ug",
     "officialUrl": "https://www.huaweicloud.com/product/codearts.html",
     "hasInvite": true,
@@ -723,19 +722,20 @@ export const PERK_PROVIDERS = [
       "big_quota",
       "gateway"
     ],
-    "badge": "新户领 1000 万 Token（30 天）· 0.1 元 5000 万秒杀至 11-30",
+    "badge": "新户领 1000 万 Token（30 天）· 0.1 元秒杀为付费商品（分商品截止）",
     "badgeType": "success",
     "tags": [
       "国家级算力",
-      "0.1元5000万",
+      "0.1元秒杀属付费",
       "批处理",
       "新客赠1000万GLM-5.3-Flash"
     ],
-    "description": "国家级超算 MaaS 算力与模型聚合平台。**2026-11-30 官方活动页核对：新客尝鲜为 1,000 万 Token 资源包，到账后 30 天有效，每号限领 1 次**（默认 GLM-5.3-Flash，实际发放模型以到账为准）。**0.1 元秒杀 5,000 万 Tokens 资源包仍在活动期，截止 2026-11-30**，属于付费特惠而非免费赠送，每日库存有限、售完即止。",
-    "tips": "免费新户礼按 1,000 万 Tokens 核算，档位已从 purple 降为 success；0.1 元资源包需实际付费，活动截止与库存以官方页面和站内为准。国家超算中心算力储备充沛，适合批处理与大规模推理。",
+    "description": "国家级超算 MaaS 算力与模型聚合平台。**2026-12-05 按官方活动页与商品页复核：新客尝鲜为 1,000 万 Token 资源包，到账后 30 天有效，每号限领 1 次**（默认 GLM-5.3-Flash，实际发放模型以到账为准）。主活动页标注截至 **2026-12-31 23:59**；部分 **0.1 元秒杀 5,000 万 Tokens 商品**按商品页各自截止（其中一档为 2026-12-15），**属于付费特惠而非免费赠送**，每日库存有限、售完即止。不同商品截止日不同，不能统一写成 11-30 全部结束。",
+    "tips": "免费新户礼按 1,000 万 Tokens 核算，档位 success；0.1 元资源包是付费商品，不计入免费领取金额，截止日看具体商品页。国家超算中心算力储备充沛，适合批处理与大规模推理。",
     "officialUrl": "https://www.scnet.cn",
     "hasInvite": false,
-    "checkedAt": "2026-11-30",
+    "endsAt": "2026-12-31T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://www.scnet.cn/home/subject/maas/index.html"
   },
   {
@@ -1587,6 +1587,7 @@ export const PERK_PROVIDERS = [
       "Z AI"
     ],
     "provider": "zcode",
+    "claimCycles": ["daily"],
     "category": [
       "client",
       "featured"
@@ -1600,7 +1601,7 @@ export const PERK_PROVIDERS = [
       "限时3亿额度",
       "邀请有礼"
     ],
-    "description": "Z.ai 官方编程智能体客户端，GLM 系列模型直连、登录即用。**2026-11-12 站主实测当期档期：周一至周四每晚 3 亿 + 周五至周日 5 亿（合计 17 亿/周），国内版与国际版客户端都有**——当期活动、不是长期固定福利；每日加码起始日约在 10 月底/11 月初（站主确认；公开渠道查无确切公告，11-11 观测已在放），此前的档期为零星放送与每周五晚大额（5 亿级）。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。活动时段与额度一律以端内公告为准（官方文档不收录该类活动）。邀请活动进行中：邀请新用户及每周邀请满 2 位、10 位均有登录卡类梯度奖励（卡型与到账以端内奖励中心为准）。",
+    "description": "Z.ai 官方编程智能体客户端，GLM 系列模型直连、登录即用。**2026-11-12 站主实测当期档期：周一至周四每晚 3 亿 + 周五至周日 5 亿（3 亿×4 + 5 亿×3 = 27 亿/周；旧文案误写 17 亿），国内版与国际版客户端都有**——当期活动、不是长期固定福利；每日加码起始日约在 10 月底/11 月初（站主确认；公开渠道查无确切公告，11-11 观测已在放），此前的档期为零星放送与每周五晚大额（5 亿级）。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。活动时段与额度一律以端内公告为准（官方文档不收录该类活动）。邀请活动进行中：邀请新用户及每周邀请满 2 位、10 位均有登录卡类梯度奖励（卡型与到账以端内奖励中心为准）。",
     "tips": "限时额度类活动不定期出现，近期每晚都有，建议每天晚间登录客户端查看；配合 TokenTracker Plus 的 ZCode 用量卡片可实时核对到账额度与生成速率。邀请奖励在端内「奖励中心」查看进度。",
     "officialUrl": "https://z.ai",
     "inviteUrl": "https://zcode.z.ai/invite/DU7JA29Y",
@@ -1617,6 +1618,7 @@ export const PERK_PROVIDERS = [
       "ZCODE INTERNATIONAL"
     ],
     "provider": "zcode",
+    "claimCycles": ["daily"],
     "category": [
       "client",
       "featured"
@@ -1630,7 +1632,7 @@ export const PERK_PROVIDERS = [
       "晚间限时福利",
       "限时3亿额度"
     ],
-    "description": "Z.ai 国际版编程智能体客户端（z.ai 国际站账号体系），GLM 系列模型直连、登录即用。**2026-11-12 站主实测：国际版端内同档期 = 周一至周四每晚 3 亿 + 周五至周日 5 亿（17 亿/周）**——当期活动、不是长期固定福利；档期与额度以国际版端内公告为准。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。",
+    "description": "Z.ai 国际版编程智能体客户端（z.ai 国际站账号体系），GLM 系列模型直连、登录即用。**2026-11-12 站主实测：国际版端内同档期 = 周一至周四每晚 3 亿 + 周五至周日 5 亿（3 亿×4 + 5 亿×3 = 27 亿/周）**——当期活动、不是长期固定福利；档期与额度以国际版端内公告为准。常驻新用户体验套餐：**登录后领取 5 天 Start Plan，每天 GLM-5.4 300 万 + GLM-5.3-Flash 500 万 Token（两模型独立分额、每日刷新，2026-11-30 官方文档核对）**。",
     "tips": "国际版与本地下载的国内版是两套账号体系，邀请与奖励不互通；晚间活动建议两端各登录看一下。",
     "officialUrl": "https://zcode.z.ai",
     "hasInvite": false,
@@ -1821,18 +1823,21 @@ export const PERK_PROVIDERS = [
   {
     "id": "qianfan",
     "name": "百度千帆",
+    "retired": true,
+    "retiredActivityCount": 1,
+    "retiredDeal": {"label":"新户 20 元代金券","detail":"活动已于 2026-11-30 结束；结束后不再按长期免费福利分类，也不进入今日可领取估值。平台其他免费模型额度未取得官方当前口径，待核实。"},
     "sortNames": ["BAIDU QIANFAN"],
     "provider": "qianfan",
-    "category": ["permanent_free"],
-    "badge": "新用户送 20 元代金券（全平台无门槛）",
-    "badgeType": "blue",
-    "tags": ["要实名","到 2026-11-30"],
-    "description": "百度千帆智能云：**新用户送 20 元代金券**，官方写「全平台无门槛使用」（2026-11-30 AIHOT 快照核对，活动至 2026-11-30）。需实名。",
-    "tips": "券面 20 元按一次性福利计；官网 https://qianfan.cloud.baidu.com。",
+    "category": ["big_quota"],
+    "badge": "新户 20 元代金券已于 2026-11-30 结束（归档）",
+    "badgeType": "neutral",
+    "tags": ["要实名","活动已结束"],
+    "description": "百度千帆智能云：**新用户 20 元代金券（全平台无门槛）活动已于 2026-11-30 结束**（2026-12-05 复核）。**该券不再列为当前可领福利**，也不进入「今日可领取」估值；平台其他免费模型额度未取得官方当前口径，标为待核实，不以旧文案冒充现行福利。",
+    "tips": "券面 20 元是历史一次性福利；后续是否续期以千帆控制台「代金券」页为准。官网 https://qianfan.cloud.baidu.com。",
     "officialUrl": "https://ernie.baidu.com",
     "hasInvite": false,
-    "endsAt": "2026-11-30",
-    "checkedAt": "2026-11-30",
+    "endsAt": "2026-11-30T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
   {
@@ -1997,7 +2002,7 @@ export const PERK_PROVIDERS = [
     "tips": "官网 https://devin.ai；免费模型限桌面端。",
     "officialUrl": "https://devin.ai",
     "hasInvite": false,
-    "endsAt": "2026-12-05",
+    "endsAt": "2026-12-05T02:00:00+08:00",
     "checkedAt": "2026-11-30",
     "sourceUrl": "https://aihot.news/free-tokens"
   },
@@ -2107,7 +2112,7 @@ export const PERK_PROVIDERS = [
     "provider": "mobileclaw",
     "category": ["big_quota", "daily_claim", "monthly_claim"],
     "badge": "双11活动：每日领100万Token·月领1000万·新人2500万",
-    "badgeType": "amber",
+    "badgeType": "purple",
     "tags": ["移动云", "每日领Token", "实名认证", "仅电脑端", "活动至12-31"],
     "description": "中国移动云（ecloud.10086.cn）MobileClaw 双 11 活动（至 2026-12-31，11-19/16 AIHOT 核实）：**每日登录领 100 万 Token（活动期内最多领 55 天）+ 每月登录领 1000 万 Token（11、12 月共两次）+ 新人实名领 2500 万 Token**。免费体验模型为 DeepSeek V4.1 Flash、GLM-5.3-Flash（按输入牌价保守折算，见审计表）。**需实名认证、仅电脑客户端、呼和浩特资源池**；每次领取后 30 天有效、过期清零；限产品内使用。",
     "tips": "活动页 https://ecloud.10086.cn/mobilecloud/act/2026-double11；领取路径=实名后电脑客户端登录；活动结束即无。",

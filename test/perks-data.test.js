@@ -68,7 +68,7 @@ test("2026-11-30 福利口径修订不回退", async () => {
 
   const codearts = byId.get("huawei_codearts");
   assert.match(codearts.badge, /新户 300/);
-  assert.match(codearts.badge, /每日签到 100/);
+  assert.match(codearts.badge, /每日签到 50/);
   assert.match(codearts.description, /站主当前账号截图显示每日签到 100 积分/);
   assert.doesNotMatch(codearts.description, /1,100\/日/);
 
@@ -172,10 +172,12 @@ test("2026-11-30 六张福利卡实测修订不回退", async () => {
 
   const scnet = byId.get("scnet");
   assert.equal(scnet.badgeType, "success");
-  assert.equal(scnet.checkedAt, "2026-11-30");
+  assert.equal(scnet.checkedAt, "2026-12-05");
   assert.match(scnet.badge, /1000 万/);
   assert.match(scnet.description, /1,000 万 Token/);
-  assert.match(scnet.description, /截止 2026-11-30/);
+  assert.match(scnet.description, /2026-12-31 23:59/);
+  assert.match(scnet.description, /2026-12-15/);
+  assert.doesNotMatch(scnet.description, /截止 2026-11-30/);
   assert.doesNotMatch(scnet.description, /1 亿 Token/);
   assert.equal(PERKS_CLAIM_YUAN.scnet.once, 6);
 
@@ -216,6 +218,55 @@ test("2026-11-30 六张福利卡实测修订不回退", async () => {
   assert.equal(qwenWork.inviteCode, "503156");
   assert.equal(PERKS_CLAIM_YUAN.qwen_work.daily, 1);
   assert.equal(PERKS_CLAIM_YUAN.qwen_work.once, 10);
+});
+
+
+test("2026-12-05 金额修正：MobileClaw 百倍、ZCode 算术、CodeArts 付费月费", async () => {
+  const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
+  const { PERKS_CLAIM_YUAN } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perks-claim-yuan.js")).href);
+  const { tokensFromUnit, yuanForTokens } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "lib", "perks-units.mjs")).href);
+  const byId = new Map(PERK_PROVIDERS.map((row) => [row.id, row]));
+
+  // Token 单位统一走换算函数，覆盖万/百万/千万/亿。
+  assert.equal(tokensFromUnit(100, "万"), 1_000_000);
+  assert.equal(tokensFromUnit(1, "百万"), 1_000_000);
+  assert.equal(tokensFromUnit(1, "千万"), 10_000_000);
+  assert.equal(tokensFromUnit(1, "亿"), 100_000_000);
+  assert.equal(yuanForTokens(1_000_000, 1.5), 1.5);
+  assert.equal(yuanForTokens(10_000_000, 1.5), 15);
+  assert.equal(yuanForTokens(25_000_000, 1.5), 37.5);
+  assert.equal(yuanForTokens(Number.NaN, 1.5), null);
+
+  // MobileClaw: 100 万 Token = ¥1.50，旧表 150 是百倍错误。
+  assert.equal(PERKS_CLAIM_YUAN.mobileclaw.daily, 1.5);
+  assert.equal(PERKS_CLAIM_YUAN.mobileclaw.monthly, 15);
+  assert.equal(PERKS_CLAIM_YUAN.mobileclaw.once, 37.5);
+  assert.equal(byId.get("mobileclaw").badgeType, "purple");
+
+  // ZCode: 3×4 + 5×3 = 27 亿/周；每晚可领，不是一次性。
+  for (const id of ["zcode", "zcode_intl"]) {
+    const card = byId.get(id);
+    assert.match(card.description, /27 亿\/周/);
+    assert.doesNotMatch(card.description, /17 亿\/周/);
+    assert.deepEqual(card.claimCycles, ["daily"]);
+    assert.equal(PERKS_CLAIM_YUAN[id].daily, 38.96);
+    assert.equal(PERKS_CLAIM_YUAN[id].once, undefined);
+  }
+
+  // CodeArts: 免费档 50 分/日；¥98 是付费套餐月费，不得当免费月估。
+  const codearts = byId.get("huawei_codearts");
+  assert.equal(PERKS_CLAIM_YUAN.huawei_codearts.daily, 2.45);
+  assert.equal(PERKS_CLAIM_YUAN.huawei_codearts.monthly, undefined);
+  assert.ok(!codearts.category.includes("monthly_claim"));
+  assert.match(codearts.description, /免费档按 50 分\/日核算/);
+
+  // DeepSeek: 无官方出处的 ¥6 赠额暂停估值。
+  assert.equal(PERKS_CLAIM_YUAN.deepseek.once, undefined);
+  assert.match(byId.get("deepseek").description, /官方未公开说明/);
+
+  // 千帆新户券已于 11-30 结束，归档且不进入可领估值。
+  assert.equal(byId.get("qianfan").retired, true);
+  assert.equal(PERKS_CLAIM_YUAN.qianfan.once, undefined);
 });
 
 test("门禁挡住编造信号", () => {

@@ -172,6 +172,17 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // dictionaries. TRAE dims decoded as source=undefined, skipping the cache
     // fold on daily/heatmap while summary/model-breakdown were folded.
     {id:"33-account-daily-wire-names",sql:read("migrations/20261201160000_self-host-account-daily-wire-names.sql")},
+    // Leaderboard privacy gate (2026-12-05): live leaderboard_public consent,
+    // contiguous public ranks, filtered counts, anonymous identity stripping.
+    // The reader now calls leaderboard_public_page() and fails closed without it.
+    {id:"34-leaderboard-public-privacy",sql:read("migrations/20261205120000_leaderboard-public-privacy-gate.sql")},
+    // The privilege statements live in 20261205120100_*.sql for hosted
+    // deployments. They are intentionally NOT a self-host install step: the
+    // embedded installer resolves a REVOKE against a function created in the
+    // same install run and fails (PGlite/self-host executor limitation). The
+    // function itself redacts anonymous identity and filters live consent, so
+    // default PUBLIC EXECUTE on a self-host instance still exposes only public
+    // rows; hosted applies the grant migration as its own step.
   ];
 }
 module.exports={root,read,functionSql,privateFunctions,steps};

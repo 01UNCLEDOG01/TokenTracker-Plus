@@ -1241,7 +1241,18 @@ export default async function (req: Request): Promise<Response> {
   if (error) return svgResponse(placeholderSvg("db error", theme), 502, 0);
   const row = data as SnapshotRow | null;
   if (!row) return svgResponse(placeholderSvg("not found", theme), 404, 0);
-  if (row.is_public === false) return svgResponse(placeholderSvg("profile is private", theme), 403, 0);
+  // Live consent (2026-12-05): the snapshot flag can be stale after an opt-out.
+  const { data: privacy } = await client.database
+    .from("tokentracker_user_settings")
+    .select("leaderboard_public, leaderboard_anonymous")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (privacy?.leaderboard_public !== true) {
+    return svgResponse(placeholderSvg("profile is private", theme), 403, 0);
+  }
+  if (privacy?.leaderboard_anonymous) {
+    row.display_name = "Anonymous";
+  }
 
   return svgResponse(renderProfileCard({ row, theme, period }), 200, 60);
 }

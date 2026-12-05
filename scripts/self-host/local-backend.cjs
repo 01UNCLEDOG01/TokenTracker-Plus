@@ -562,13 +562,17 @@ async function main() {
         "codearts_tokens", "agent2api_tokens", "other_tokens",
       ];
       const collected = [];
+      // user_id -> { isPublic, isAnonymous } for the row writer below.
+      const privacyByUser = new Map();
       let topUser = null;
       let topTotal = null;
       // The settings UI writes the chosen identity into user_settings /
       // user_profiles; the hostname is only the last-resort fallback.
       for (const user of snapshotUsers) {
       const profileRow = (await db.query(
-        "SELECT COALESCE(us.display_name, up.display_name) AS display_name, up.avatar_url AS avatar_url"
+        "SELECT COALESCE(us.display_name, up.display_name) AS display_name, up.avatar_url AS avatar_url,"
+        + " COALESCE(us.leaderboard_public, true) AS leaderboard_public,"
+        + " COALESCE(us.leaderboard_anonymous, false) AS leaderboard_anonymous"
         + " FROM tokentracker_user_settings us"
         + " LEFT JOIN tokentracker_user_profiles up ON up.user_id = us.user_id"
         + " WHERE us.user_id = $1 LIMIT 1",
@@ -576,7 +580,12 @@ async function main() {
       )).rows[0] || {};
       const fallbackName = profileRow.display_name
         || String(user.email || "").split("@")[0] || "local";
-      const chosenAvatar = profileRow.avatar_url || null;
+      // Privacy flags are read live on every refresh. Anonymous mode must not
+      // leak the chosen name through a device label either.
+      const isPublic = profileRow.leaderboard_public !== false;
+      const isAnonymous = profileRow.leaderboard_anonymous === true;
+      const chosenAvatar = isAnonymous ? null : (profileRow.avatar_url || null);
+      privacyByUser.set(user.id, { isPublic, isAnonymous });
       await db.query(
         "INSERT INTO tokentracker_user_profiles (user_id, display_name, avatar_url) VALUES ($1, $2, $3) "
         + "ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name,"
@@ -705,7 +714,7 @@ async function main() {
         if (period === "total") totalAgg = agg;
         // 零用量账号不写快照（避免空账号占榜，device2 事故）。
         if (period === "total" && Number(agg.total_tokens) === 0) { periodRows.length = 0; break; }
-        const accountName = profileRow.display_name || fallbackName;
+        const accountName = isAnonymous ? "Anonymous" : fallbackName;
         if (deviceRowsRaw.length >= 2) {
           for (const device of deviceRowsRaw) {
             const bucket = deviceBuckets.get(device.dev_id);
@@ -729,8 +738,11 @@ async function main() {
               if (cost !== null) deviceCost = (deviceCost ?? 0) + cost;
             }
             const deviceLabel = device.device_name || String(device.dev_id || "").slice(0, 8);
+            // Anonymous rows carry no device suffix: it is a stable machine
+            // identifier next to a pseudonymous rank.
+            const rowName = isAnonymous ? "Anonymous" : accountName + " · " + deviceLabel;
             periodRows.push([period, fromDay, toDay, user.id, device.dev_id,
-              accountName + " · " + deviceLabel,
+              rowName,
               chosenAvatar, bucket.total_tokens,
               deviceCost !== null ? deviceCost : bucket.cost,
               bucket.input_tokens, bucket.output_tokens, bucket.cached_input_tokens,
@@ -891,7 +903,7 @@ async function main() {
       const insertColumns = [
         ...SNAPSHOT_KEY_COLUMNS, "rank", "display_name", "avatar_url", "total_tokens",
         "estimated_cost_usd", "input_tokens", "output_tokens", "cached_input_tokens",
-        "conversation_count", "models", ...PROVIDER_COLUMNS,
+        "conversation_count", "models", ...PROVIDER_COLUMNS, "is_public",
       ];
       const insertPlaceholders = insertColumns.map((_, index) => "$" + (index + 1)).join(",");
       const insertUpdates = insertColumns
@@ -911,6 +923,8 @@ async function main() {
         for (let index = 0; index < rows.length; index += 1) {
           const row = rows[index];
           const rank = index + 1;
+          // Live consent for this account, captured at the top of the refresh.
+          const privacy = privacyByUser.get(row[3]) || { isPublic: false };
           // Built from PROVIDER_COLUMNS so adding a provider column is a
           // one-line change instead of a placeholder recount.
           await db.query(
@@ -921,7 +935,7 @@ async function main() {
             + " " + insertUpdates + ", generated_at = now()",
             [row[0], row[1], row[2], row[3], row[4], rank, row[5], row[6], row[7],
               row[8], row[9], row[10], row[11], row[12], row[13],
-              ...row.slice(14, 14 + PROVIDER_COLUMNS.length)],
+              ...row.slice(14, 14 + PROVIDER_COLUMNS.length), privacy.isPublic],
           );
         }
       }

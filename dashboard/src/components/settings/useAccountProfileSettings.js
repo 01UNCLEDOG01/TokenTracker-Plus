@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useInsforgeAuth } from "../../contexts/InsforgeAuthContext.jsx";
 import { resolveAuthAccessTokenWithRetry } from "../../lib/auth-token";
 import { getPublicVisibility, setPublicVisibility } from "../../lib/api";
+import { invalidateLeaderboardPreloadState } from "../../lib/dashboard-preload.js";
 import { runCloudUsageSyncNow } from "../../lib/cloud-sync";
 import {
   CLOUD_USAGE_SYNCED_EVENT,
@@ -274,7 +275,15 @@ function useVisibilityActions(state, mutateProfile) {
     const next = !state.publicProfileOn;
     await mutateProfile(
       { enabled: next },
-      { label: "toggle public profile", onSuccess: () => state.setPublicProfileOn(next) },
+      {
+        label: "toggle public profile",
+        onSuccess: () => {
+          state.setPublicProfileOn(next);
+          // The leaderboard preload is per-viewer and may still hold the old
+          // public identity. Drop it so the next visit reflects the opt-out.
+          invalidateLeaderboardPreloadState();
+        },
+      },
     );
   }, [mutateProfile, state]);
 
@@ -282,7 +291,13 @@ function useVisibilityActions(state, mutateProfile) {
     const next = !state.anonymousOn;
     await mutateProfile(
       { anonymous: next },
-      { label: "toggle anonymous", onSuccess: () => state.setAnonymousOn(next) },
+      {
+        label: "toggle anonymous",
+        onSuccess: () => {
+          state.setAnonymousOn(next);
+          invalidateLeaderboardPreloadState();
+        },
+      },
     );
   }, [mutateProfile, state]);
 

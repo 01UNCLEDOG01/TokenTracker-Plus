@@ -9,11 +9,22 @@
 //   - once 周期 = 一次标记对应的整体价值（永久免费卡记审计表月价值，一次性券记券面）；
 //   - 区间估计一律取保守下限；轻量免费/纯付费/无单价（如七牛超大额）不入表 = 0。
 // 改价必须先改审计表，再同步这张表——审计表是唯一真源。
+import { yuanForTokens } from "../lib/perks-units.mjs";
+
 export const PERKS_CLAIM_YUAN = {
   // 🟡 amber
-  zcode: { once: 24.53 },           // 17 亿/周 ÷7 × ¥0.101/M ≈ ¥24.53/晚（审计 §6）
-  zcode_intl: { once: 24.53 },
-  mobileclaw: { daily: 150, monthly: 1500, once: 3750 }, // 活动三档 Token × 输入牌价保守下限 ¥1.5/M（DeepSeek V4.1 Flash $0.30 + GLM-5.3-Flash $0.15 混合，只按输入计）
+  // 27 亿/周（3亿×4 + 5亿×3）÷7 × ¥0.101/M ≈ ¥38.96/晚；每晚可领 → daily，
+  // 不是 once（2026-12-05 修正：旧表按 17 亿/周算成 ¥24.53 且错标 once）。
+  zcode: { daily: yuanForTokens(2_700_000_000 / 7, 0.101) },
+  zcode_intl: { daily: yuanForTokens(2_700_000_000 / 7, 0.101) },
+  // 三档 Token × 输入牌价保守下限 ¥1.5/M（DeepSeek V4.1 Flash $0.30 +
+  // GLM-5.3-Flash $0.15 混合，只按输入计）。100 万 Token = ¥1.50，不是 ¥150
+  // ——旧表整体放大了 100 倍（2026-12-05 修正）。
+  mobileclaw: {
+    daily: yuanForTokens(1_000_000, 1.5),
+    monthly: yuanForTokens(10_000_000, 1.5),
+    once: yuanForTokens(25_000_000, 1.5),
+  },
   spark: { once: 596 },             // Spark-X2.6 送 10 亿 Token ≥¥596（一次性）
   // 🔴 rose
   loomy: { daily: 19.9 },           // 票面每日 5,000 积分仍值 ¥19.9；2026-11-30 因仅剩 2 款星火模型，档位保守降 rose
@@ -28,7 +39,10 @@ export const PERKS_CLAIM_YUAN = {
   google_ai_studio: { once: 180 },  // ≈¥180/月（永久免费）
   trae_cn: { daily: 5.0, monthly: 25.0 },           // 日 100 分 × ¥0.05；月 500 分
   cerebras: { once: 33.34 },        // 注册赠 $5 × 6.6683；需绑卡，不推荐
-  huawei_codearts: { daily: 4.9, monthly: 98 },     // 站主当前账号日签 100 分 × ¥0.049；官方免费档 50、尊享版 150（2026-11-30 核）
+  // 免费档（体验版/轻享版）日签 50 分 × ¥0.049/分 = ¥2.45/日。旧表用站主
+  // 付费档的 100 分/日，并把畅享版 ¥98 月费当成「每月免费领取」——两者都
+  // 不是免费档权益（2026-12-05 修正；付费套餐权益不计入免费账本）。
+  huawei_codearts: { daily: 2.45 },
   qiniu: {},                        // 超大额（每日 1 亿 Token 活动），无单价不入表
   // 🟣 purple
   minimax_code: { daily: 3.56 },    // ¥106.88/月（含周期加码）÷30
@@ -65,7 +79,7 @@ export const PERKS_CLAIM_YUAN = {
   agnes_web: { daily: 0.3 },        // ¥9–18/月 取下限 ÷30
   trae: { monthly: 7.2 },           // 免费档每月 $1 额度
   joycode: { monthly: 6.8 },        // 月 10,000 积分 = ¥6.80
-  deepseek: { once: 6 },            // 官方赠额 ≈¥6（AIHOT 11-16 已无声移除该条目，公开渠道查无官方出处，孤证保留）
+  deepseek: {},                     // 公开渠道查无官方赠额出处（AIHOT 11-16 已移除）；暂停估值，不把孤证当已核实（2026-12-05）
   juflowai: { once: 5 },            // 实名领 ¥5 体验金
   unisound_maas: { once: 4 },       // ¥4–8 取下限
   volcengine: { once: 1.2 },        // ≈¥1.20/月（永久免费）
@@ -80,7 +94,7 @@ export const PERKS_CLAIM_YUAN = {
   astudio: { daily: 0.4 },         // 100 积分/日 × ¥0.004/分
   wps_lingxi: { daily: 0.5 },      // 100 智点/日（第 7 天起 200）
   wenxin: { daily: 0.5 },          // ERNIE 5.5 Flash 共享 50 次/日
-  qianfan: { once: 20 },           // 新户 20 元代金券
+  qianfan: {},                     // 新户 20 元代金券活动已于 2026-11-30 结束（2026-12-05）
   monkeycode: { daily: 0.4, once: 20 }, // 每日签到 100 点（¥19.9/5000 分口径 ≈¥0.4/日）+ 新户 5,000 积分 ≈¥20（2026-11-24 官方积分说明核实；邀请奖励 5,000 点/人×10 人为第三方动作，不入领取账）
   rime: { monthly: 333 },          // $50/月 × 官方汇率 6.6683 ≈ ¥333
   drex: { monthly: 33 },           // $5/月 ≈ ¥33

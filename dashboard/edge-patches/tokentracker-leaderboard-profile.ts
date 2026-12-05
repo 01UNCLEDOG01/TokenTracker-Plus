@@ -28,11 +28,14 @@ const corsHeaders = {
   "Access-Control-Allow-Headers":
     "Content-Type, Authorization, apikey, x-tokentracker-device-token-hash",
 };
+const PRIVACY_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BLOCKED_LEADERBOARD_USER_IDS = new Set(
   (Deno.env.get("LEADERBOARD_BLOCKED_USER_IDS") ?? "")
     .split(",")
     .map((id) => id.trim())
-    .filter(Boolean),
+    // The list is passed to a uuid[] RPC parameter; a stray non-UUID must not
+    // turn the whole privacy read into a 500.
+    .filter((id) => PRIVACY_UUID_RE.test(id)),
 );
 
 function json(data: unknown, status = 200) {
@@ -1249,23 +1252,9 @@ export default async function (req: Request): Promise<Response> {
     });
   }
 
-  // Privacy gate. Mirror the leaderboard list's exposure policy: if the user
-  // already appears in the public snapshot table, their aggregate numbers are
-  // visible to anyone scrolling the leaderboard — so the modal should not
-  // gate them behind `leaderboard_public`. The `leaderboard_anonymous` flag
-  // is enforced separately below by hiding display_name/avatar/github_url.
-  // (A `leaderboard_public=true` check would 404 ~60% of listed rows here.)
-  if (!isSelf) {
-    const { data: snap } = await client.database
-      .from("tokentracker_leaderboard_snapshots")
-      .select("user_id")
-      .eq("user_id", userId)
-      .limit(1)
-      .maybeSingle();
-    if (!snap) {
-      return json({ error: "Not found" }, 404);
-    }
-  }
+  // The privacy gate lives after the live settings read below. Eligibility is
+  // NOT "has a snapshot row": snapshots outlive an opt-out by one refresh
+  // cycle, and presence in a materialised ranking is not consent.
 
   // Hero/identity row: pull display_name + avatar from profile, and
   // anonymous/github flags + url from settings. Badges ride along in the same
@@ -1274,7 +1263,7 @@ export default async function (req: Request): Promise<Response> {
   const [settingsRes, profileRes, badgesRes] = await Promise.all([
     client.database
       .from("tokentracker_user_settings")
-      .select("leaderboard_anonymous, github_url, show_github_url")
+      .select("leaderboard_public, leaderboard_anonymous, github_url, show_github_url")
       .eq("user_id", userId)
       .maybeSingle(),
     client.database
@@ -1293,6 +1282,7 @@ export default async function (req: Request): Promise<Response> {
     ? ((badgesRes as { data?: unknown }).data as Array<Record<string, unknown>>)
     : [];
   const settings = (settingsRes.data || {}) as {
+    leaderboard_public?: boolean;
     leaderboard_anonymous?: boolean;
     github_url?: string | null;
     show_github_url?: boolean;
@@ -1301,6 +1291,18 @@ export default async function (req: Request): Promise<Response> {
     display_name?: string | null;
     avatar_url?: string | null;
   };
+
+  // Live privacy gate (2026-12-05). A private user's detail is 404 to everyone
+  // but themselves; "Not found" avoids confirming that the account exists.
+  // The snapshot row is explicitly NOT evidence of consent.
+  if (!isSelf && settings.leaderboard_public !== true) {
+    return json({ error: "Not found" }, 404);
+  }
+  // Anonymous mode hides identity for other viewers, and narrows the payload
+  // to aggregate statistics: no device scope, no per-day heatmap/trend and no
+  // badges (all three narrow a pseudonymous rank to a person).
+  const anonymousViewer = Boolean(settings.leaderboard_anonymous) && !isSelf;
+  const effectiveDeviceId = anonymousViewer ? null : deviceId;
 
   // Rank: read from the period snapshot (the refresh job already computes it).
   // The query is pinned to the CURRENT (from_day, to_day) window — taking the
@@ -1337,9 +1339,9 @@ export default async function (req: Request): Promise<Response> {
     .eq("from_day", snapFromDay)
     .eq("to_day", snapToDay);
   let snapRow: Record<string, unknown> | null = null;
-  if (deviceId) {
+  if (effectiveDeviceId) {
     const { data: deviceSnap } = await snapQuery
-      .eq("device_id", deviceId)
+      .eq("device_id", effectiveDeviceId)
       .order("generated_at", { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -1352,6 +1354,30 @@ export default async function (req: Request): Promise<Response> {
     snapRow = rows.find((row) => !row.device_id) || rows[0] || null;
   }
   const snap = (snapRow || null) as { rank?: number | null; display_name?: string | null; avatar_url?: string | null; generated_at?: string | null } | null;
+
+  // Public rank: the stored rank is global (it counts private users, which is
+  // correct for the owner's own "true" position). Everyone else must see the
+  // same contiguous coordinate as the public list, so ask the privacy RPC.
+  // Self + private has no public coordinate and keeps the stored rank.
+  let publicRank: number | null = null;
+  try {
+    const { data: rankData } = await client.database.rpc("leaderboard_public_page", {
+      p_period: period,
+      p_from_day: snapFromDay,
+      p_to_day: snapToDay,
+      p_limit: 1,
+      p_offset: 0,
+      p_blocked_user_ids: Array.from(BLOCKED_LEADERBOARD_USER_IDS),
+      p_focus_user_id: userId,
+    });
+    const rankPage = (Array.isArray(rankData) ? rankData[0] : rankData) as
+      | { focus_rank?: number | null }
+      | null;
+    const focusRank = Number(rankPage?.focus_rank);
+    if (Number.isFinite(focusRank) && focusRank > 0) publicRank = focusRank;
+  } catch {
+    /* keep the stored rank; the gate above already authorised this read */
+  }
 
   // Heatmap window: trailing 365 days (always).
   const heatmapEndDay = addCalendarDays(todayDay, 1);
@@ -1375,7 +1401,7 @@ export default async function (req: Request): Promise<Response> {
       scanEndIso,
       timeZone,
       timeZoneOffsetMinutes,
-      deviceId,
+      effectiveDeviceId,
     );
   } catch {
     return json({ error: "Failed to fetch profile" }, 500);
@@ -1510,7 +1536,7 @@ export default async function (req: Request): Promise<Response> {
   // — the bare profile name would make two device rows look identical.
   const displayName = isAnonymous
     ? "Anonymous"
-    : (deviceId
+    : (effectiveDeviceId
       ? (snap?.display_name || profile.display_name || "")
       : (profile.display_name || snap?.display_name || ""));
   const avatarUrl = isAnonymous ? null : (profile.avatar_url || snap?.avatar_url || null);
@@ -1518,13 +1544,16 @@ export default async function (req: Request): Promise<Response> {
 
   return json({
     user: {
-      user_id: userId,
-      device_id: deviceId,
+      // Anonymous viewers get no stable identifier back: the URL already names
+      // the row, but the API must not become an identity lookup service.
+      user_id: anonymousViewer ? null : userId,
+      device_id: effectiveDeviceId,
       display_name: displayName,
       avatar_url: avatarUrl,
       github_url: githubUrl,
       is_anonymous: isAnonymous,
-      rank: snap?.rank ?? null,
+      rank: publicRank ?? snap?.rank ?? null,
+      rank_scope: publicRank ? "public" : "global",
     },
     period: {
       kind: period,
@@ -1532,7 +1561,9 @@ export default async function (req: Request): Promise<Response> {
       to: periodBounds.to_day,
       time_zone: timeZone,
       time_zone_offset_minutes: timeZoneOffsetMinutes,
-      generated_at: snap?.generated_at || new Date().toISOString(),
+      // null means "no snapshot yet"; never substitute the request time, which
+      // made a stale read look freshly generated.
+      generated_at: snap?.generated_at ?? null,
     },
     totals: {
       total_tokens: periodTotalTokens,
@@ -1548,9 +1579,11 @@ export default async function (req: Request): Promise<Response> {
       breakdown: [...modelBreakdown.values()].sort((a, b) => Number(b.total_tokens) - Number(a.total_tokens)),
     },
     by_provider: byProvider,
-    heatmap,
-    daily_trend: dailyTrend,
-    badges,
+    // Anonymous non-owners get aggregate totals only. Per-day patterns and
+    // achievement badges narrow a pseudonymous rank to one person.
+    heatmap: anonymousViewer ? [] : heatmap,
+    daily_trend: anonymousViewer ? [] : dailyTrend,
+    badges: anonymousViewer ? [] : badges,
     badges_include_unearned: isSelf,
   });
 }

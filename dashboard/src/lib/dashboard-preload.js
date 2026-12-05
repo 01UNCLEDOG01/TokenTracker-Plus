@@ -184,6 +184,21 @@ export function resetDashboardPreload(options = {}) {
   session = createSession(options);
 }
 
+/**
+ * Drop the in-window leaderboard preload so a privacy change is visible on the
+ * next navigation. The list is cached per (period, page size, viewer, ...);
+ * keeping it across an opt-out would show the old public identity/rows until a
+ * hard reload. Only the leaderboard target is touched — limits stay valid.
+ */
+export function invalidateLeaderboardPreloadState() {
+  session.cache.leaderboard.clear();
+  const target = session.targets.leaderboard;
+  target.stateStatus = "idle";
+  target.statePromise = null;
+  target.stateRequestId += 1;
+  target.pendingStateContextKey = null;
+}
+
 export function markDashboardMainContentVisible() {
   session.startedAfterMainContentVisible = true;
 }
