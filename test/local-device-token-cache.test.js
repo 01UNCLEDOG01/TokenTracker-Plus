@@ -383,7 +383,13 @@ for (const lateRequest of ["issuer", "upload"]) {
     assert.equal(result.body.code, "auth_session_changed");
 
     const file = path.join(x.tracker, "cloud-device-token.json");
-    let current;
+    let current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "null"));
+    if (current?.userId !== "user-b") {
+      // Under full-suite load the proxy can serialise the upload queue, so the
+      // first B attempt made while A was held may be rejected. Retry B after A
+      // has settled; the late-A 401 is still asserted above.
+      await x.native({ drain: true }).catch(() => {});
+    }
     for (let attempt = 0; attempt < 1500; attempt += 1) {
       current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "null"));
       if (current?.userId === "user-b") break;

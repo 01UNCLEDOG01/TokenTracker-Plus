@@ -76,6 +76,7 @@ async function createFixture() {
       generated_at timestamptz NOT NULL DEFAULT now()
     );
   `);
+  await db.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE project_admin;");
   // The migration's role grants are meaningless in PGlite; keep the function.
   const sql = fs.readFileSync(MIGRATION, "utf8")
     .replace(/REVOKE ALL ON FUNCTION[\s\S]*?;/g, "")
@@ -250,4 +251,21 @@ test("reader, profile, badge, embed and self-host writer all use live consent", 
   assert.match(preload, /invalidateLeaderboardPreloadState/);
   const settings = read("dashboard/src/components/settings/useAccountProfileSettings.js");
   assert.match(settings, /invalidateLeaderboardPreloadState\(\)/);
+});
+test("the grants migration targets the exact RPC signature and keeps anon/authenticated out", async () => {
+  const db = await createFixture();
+  try {
+    await db.exec(fs.readFileSync(path.join(ROOT, "migrations", "20261205120100_leaderboard-public-privacy-grants.sql"), "utf8"));
+    const row = (await db.query(`SELECT
+      pg_get_function_identity_arguments('public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)'::regprocedure) AS args,
+      has_function_privilege('anon', 'public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)', 'EXECUTE') AS anon_exec,
+      has_function_privilege('authenticated', 'public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)', 'EXECUTE') AS auth_exec,
+      has_function_privilege('project_admin', 'public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)', 'EXECUTE') AS admin_exec`)).rows[0];
+    assert.match(row.args, /p_focus_user_id uuid$/);
+    assert.equal(row.anon_exec, false);
+    assert.equal(row.auth_exec, false);
+    assert.equal(row.admin_exec, true);
+  } finally {
+    await db.close();
+  }
 });

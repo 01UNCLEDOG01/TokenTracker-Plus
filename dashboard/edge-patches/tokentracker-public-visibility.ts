@@ -261,7 +261,9 @@ async function saveClaimsWithCas(
         if ((insertError as { code?: string }).code === "23505") continue;
         throw insertError;
       }
-      continue;
+      // This request created the row; its first write is revision 1. Do not
+      // loop into an immediate CAS that would bump it to 2.
+      return merged;
     }
 
     // claims_revision is the explicit version. It cannot collide when two

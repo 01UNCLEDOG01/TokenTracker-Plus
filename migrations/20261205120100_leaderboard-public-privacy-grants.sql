@@ -6,9 +6,9 @@
 
 DO $priv$
 BEGIN
-  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid[]) FROM PUBLIC';
-  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid[]) FROM anon';
-  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid[]) FROM authenticated';
-  EXECUTE 'GRANT EXECUTE ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid[]) TO project_admin';
+  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid) FROM PUBLIC';
+  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid) FROM anon';
+  EXECUTE 'REVOKE ALL ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid) FROM authenticated';
+  EXECUTE 'GRANT EXECUTE ON FUNCTION public.leaderboard_public_page(text, date, date, integer, integer, uuid[], uuid) TO project_admin';
 END
 $priv$;

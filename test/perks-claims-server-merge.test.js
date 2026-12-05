@@ -297,3 +297,28 @@ test("two devices creating the first settings row both survive an insert conflic
   assert.equal(Number(state.row.claims_revision) >= 1, true);
   assert.equal(reads >= 3, true, "the losing insert must re-read and CAS");
 });
+test("the first claim on a missing settings row lands revision 1 (not 2)", async () => {
+  const state = { row: null, writes: [] };
+  const handler = await loadHandler(state);
+  const response = await post(handler, {
+    schema: 3,
+    providers: { "mobileclaw-daily": { daily: { last: "2026-12-05", count: 1 } } },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(Number(state.row.claims_revision), 1);
+  assert.equal(state.row.perks_claims.providers["mobileclaw-daily"].daily.count, 1);
+});
+
+test("the first claim on an existing revision-0 settings row lands revision 1", async () => {
+  const state = {
+    row: { updated_at: "2026-12-05T00:00:00.000Z", claims_revision: 0, perks_claims: { schema: 3, providers: {} } },
+    writes: [],
+  };
+  const handler = await loadHandler(state);
+  const response = await post(handler, {
+    schema: 3,
+    providers: { "mobileclaw-daily": { daily: { last: "2026-12-05", count: 1 } } },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(Number(state.row.claims_revision), 1);
+});

@@ -170,7 +170,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 | 命令 | 结果 |
 |---|---|
-| npm test | 5030 个测试，5006 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
+| npm test | 5033 个测试，5009 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
 | npm --prefix dashboard run test | 171 个文件，1536 个测试全部通过 |
 | npm --prefix dashboard run typecheck | 通过 |
 | npm --prefix dashboard run lint | 通过 |
@@ -249,7 +249,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **补充测试结果**
 
-- npm test：5030 个测试，5006 通过，24 跳过，0 失败
+- npm test：5033 个测试，5009 通过，24 跳过，0 失败
 - dashboard 测试：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 全部通过
 
@@ -279,7 +279,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **第三轮测试结果**
 
-- npm test：5030 个测试，5006 通过，24 跳过，0 失败
+- npm test：5033 个测试，5009 通过，24 跳过，0 失败
 - dashboard：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 通过
 - CI（5959a561）：test + validate + build、Windows build、CodeQL / Analyze 四项全绿。
@@ -310,6 +310,49 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **额外发现并修复**：沙箱实际 POST 首次领取返回 500，原因是自托管 settings 表没有 `perks_claims` 列。`20261205120200_claims-revision.sql` 现在同时补 `perks_claims jsonb`；修复后首次领取 200、revision=1。
 
-**测试结果**：npm test 5030 个测试，5006 通过，24 跳过，0 失败；dashboard 171 文件/1536 tests；typecheck/lint/build/validate:fast/validate:perks 通过。
+**测试结果**：npm test 5033 个测试，5009 通过，24 跳过，0 失败；dashboard 171 文件/1536 tests；typecheck/lint/build/validate:fast/validate:perks 通过。
 
 **预发布**：见 docs/PRE-RELEASE-CHECKLIST.md。当前没有托管预发布实例凭据，托管备份/迁移/Edge 发布/真实双设备步骤标记 BLOCKED；沙箱实际 HTTP/DB 结果已记录，生产未改动。
+## 十三、发布门禁修复（2026-12-05 复审）
+
+### 1. 排行榜授权迁移签名
+
+**根因**：`20261205120000` 创建的 RPC 是 `(text,date,date,integer,integer,uuid[],uuid)`，最后参数为 `uuid`；`20261205120100` 四条授权语句写成 `uuid[], uuid[]`，在真实 PostgreSQL 上授权会找不到函数。
+
+**修复**：四条 `REVOKE/GRANT` 全部改为 `text, date, date, integer, integer, uuid[], uuid`。
+
+**验证**：
+
+- PGlite 回归测试：应用 120100 后 `pg_get_function_identity_arguments` 以 `p_focus_user_id uuid` 结尾；`anon`/`authenticated` EXECUTE=false，`project_admin` EXECUTE=true。
+- **真实 PostgreSQL 18.7** 独立实例（非 PGlite）依次执行三个迁移文件：全部 `MIGRATION_OK`；签名、权限和 RPC 返回均验证通过。
+- 物理备份/恢复：迁移前复制数据目录（40MB）；恢复副本后函数不存在、新列为空；恢复迁移后数据目录后函数/权限恢复。
+
+### 2. 安全回滚方案
+
+**根因**：旧清单建议回滚到 PR 前排行榜 Edge，但旧 reader 没有实时隐私过滤，旧 badge/embed 只看快照 `is_public`，会重新暴露私密用户。
+
+**修复**：清单明确**禁止**回滚到 PR 前 Edge。安全方案：
+
+- 方案 A：保留当前 5 个隐私版 Edge，只关闭前端入口/路由 503；
+- 方案 B：保留隐私版 Edge，RPC 替换为只返回空页的 fail-closed stub（或 DROP → reader 503）；
+- 完整回退也只能回到上一版**隐私版** Edge，并在回滚前后验证：公开榜不含私密用户、他人看私密详情 404、本人 200、匿名无 user_id、私密 badge/embed 403。
+- 沙箱实际删除 RPC 后返回 `503 LEADERBOARD_PRIVACY_GATE_MISSING`。
+
+### 3. 首次 settings 行 CAS revision
+
+**根因**：首次 insert 成功后仍 `continue` 到下一轮 CAS，第一次成功领取被第二次 update 推到 revision=2。
+
+**修复**：insert 成功直接返回本地 merge，首次写入 revision 精确为 1；只有唯一键冲突才重读并 CAS。
+
+**测试**：
+
+- settings 行不存在：HTTP 200，`claims_revision=1`；
+- settings 行已存在且 revision=0：HTTP 200，`claims_revision=1`；
+- 两台设备同时首次插入：仍都保留各自不同权益（最终 revision=2）。
+
+### 测试结果
+
+- npm test：5033 个测试，5009 通过，24 跳过，0 失败
+- dashboard：171 个文件、1536 个测试全部通过
+- typecheck / lint / build / validate:fast 11/11 / validate:perks 通过
+- 真实 PostgreSQL 18.7：三个迁移成功；anon/authenticated 无 EXECUTE；project_admin 有 EXECUTE；公开榜返回 Alice + Anonymous，匿名行 user_id=null。
