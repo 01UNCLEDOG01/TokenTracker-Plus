@@ -60,7 +60,8 @@ test("rapid claims coalesce into one follow-up write with the latest state", asy
 });
 
 test("a failed write is kept, retried with backoff, and survives a reload", async () => {
-  const { createPerksSyncController, readPendingPerksSync, PERKS_SYNC_PENDING_KEY } = await import(MODULE);
+  const { createPerksSyncController, readPendingPerksSync, perksSyncQueueKey } = await import(MODULE);
+  const queueKey = perksSyncQueueKey("user-1");
   const store = storage();
   const scheduled = [];
   let attempts = 0;
@@ -82,7 +83,7 @@ test("a failed write is kept, retried with backoff, and survives a reload", asyn
   assert.equal(attempts, 1);
   assert.equal(statuses.at(-1).state, "error");
   assert.equal(scheduled[0].ms, 1000, "first retry uses the base delay");
-  assert.ok(store.getItem(PERKS_SYNC_PENDING_KEY));
+  assert.ok(store.getItem(queueKey));
   assert.equal(readPendingPerksSync(store, "user-1").claims.b.monthly.count, 2);
   assert.equal(readPendingPerksSync(store, "user-2"), null, "another account cannot replay it");
 
@@ -91,7 +92,7 @@ test("a failed write is kept, retried with backoff, and survives a reload", asyn
   await tick();
   assert.equal(attempts, 2);
   assert.equal(statuses.at(-1).state, "synced");
-  assert.equal(store.getItem(PERKS_SYNC_PENDING_KEY), null);
+  assert.equal(store.getItem(queueKey), null);
 });
 
 test("conflict merge keeps both devices' different perks and the higher count for the same perk", async () => {
@@ -157,7 +158,7 @@ test("merge keeps offer-keyed claims, not just the provider id", async () => {
   assert.equal(merged["mc-monthly"].monthly.count, 1);
 });
 test("an in-flight write is durable and resumes after a page reload", async () => {
-  const { createPerksSyncController, readPendingPerksSyncState, PERKS_SYNC_PENDING_KEY } = await import(MODULE);
+  const { createPerksSyncController, readPendingPerksSyncState, perksSyncQueueKey } = await import(MODULE);
   const store = storage();
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -189,10 +190,10 @@ test("an in-flight write is durable and resumes after a page reload", async () =
 });
 
 test("a pending write from account A is never replayed to account B", async () => {
-  const { createPerksSyncController, writePendingPerksSync, readPendingPerksSyncState, PERKS_SYNC_PENDING_KEY } = await import(MODULE);
+  const { createPerksSyncController, writePendingPerksSync, readPendingPerksSyncState, perksSyncQueueKey } = await import(MODULE);
   const store = storage();
   writePendingPerksSync(store, { schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 1 } } } }, "user-a", "inflight");
-  assert.ok(store.getItem(PERKS_SYNC_PENDING_KEY));
+  assert.ok(store.getItem(perksSyncQueueKey("user-a")));
   assert.equal(readPendingPerksSyncState(store, "user-b"), null);
   const sent = [];
   const controller = createPerksSyncController({
@@ -235,4 +236,40 @@ test("a stopped account's late success cannot clear the next account's queue", a
   assert.equal(pending.state, "inflight");
   assert.equal(pending.payload.providers.b.daily.count, 2);
   releaseB();
+});
+test("A's offline queue survives B's successful sync and resumes when A returns", async () => {
+  const { createPerksSyncController, writePendingPerksSync, readPendingPerksSyncState, perksSyncQueueKey } = await import(MODULE);
+  const store = storage();
+  const aPayload = { schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 1 } } }, backfill: { schema: 2, cards: {}, removed: {}, revisions: {} } };
+  writePendingPerksSync(store, aPayload, "user-a", "pending");
+
+  const bSent = [];
+  const b = createPerksSyncController({ storage: store, owner: "user-b", send: async (payload) => { bSent.push(payload); } });
+  b.enqueue({ schema: 3, providers: { b: { daily: { last: "2026-12-05", count: 2 } } }, backfill: { schema: 2, cards: {}, removed: {}, revisions: {} } });
+  await tick();
+  await tick();
+  assert.equal(bSent.length, 1, "B syncs its own queue");
+  assert.equal(readPendingPerksSyncState(store, "user-b"), null);
+  assert.ok(store.getItem(perksSyncQueueKey("user-a")), "B must not clear A's queue");
+
+  const aSent = [];
+  const a = createPerksSyncController({ storage: store, owner: "user-a", send: async (payload) => { aSent.push(payload); } });
+  a.resume();
+  await tick();
+  await tick();
+  assert.equal(aSent.length, 1, "A resumes its own queue");
+  assert.equal(aSent[0].providers.a.daily.count, 1);
+  assert.equal(readPendingPerksSyncState(store, "user-a"), null);
+});
+test("a duplicate old backfill submit keeps the newer re-add revision", async () => {
+  const { mergePerkBackfill } = await import(MODULE);
+  const current = {
+    schema: 2,
+    cards: { devin: "2026-11-01" },
+    removed: {},
+    revisions: { devin: "2026-12-05T03:00:00.000Z" },
+  };
+  const merged = mergePerkBackfill(current, { schema: 1, cards: { devin: "2026-11-01" } });
+  assert.equal(merged.cards.devin, "2026-11-01");
+  assert.equal(merged.revisions.devin, "2026-12-05T03:00:00.000Z");
 });

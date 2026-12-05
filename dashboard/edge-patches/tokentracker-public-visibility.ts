@@ -89,7 +89,7 @@ function mergeClaimEntry(current: unknown, incoming: unknown): ClaimEntry | null
   return entry;
 }
 
-type BackfillEvent = { card: string | null; tombstone: string | null; time: number };
+type BackfillEvent = { card: string | null; tombstone: string | null; time: number; revision: string | null };
 
 function backfillEvent(blob: unknown, id: string): BackfillEvent | null {
   if (!isRecord(blob)) return null;
@@ -101,7 +101,12 @@ function backfillEvent(blob: unknown, id: string): BackfillEvent | null {
   const revision = typeof revisions[id] === "string" && Number.isFinite(Date.parse(revisions[id])) ? revisions[id] : null;
   if (!card && !tombstone) return null;
   const rawTime = revision ? Date.parse(revision) : tombstone ? Date.parse(tombstone) : Date.parse(card + "T00:00:00Z");
-  return { card, tombstone, time: Number.isFinite(rawTime) ? rawTime : 0 };
+  return {
+    card,
+    tombstone,
+    time: Number.isFinite(rawTime) ? rawTime : 0,
+    revision: revision || tombstone || (card ? card + "T00:00:00Z" : null),
+  };
 }
 
 /** Tombstone-aware backfill merge: newer event wins; tie → deletion wins. */
@@ -129,11 +134,10 @@ function mergeBackfill(current: unknown, incoming: unknown): Record<string, unkn
     else winner = right.time > left.time ? right : left;
     if (winner.tombstone) {
       removed[id] = winner.tombstone;
-      revisions[id] = winner.tombstone;
     } else if (winner.card) {
       cards[id] = winner.card;
-      revisions[id] = winner.card + "T00:00:00Z";
     }
+    if (winner.revision) revisions[id] = winner.revision;
   }
   if (!Object.keys(cards).length && !Object.keys(removed).length) return null;
   return { schema: 2, cards, removed, revisions };
@@ -235,7 +239,7 @@ async function saveClaimsWithCas(
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const { data: current, error: readError } = await client.database
       .from("tokentracker_user_settings")
-      .select("perks_claims, updated_at")
+      .select("perks_claims, updated_at, claims_revision")
       .eq("user_id", userId)
       .maybeSingle();
     if (readError) throw readError;
@@ -246,27 +250,32 @@ async function saveClaimsWithCas(
       throw tooLarge;
     }
     const stamp = new Date().toISOString();
-    let update = client.database
+    if (!current) {
+      // First writer: INSERT-only. A unique-key conflict means another device
+      // created the row between our read and insert; loop and CAS instead of
+      // replacing its payload with an upsert.
+      const { error: insertError } = await client.database
+        .from("tokentracker_user_settings")
+        .insert([{ user_id: userId, perks_claims: merged, updated_at: stamp, claims_revision: 1 }]);
+      if (insertError) {
+        if ((insertError as { code?: string }).code === "23505") continue;
+        throw insertError;
+      }
+      continue;
+    }
+
+    // claims_revision is the explicit version. It cannot collide when two
+    // writes share a millisecond, unlike updated_at.
+    const version = Number.isSafeInteger(Number(current.claims_revision)) ? Number(current.claims_revision) : 0;
+    const { data: updatedRows, error: updateError } = await client.database
       .from("tokentracker_user_settings")
-      .update({ perks_claims: merged, updated_at: stamp })
-      .eq("user_id", userId);
-    if (current?.updated_at) update = update.eq("updated_at", current.updated_at);
-    const { data: updatedRows, error: updateError } = await update.select("user_id");
+      .update({ perks_claims: merged, updated_at: stamp, claims_revision: version + 1 })
+      .eq("user_id", userId)
+      .eq("claims_revision", version)
+      .select("user_id");
     if (updateError) throw updateError;
     const changed = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0);
     if (changed > 0) return merged;
-
-    // No settings row yet: create it once. A concurrent create is retried by
-    // the loop, where the row now exists and the CAS path applies.
-    if (!current) {
-      const { error: insertError } = await client.database.from("tokentracker_user_settings").upsert(
-        { user_id: userId, perks_claims: merged, updated_at: stamp },
-        { onConflict: "user_id" },
-      );
-      // Do not return the local merge: another device may have created the row
-      // concurrently. Loop once more so the CAS path re-reads and merges both.
-      if (!insertError) continue;
-    }
   }
   const conflict = new Error("Concurrent claim update");
   (conflict as { status?: number }).status = 409;

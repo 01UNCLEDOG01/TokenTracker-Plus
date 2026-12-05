@@ -176,6 +176,7 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // contiguous public ranks, filtered counts, anonymous identity stripping.
     // The reader now calls leaderboard_public_page() and fails closed without it.
     {id:"34-leaderboard-public-privacy",sql:read("migrations/20261205120000_leaderboard-public-privacy-gate.sql")},
+    {id:"35-claims-revision",sql:read("migrations/20261205120200_claims-revision.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

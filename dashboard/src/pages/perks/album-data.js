@@ -11,20 +11,69 @@ import { perkDaysLeft } from "../../lib/perks-time.mjs";
 
 export { perkDaysLeft };
 
-export function readPerksClaims() {
+// Per-account storage (2026-12-05 review J). A shared browser must never
+// merge account A's local ledger into account B. Signed-in writes go only to
+// the scoped key; the legacy global key is treated as anonymous/unassigned and
+// is never adopted by a signed-in account.
+export function perkClaimsStorageKey(owner = null) {
+  const scope = owner ? "user:" + encodeURIComponent(String(owner)) : "anonymous";
+  return PERKS_CLAIMS_KEY + ":" + scope;
+}
+
+function archiveLegacyClaimsForAnonymous() {
   try {
+    const legacy = window?.localStorage?.getItem(PERKS_CLAIMS_KEY);
+    const anonymousKey = perkClaimsStorageKey(null);
+    if (legacy == null || window?.localStorage?.getItem(anonymousKey) != null) return;
+    const parsed = normalizePerkClaims(JSON.parse(legacy), PERK_PROVIDERS);
+    if (Object.keys(parsed).length) writePerksClaims(parsed, null);
+  } catch { /* best-effort archive */ }
+}
+
+export function readPerksClaims(owner = null) {
+  try {
+    archiveLegacyClaimsForAnonymous();
+    // Anonymous scope prefers the legacy global key (which is also mirrored on
+    // every anonymous write) so existing installs and tests keep reading the
+    // same record. Signed-in accounts never look at it.
+    if (!owner) {
+      const raw = window?.localStorage?.getItem(PERKS_CLAIMS_KEY);
+      if (raw != null) {
+        const parsed = normalizePerkClaims(JSON.parse(raw), PERK_PROVIDERS);
+        if (Object.keys(parsed).length) {
+          writePerksClaims(parsed, null);
+          return parsed;
+        }
+      }
+    }
+    const scopedKey = perkClaimsStorageKey(owner);
+    const scopedRaw = window?.localStorage?.getItem(scopedKey);
+    if (scopedRaw != null) {
+      const parsed = normalizePerkClaims(JSON.parse(scopedRaw), PERK_PROVIDERS);
+      // 损坏的 v3 载荷解析为空时仍尝试迁移链，别把旧记录静默清掉。
+      if (Object.keys(parsed).length) return parsed;
+      return {};
+    }
+    // Only the anonymous scope may inherit the legacy global key. A signed-in
+    // account's ownership is unknown, so it must not claim that history.
+    if (owner) return null;
     const raw = window?.localStorage?.getItem(PERKS_CLAIMS_KEY);
     if (raw != null) {
       const parsed = normalizePerkClaims(JSON.parse(raw), PERK_PROVIDERS);
-      // 损坏的 v3 载荷解析为空时仍尝试迁移链，别把旧记录静默清掉。
-      if (Object.keys(parsed).length) return parsed;
+      if (Object.keys(parsed).length) {
+        writePerksClaims(parsed, null);
+        return parsed;
+      }
     }
     // Migration chain: v2 ({cycle: date}) first, then the older v1 ({id: date}).
     for (const legacyKey of [PERKS_LEGACY_CLAIMS_KEY, PERKS_V1_CLAIMS_KEY]) {
       const legacy = window?.localStorage?.getItem(legacyKey);
       if (legacy != null) {
         const migrated = migrateLegacyPerkClaims(JSON.parse(legacy), PERK_PROVIDERS);
-        if (Object.keys(migrated).length) return migrated;
+        if (Object.keys(migrated).length) {
+          writePerksClaims(migrated, null);
+          return migrated;
+        }
       }
     }
     return raw != null ? {} : null;
@@ -33,9 +82,14 @@ export function readPerksClaims() {
   }
 }
 
-export function writePerksClaims(claims) {
+export function writePerksClaims(claims, owner = null) {
   try {
-    window?.localStorage?.setItem(PERKS_CLAIMS_KEY, JSON.stringify({ schema: 3, providers: claims }));
+    const payload = JSON.stringify({ schema: 3, providers: claims });
+    window?.localStorage?.setItem(perkClaimsStorageKey(owner), payload);
+    // Keep the legacy key as the anonymous mirror so existing unsigned-in
+    // installs and older builds still see their data. Never write it for a
+    // signed-in account.
+    if (!owner) window?.localStorage?.setItem(PERKS_CLAIMS_KEY, payload);
     return true;
   } catch {
     // 私密模式等存储不可用时静默降级：标记仅本次会话生效
@@ -46,23 +100,45 @@ export function writePerksClaims(claims) {
 // 装机前补录桶读写（{ schema: 1, cards: { [cardId]: "YYYY-MM-DD"(补录日) } }，
 // 语义与口径见 perks-claims.mjs）。损坏/异形载荷按空桶处理——补录只是收集
 // 标记，丢了不伤账本。归一化（剔除未知 id/未来日期）由调用方做。
-export function readPerkBackfill() {
+export function perkBackfillStorageKey(owner = null) {
+  const scope = owner ? "user:" + encodeURIComponent(String(owner)) : "anonymous";
+  return PERKS_BACKFILL_KEY + ":" + scope;
+}
+
+function archiveLegacyBackfillForAnonymous() {
   try {
-    const raw = window?.localStorage?.getItem(PERKS_BACKFILL_KEY);
+    const legacy = window?.localStorage?.getItem(PERKS_BACKFILL_KEY);
+    const anonymousKey = perkBackfillStorageKey(null);
+    if (legacy == null || window?.localStorage?.getItem(anonymousKey) != null) return;
+    const parsed = JSON.parse(legacy);
+    if (parsed && typeof parsed === "object" && parsed.cards) writePerkBackfill(parsed, null);
+  } catch { /* best-effort archive */ }
+}
+
+export function readPerkBackfill(owner = null) {
+  try {
+    archiveLegacyBackfillForAnonymous();
+    const scopedKey = perkBackfillStorageKey(owner);
+    let raw = owner ? window?.localStorage?.getItem(scopedKey) : window?.localStorage?.getItem(PERKS_BACKFILL_KEY);
+    if (!raw) raw = window?.localStorage?.getItem(scopedKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const ok = parsed && typeof parsed === "object" && !Array.isArray(parsed)
       && (parsed.schema === 1 || parsed.schema === 2)
       && parsed.cards && typeof parsed.cards === "object" && !Array.isArray(parsed.cards);
-    return ok ? parsed : null;
+    if (!ok) return null;
+    if (!owner && !window?.localStorage?.getItem(scopedKey)) writePerkBackfill(parsed, null);
+    return parsed;
   } catch {
     return null;
   }
 }
 
-export function writePerkBackfill(backfill) {
+export function writePerkBackfill(backfill, owner = null) {
   try {
-    window?.localStorage?.setItem(PERKS_BACKFILL_KEY, JSON.stringify(backfill));
+    const payload = JSON.stringify(backfill);
+    window?.localStorage?.setItem(perkBackfillStorageKey(owner), payload);
+    if (!owner) window?.localStorage?.setItem(PERKS_BACKFILL_KEY, payload);
     return true;
   } catch {
     // 存储不可用时静默降级：标记仅本次会话生效

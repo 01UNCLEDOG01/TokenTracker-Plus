@@ -89,3 +89,24 @@ test("offer ids are independent claim targets and legacy cycles fold into them",
   assert.equal(next["mobileclaw-new-user"].once.count, 1);
   assert.equal(next["mobileclaw-daily"].daily.count, 1, "claiming one offer does not touch another");
 });
+test("backfill normalization uses the revision time, not the claim date", async () => {
+  const { normalizePerkBackfill } = await import(CLAIMS);
+  const providers = [{ id: "devin" }];
+  const readded = normalizePerkBackfill({
+    schema: 2,
+    cards: { devin: "2026-11-01" },
+    removed: { devin: "2026-12-05T02:00:00.000Z" },
+    revisions: { devin: "2026-12-05T03:00:00.000Z" },
+  }, providers);
+  assert.equal(readded.cards.devin, "2026-11-01");
+  assert.equal(readded.revisions.devin, "2026-12-05T03:00:00.000Z");
+
+  const removed = normalizePerkBackfill({
+    schema: 2,
+    cards: { devin: "2026-11-01" },
+    removed: { devin: "2026-12-05T04:00:00.000Z" },
+    revisions: { devin: "2026-12-05T03:00:00.000Z" },
+  }, providers);
+  assert.equal(removed.cards.devin, undefined);
+  assert.equal(removed.removed.devin, "2026-12-05T04:00:00.000Z");
+});

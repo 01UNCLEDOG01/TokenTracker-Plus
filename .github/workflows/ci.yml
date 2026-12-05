@@ -77,6 +77,7 @@ jobs:
           src/ui/foundation/BotAnimated.test.jsx
           src/lib/pets-api.test.js
           src/pages/PerksPage.test.jsx
+          src/pages/PerksPage.account-isolation.test.jsx
           src/lib/perks-claims.test.js
 
       # Same checks as `npm run ci:local` (test + validate:fast), with the

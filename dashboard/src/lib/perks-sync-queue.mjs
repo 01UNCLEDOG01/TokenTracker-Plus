@@ -16,7 +16,14 @@
 // devices editing different perks both survive and the same perk never loses
 // its higher lifetime count.
 
-export const PERKS_SYNC_PENDING_KEY = "tokentracker.perks.sync.v1";
+export const PERKS_SYNC_PENDING_KEY = "tokentracker.perks.sync.v1"; // legacy, unassigned
+export const PERKS_SYNC_QUEUE_PREFIX = "tokentracker.perks.sync.v2";
+
+/** One durable queue per account; anonymous gets its own namespace. */
+export function perksSyncQueueKey(owner = null) {
+  const scope = owner ? "user:" + encodeURIComponent(String(owner)) : "anonymous";
+  return PERKS_SYNC_QUEUE_PREFIX + ":" + scope;
+}
 
 const CYCLES = new Set(["daily", "monthly", "once"]);
 
@@ -126,7 +133,12 @@ function backfillEvent(blob, id) {
     : tombstone
       ? Date.parse(tombstone)
       : Date.parse(card + "T00:00:00Z");
-  return { card, tombstone, time: Number.isFinite(time) ? time : 0 };
+  return {
+    card,
+    tombstone,
+    time: Number.isFinite(time) ? time : 0,
+    revision: revision || tombstone || (card ? card + "T00:00:00Z" : null),
+  };
 }
 
 /**
@@ -157,8 +169,7 @@ export function mergePerkBackfill(local, remote) {
     else winner = right.time > left.time ? right : left;
     if (winner.tombstone) removed[id] = winner.tombstone;
     else if (winner.card) cards[id] = winner.card;
-    if (winner.tombstone) revisions[id] = winner.tombstone;
-    else if (winner.card) revisions[id] = winner.card + "T00:00:00Z";
+    if (winner.revision) revisions[id] = winner.revision;
   }
   return { schema: 2, cards, removed, revisions };
 }
@@ -185,13 +196,12 @@ export function perksClaimsSignature(claims, backfill) {
 
 export function readPendingPerksSync(storage, owner = null) {
   try {
-    const raw = storage?.getItem?.(PERKS_SYNC_PENDING_KEY);
+    const raw = storage?.getItem?.(perksSyncQueueKey(owner));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.schema !== 1 || !isRecord(parsed.payload)) return null;
-    // A pending write belongs to one account. Never replay another user's
-    // claims into the signed-in account after an account switch.
     if (owner && parsed.owner && parsed.owner !== owner) return null;
+    if (!owner && parsed.owner) return null;
     return parsed.payload;
   } catch {
     return null;
@@ -200,8 +210,9 @@ export function readPendingPerksSync(storage, owner = null) {
 
 export function writePendingPerksSync(storage, payload, owner = null, state = "pending") {
   try {
-    if (!payload) storage?.removeItem?.(PERKS_SYNC_PENDING_KEY);
-    else storage?.setItem?.(PERKS_SYNC_PENDING_KEY, JSON.stringify({ schema: 1, owner, state, payload }));
+    const key = perksSyncQueueKey(owner);
+    if (!payload) storage?.removeItem?.(key);
+    else storage?.setItem?.(key, JSON.stringify({ schema: 1, owner, state, payload }));
   } catch {
     /* storage unavailable: the in-memory queue still works for this session */
   }
@@ -210,11 +221,12 @@ export function writePendingPerksSync(storage, payload, owner = null, state = "p
 /** Read the persisted queue state (pending / inflight) for tests and recovery UI. */
 export function readPendingPerksSyncState(storage, owner = null) {
   try {
-    const raw = storage?.getItem?.(PERKS_SYNC_PENDING_KEY);
+    const raw = storage?.getItem?.(perksSyncQueueKey(owner));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.schema !== 1 || !isRecord(parsed.payload)) return null;
     if (owner && parsed.owner && parsed.owner !== owner) return null;
+    if (!owner && parsed.owner) return null;
     return { state: parsed.state === "inflight" ? "inflight" : "pending", payload: parsed.payload };
   } catch {
     return null;

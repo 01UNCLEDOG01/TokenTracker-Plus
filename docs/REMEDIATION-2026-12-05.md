@@ -96,7 +96,7 @@
 
 **部署顺序（必须）**
 
-1. 托管库执行 20261205120000 与 20261205120100 两个迁移。
+1. 托管库执行 20261205120000、20261205120100 与 20261205120200 两个迁移。
 2. 部署 edge：tokentracker-leaderboard、tokentracker-leaderboard-profile、tokentracker-badge-svg、tokentracker-embed-svg、tokentracker-public-visibility。
 3. 构建并发布 dashboard。
 4. 自托管：安装器执行步骤 34；权限迁移仅托管侧执行（安装器的 REVOKE 解析限制已在 manifest 注释说明，函数本身仍做脱敏）。
@@ -170,8 +170,8 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 | 命令 | 结果 |
 |---|---|
-| npm test | 5023 个测试，4999 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
-| npm --prefix dashboard run test | 170 个文件，1535 个测试全部通过 |
+| npm test | 5028 个测试，5004 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
+| npm --prefix dashboard run test | 171 个文件，1536 个测试全部通过 |
 | npm --prefix dashboard run typecheck | 通过 |
 | npm --prefix dashboard run lint | 通过 |
 | npm --prefix dashboard run build | 通过 |
@@ -247,13 +247,43 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **补充测试结果**
 
-- npm test：5023 个测试，4999 通过，24 跳过，0 失败
-- dashboard 测试：170 个文件、1535 个测试全部通过
+- npm test：5028 个测试，5004 通过，24 跳过，0 失败
+- dashboard 测试：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 全部通过
 
 **仍需部署验证**
 
-- 托管库必须先执行 20261205120000 与 20261205120100，再部署 edge；否则榜单 reader 会 fail-closed 503。
+- 托管库必须先执行 20261205120000、20261205120100 与 20261205120200，再部署 edge；否则榜单 reader 会 fail-closed 503。
 - 自托管安装器步骤 34 已注册；权限迁移仍只用于托管侧。
 - CAS 的并发测试是在内存 mock 上验证协议与重试路径；生产多设备并发仍建议在部署后做一次真实双设备冒烟。
 - 匿名字段白名单已在 PGlite 数据库层验证；托管 PostgREST 的实际响应建议部署后再抓一次。
+## 十一、第三轮审查补修（J–M）
+
+| 编号 | 根因 | 修复 | 回归测试 |
+|---|---|---|---|
+| J | 领取账本/补录使用全局 localStorage 键，切换账号会把前一账号的本地数据带入新账号 | 按稳定用户 ID 命名空间：claims/backfill 使用 user:<id> 键；未登录使用 anonymous；旧全局键只做匿名归档，不归属登录账号；PerksPage 在账号切换时重置内存状态与基线；迟到请求不再更新新账号状态 | 真实 React A→退出→B→A 流程；本地存储隔离单测；旧全局键保留且只进入 anonymous |
+| K | 补录合并把新增事件的 revisions 改成补录日期零点 | 合并保留获胜事件的真实 revision；normalize 用 revision 与删除时间比较，而不是补录日期；删除/重加/旧客户端重复提交均保持最新操作 | 客户端 merge；真实 edge handler 的 add→sync→remove→sync→re-add→旧客户端重复；normalize revision |
+| L | 首次创建 settings 行仍用 upsert，可能覆盖另一台设备刚插入的数据；updated_at 同毫秒无法区分 | settings 增加 claims_revision bigint；CAS 按 revision 条件更新；首次创建改 insert-only，23505 冲突重读后 CAS；同毫秒写入由 revision 区分 | 首次创建双方插入；同 updated_at 并发不同权益；顺序反转；并发重试用尽 |
+| M | 队列只有一个全局 key，B 的任务可能覆盖 A 的未同步任务 | 每个账号独立队列键（user:<id> / anonymous）；legacy owner=null 任务不认作当前账号；停止的控制器不能清下一个账号的队列 | A 离线 pending → B 正常同步 → A 恢复；发送中重载；断网重试；延迟成功；账号切换 |
+
+**J–M 关键实现位置**
+
+- dashboard/src/pages/perks/album-data.js：perkClaimsStorageKey / perkBackfillStorageKey、旧全局键 anonymous 归档、owner 读写。
+- dashboard/src/pages/PerksPage.jsx：claimsOwner、账号切换重置、迟到请求 guard、owner 读写。
+- dashboard/src/lib/perks-claims.mjs：backfill schema 2 tombstone + revision 比较。
+- dashboard/src/lib/perks-sync-queue.mjs：perksSyncQueueKey + inflight 持久化。
+- dashboard/edge-patches/tokentracker-public-visibility.ts：claims_revision CAS、insert-only 首次创建、revision 合并。
+- migrations/20261205120200_claims-revision.sql：claims_revision 列（独立迁移，避免改动已安装步骤的 checksum）。
+
+**第三轮测试结果**
+
+- npm test：5028 个测试，5004 通过，24 跳过，0 失败
+- dashboard：171 个文件、1536 个测试全部通过
+- typecheck / lint / build / validate:fast 11/11 / validate:perks 通过
+- CI：待本轮推送后重新运行（上一轮 38012ffd 的四项检查已全绿；本轮改动会重新触发）
+
+**跨账号迁移说明**
+
+- 旧全局 `tokentracker.perks.claims.v3` 与 `tokentracker.perks.backfill.v1` 不删除；首次读取时复制到 anonymous 命名空间，登录账号不会读取它们。
+- 登录账号首次没有自己的 scoped 键时从空账本开始，随后与自己的云端记录合并；不会把旧全局键或另一个账号的 scoped 键合并进来。
+- 旧 `tokentracker.perks.sync.v1` 队列键保留但不再被登录账号认领；新队列按账号分别写入 `tokentracker.perks.sync.v2:user:<id>`。

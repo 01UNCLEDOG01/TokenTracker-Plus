@@ -19,10 +19,12 @@ function createChain(table, state) {
       if (mode === "update") {
         const current = state.row;
         const matches = current
+          && (filters.claims_revision === undefined || Number(filters.claims_revision) === Number(current.claims_revision ?? 0))
           && (!filters.updated_at || filters.updated_at === current.updated_at)
           && (!filters.user_id || filters.user_id === userId);
         if (!matches) return Promise.resolve({ data: [], error: null });
         state.row = { ...current, ...patch };
+        if (state.freezeUpdatedAt) state.row.updated_at = current.updated_at;
         return Promise.resolve({ data: [{ user_id: userId }], error: null });
       }
       return chain;
@@ -30,10 +32,22 @@ function createChain(table, state) {
     eq(key, value) { filters[key] = value; return chain; },
     is() { return chain; },
     update(next) { mode = "update"; patch = next; return chain; },
+    insert(rows) {
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      if (state.row) return Promise.resolve({ data: null, error: { code: "23505", message: "duplicate key" } });
+      state.row = { ...row };
+      state.writes.push({ table, row });
+      return Promise.resolve({ data: [row], error: null });
+    },
     async maybeSingle() {
       if (table === "tokentracker_user_settings") {
         if (state.beforeRead) await state.beforeRead();
-        return { data: state.row ? { perks_claims: state.row.perks_claims, updated_at: state.row.updated_at } : null, error: null };
+        return {
+          data: state.row
+            ? { perks_claims: state.row.perks_claims, updated_at: state.row.updated_at, claims_revision: state.row.claims_revision ?? 0 }
+            : null,
+          error: null,
+        };
       }
       return { data: null, error: null };
     },
@@ -172,14 +186,38 @@ test("backfill add -> sync -> cancel -> sync -> relogin stays cancelled", async 
   assert.equal(oldClient.status, 200);
   relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
   assert.equal(relogin.cards.devin, undefined, "an old cached card cannot resurrect the backfill");
+
+  // Re-add after the delete: the claim date may be the original November date,
+  // but the revision must stay the real re-add time so a duplicated old submit
+  // cannot win.
+  local = togglePerkBackfill(relogin, "devin", "2026-11-01", "2026-12-05T03:00:00.000Z");
+  assert.equal((await post(handler, { schema: 3, providers: {}, backfill: local })).status, 200);
+  relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
+  assert.equal(relogin.cards.devin, "2026-11-01");
+  assert.equal(relogin.removed.devin, undefined);
+  assert.equal(relogin.revisions.devin, "2026-12-05T03:00:00.000Z", "revision keeps the re-add time, not the claim date");
+
+  const duplicateOld = await post(handler, {
+    schema: 3,
+    providers: {},
+    backfill: { schema: 1, cards: { devin: "2026-11-01" } },
+  });
+  assert.equal(duplicateOld.status, 200);
+  relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
+  assert.equal(relogin.cards.devin, "2026-11-01", "old duplicate submit does not delete the newer re-add");
+  assert.equal(relogin.revisions.devin, "2026-12-05T03:00:00.000Z");
 });
 
 test("two devices writing different claims from the same version both survive", async () => {
   const state = {
     row: {
       updated_at: "2026-12-05T00:00:00.000Z",
+      claims_revision: 0,
       perks_claims: { schema: 3, providers: { base: { daily: { last: "2026-12-04", count: 1 } } } },
     },
+    // Both writes keep the same updated_at; only claims_revision distinguishes
+    // them, proving the same-millisecond case is handled.
+    freezeUpdatedAt: true,
     writes: [],
   };
   let reads = 0;
@@ -234,4 +272,28 @@ test("an explicit null still clears the ledger", async () => {
   const response = await post(handler, null);
   assert.equal(response.status, 200);
   assert.equal(state.row.perks_claims, null);
+});
+test("two devices creating the first settings row both survive an insert conflict", async () => {
+  const state = { row: null, writes: [] };
+  let reads = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  state.beforeRead = async () => {
+    reads += 1;
+    if (reads <= 2) {
+      if (reads === 2) release();
+      await gate;
+    }
+  };
+  const handler = await loadHandler(state);
+  const [a, b] = await Promise.all([
+    post(handler, { schema: 3, providers: { first: { daily: { last: "2026-12-05", count: 1 } } } }),
+    post(handler, { schema: 3, providers: { second: { once: { last: "2026-12-05", count: 1 } } } }),
+  ]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(state.row.perks_claims.providers.first.daily.count, 1);
+  assert.equal(state.row.perks_claims.providers.second.once.count, 1);
+  assert.equal(Number(state.row.claims_revision) >= 1, true);
+  assert.equal(reads >= 3, true, "the losing insert must re-read and CAS");
 });

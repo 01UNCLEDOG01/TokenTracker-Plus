@@ -66,6 +66,12 @@ export function PerksPage() {
   // 领取记录绑定账号（站主 2026-11-12）：本地立即生效，云端走可靠队列
   // （站主 2026-12-05：旧实现用 claimsSyncBusy 直接丢写入，连续领取会漏同步）。
   const auth = useInsforgeAuth();
+  // J: local ledgers are namespaced by the stable account id. Signed-out data
+  // lives in the anonymous namespace; a signed-in account never adopts the
+  // legacy global key (whose owner is unknown).
+  const claimsOwner = auth?.signedIn ? (auth?.user?.id || null) : null;
+  const claimsOwnerRef = useRef(claimsOwner);
+  claimsOwnerRef.current = claimsOwner;
   const claimsSyncAdopted = useRef(false);
   const syncController = useRef(null);
   const syncBaseline = useRef(null);
@@ -74,7 +80,21 @@ export function PerksPage() {
   // Conflict-aware write: read the server blob, merge by claim count, then
   // write. A device that edited a different perk keeps its edit; the same perk
   // keeps the higher lifetime count instead of last-writer-wins.
+  useEffect(() => {
+    // Account switch: replace in-memory state with that account's own local
+    // ledger before any server read. A's in-memory claims must not be visible
+    // to B for even one render.
+    unsavedClaims.current = null;
+    setClaims(readPerksClaims(claimsOwner) ?? {});
+    setBackfill(normalizePerkBackfill(readPerkBackfill(claimsOwner), PERK_PROVIDERS));
+    claimsSyncAdopted.current = false;
+    syncBaseline.current = null;
+  }, [claimsOwner]);
+
   const sendClaims = async (payload) => {
+    // A late A request may finish after B signs in. It may still write with A's
+    // token, but it must not update B's in-memory claims or baseline.
+    const ownerAtStart = claimsOwner;
     const token = await auth?.getAccessToken?.();
     if (!token) {
       const error = new Error("not signed in");
@@ -90,13 +110,17 @@ export function PerksPage() {
       const merged = mergePerkClaims(payload.providers, remoteClaims, PERK_PROVIDERS);
       const mergedBackfill = mergePerkBackfill(payload.backfill, remoteBackfill);
       outgoing = { schema: 3, providers: merged, backfill: mergedBackfill };
-      setClaims(merged);
-      writePerksClaims(merged);
-      setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
-      writePerkBackfill(mergedBackfill);
+      writePerksClaims(merged, ownerAtStart);
+      writePerkBackfill(mergedBackfill, ownerAtStart);
+      if (ownerAtStart === claimsOwnerRef.current) {
+        setClaims(merged);
+        setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
+      }
     }
     await setPublicVisibility({ accessToken: token, perks_claims: outgoing });
-    syncBaseline.current = perksClaimsSignature(outgoing.providers, outgoing.backfill);
+    if (ownerAtStart === claimsOwnerRef.current) {
+      syncBaseline.current = perksClaimsSignature(outgoing.providers, outgoing.backfill);
+    }
   };
   const sendClaimsRef = useRef(sendClaims);
   sendClaimsRef.current = sendClaims;
@@ -157,7 +181,10 @@ export function PerksPage() {
         if (!alive) return;
         const serverClaims = normalizePerkClaims(data?.perks_claims, PERK_PROVIDERS);
         const serverBackfill = normalizePerkBackfill(data?.perks_claims?.backfill, PERK_PROVIDERS);
-        const localClaims = unsavedClaims.current ?? readPerksClaims() ?? claims;
+        // Never fall back to the previous render's claims state: on an account
+        // switch that state still belongs to the previous account. No scoped
+        // local ledger means this account starts empty locally.
+        const localClaims = unsavedClaims.current ?? readPerksClaims(claimsOwnerRef.current) ?? {};
         const merged = mergePerkClaims(localClaims, serverClaims, PERK_PROVIDERS);
         const mergedBackfill = mergePerkBackfill(backfillRef.current, serverBackfill);
         claimsSyncAdopted.current = true;
@@ -165,16 +192,16 @@ export function PerksPage() {
         // the server does not have yet is merged in and queued below.
         syncBaseline.current = perksClaimsSignature(serverClaims, serverBackfill);
         setClaims(merged);
-        writePerksClaims(merged);
+        writePerksClaims(merged, claimsOwnerRef.current);
         setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
-        writePerkBackfill(mergedBackfill);
+        writePerkBackfill(mergedBackfill, claimsOwnerRef.current);
         if (perksClaimsSignature(merged, mergedBackfill) !== syncBaseline.current) {
           pushClaimsToServer(merged, mergedBackfill);
         }
       } catch { /* 服务端不可达时保持本地；队列会在恢复后重试 */ }
     })();
     return () => { alive = false; };
-  }, [auth?.signedIn, auth?.user?.id]);
+  }, [claimsOwner]);
   const [claimFilter, setClaimFilter] = useState("all");
   // 价值等级（六色）筛选：与页首图例、卡片徽标同一套口径。
   const [tierFilter, setTierFilter] = useState("all");
@@ -237,20 +264,22 @@ export function PerksPage() {
       clearTimeout(timer);
       const now = Date.now();
       setClaimDay(getPerkClaimDay(now));
-      const stored = unsavedClaims.current ?? readPerksClaims();
+      const stored = unsavedClaims.current ?? readPerksClaims(claimsOwnerRef.current);
       if (stored != null) setClaims(stored);
       timer = setTimeout(refresh, nextPerkClaimDayDelay(now));
     };
     const visible = () => { if (document.visibilityState === "visible") refresh(); };
     const storage = (event) => {
-      if (event.key == null || event.key === PERKS_CLAIMS_KEY || event.key === PERKS_LEGACY_CLAIMS_KEY || event.key === PERKS_V1_CLAIMS_KEY) refresh();
+      const key = event.key;
+      if (key == null || key === PERKS_LEGACY_CLAIMS_KEY || key === PERKS_V1_CLAIMS_KEY
+        || key === PERKS_CLAIMS_KEY || key.startsWith(PERKS_CLAIMS_KEY + ":")) refresh();
     };
     try {
       const hasLegacy = window.localStorage.getItem(PERKS_LEGACY_CLAIMS_KEY) != null
         || window.localStorage.getItem(PERKS_V1_CLAIMS_KEY) != null;
       if (window.localStorage.getItem(PERKS_CLAIMS_KEY) == null && hasLegacy) {
-        const migrated = readPerksClaims();
-        if (migrated != null) writePerksClaims(migrated);
+        const migrated = readPerksClaims(claimsOwnerRef.current);
+        if (migrated != null) writePerksClaims(migrated, claimsOwnerRef.current);
       }
     } catch { /* unavailable storage keeps the in-memory selection */ }
     refresh();
@@ -288,10 +317,10 @@ export function PerksPage() {
   const toggleClaim = (item, cycle, opts = {}, target = item) => {
     const day = getPerkClaimDay();
     const wasClaimed = isPerkClaimed(target, claims, claimDay, selectedCategory);
-    const next = togglePerkClaim(unsavedClaims.current ?? readPerksClaims() ?? claims, target, cycle, day);
+    const next = togglePerkClaim(unsavedClaims.current ?? readPerksClaims(claimsOwner) ?? claims, target, cycle, day);
     setClaimDay(day);
     setClaims(next);
-    unsavedClaims.current = writePerksClaims(next) ? null : next;
+    unsavedClaims.current = writePerksClaims(next, claimsOwner) ? null : next;
     pushClaimsToServer(next);
     if (!wasClaimed) {
       // Album minis are keyed by provider + cycle; keep the flip target stable
@@ -316,11 +345,11 @@ export function PerksPage() {
   // （月领限本月内），计数与连击不变——只修日期，不修次数。
   const adjustClaimDate = (item, cycle, date) => {
     const day = getPerkClaimDay();
-    const next = setPerkClaimDate(unsavedClaims.current ?? readPerksClaims() ?? claims, item, cycle, date, day);
+    const next = setPerkClaimDate(unsavedClaims.current ?? readPerksClaims(claimsOwner) ?? claims, item, cycle, date, day);
     if (next === (unsavedClaims.current ?? claims)) return;
     setClaimDay(day);
     setClaims(next);
-    unsavedClaims.current = writePerksClaims(next) ? null : next;
+    unsavedClaims.current = writePerksClaims(next, claimsOwner) ? null : next;
     pushClaimsToServer(next);
   };
 
@@ -330,7 +359,7 @@ export function PerksPage() {
     const day = getPerkClaimDay();
     const next = togglePerkBackfill(backfillRef.current, item.id, day);
     setBackfill(normalizePerkBackfill(next, PERK_PROVIDERS));
-    writePerkBackfill(next);
+    writePerkBackfill(next, claimsOwner);
     pushClaimsToServer(unsavedClaims.current ?? claims, next);
   };
 

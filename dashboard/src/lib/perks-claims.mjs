@@ -368,8 +368,13 @@ export function normalizePerkBackfill(value, providers) {
   if (schema === 2 && isRecord(value.removed)) {
     for (const [id, at] of Object.entries(value.removed)) {
       if (!ids.has(id) || typeof at !== "string" || !Number.isFinite(Date.parse(at))) continue;
-      // A tombstone only survives when it is newer than the surviving card.
-      if (cards[id] && Date.parse(at) <= Date.parse(cards[id] + "T00:00:00Z")) continue;
+      // Compare the deletion against the card's last REVISION, not the
+      // backfilled claim date: a re-add can reuse an old claim date but still
+      // be the newest operation.
+      const cardRevision = revisions[id]
+        ? Date.parse(revisions[id])
+        : (cards[id] ? Date.parse(cards[id] + "T00:00:00Z") : 0);
+      if (cards[id] && Date.parse(at) <= cardRevision) continue;
       delete cards[id];
       removed[id] = at;
       revisions[id] = [revisions[id], at].filter(Boolean).sort().pop();

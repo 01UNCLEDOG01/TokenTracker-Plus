@@ -20,6 +20,7 @@
 ALTER TABLE public.tokentracker_leaderboard_snapshots
   ADD COLUMN IF NOT EXISTS is_public boolean;
 
+
 CREATE OR REPLACE FUNCTION public.leaderboard_public_page(
   p_period text,
   p_from_day date,
