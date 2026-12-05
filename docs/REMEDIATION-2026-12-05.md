@@ -170,7 +170,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 | 命令 | 结果 |
 |---|---|
-| npm test | 5022 个测试，4998 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
+| npm test | 5023 个测试，4999 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
 | npm --prefix dashboard run test | 170 个文件，1535 个测试全部通过 |
 | npm --prefix dashboard run typecheck | 通过 |
 | npm --prefix dashboard run lint | 通过 |
@@ -247,7 +247,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **补充测试结果**
 
-- npm test：5022 个测试，4998 通过，24 跳过，0 失败
+- npm test：5023 个测试，4999 通过，24 跳过，0 失败
 - dashboard 测试：170 个文件、1535 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 全部通过
 
