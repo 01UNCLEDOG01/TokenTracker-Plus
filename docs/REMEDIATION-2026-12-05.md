@@ -170,8 +170,8 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 | 命令 | 结果 |
 |---|---|
-| npm test | 5015 个测试，4991 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
-| npm --prefix dashboard run test | 170 个文件，1534 个测试全部通过 |
+| npm test | 5022 个测试，4998 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
+| npm --prefix dashboard run test | 170 个文件，1535 个测试全部通过 |
 | npm --prefix dashboard run typecheck | 通过 |
 | npm --prefix dashboard run lint | 通过 |
 | npm --prefix dashboard run build | 通过 |
@@ -227,3 +227,31 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - PR：https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/10
 
 回滚建议：按提交逆序 revert 即可；数据库迁移可保留（附加列与只读 RPC），edge 函数回滚后旧接口仍可工作，但会失去实时隐私门禁，不建议在隐私修复后回滚 P0。
+## 十、第二轮审查补修（A–I）
+
+本节对应 PR #10 独立审查意见；只做定向补修，没有扩大其余 81 家福利的结构改造。
+
+| 编号 | 根因 | 修复文件 | 回归测试 |
+|---|---|---|---|
+| A | 弹窗内 onToggleOffer 用了作用域外变量 item，点击独立权益会 ReferenceError | PerksPage.jsx 改为 previewItem | PerksPage.test.jsx「弹窗内独立权益可领取」：真实打开 MobileClaw/CodeArts 弹窗并点击领取 |
+| B | mergeClaimEntry 只在双方 cleared 相同时保留撤销，单设备领取→取消被服务器旧记录抹掉 | perks-claims.mjs、perks-sync-queue.mjs、tokentracker-public-visibility.ts：entry 增加 updatedAt，按最新状态决定 cleared；旧记录回退到日期比较 | perks-sync-queue.test.js 取消/再领取；perks-claims-server-merge.test.js 单设备取消 |
+| C | backfill 只做并集，撤销被下一轮/旧客户端重新加回 | perks-claims.mjs 升级 schema 2（cards/removed/revisions）；客户端与服务端都做 tombstone 合并 | 补录→同步→撤销→同步→重新登录测试；旧 v1 客户端不能复活 |
+| D | 超大/非法 perks_claims 被归一化为 null，可能清空账本 | tokentracker-public-visibility.ts：非法返回 400，超大返回 413，只有显式 null 才清空 | perks-claims-server-merge.test.js 三个非法载荷 + 超大载荷 + 显式 null |
+| E | 先读、应用层合并、再 upsert 存在并发覆盖窗口 | tokentracker-public-visibility.ts 改为 CAS：UPDATE ... WHERE updated_at=读到的版本，失败重读合并重试（最多 6 次） | 两个 POST 从同一 updated_at 并发提交不同权益，最终两者都在；读取次数证明败者重试 |
+| F | 卡册按 provider id 查 claims，offer 卡永远显示未领取，翻牌/连击/筛选错误 | perks-claims.mjs 新增 getPerkCycleClaimState；PerksPage 卡册使用它；flip key 固定为 provider:cycle | 真实弹窗领取 MobileClaw 日/月/新人；两次 CodeArts 一次性权益；翻牌与「已领取/待领取」筛选断言 |
+| G | RPC 用 to_jsonb(p) 输出整行，匿名响应仍含 id/period/live_*/models 等内部字段 | 迁移 SQL 改为显式 jsonb_build_object 字段白名单 | leaderboard-privacy.test.js 断言允许字段集合，禁止 id/period/live_*/models/is_public |
+| H | 请求中只靠内存 pending，关闭页面会丢；账号切换可能重放 | perks-sync-queue.mjs 持久化 state=inflight，确认成功才清除；owner 隔离；页面重载 resend | 发送中重载恢复；账号 A 的 pending 不会发给账号 B |
+| I | 审计脚本只看 category/offers，漏了显式 claimCycles，ZCode 显示 — | report-perks-audit.cjs 合并 claimCycles + category + offers | 重新生成清单，ZCode 行显示 daily |
+
+**补充测试结果**
+
+- npm test：5022 个测试，4998 通过，24 跳过，0 失败
+- dashboard 测试：170 个文件、1535 个测试全部通过
+- typecheck / lint / build / validate:fast 11/11 / validate:perks 全部通过
+
+**仍需部署验证**
+
+- 托管库必须先执行 20261205120000 与 20261205120100，再部署 edge；否则榜单 reader 会 fail-closed 503。
+- 自托管安装器步骤 34 已注册；权限迁移仍只用于托管侧。
+- CAS 的并发测试是在内存 mock 上验证协议与重试路径；生产多设备并发仍建议在部署后做一次真实双设备冒烟。
+- 匿名字段白名单已在 PGlite 数据库层验证；托管 PostgREST 的实际响应建议部署后再抓一次。

@@ -86,16 +86,44 @@ AS $func$
     ),
     'entries', COALESCE((
       SELECT jsonb_agg(
-        to_jsonb(p) || jsonb_build_object(
-          'rank', p.public_rank,
-          'is_anonymous', p.live_anonymous,
-          'github_url', p.live_github_url,
-          'avatar_url', p.live_avatar_url,
-          -- Defence in depth: the RPC itself never hands an anonymous
-          -- identity to the edge function, even if a caller forgets to strip.
-          'display_name', CASE WHEN p.live_anonymous THEN 'Anonymous' ELSE p.display_name END,
+        -- Explicit allow-list: never leak the snapshot PK, raw window
+        -- columns, live_* helper columns, models or any future internal column.
+        jsonb_build_object(
+          'user_id', CASE WHEN p.live_anonymous THEN NULL ELSE p.user_id END,
           'device_id', CASE WHEN p.live_anonymous THEN '' ELSE p.device_id END,
-          'user_id', CASE WHEN p.live_anonymous THEN NULL ELSE p.user_id END
+          'display_name', CASE WHEN p.live_anonymous THEN 'Anonymous' ELSE p.display_name END,
+          'avatar_url', p.live_avatar_url,
+          'github_url', p.live_github_url,
+          'rank', p.public_rank,
+          'total_tokens', p.total_tokens,
+          'estimated_cost_usd', p.estimated_cost_usd,
+          'input_tokens', p.input_tokens,
+          'output_tokens', p.output_tokens,
+          'cached_input_tokens', p.cached_input_tokens,
+          'conversation_count', p.conversation_count,
+          'gpt_tokens', p.gpt_tokens,
+          'claude_tokens', p.claude_tokens,
+          'gemini_tokens', p.gemini_tokens,
+          'cursor_tokens', p.cursor_tokens,
+          'opencode_tokens', p.opencode_tokens,
+          'openclaw_tokens', p.openclaw_tokens,
+          'hermes_tokens', p.hermes_tokens,
+          'kiro_tokens', p.kiro_tokens,
+          'copilot_tokens', p.copilot_tokens,
+          'kimi_tokens', p.kimi_tokens,
+          'zcode_tokens', p.zcode_tokens,
+          'dsh_tokens', p.dsh_tokens,
+          'trae_cn_tokens', p.trae_cn_tokens,
+          'workbuddy_tokens', p.workbuddy_tokens,
+          'workbuddy_ai_tokens', p.workbuddy_ai_tokens,
+          'antigravity_tokens', p.antigravity_tokens,
+          'qoder_tokens', p.qoder_tokens,
+          'qoder_cn_tokens', p.qoder_cn_tokens,
+          'codearts_tokens', p.codearts_tokens,
+          'agent2api_tokens', p.agent2api_tokens,
+          'other_tokens', p.other_tokens,
+          'generated_at', p.generated_at,
+          'is_anonymous', p.live_anonymous
         )
         ORDER BY p.public_rank
       )

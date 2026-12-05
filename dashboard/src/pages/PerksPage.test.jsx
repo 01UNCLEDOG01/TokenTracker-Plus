@@ -310,8 +310,8 @@ describe("PerksPage", () => {
     expect(screen.getAllByText("已领取（{{date}}）")).toHaveLength(1);
     // 领取记录绑定卡片 id，卡片排序变化不影响已保存的记录（2026-11-21 起
     // 附带月度计数 monthKey/monthCount，驱动「本月已领到」）。
-    expect(JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY)).providers).toEqual({
-      agnes: { once: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1 } },
+    expect(JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY)).providers).toMatchObject({
+      agnes: { once: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1, updatedAt: expect.any(String) } },
     });
 
     // 已领取 = 禁用（站主 2026-11-12：点了就不能再点；once 永不刷新）——
@@ -321,7 +321,7 @@ describe("PerksPage", () => {
     fireEvent.click(claimedButton);
     expect(screen.getAllByText("已领取（{{date}}）")).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY)).providers)
-      .toEqual({ agnes: { once: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1 } } });
+      .toMatchObject({ agnes: { once: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1, updatedAt: expect.any(String) } } });
   });
 
   it("领取状态筛选按钮能过滤已领取与未标记卡片", () => {
@@ -436,10 +436,10 @@ describe("PerksPage", () => {
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key: PERKS_CLAIMS_KEY })); });
     const card = screen.getByRole("heading", { name: "WorkBuddy 国内版" }).closest(".group");
     fireEvent.click(within(card).getByRole("button", { name: "今日未领取 · 标记已领取" }));
-    expect(JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY)).providers.workbuddy).toEqual({
+    expect(JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY)).providers.workbuddy).toMatchObject({
       // daily=本次新领取（带月度计数）；monthly=v2 迁移来的旧记录（无月度计数，
       // 本月口径按「last 在本月至少 1 次」兜底，见 本月已领到 用例）
-      daily: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1 },
+      daily: { last: getPerkClaimDay(), count: 1, monthKey: getPerkClaimDay().slice(0, 7), monthCount: 1, updatedAt: expect.any(String) },
       monthly: { last: getPerkClaimDay(), count: 1 },
     });
   });
@@ -1066,18 +1066,94 @@ describe("PerksPage", () => {
     expect(dialog.textContent).toContain("装 TT-plus 前领过？标记补录");
 
     fireEvent.click(screen.getByText("装 TT-plus 前领过？标记补录"));
-    // 独立桶落盘（不动 claims 的 v3 桶）
+    // 独立桶落盘（不动 claims 的 v3 桶），带 revision 供跨设备合并
     const stored = JSON.parse(localStorage.getItem(PERKS_BACKFILL_KEY));
-    expect(stored).toEqual({ schema: 1, cards: { devin: "2026-12-06" } });
+    expect(stored.schema).toBe(2);
+    expect(stored.cards).toEqual({ devin: "2026-12-06" });
+    expect(stored.removed).toEqual({});
+    expect(typeof stored.revisions.devin).toBe("string");
     // 弹窗内出现补录 chip + 撤销按钮
     expect(dialog.textContent).toContain("补录");
     expect(screen.getByText("撤销补录")).toBeTruthy();
     // 金额口径不受影响
     expect(screen.getAllByText("¥1").length).toBeGreaterThan(0);
 
-    // 撤销 → 桶清空，卡回到未收集
+    // 撤销 → 卡片移除并留下 tombstone，别的设备/旧缓存不能把它复活
     fireEvent.click(screen.getByText("撤销补录"));
-    expect(localStorage.getItem(PERKS_BACKFILL_KEY)).toBe(JSON.stringify({ schema: 1, cards: {} }));
+    const undone = JSON.parse(localStorage.getItem(PERKS_BACKFILL_KEY));
+    expect(undone.cards).toEqual({});
+    expect(typeof undone.removed.devin).toBe("string");
+    expect(undone.revisions.devin).toBe(undone.removed.devin);
     expect(document.querySelector('.perk-vitrine .perk-mini[data-perk-id="devin"]')).toBeTruthy();
+  });
+
+  it("弹窗内独立权益可领取：MobileClaw 日/月与 CodeArts 两个一次性权益", async () => {
+    localStorage.setItem(PERKS_CLAIMS_KEY, JSON.stringify({ schema: 3, providers: {} }));
+    render(
+      <ToastProvider>
+        <PerksPage />
+      </ToastProvider>
+    );
+
+    const search = screen.getByPlaceholderText(/搜索服务商/);
+
+    fireEvent.change(search, { target: { value: "MobileClaw" } });
+    await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    let dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "今日未领取 · 标记已领取" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    let stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
+    expect(stored.providers["mobileclaw-daily"].daily.count).toBe(1);
+
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "本月未领取 · 标记已领取" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
+    expect(stored.providers["mobileclaw-daily"].daily.count).toBe(1);
+    expect(stored.providers["mobileclaw-monthly"].monthly.count).toBe(1);
+
+    // The album mini for the claimed daily cycle flips (offerId claim must still
+    // map back to the provider+cycle mini).
+    await waitFor(() => {
+      const minis = [...document.querySelectorAll('.perk-mini[data-perk-id="mobileclaw"]')];
+      expect(minis.some((mini) => mini.getAttribute("data-flip-key") === "1")).toBe(true);
+    }, { timeout: 2500 });
+
+    // Claim the new-user once offer too; only then is the whole card "claimed".
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "标记已领取" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
+    expect(stored.providers["mobileclaw-new-user"].once.count).toBe(1);
+
+    fireEvent.click(screen.getByText("已领取").closest("button"));
+    expect(screen.getAllByRole("heading", { name: "移动云 MobileClaw" }).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByText("待领取").closest("button"));
+    expect(screen.queryAllByRole("heading", { name: "移动云 MobileClaw" }).length).toBe(0);
+    fireEvent.click(screen.getByText("全部").closest("button"));
+
+    fireEvent.change(search, { target: { value: "CodeArts" } });
+    await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]')).toBeTruthy());
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]'));
+    dialog = screen.getByRole("dialog");
+    let onceButtons = within(dialog).getAllByRole("button", { name: "标记已领取" });
+    fireEvent.click(onceButtons[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
+    expect(stored.providers["codearts-new-user"].once.count).toBe(1);
+
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]'));
+    dialog = screen.getByRole("dialog");
+    onceButtons = within(dialog).getAllByRole("button", { name: "标记已领取" });
+    // The newly claimed offer now reads "已领取（…）", so index 0 is the next
+    // unclaimed once offer (student), not the already-claimed new-user one.
+    fireEvent.click(onceButtons[0]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
+    expect(stored.providers["codearts-new-user"].once.count).toBe(1);
+    expect(stored.providers["codearts-student"].once.count).toBe(1);
   });
 });

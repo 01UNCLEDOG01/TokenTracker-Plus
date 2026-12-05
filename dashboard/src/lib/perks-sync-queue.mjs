@@ -28,35 +28,50 @@ function entryCount(entry) {
   return Number.isSafeInteger(entry?.count) && entry.count > 0 ? entry.count : (entry?.last ? 1 : 0);
 }
 
-function mergeCycleEntry(local, remote) {
-  if (!isRecord(local)) return isRecord(remote) ? { ...remote } : null;
-  if (!isRecord(remote)) return { ...local };
-  const a = entryCount(local);
-  const b = entryCount(remote);
-  // Higher lifetime count wins; ties go to the later claim date, then local.
-  let winner = a > b ? local : b > a ? remote : ((remote.last || "") > (local.last || "") ? remote : local);
-  const count = Math.max(a, b);
-  const monthKey = [local.monthKey, remote.monthKey].filter(Boolean).sort().pop();
-  const monthCount = monthKey
-    ? Math.max(
-        local.monthKey === monthKey ? (local.monthCount || 1) : 0,
-        remote.monthKey === monthKey ? (remote.monthCount || 1) : 0,
-        1,
-      )
-    : undefined;
-  const merged = { ...winner, count };
+function entryTime(entry) {
+  if (!isRecord(entry)) return 0;
+  if (typeof entry.updatedAt === "string" && Number.isFinite(Date.parse(entry.updatedAt))) {
+    return Date.parse(entry.updatedAt);
+  }
+  const day = entry.cleared && entry.cleared >= (entry.last || "") ? entry.cleared : entry.last;
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day + "T00:00:00Z") : 0;
+}
+
+/**
+ * stored = what the server/other device has; incoming = this device's action.
+ * Incoming wins ties, so a fresh cancel is not undone by the server's older
+ * "claimed" row. A newer incoming re-claim removes the old cleared marker.
+ */
+function mergeCycleEntry(stored, incoming) {
+  if (!isRecord(stored)) return isRecord(incoming) ? { ...incoming } : null;
+  if (!isRecord(incoming)) return { ...stored };
+  const count = Math.max(entryCount(stored), entryCount(incoming));
+  const last = [stored.last, incoming.last].filter(Boolean).sort().pop();
+  const storedTime = entryTime(stored);
+  const incomingTime = entryTime(incoming);
+  const newest = incomingTime >= storedTime ? incoming : stored;
+  const merged = { ...newest, count };
+  if (last) merged.last = last;
+  const monthKey = [stored.monthKey, incoming.monthKey].filter(Boolean).sort().pop();
   if (monthKey) {
     merged.monthKey = monthKey;
-    merged.monthCount = monthCount;
+    merged.monthCount = Math.max(
+      stored.monthKey === monthKey ? (stored.monthCount || 1) : 0,
+      incoming.monthKey === monthKey ? (incoming.monthCount || 1) : 0,
+      1,
+    );
   } else {
     delete merged.monthKey;
     delete merged.monthCount;
   }
-  // "cleared" is a same-day unclaim marker on ONE device. A claim recorded on
-  // another device wins; only an identical cleared date on both survives.
-  if (!(local.cleared && remote.cleared && local.cleared === remote.cleared)) {
-    delete merged.cleared;
+  let cleared = newest.cleared;
+  if (!cleared && storedTime === incomingTime) {
+    const candidate = stored.cleared || incoming.cleared;
+    if (candidate && (!last || candidate >= last)) cleared = candidate;
   }
+  if (cleared && (!last || cleared >= last)) merged.cleared = cleared;
+  else delete merged.cleared;
+  if (storedTime === incomingTime && newest.updatedAt == null) delete merged.updatedAt;
   return merged;
 }
 
@@ -88,7 +103,7 @@ export function mergePerkClaims(local, remote, providers) {
         ...CYCLES,
       ]);
       for (const cycle of cycles) {
-        const entry = mergeCycleEntry(lrow?.[cycle], rrow?.[cycle]);
+        const entry = mergeCycleEntry(rrow?.[cycle], lrow?.[cycle]);
         if (entry) row[cycle] = entry;
       }
       if (Object.keys(row).length) out[targetId] = row;
@@ -97,16 +112,55 @@ export function mergePerkClaims(local, remote, providers) {
   return out;
 }
 
-/** Backfill is a collection marker: union, keeping the earliest recorded date. */
+function backfillEvent(blob, id) {
+  if (!isRecord(blob)) return null;
+  const cards = isRecord(blob.cards) ? blob.cards : {};
+  const removed = isRecord(blob.removed) ? blob.removed : {};
+  const revisions = isRecord(blob.revisions) ? blob.revisions : {};
+  const card = typeof cards[id] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cards[id]) ? cards[id] : null;
+  const tombstone = typeof removed[id] === "string" && Number.isFinite(Date.parse(removed[id])) ? removed[id] : null;
+  const revision = typeof revisions[id] === "string" && Number.isFinite(Date.parse(revisions[id])) ? revisions[id] : null;
+  if (!card && !tombstone) return null;
+  const time = revision
+    ? Date.parse(revision)
+    : tombstone
+      ? Date.parse(tombstone)
+      : Date.parse(card + "T00:00:00Z");
+  return { card, tombstone, time: Number.isFinite(time) ? time : 0 };
+}
+
+/**
+ * Backfill is tombstone-aware. The newer event wins; on an exact tie a
+ * tombstone wins, so an old cached card cannot resurrect a cancelled backfill.
+ * A newer explicit re-add (revision time) wins over an older tombstone.
+ */
 export function mergePerkBackfill(local, remote) {
   const a = isRecord(local) ? local : {};
   const b = isRecord(remote) ? remote : {};
-  const cards = { ...(isRecord(b.cards) ? b.cards : {}) };
-  for (const [id, date] of Object.entries(isRecord(a.cards) ? a.cards : {})) {
-    if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-    if (!cards[id] || date < cards[id]) cards[id] = date;
+  const ids = new Set([
+    ...Object.keys(isRecord(a.cards) ? a.cards : {}),
+    ...Object.keys(isRecord(b.cards) ? b.cards : {}),
+    ...Object.keys(isRecord(a.removed) ? a.removed : {}),
+    ...Object.keys(isRecord(b.removed) ? b.removed : {}),
+  ]);
+  const cards = {};
+  const removed = {};
+  const revisions = {};
+  for (const id of ids) {
+    const left = backfillEvent(a, id);
+    const right = backfillEvent(b, id);
+    if (!left && !right) continue;
+    let winner;
+    if (!left) winner = right;
+    else if (!right) winner = left;
+    else if (left.time === right.time) winner = left.tombstone ? left : right.tombstone ? right : right;
+    else winner = right.time > left.time ? right : left;
+    if (winner.tombstone) removed[id] = winner.tombstone;
+    else if (winner.card) cards[id] = winner.card;
+    if (winner.tombstone) revisions[id] = winner.tombstone;
+    else if (winner.card) revisions[id] = winner.card + "T00:00:00Z";
   }
-  return { schema: 1, cards };
+  return { schema: 2, cards, removed, revisions };
 }
 
 /** Stable signature of the ledger, used for optimistic conflict detection. */
@@ -120,7 +174,13 @@ export function perksClaimsSignature(claims, backfill) {
   const cards = Object.fromEntries(
     Object.entries(backfill?.cards || {}).sort(([a], [b]) => a.localeCompare(b)),
   );
-  return JSON.stringify({ providers, cards });
+  const removed = Object.fromEntries(
+    Object.entries(backfill?.removed || {}).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const revisions = Object.fromEntries(
+    Object.entries(backfill?.revisions || {}).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  return JSON.stringify({ providers, cards, removed, revisions });
 }
 
 export function readPendingPerksSync(storage, owner = null) {
@@ -138,12 +198,26 @@ export function readPendingPerksSync(storage, owner = null) {
   }
 }
 
-export function writePendingPerksSync(storage, payload, owner = null) {
+export function writePendingPerksSync(storage, payload, owner = null, state = "pending") {
   try {
     if (!payload) storage?.removeItem?.(PERKS_SYNC_PENDING_KEY);
-    else storage?.setItem?.(PERKS_SYNC_PENDING_KEY, JSON.stringify({ schema: 1, owner, payload }));
+    else storage?.setItem?.(PERKS_SYNC_PENDING_KEY, JSON.stringify({ schema: 1, owner, state, payload }));
   } catch {
     /* storage unavailable: the in-memory queue still works for this session */
+  }
+}
+
+/** Read the persisted queue state (pending / inflight) for tests and recovery UI. */
+export function readPendingPerksSyncState(storage, owner = null) {
+  try {
+    const raw = storage?.getItem?.(PERKS_SYNC_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!isRecord(parsed) || parsed.schema !== 1 || !isRecord(parsed.payload)) return null;
+    if (owner && parsed.owner && parsed.owner !== owner) return null;
+    return { state: parsed.state === "inflight" ? "inflight" : "pending", payload: parsed.payload };
+  } catch {
+    return null;
   }
 }
 
@@ -179,7 +253,7 @@ export function createPerksSyncController({
     });
   };
 
-  const persist = () => writePendingPerksSync(storage, pending, owner);
+  const persist = (state = "pending") => writePendingPerksSync(storage, pending, owner, state);
 
   async function flush() {
     if (stopped || inFlight || !pending) return;
@@ -193,17 +267,22 @@ export function createPerksSyncController({
       while (pending && !stopped) {
         const payload = pending;
         lastAttempted = payload;
+        // Keep the payload in durable storage as "inflight" until the server
+        // confirms. Closing the tab mid-request therefore resends it on reload;
+        // the server merge makes the replay idempotent.
+        writePendingPerksSync(storage, payload, owner, "inflight");
         pending = null;
-        persist();
         await send(payload);
         attempt = 0;
+        if (pending) persist("pending");
+        else persist(null);
         status(pending ? "syncing" : "synced");
       }
     } catch (error) {
       // A newer payload may have arrived while the failed one was in flight;
       // keep the newer one, otherwise restore the failed payload.
       if (!pending) pending = error?.payload ?? lastAttempted;
-      persist();
+      persist("pending");
       if (pending && !error?.noRetry && !stopped) {
         const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
         attempt += 1;

@@ -106,7 +106,7 @@ test("conflict merge keeps both devices' different perks and the higher count fo
   };
   const merged = mergePerkClaims(local, remote, PROVIDERS);
   assert.equal(merged.a.daily.count, 6, "higher lifetime count wins");
-  assert.equal(merged.a.daily.last, "2026-12-04");
+  assert.equal(merged.a.daily.last, "2026-12-05", "latest claim date is kept even when the other device has the higher count");
   assert.equal(merged.a.daily.monthCount, 5);
   assert.equal(merged.b.monthly.count, 2, "a perk only edited on one device survives");
   assert.equal(merged.c.once.count, 1);
@@ -114,21 +114,36 @@ test("conflict merge keeps both devices' different perks and the higher count fo
   assert.deepEqual(mergePerkClaims(merged, remote, PROVIDERS), merged);
 });
 
-test("a same-day unclaim on one device does not erase a claim from another", async () => {
+test("a fresh cancel is not erased by the server's older claimed row", async () => {
   const { mergePerkClaims } = await import(MODULE);
-  const local = { a: { daily: { last: "2026-12-05", count: 3, cleared: "2026-12-05" } } };
-  const remote = { a: { daily: { last: "2026-12-05", count: 3 } } };
-  const merged = mergePerkClaims(local, remote, PROVIDERS);
-  assert.equal(merged.a.daily.cleared, undefined);
+  const stored = { a: { daily: { last: "2026-12-05", count: 3 } } };
+  const incoming = { a: { daily: { last: "2026-12-05", count: 3, cleared: "2026-12-05", updatedAt: "2026-12-05T02:00:00.000Z" } } };
+  const merged = mergePerkClaims(incoming, stored, PROVIDERS);
+  assert.equal(merged.a.daily.cleared, "2026-12-05");
+
+  // A newer re-claim clears the marker again.
+  const reclaimed = { a: { daily: { last: "2026-12-05", count: 3, updatedAt: "2026-12-05T03:00:00.000Z" } } };
+  assert.equal(mergePerkClaims(reclaimed, merged, PROVIDERS).a.daily.cleared, undefined);
 });
 
-test("backfill merges by union and keeps the earliest actual claim date", async () => {
+test("backfill keeps the newer event and honours tombstones", async () => {
   const { mergePerkBackfill } = await import(MODULE);
   const merged = mergePerkBackfill(
     { schema: 1, cards: { a: "2026-10-01", b: "2026-09-01" } },
     { schema: 1, cards: { b: "2026-08-15", c: "2026-07-01" } },
   );
-  assert.deepEqual(merged.cards, { a: "2026-10-01", b: "2026-08-15", c: "2026-07-01" });
+  assert.deepEqual(merged.cards, { a: "2026-10-01", b: "2026-09-01", c: "2026-07-01" });
+
+  const tombstone = mergePerkBackfill(
+    { schema: 2, cards: { devin: "2026-11-01" }, revisions: { devin: "2026-11-01T00:00:00.000Z" } },
+    { schema: 2, cards: {}, removed: { devin: "2026-12-05T02:00:00.000Z" }, revisions: { devin: "2026-12-05T02:00:00.000Z" } },
+  );
+  assert.equal(tombstone.cards.devin, undefined);
+  assert.equal(tombstone.removed.devin, "2026-12-05T02:00:00.000Z");
+
+  // An old client's v1 card cannot resurrect it.
+  const oldClient = mergePerkBackfill(tombstone, { schema: 1, cards: { devin: "2026-11-01" } });
+  assert.equal(oldClient.cards.devin, undefined);
 });
 test("merge keeps offer-keyed claims, not just the provider id", async () => {
   const { mergePerkClaims } = await import(MODULE);
@@ -140,4 +155,52 @@ test("merge keeps offer-keyed claims, not just the provider id", async () => {
   );
   assert.equal(merged["mc-daily"].daily.count, 4);
   assert.equal(merged["mc-monthly"].monthly.count, 1);
+});
+test("an in-flight write is durable and resumes after a page reload", async () => {
+  const { createPerksSyncController, readPendingPerksSyncState, PERKS_SYNC_PENDING_KEY } = await import(MODULE);
+  const store = storage();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const sent = [];
+  const controller = createPerksSyncController({
+    storage: store,
+    owner: "user-1",
+    send: async (payload) => { sent.push(payload); await gate; },
+  });
+  controller.enqueue({ schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 1 } } }, backfill: { schema: 2, cards: {}, removed: {}, revisions: {} } });
+  await tick();
+  const persisted = readPendingPerksSyncState(store, "user-1");
+  assert.equal(persisted.state, "inflight");
+  assert.equal(persisted.payload.providers.a.daily.count, 1);
+
+  // A new page/controller sees the inflight payload and resends it.
+  const resent = [];
+  const reloaded = createPerksSyncController({
+    storage: store,
+    owner: "user-1",
+    send: async (payload) => { resent.push(payload); },
+  });
+  reloaded.resume();
+  await tick();
+  await tick();
+  assert.equal(resent.length, 1);
+  assert.equal(resent[0].providers.a.daily.count, 1);
+  release();
+});
+
+test("a pending write from account A is never replayed to account B", async () => {
+  const { createPerksSyncController, writePendingPerksSync, readPendingPerksSyncState, PERKS_SYNC_PENDING_KEY } = await import(MODULE);
+  const store = storage();
+  writePendingPerksSync(store, { schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 1 } } } }, "user-a", "inflight");
+  assert.ok(store.getItem(PERKS_SYNC_PENDING_KEY));
+  assert.equal(readPendingPerksSyncState(store, "user-b"), null);
+  const sent = [];
+  const controller = createPerksSyncController({
+    storage: store,
+    owner: "user-b",
+    send: async (payload) => { sent.push(payload); },
+  });
+  controller.resume();
+  await tick();
+  assert.equal(sent.length, 0, "account A's payload must not be sent as account B");
 });

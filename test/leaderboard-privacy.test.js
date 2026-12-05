@@ -48,6 +48,31 @@ async function createFixture() {
       github_url text,
       total_tokens bigint,
       estimated_cost_usd numeric,
+      input_tokens bigint,
+      output_tokens bigint,
+      cached_input_tokens bigint,
+      conversation_count bigint,
+      gpt_tokens bigint,
+      claude_tokens bigint,
+      gemini_tokens bigint,
+      cursor_tokens bigint,
+      opencode_tokens bigint,
+      openclaw_tokens bigint,
+      hermes_tokens bigint,
+      kiro_tokens bigint,
+      copilot_tokens bigint,
+      kimi_tokens bigint,
+      zcode_tokens bigint,
+      dsh_tokens bigint,
+      trae_cn_tokens bigint,
+      workbuddy_tokens bigint,
+      workbuddy_ai_tokens bigint,
+      antigravity_tokens bigint,
+      qoder_tokens bigint,
+      qoder_cn_tokens bigint,
+      codearts_tokens bigint,
+      agent2api_tokens bigint,
+      other_tokens bigint,
       generated_at timestamptz NOT NULL DEFAULT now()
     );
   `);
@@ -127,6 +152,27 @@ test("public page hides private users before paging/counting and keeps ranks con
     assert.equal(second.entries[1].user_id, "44444444-4444-4444-8444-444444444444");
     assert.equal(second.entries[1].rank, 4);
     assert.equal(second.total_entries, 4);
+
+    // Explicit allow-list: no snapshot PK, raw window columns, live_* helpers,
+    // models, or any future internal column may reach the API.
+    const allowed = new Set([
+      "user_id", "device_id", "display_name", "avatar_url", "github_url", "rank",
+      "total_tokens", "estimated_cost_usd", "input_tokens", "output_tokens",
+      "cached_input_tokens", "conversation_count", "gpt_tokens", "claude_tokens",
+      "gemini_tokens", "cursor_tokens", "opencode_tokens", "openclaw_tokens",
+      "hermes_tokens", "kiro_tokens", "copilot_tokens", "kimi_tokens", "zcode_tokens",
+      "dsh_tokens", "trae_cn_tokens", "workbuddy_tokens", "workbuddy_ai_tokens",
+      "antigravity_tokens", "qoder_tokens", "qoder_cn_tokens", "codearts_tokens",
+      "agent2api_tokens", "other_tokens", "generated_at", "is_anonymous",
+    ]);
+    for (const row of [...first.entries, ...second.entries]) {
+      for (const key of Object.keys(row)) {
+        assert.equal(allowed.has(key), true, `unexpected field leaked from RPC: ${key}`);
+      }
+    }
+    for (const forbidden of ["id", "period", "from_day", "to_day", "live_anonymous", "live_avatar_url", "live_github_url", "public_rank", "models", "is_public"]) {
+      assert.equal(Object.hasOwn(second.entries[0], forbidden), false, `anonymous row must not carry ${forbidden}`);
+    }
   } finally {
     await db.close();
   }

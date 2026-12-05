@@ -52,7 +52,7 @@ export function readPerkBackfill() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     const ok = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      && parsed.schema === 1
+      && (parsed.schema === 1 || parsed.schema === 2)
       && parsed.cards && typeof parsed.cards === "object" && !Array.isArray(parsed.cards);
     return ok ? parsed : null;
   } catch {

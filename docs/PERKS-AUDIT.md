@@ -48,7 +48,7 @@ _Generated from `dashboard/src/data/perksData.js` by `npm run report:perks`. Thi
 | google_ai_studio | Google AI Studio (Gemini) | rose | 2026-11-12 | — | — | verified-cycle | ai.google.dev |
 | groq | Groq | blue | 2026-11-12 | — | — | verified-cycle | console.groq.com |
 | hark | Hark | neutral | 2026-11-14 | — | — | verified-cycle | hark.com |
-| huawei_codearts | 华为 CodeArts Agent (华为云码道) | rose | 2026-11-30 | daily, once, none | codearts-new-user(active)<br>codearts-student(active)<br>codearts-daily(active)<br>codearts-contest(active)<br>codearts-paid-plan(active) | verified-recent | support.huaweicloud.com |
+| huawei_codearts | 华为 CodeArts Agent (华为云码道) | rose | 2026-11-30 | daily, once | codearts-new-user(active)<br>codearts-student(active)<br>codearts-daily(active)<br>codearts-contest(active)<br>codearts-paid-plan(active) | verified-recent | support.huaweicloud.com |
 | intern_inkstone | 书生·端砚 (Intern InkStone) | blue | 2026-11-13 | monthly | — | stale | discovery.intern-ai.org.cn |
 | joycode | JoyCode (京东智能编码) | success | 2026-11-12 | monthly | — | stale | joycode.jd.com |
 | juflowai | 飓流AI (JULIU AI) | success | 2026-11-12 | — | — | verified-cycle | juflowai.com |
@@ -61,7 +61,7 @@ _Generated from `dashboard/src/data/perksData.js` by `npm run report:perks`. Thi
 | minimax_code | MiniMax Code (智能编程助手) | purple | 2026-11-12 | daily | — | stale | agent.minimaxi.com |
 | mobileclaw | 移动云 MobileClaw | purple | 2026-11-23 | daily, monthly, once | mobileclaw-daily(active)<br>mobileclaw-monthly(active)<br>mobileclaw-new-user(active) | verified-cycle | ecloud.10086.cn |
 | modelscope | 魔搭社区 (ModelScope) | blue | 2026-11-13 | — | — | verified-cycle | modelscope.cn |
-| monkeycode | MonkeyCode 智能开发平台 | blue | 2026-11-24 | daily, once, none | monkeycode-new-user(active)<br>monkeycode-daily(active)<br>monkeycode-invite(active) | verified-cycle | monkeycode.docs.baizhi.cloud |
+| monkeycode | MonkeyCode 智能开发平台 | blue | 2026-11-24 | daily, once | monkeycode-new-user(active)<br>monkeycode-daily(active)<br>monkeycode-invite(active) | verified-cycle | monkeycode.docs.baizhi.cloud |
 | muse_ai | Muse | amber | 2026-11-14 | — | — | verified-cycle | muse.ai |
 | nvidia_nim | NVIDIA Build (NIM) | blue | 2026-11-12 | — | — | verified-cycle | build.nvidia.com |
 | officeace | 华为果办 OfficeAce | blue | 2026-11-24 | daily | — | third-party-only | aihot.news |
@@ -73,7 +73,7 @@ _Generated from `dashboard/src/data/perksData.js` by `npm run report:perks`. Thi
 | qoder | Qoder (国际版) | success | 2026-11-30 | daily, once | qoder-intl-daily-credits(active)<br>qoder-intl-hungerg(ended) | verified-recent | docs.qoder.com |
 | qoder_cn | Qoder CN (国内版) | success | 2026-11-30 | daily, once | qoder-cn-new-gift(active)<br>qoder-cn-daily-credits(active)<br>qoder-cn-hungerg(ended) | verified-recent | docs.qoder.cn |
 | qwen | 阿里百炼 (通义千问 Qwen) | purple | 2026-11-30 | — | — | verified-recent | help.aliyun.com |
-| qwen_work | 千问办公 (QwenWork) | success | 2026-12-01 | daily, once, none | qwenwork-new-user(active)<br>qwenwork-daily(active)<br>qwenwork-invite(active)<br>qwenwork-minimax(ended) | verified-recent | docs.qwenwork.cn |
+| qwen_work | 千问办公 (QwenWork) | success | 2026-12-01 | daily, once | qwenwork-new-user(active)<br>qwenwork-daily(active)<br>qwenwork-invite(active)<br>qwenwork-minimax(ended) | verified-recent | docs.qwenwork.cn |
 | raccoon | 商汤小浣熊 (Raccoon) | blue | 2026-11-30 | daily | — | verified-recent | sensetime.com |
 | reducto | Reducto | purple | 2026-11-23 | — | — | verified-cycle | reducto.ai |
 | rime | Rime | rose | 2026-11-30 | monthly | — | third-party-only | aihot.news |
@@ -83,7 +83,7 @@ _Generated from `dashboard/src/data/perksData.js` by `npm run report:perks`. Thi
 | somark | SoMark OXR | success | 2026-11-24 | — | — | third-party-only | aihot.news |
 | spark | 讯飞星火 (iFlytek Spark) | amber | 2026-11-12 | — | — | verified-cycle | xinghuo.xfyun.cn |
 | stepaudio | 阶跃 StepAudio 3 | success | 2026-11-24 | — | — | archived | platform.stepfun.com |
-| teleagent | 中国电信 TeleAgent (星辰智能体) | rose | 2026-11-12 | daily, monthly, once, none | teleagent-daily(active)<br>teleagent-monthly(active)<br>teleagent-first-login(active)<br>teleagent-invite(active) | stale | www.teleai.com.cn |
+| teleagent | 中国电信 TeleAgent (星辰智能体) | rose | 2026-11-12 | daily, monthly, once | teleagent-daily(active)<br>teleagent-monthly(active)<br>teleagent-first-login(active)<br>teleagent-invite(active) | stale | www.teleai.com.cn |
 | teleai_open | 天翼 AI 开放平台 (TeleAI) | amber | 2026-12-01 | — | — | verified-recent | console.teleai.com.cn |
 | telnyx | Telnyx | purple | 2026-11-23 | — | — | verified-cycle | support.telnyx.com |
 | tencent_adp | 腾讯云 ADP | success | 2026-11-24 | monthly | — | third-party-only | aihot.news |
@@ -103,8 +103,8 @@ _Generated from `dashboard/src/data/perksData.js` by `npm run report:perks`. Thi
 | workbuddy | WorkBuddy 国内版 | rose | 2026-12-02 | daily, monthly | — | archived | www.workbuddy.cn |
 | workbuddy_intl | WorkBuddy AI (国际版) | blue | 2026-12-01 | daily, monthly | — | archived | www.workbuddy.ai |
 | wps_lingxi | WPS 灵犀 | success | 2026-11-24 | daily | — | verified-cycle | lingxi.kdocs.cn |
-| zcode | ZCode (Z.AI 编程智能体) | amber | 2026-11-30 | — | — | verified-recent | zcode.z.ai |
-| zcode_intl | ZCode 国际版 (Z.AI) | amber | 2026-11-30 | — | — | verified-recent | zcode.z.ai |
+| zcode | ZCode (Z.AI 编程智能体) | amber | 2026-11-30 | daily | — | verified-recent | zcode.z.ai |
+| zcode_intl | ZCode 国际版 (Z.AI) | amber | 2026-11-30 | daily | — | verified-recent | zcode.z.ai |
 | zed | Zed | purple | 2026-11-24 | monthly | — | third-party-only | aihot.news |
 
 ## Known verification gaps

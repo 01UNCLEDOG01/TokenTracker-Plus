@@ -81,10 +81,16 @@ function statusOf(row) {
   lines.push("| ID | Provider | Tier | Checked | Cycles | Offers | Evidence | Source host |");
   lines.push("|---|---|---|---|---|---|---|---|");
   for (const row of [...PERK_PROVIDERS].sort((a, b) => a.id.localeCompare(b.id))) {
-    const cycles = [];
-    if (row.category?.includes("daily_claim")) cycles.push("daily");
-    if (row.category?.includes("monthly_claim")) cycles.push("monthly");
-    for (const offer of row.offers || []) if (!cycles.includes(offer.claimCycle)) cycles.push(offer.claimCycle);
+    const cycleSet = new Set();
+    for (const cycle of row.claimCycles || []) {
+      if (["daily", "monthly", "once"].includes(cycle)) cycleSet.add(cycle);
+    }
+    if (row.category?.includes("daily_claim")) cycleSet.add("daily");
+    if (row.category?.includes("monthly_claim")) cycleSet.add("monthly");
+    for (const offer of row.offers || []) {
+      if (["daily", "monthly", "once"].includes(offer.claimCycle)) cycleSet.add(offer.claimCycle);
+    }
+    const cycles = ["daily", "monthly", "once"].filter((cycle) => cycleSet.has(cycle));
     let host = "";
     try { host = new URL(row.sourceUrl).host; } catch { /* ignore */ }
     const offerSummary = (row.offers || []).map((offer) => offer.offerId + "(" + offer.status + ")").join("<br>") || "—";

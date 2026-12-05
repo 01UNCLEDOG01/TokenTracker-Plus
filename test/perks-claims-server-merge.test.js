@@ -10,18 +10,37 @@ const { build } = require("esbuild");
 const userId = "11111111-1111-4111-8111-111111111111";
 const secret = "claims-merge-secret";
 
-function chainFor(table, state) {
+function createChain(table, state) {
+  let mode = "select";
+  let patch = null;
+  const filters = {};
   const chain = {
-    select() { return chain; },
-    eq() { return chain; },
+    select() {
+      if (mode === "update") {
+        const current = state.row;
+        const matches = current
+          && (!filters.updated_at || filters.updated_at === current.updated_at)
+          && (!filters.user_id || filters.user_id === userId);
+        if (!matches) return Promise.resolve({ data: [], error: null });
+        state.row = { ...current, ...patch };
+        return Promise.resolve({ data: [{ user_id: userId }], error: null });
+      }
+      return chain;
+    },
+    eq(key, value) { filters[key] = value; return chain; },
     is() { return chain; },
+    update(next) { mode = "update"; patch = next; return chain; },
     async maybeSingle() {
-      if (table === "tokentracker_user_settings") return { data: { perks_claims: state.current }, error: null };
-      if (table === "tokentracker_public_views") return { data: null, error: null };
-      if (table === "tokentracker_user_profiles") return { data: null, error: null };
+      if (table === "tokentracker_user_settings") {
+        if (state.beforeRead) await state.beforeRead();
+        return { data: state.row ? { perks_claims: state.row.perks_claims, updated_at: state.row.updated_at } : null, error: null };
+      }
       return { data: null, error: null };
     },
     async upsert(row) {
+      if (table === "tokentracker_user_settings") {
+        state.row = { ...(state.row || {}), ...row };
+      }
       state.writes.push({ table, row });
       return { error: null };
     },
@@ -44,7 +63,7 @@ async function loadHandler(state) {
   });
   const module = { exports: {} };
   const env = { JWT_SECRET: secret, INSFORGE_BASE_URL: "https://backend.test", INSFORGE_SERVICE_ROLE_KEY: "svc", INSFORGE_ANON_KEY: "anon" };
-  const client = { database: { from: (table) => chainFor(table, state) } };
+  const client = { database: { from: (table) => createChain(table, state) } };
   vm.runInNewContext(out.outputFiles[0].text, {
     module, exports: module.exports, __fixtureClient: client,
     Deno: { env: { get: (name) => env[name] } },
@@ -61,36 +80,158 @@ function token() {
   return data + "." + createHmac("sha256", secret).update(data).digest("base64url");
 }
 
+function post(handler, claims) {
+  return handler(new Request("https://backend.test/visibility", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
+    body: JSON.stringify({ perks_claims: claims }),
+  }));
+}
+
 test("an older client's provider-only write cannot erase offer-keyed claims", async () => {
   const state = {
-    current: {
-      schema: 3,
-      providers: {
-        "mobileclaw-daily": { daily: { last: "2026-12-05", count: 5, monthKey: "2026-12", monthCount: 5 } },
-        mobileclaw: { daily: { last: "2026-12-04", count: 1 } },
+    row: {
+      updated_at: "2026-12-05T00:00:00.000Z",
+      perks_claims: {
+        schema: 3,
+        providers: {
+          "mobileclaw-daily": { daily: { last: "2026-12-05", count: 5, monthKey: "2026-12", monthCount: 5 } },
+          mobileclaw: { daily: { last: "2026-12-04", count: 1 } },
+        },
+        backfill: { schema: 1, cards: { devin: "2026-11-01" } },
       },
-      backfill: { schema: 1, cards: { devin: "2026-11-01" } },
     },
     writes: [],
   };
   const handler = await loadHandler(state);
-  const response = await handler(new Request("https://backend.test/visibility", {
-    method: "POST",
-    headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
-    body: JSON.stringify({
-      perks_claims: {
-        schema: 3,
-        providers: { mobileclaw: { daily: { last: "2026-12-05", count: 2, monthKey: "2026-12", monthCount: 2 } } },
-        backfill: { schema: 1, cards: { qwen_work: "2026-11-02" } },
-      },
-    }),
-  }));
+  const response = await post(handler, {
+    schema: 3,
+    providers: { mobileclaw: { daily: { last: "2026-12-05", count: 2, monthKey: "2026-12", monthCount: 2 } } },
+    backfill: { schema: 1, cards: { qwen_work: "2026-11-02" } },
+  });
   assert.equal(response.status, 200);
-  const settingsWrite = state.writes.find((write) => write.table === "tokentracker_user_settings");
-  assert.ok(settingsWrite, "the settings row must be written");
-  const blob = settingsWrite.row.perks_claims;
+  const blob = state.row.perks_claims;
   assert.equal(blob.providers["mobileclaw-daily"].daily.count, 5, "new offer claim survives");
   assert.equal(blob.providers.mobileclaw.daily.count, 2, "old client's claim is merged, not dropped");
   assert.equal(blob.backfill.cards.devin, "2026-11-01");
   assert.equal(blob.backfill.cards.qwen_work, "2026-11-02");
+});
+
+test("a single-device cancel survives the server's older claimed row", async () => {
+  const state = {
+    row: {
+      updated_at: "2026-12-05T01:00:00.000Z",
+      perks_claims: { schema: 3, providers: { a: { daily: { last: "2026-12-05", count: 2 } } } },
+    },
+    writes: [],
+  };
+  const handler = await loadHandler(state);
+  const response = await post(handler, {
+    schema: 3,
+    providers: { a: { daily: { last: "2026-12-05", count: 2, cleared: "2026-12-05", updatedAt: "2026-12-05T02:00:00.000Z" } } },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(state.row.perks_claims.providers.a.daily.cleared, "2026-12-05");
+
+  // A later re-claim on the same device carries a newer updatedAt and removes
+  // the marker; the old cleared row must not force it back.
+  const reclaim = await post(handler, {
+    schema: 3,
+    providers: { a: { daily: { last: "2026-12-05", count: 2, updatedAt: "2026-12-05T03:00:00.000Z" } } },
+  });
+  assert.equal(reclaim.status, 200);
+  assert.equal(state.row.perks_claims.providers.a.daily.cleared, undefined);
+});
+
+test("backfill add -> sync -> cancel -> sync -> relogin stays cancelled", async () => {
+  const { togglePerkBackfill, normalizePerkBackfill } = await import("../dashboard/src/lib/perks-claims.mjs");
+  const providers = [{ id: "devin" }];
+  const state = {
+    row: { updated_at: "2026-12-05T01:00:00.000Z", perks_claims: { schema: 3, providers: {} } },
+    writes: [],
+  };
+  const handler = await loadHandler(state);
+
+  let local = togglePerkBackfill({ schema: 2, cards: {}, removed: {}, revisions: {} }, "devin", "2026-11-01", "2026-11-01T10:00:00.000Z");
+  assert.equal((await post(handler, { schema: 3, providers: {}, backfill: local })).status, 200);
+  let relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
+  assert.equal(relogin.cards.devin, "2026-11-01", "backfill survives the first sync/relogin");
+
+  local = togglePerkBackfill(relogin, "devin", "2026-12-05", "2026-12-05T02:00:00.000Z");
+  assert.equal((await post(handler, { schema: 3, providers: {}, backfill: local })).status, 200);
+  relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
+  assert.equal(relogin.cards.devin, undefined, "cancel survives sync/relogin");
+  assert.equal(relogin.removed.devin, "2026-12-05T02:00:00.000Z");
+
+  // Old client still has the card in its v1 map; the tombstone is newer.
+  const oldClient = await post(handler, {
+    schema: 3,
+    providers: {},
+    backfill: { schema: 1, cards: { devin: "2026-11-01" } },
+  });
+  assert.equal(oldClient.status, 200);
+  relogin = normalizePerkBackfill(state.row.perks_claims.backfill, providers);
+  assert.equal(relogin.cards.devin, undefined, "an old cached card cannot resurrect the backfill");
+});
+
+test("two devices writing different claims from the same version both survive", async () => {
+  const state = {
+    row: {
+      updated_at: "2026-12-05T00:00:00.000Z",
+      perks_claims: { schema: 3, providers: { base: { daily: { last: "2026-12-04", count: 1 } } } },
+    },
+    writes: [],
+  };
+  let reads = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  state.beforeRead = async () => {
+    reads += 1;
+    if (reads <= 2) {
+      if (reads === 2) release();
+      await gate;
+    }
+  };
+  const handler = await loadHandler(state);
+  const [a, b] = await Promise.all([
+    post(handler, { schema: 3, providers: { deviceA: { daily: { last: "2026-12-05", count: 1 } } } }),
+    post(handler, { schema: 3, providers: { deviceB: { monthly: { last: "2026-12-05", count: 1 } } } }),
+  ]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  const providers = state.row.perks_claims.providers;
+  assert.equal(providers.base.daily.count, 1, "base row survives");
+  assert.equal(providers.deviceA.daily.count, 1, "device A's claim survives");
+  assert.equal(providers.deviceB.monthly.count, 1, "device B's claim is not overwritten");
+  assert.equal(reads >= 3, true, "the losing writer must retry after a CAS miss");
+});
+test("invalid claims are rejected without clearing the stored ledger", async () => {
+  const state = {
+    row: { updated_at: "2026-12-05T00:00:00.000Z", perks_claims: { schema: 3, providers: { keep: { daily: { last: "2026-12-05", count: 1 } } } } },
+    writes: [],
+  };
+  const handler = await loadHandler(state);
+  for (const payload of [
+    [],
+    { schema: 2, providers: {} },
+    { schema: 3, providers: [] },
+  ]) {
+    const response = await post(handler, payload);
+    assert.equal(response.status, 400);
+  }
+  const huge = { schema: 3, providers: { huge: { daily: { last: "2026-12-05", count: 1, blob: "x".repeat(210_000) } } } };
+  const tooLarge = await post(handler, huge);
+  assert.equal(tooLarge.status, 413);
+  assert.equal(state.row.perks_claims.providers.keep.daily.count, 1, "rejected writes leave the ledger untouched");
+});
+
+test("an explicit null still clears the ledger", async () => {
+  const state = {
+    row: { updated_at: "2026-12-05T00:00:00.000Z", perks_claims: { schema: 3, providers: { keep: { daily: { last: "2026-12-05", count: 1 } } } } },
+    writes: [],
+  };
+  const handler = await loadHandler(state);
+  const response = await post(handler, null);
+  assert.equal(response.status, 200);
+  assert.equal(state.row.perks_claims, null);
 });

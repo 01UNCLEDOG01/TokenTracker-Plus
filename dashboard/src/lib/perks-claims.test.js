@@ -77,25 +77,25 @@ describe("perk claim calendar and state (schema 3: {last, count})", () => {
     const empty = {};
     // First claim: count 1.
     const first = togglePerkClaim(empty, mixed, "daily", "2026-11-01");
-    expect(first.mixed.daily).toEqual({ last: "2026-11-01", count: 1, monthKey: "2026-11", monthCount: 1 });
+    expect(first.mixed.daily).toEqual({ last: "2026-11-01", count: 1, monthKey: "2026-11", monthCount: 1, updatedAt: expect.any(String) });
     // Next day re-claim: count 2.
     const second = togglePerkClaim(first, mixed, "daily", "2026-11-02");
-    expect(second.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2 });
+    expect(second.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2, updatedAt: expect.any(String) });
     // Unclaim marks the day cleared: reads as not-claimed, lifetime count kept.
     const unclaimed = togglePerkClaim(second, mixed, "daily", "2026-11-02");
-    expect(unclaimed.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2, cleared: "2026-11-02" });
+    expect(unclaimed.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2, cleared: "2026-11-02", updatedAt: expect.any(String) });
     expect(getPerkClaimStreak(mixed, unclaimed, "daily")).toBe(2);
     expect(getPerkClaimDate(mixed, unclaimed, "daily", "2026-11-02")).toBeNull();
     // Same-day re-claim restores the mark WITHOUT bumping count — 领取→取消→领取
     // 不得反复刷 ×N（AIHOT 口径：一天一次，站主 2026-11-12）。
     const reclaimed = togglePerkClaim(unclaimed, mixed, "daily", "2026-11-02");
-    expect(reclaimed.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2 });
+    expect(reclaimed.mixed.daily).toEqual({ last: "2026-11-02", count: 2, monthKey: "2026-11", monthCount: 2, updatedAt: expect.any(String) });
     // Toggle again → unclaimed again, count still 2.
     const toggledAgain = togglePerkClaim(reclaimed, mixed, "daily", "2026-11-02");
     expect(toggledAgain.mixed.daily.count).toBe(2);
     // Next day is a fresh day: count 3.
     const nextDay = togglePerkClaim(toggledAgain, mixed, "daily", "2026-11-03");
-    expect(nextDay.mixed.daily).toEqual({ last: "2026-11-03", count: 3, monthKey: "2026-11", monthCount: 3 });
+    expect(nextDay.mixed.daily).toEqual({ last: "2026-11-03", count: 3, monthKey: "2026-11", monthCount: 3, updatedAt: expect.any(String) });
     // The other period stays untouched.
     expect(reclaimed.mixed.monthly).toBeUndefined();
     expect(() => togglePerkClaim(empty, mixed, "once", "2026-11-03")).toThrow(TypeError);
@@ -126,9 +126,9 @@ describe("perk claim calendar and state (schema 3: {last, count})", () => {
   it("backfilled monthly claim date survives unclaim→reclaim and validates bounds", () => {
     // 月领 11-05 标记 → 补记到真实领取日 11-02（站主 2026-11-13）
     const marked = togglePerkClaim({}, mixed, "monthly", "2026-11-05");
-    expect(marked.mixed.monthly).toEqual({ last: "2026-11-05", count: 1, monthKey: "2026-11", monthCount: 1 });
+    expect(marked.mixed.monthly).toEqual({ last: "2026-11-05", count: 1, monthKey: "2026-11", monthCount: 1, updatedAt: expect.any(String) });
     const backfilled = setPerkClaimDate(marked, mixed, "monthly", "2026-11-02", "2026-11-13");
-    expect(backfilled.mixed.monthly).toEqual({ last: "2026-11-02", count: 1, monthKey: "2026-11", monthCount: 1 });
+    expect(backfilled.mixed.monthly).toEqual({ last: "2026-11-02", count: 1, monthKey: "2026-11", monthCount: 1, updatedAt: expect.any(String) });
     // 取消→同月再标记：恢复标记时保留补记过的原日期（不得被再标记日覆盖）
     const unclaimed = togglePerkClaim(backfilled, mixed, "monthly", "2026-11-13");
     expect(getPerkClaimDate(mixed, unclaimed, "monthly", "2026-11-13")).toBeNull();

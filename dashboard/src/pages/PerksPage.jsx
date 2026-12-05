@@ -29,7 +29,7 @@ import { PERK_TIER_ACCENT } from "./perks/tier-styles.js";
 import {
   PERKS_CLAIMS_KEY, PERKS_LEGACY_CLAIMS_KEY, PERKS_V1_CLAIMS_KEY,
   getPerkClaimDay, nextPerkClaimDayDelay,
-  getPerkClaimCycles, getPerkClaimDate, getPerkClaimStreak, isPerkClaimed, normalizePerkClaims,
+  getPerkClaimCycles, getPerkClaimDate, getPerkClaimStreak, getPerkCycleClaimState, isPerkClaimed, normalizePerkClaims,
   togglePerkClaim, setPerkClaimDate, perkOfferTarget,
   normalizePerkBackfill, togglePerkBackfill,
 } from "../lib/perks-claims.mjs";
@@ -111,7 +111,7 @@ export function PerksPage() {
     controller.enqueue({
       schema: 3,
       providers: next,
-      backfill: nextBackfill ?? backfillRef.current ?? { schema: 1, cards: {} },
+      backfill: nextBackfill ?? backfillRef.current ?? { schema: 2, cards: {}, removed: {}, revisions: {} },
     });
   };
 
@@ -143,7 +143,11 @@ export function PerksPage() {
   }, [auth?.signedIn, auth?.user?.id]);
 
   useEffect(() => {
-    if (!auth?.signedIn || !auth?.getAccessToken || claimsSyncAdopted.current) return;
+    // A different account must re-adopt its own server ledger. The sync queue
+    // is owner-scoped, so account A's unsent payload is never replayed to B.
+    claimsSyncAdopted.current = false;
+    syncBaseline.current = null;
+    if (!auth?.signedIn || !auth?.getAccessToken) return undefined;
     let alive = true;
     (async () => {
       try {
@@ -170,7 +174,7 @@ export function PerksPage() {
       } catch { /* 服务端不可达时保持本地；队列会在恢复后重试 */ }
     })();
     return () => { alive = false; };
-  }, [auth?.signedIn]);
+  }, [auth?.signedIn, auth?.user?.id]);
   const [claimFilter, setClaimFilter] = useState("all");
   // 价值等级（六色）筛选：与页首图例、卡片徽标同一套口径。
   const [tierFilter, setTierFilter] = useState("all");
@@ -290,7 +294,9 @@ export function PerksPage() {
     unsavedClaims.current = writePerksClaims(next) ? null : next;
     pushClaimsToServer(next);
     if (!wasClaimed) {
-      const key = `${target.id}:${cycle}`;
+      // Album minis are keyed by provider + cycle; keep the flip target stable
+      // even when the claim itself is stored under an offerId.
+      const key = `${item.id}:${cycle}`;
       setKeepClaimedKey(key);
       window.setTimeout(() => setKeepClaimedKey(null), 1600);
       if (opts.fromModal) {
@@ -322,7 +328,7 @@ export function PerksPage() {
   // 玻璃柜「已收集」状态，不进连击/金额口径；随 perks_claims blob 搭车云同步。
   const toggleBackfill = (item) => {
     const day = getPerkClaimDay();
-    const next = togglePerkBackfill({ schema: 1, cards: backfillRef.current }, item.id, day);
+    const next = togglePerkBackfill(backfillRef.current, item.id, day);
     setBackfill(normalizePerkBackfill(next, PERK_PROVIDERS));
     writePerkBackfill(next);
     pushClaimsToServer(unsavedClaims.current ?? claims, next);
@@ -426,10 +432,11 @@ export function PerksPage() {
       if (keepItem) expanded.push({ item: keepItem, cycle: keepCycle });
     }
     const ranked = expanded.map(({ item, cycle }) => {
+      const cycleState = getPerkCycleClaimState(item, claims, cycle, claimDay);
       const streak = getPerkClaimStreak(item, claims, cycle);
-      const claimedNow = Boolean(getPerkClaimDate(item, claims, cycle, claimDay));
+      const claimedNow = cycleState.claimed;
       const cycleCounts = {};
-      cycleCounts[cycle] = claims?.[item.id]?.[cycle]?.count || 0;
+      cycleCounts[cycle] = cycleState.count;
       const deal = (() => {
         const providers = PERKS_AIHOT_PROVIDERS[item.id];
         if (!providers) return null;
@@ -440,7 +447,7 @@ export function PerksPage() {
         }
         return best;
       })();
-      const monthlyClaimed = cycle === "monthly" && Boolean(getPerkClaimDate(item, claims, "monthly", claimDay));
+      const monthlyClaimed = cycle === "monthly" && cycleState.claimed;
       // AIHOT 截止联动（站主 2026-11-14：AIHOT 列表有红字「还剩 N 天」，我们有
       // ends_at 却只印 MM-DD 日期）：自家人工 endsAt 优先，映射 deal 的最早非空
       // ends_at 兜底——perkDaysLeft 双格式兼容。绝版判定暂不联动 AIHOT ends_at
@@ -511,7 +518,7 @@ export function PerksPage() {
         || Boolean(providers && providers.some(function (provider) { return aihotIndex.dropped.has(provider); }));
       if (!sealed) continue;
       const streak = Math.max(...getPerkClaimCycles(item).map(function (cycle) { return getPerkClaimStreak(item, claims, cycle); }), 0);
-      const backfilled = Boolean(backfill[item.id]);
+      const backfilled = Boolean(backfill.cards?.[item.id]);
       const entry = {
         item,
         collected: streak > 0 || backfilled,
@@ -662,10 +669,10 @@ export function PerksPage() {
                 {/* 装机前补录（站主 2026-11-21）：福利下线前没来得及装 TT-plus 的
                     用户也能把「我领过」标记出来——只动收集状态，不碰金额账本。 */}
                 <div className="mt-4 border-t border-oai-gray-200 pt-3 dark:border-oai-gray-800">
-                  {backfill[sealedDetail.id] ? (
+                  {backfill.cards?.[sealedDetail.id] ? (
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
-                        {copy("perks.album.vitrine_backfill")} · {backfill[sealedDetail.id]}
+                        {copy("perks.album.vitrine_backfill")} · {backfill.cards?.[sealedDetail.id]}
                       </span>
                       <button
                         type="button"
@@ -721,7 +728,7 @@ export function PerksPage() {
                   claims={claims}
                   claimDay={claimDay}
                   onToggleClaim={(item, cycle) => toggleClaim(item, cycle, { fromModal: true })}
-                onToggleOffer={(offer) => toggleClaim(item, offer.claimCycle, { fromModal: true }, perkOfferTarget(offer))}
+                onToggleOffer={(offer) => toggleClaim(previewItem, offer.claimCycle, { fromModal: true }, perkOfferTarget(offer))}
                   onAdjustClaimDate={adjustClaimDate}
                   aihot={buildAihotSignal(previewItem, aihotIndex)}
                 />

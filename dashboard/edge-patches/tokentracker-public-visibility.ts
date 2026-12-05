@@ -24,13 +24,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const CLAIM_CYCLES = ["daily", "monthly", "once"] as const;
 
-type ClaimEntry = { last?: string; count?: number; cleared?: string; monthKey?: string; monthCount?: number };
+type ClaimEntry = {
+  last?: string;
+  count?: number;
+  cleared?: string;
+  monthKey?: string;
+  monthCount?: number;
+  updatedAt?: string;
+};
+
+function claimTime(entry: ClaimEntry | null): number {
+  if (!entry) return 0;
+  if (typeof entry.updatedAt === "string" && Number.isFinite(Date.parse(entry.updatedAt))) {
+    return Date.parse(entry.updatedAt);
+  }
+  const day = entry.cleared && entry.cleared >= (entry.last || "") ? entry.cleared : entry.last;
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(day + "T00:00:00Z") : 0;
+}
 
 /**
- * Merge one claim entry. Higher lifetime count wins; ties go to the later
- * date. This is the server-side safety net for older clients that only know
- * the provider-level shape: their write can add/refresh a claim but cannot
- * delete a newer offer-keyed claim it does not understand.
+ * Merge one claim entry. Higher lifetime count wins; the later state marker
+ * decides cleared/uncleared. A cancel carries updatedAt and must survive the
+ * server's older "claimed" row; a later re-claim carries a newer updatedAt and
+ * wins over the old cancel. Legacy entries without updatedAt fall back to
+ * cleared-date-vs-last-date (a same-day cancel wins, as the user's latest
+ * explicit action).
  */
 function mergeClaimEntry(current: unknown, incoming: unknown): ClaimEntry | null {
   if (!isRecord(current)) return isRecord(incoming) ? (incoming as ClaimEntry) : null;
@@ -39,8 +57,14 @@ function mergeClaimEntry(current: unknown, incoming: unknown): ClaimEntry | null
   const b = incoming as ClaimEntry;
   const ac = Number.isSafeInteger(a.count) && Number(a.count) > 0 ? Number(a.count) : (a.last ? 1 : 0);
   const bc = Number.isSafeInteger(b.count) && Number(b.count) > 0 ? Number(b.count) : (b.last ? 1 : 0);
-  const winner = ac > bc ? a : bc > ac ? b : ((b.last || "") > (a.last || "") ? b : a);
-  const entry: ClaimEntry = { ...winner, count: Math.max(ac, bc) };
+  const last = [a.last, b.last].filter(Boolean).sort().pop();
+  const aTime = claimTime(a);
+  const bTime = claimTime(b);
+  // b is the incoming write; ties go to it so a fresh cancel/re-claim is not
+  // discarded in favour of the stored row.
+  const newest = bTime >= aTime ? b : a;
+  const entry: ClaimEntry = { ...newest, count: Math.max(ac, bc) };
+  if (last) entry.last = last;
   const monthKey = [a.monthKey, b.monthKey].filter((key): key is string => typeof key === "string").sort().pop();
   if (monthKey) {
     entry.monthKey = monthKey;
@@ -53,9 +77,66 @@ function mergeClaimEntry(current: unknown, incoming: unknown): ClaimEntry | null
     delete entry.monthKey;
     delete entry.monthCount;
   }
-  if (!(a.cleared && b.cleared && a.cleared === b.cleared)) delete entry.cleared;
+  let cleared = newest.cleared;
+  if (!cleared && aTime === bTime) {
+    const candidate = a.cleared || b.cleared;
+    if (candidate && (!last || candidate >= last)) cleared = candidate;
+  }
+  if (cleared && (!last || cleared >= last)) entry.cleared = cleared;
+  else delete entry.cleared;
+  if (aTime === bTime && newest.updatedAt == null) delete entry.updatedAt;
   if (!entry.last && !entry.count) return null;
   return entry;
+}
+
+type BackfillEvent = { card: string | null; tombstone: string | null; time: number };
+
+function backfillEvent(blob: unknown, id: string): BackfillEvent | null {
+  if (!isRecord(blob)) return null;
+  const cards = isRecord(blob.cards) ? blob.cards : {};
+  const removed = isRecord(blob.removed) ? blob.removed : {};
+  const revisions = isRecord(blob.revisions) ? blob.revisions : {};
+  const card = typeof cards[id] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cards[id]) ? cards[id] : null;
+  const tombstone = typeof removed[id] === "string" && Number.isFinite(Date.parse(removed[id])) ? removed[id] : null;
+  const revision = typeof revisions[id] === "string" && Number.isFinite(Date.parse(revisions[id])) ? revisions[id] : null;
+  if (!card && !tombstone) return null;
+  const rawTime = revision ? Date.parse(revision) : tombstone ? Date.parse(tombstone) : Date.parse(card + "T00:00:00Z");
+  return { card, tombstone, time: Number.isFinite(rawTime) ? rawTime : 0 };
+}
+
+/** Tombstone-aware backfill merge: newer event wins; tie → deletion wins. */
+function mergeBackfill(current: unknown, incoming: unknown): Record<string, unknown> | null {
+  if (!isRecord(current) && !isRecord(incoming)) return null;
+  const a = isRecord(current) ? current : {};
+  const b = isRecord(incoming) ? incoming : {};
+  const ids = new Set([
+    ...Object.keys(isRecord(a.cards) ? a.cards : {}),
+    ...Object.keys(isRecord(b.cards) ? b.cards : {}),
+    ...Object.keys(isRecord(a.removed) ? a.removed : {}),
+    ...Object.keys(isRecord(b.removed) ? b.removed : {}),
+  ]);
+  const cards: Record<string, string> = {};
+  const removed: Record<string, string> = {};
+  const revisions: Record<string, string> = {};
+  for (const id of ids) {
+    const left = backfillEvent(a, id);
+    const right = backfillEvent(b, id);
+    if (!left && !right) continue;
+    let winner: BackfillEvent;
+    if (!left) winner = right!;
+    else if (!right) winner = left;
+    else if (left.time === right.time) winner = left.tombstone ? left : right;
+    else winner = right.time > left.time ? right : left;
+    if (winner.tombstone) {
+      removed[id] = winner.tombstone;
+      revisions[id] = winner.tombstone;
+    } else if (winner.card) {
+      cards[id] = winner.card;
+      revisions[id] = winner.card + "T00:00:00Z";
+    }
+  }
+  if (!Object.keys(cards).length && !Object.keys(removed).length) return null;
+  return { schema: 2, cards, removed, revisions };
 }
 
 function mergeClaimsBlob(current: unknown, incoming: unknown): Record<string, unknown> {
@@ -76,14 +157,9 @@ function mergeClaimsBlob(current: unknown, incoming: unknown): Record<string, un
     }
     if (Object.keys(row).length) providers[id] = row;
   }
-  const cards: Record<string, string> = {};
-  const aCards = isRecord(current.backfill) && isRecord(current.backfill.cards) ? current.backfill.cards : {};
-  const bCards = isRecord(incoming.backfill) && isRecord(incoming.backfill.cards) ? incoming.backfill.cards : {};
-  for (const [id, date] of Object.entries({ ...bCards, ...aCards })) {
-    if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) cards[id] = date;
-  }
+  const backfill = mergeBackfill(current.backfill, incoming.backfill);
   const result: Record<string, unknown> = { schema: 3, providers };
-  if (Object.keys(cards).length) result.backfill = { schema: 1, cards };
+  if (backfill) result.backfill = backfill;
   return result;
 }
 
@@ -140,6 +216,59 @@ async function verifiedUserIdFromJwt(token: string): Promise<string | null> {
     /* ignore */
   }
   return null;
+}
+
+/**
+ * Atomic compare-and-swap for the claims blob.
+ *
+ * The read-merge-write sequence is optimistic: the UPDATE is conditional on
+ * the exact updated_at we read. If another device wrote in between, zero rows
+ * match, we re-read the merged blob and try again. Two devices editing
+ * different perks therefore both land; the last writer never blindly
+ * overwrites the other's row.
+ */
+async function saveClaimsWithCas(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  incoming: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const { data: current, error: readError } = await client.database
+      .from("tokentracker_user_settings")
+      .select("perks_claims, updated_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (readError) throw readError;
+    const merged = mergeClaimsBlob(current?.perks_claims, incoming);
+    if (JSON.stringify(merged).length >= 200_000) {
+      const tooLarge = new Error("Claim ledger is too large");
+      (tooLarge as { status?: number }).status = 413;
+      throw tooLarge;
+    }
+    const stamp = new Date().toISOString();
+    let update = client.database
+      .from("tokentracker_user_settings")
+      .update({ perks_claims: merged, updated_at: stamp })
+      .eq("user_id", userId);
+    if (current?.updated_at) update = update.eq("updated_at", current.updated_at);
+    const { data: updatedRows, error: updateError } = await update.select("user_id");
+    if (updateError) throw updateError;
+    const changed = Array.isArray(updatedRows) ? updatedRows.length : (updatedRows ? 1 : 0);
+    if (changed > 0) return merged;
+
+    // No settings row yet: create it once. A concurrent create is retried by
+    // the loop, where the row now exists and the CAS path applies.
+    if (!current) {
+      const { error: insertError } = await client.database.from("tokentracker_user_settings").upsert(
+        { user_id: userId, perks_claims: merged, updated_at: stamp },
+        { onConflict: "user_id" },
+      );
+      if (!insertError) return merged;
+    }
+  }
+  const conflict = new Error("Concurrent claim update");
+  (conflict as { status?: number }).status = 409;
+  throw conflict;
 }
 
 export default async function (req: Request): Promise<Response> {
@@ -230,33 +359,20 @@ export default async function (req: Request): Promise<Response> {
       }
     }
 
-    // 领取记录（schema 3）整包校验：必须是对象、序列化后小于 200KB，
-    // 其余形状一律归一为 null（清空）。
+    // 领取记录（schema 3）整包校验：非法形状返回 400，超大返回 413，
+    // 只有显式 null 才是「用户主动清空」。绝不把坏数据写成 null。
     let normalizedPerksClaims: Record<string, unknown> | null | undefined = undefined;
     if (body.perks_claims !== undefined) {
       if (body.perks_claims === null) {
         normalizedPerksClaims = null;
-      } else if (typeof body.perks_claims === "object" && !Array.isArray(body.perks_claims)) {
-        const serialized = JSON.stringify(body.perks_claims);
-        normalizedPerksClaims = serialized.length < 200_000 ? body.perks_claims : null;
-      } else {
-        normalizedPerksClaims = null;
-      }
-    }
-
-    // Server-side merge (2026-12-05): an older client only knows the
-    // provider-level claim shape and would otherwise overwrite offer-keyed
-    // claims it cannot see. Merge by key and lifetime count before the upsert;
-    // an explicit null still clears (the user asked to wipe the ledger).
-    if (normalizedPerksClaims && typeof normalizedPerksClaims === "object") {
-      const { data: current } = await client.database
-        .from("tokentracker_user_settings")
-        .select("perks_claims")
-        .eq("user_id", userId)
-        .maybeSingle();
-      normalizedPerksClaims = mergeClaimsBlob(current?.perks_claims, normalizedPerksClaims);
-      if (JSON.stringify(normalizedPerksClaims).length >= 200_000) {
+      } else if (!isRecord(body.perks_claims)) {
+        return json({ error: "perks_claims must be an object or null" }, 400);
+      } else if (body.perks_claims.schema !== 3 || !isRecord(body.perks_claims.providers)) {
+        return json({ error: "perks_claims must use schema 3 with a providers object" }, 400);
+      } else if (JSON.stringify(body.perks_claims).length >= 200_000) {
         return json({ error: "Claim ledger is too large" }, 413);
+      } else {
+        normalizedPerksClaims = body.perks_claims;
       }
     }
 
@@ -301,7 +417,9 @@ export default async function (req: Request): Promise<Response> {
       body.show_github_url !== undefined ||
       normalizedDisplayName !== undefined ||
       normalizedAvatarUrl !== undefined ||
-      normalizedPerksClaims !== undefined
+      // A non-null ledger goes through the CAS helper; only an explicit clear
+      // belongs in this generic settings upsert.
+      normalizedPerksClaims === null
     ) {
       const upsertRow: Record<string, unknown> = {
         user_id: userId,
@@ -312,7 +430,9 @@ export default async function (req: Request): Promise<Response> {
       if (normalizedGithubUrl !== undefined) upsertRow.github_url = normalizedGithubUrl;
       if (body.show_github_url !== undefined) upsertRow.show_github_url = Boolean(body.show_github_url);
       if (normalizedDisplayName !== undefined) upsertRow.display_name = normalizedDisplayName;
-      if (normalizedPerksClaims !== undefined) upsertRow.perks_claims = normalizedPerksClaims;
+      // The non-null ledger is written through the CAS helper after this
+      // upsert; only an explicit null (user-initiated wipe) goes here.
+      if (normalizedPerksClaims === null) upsertRow.perks_claims = null;
       const { error: settingsErr } = await client.database.from("tokentracker_user_settings").upsert(
         upsertRow,
         { onConflict: "user_id" },
@@ -338,6 +458,16 @@ export default async function (req: Request): Promise<Response> {
     // is no OAuth provider here to source one from). Written to
     // tokentracker_user_profiles — the profile function and the snapshot
     // writer read it from there.
+    let savedPerksClaims: Record<string, unknown> | null | undefined = normalizedPerksClaims;
+    if (normalizedPerksClaims && typeof normalizedPerksClaims === "object") {
+      try {
+        savedPerksClaims = await saveClaimsWithCas(client, userId, normalizedPerksClaims);
+      } catch (error) {
+        const status = Number((error as { status?: number })?.status) || 500;
+        return json({ error: status === 409 ? "Concurrent claim update; retry" : "Failed to save claims" }, status);
+      }
+    }
+
     const result: Record<string, unknown> = { updated_at: now };
     if (body.enabled !== undefined) result.enabled = Boolean(body.enabled);
     if (body.anonymous !== undefined) result.anonymous = Boolean(body.anonymous);
@@ -345,7 +475,7 @@ export default async function (req: Request): Promise<Response> {
     if (normalizedAvatarUrl !== undefined) result.avatar_url = normalizedAvatarUrl;
     if (normalizedGithubUrl !== undefined) result.github_url = normalizedGithubUrl;
     if (body.show_github_url !== undefined) result.show_github_url = Boolean(body.show_github_url);
-    if (normalizedPerksClaims !== undefined) result.perks_claims = normalizedPerksClaims;
+    if (savedPerksClaims !== undefined) result.perks_claims = savedPerksClaims;
     return json(result);
   }
   return json({ error: "Method not allowed" }, 405);

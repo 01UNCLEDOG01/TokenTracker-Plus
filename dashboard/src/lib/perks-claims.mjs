@@ -90,8 +90,12 @@ function normalizeCycleEntry(value) {
   const monthCount = monthKey && Number.isSafeInteger(value.monthCount) && value.monthCount > 0
     ? value.monthCount
     : (monthKey ? 1 : undefined);
+  const updatedAt = typeof value.updatedAt === "string" && Number.isFinite(Date.parse(value.updatedAt))
+    ? value.updatedAt
+    : undefined;
   if (!last && count === 0) return null;
   const entry = last ? { last, count, cleared } : { count, cleared };
+  if (updatedAt) entry.updatedAt = updatedAt;
   if (monthKey) {
     entry.monthKey = monthKey;
     entry.monthCount = monthCount;
@@ -233,6 +237,40 @@ export function getPerkClaimStreak(item, claims, cycle) {
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
+/**
+ * Aggregate state for one cycle of a card. Offer cards store each benefit
+ * under its own offerId, so reading claims[item.id] would always look unclaimed
+ * and break the album flip/filter/streak.
+ */
+export function getPerkCycleClaimState(item, claims, cycle, day) {
+  const offers = Array.isArray(item?.offers)
+    ? item.offers.filter((offer) => offer?.claimCycle === cycle)
+    : [];
+  if (offers.length) {
+    let count = 0;
+    let date = null;
+    let claimed = false;
+    for (const offer of offers) {
+      const entry = claims?.[offer.offerId]?.[cycle];
+      const n = Number.isSafeInteger(entry?.count) && entry.count > 0 ? entry.count : 0;
+      count += n;
+      const claimedAt = getPerkClaimDate(perkOfferTarget(offer), claims, cycle, day);
+      if (claimedAt) {
+        claimed = true;
+        if (!date || claimedAt > date) date = claimedAt;
+      }
+    }
+    return { claimed, count, date };
+  }
+  const entry = claims?.[item.id]?.[cycle];
+  const date = getPerkClaimDate(item, claims, cycle, day);
+  return {
+    claimed: Boolean(date),
+    count: Number.isSafeInteger(entry?.count) && entry.count > 0 ? entry.count : 0,
+    date,
+  };
+}
+
 export function isPerkClaimed(item, claims, day, category = "all") {
   if (Array.isArray(item.offers) && item.offers.length) {
     const offers = getClaimableOffers(item).filter((offer) => (
@@ -241,6 +279,9 @@ export function isPerkClaimed(item, claims, day, category = "all") {
           : true
     ));
     if (!offers.length) return false;
+    // Card-level "claimed" keeps the original all-cycles semantics: every
+    // active benefit of the selected cycle must be marked. The album minis use
+    // getPerkCycleClaimState(), which can show a partial cycle accurately.
     return offers.every((offer) => Boolean(
       getPerkClaimDate(perkOfferTarget(offer), claims, offer.claimCycle, day),
     ));
@@ -260,19 +301,20 @@ export function togglePerkClaim(claims, item, cycle, day) {
     // 同一天内重新领取只摘标记、count 不再 +1（AIHOT 口径：一天一次，
     // 领取→取消→领取不得刷 ×N，站主 2026-11-12）。月度计数同理不减：
     // 「本月已领到」与累计口径一致，取消不回退金额。
-    row[cycle] = { ...entry, cleared: day };
+    row[cycle] = { ...entry, cleared: day, updatedAt: new Date().toISOString() };
   } else if (entry.cleared === day) {
     // Same-day re-claim after an unclaim: restore the mark, keep count AND the
     // original claim date — 站主 2026-11-13：月领卡补记过的真实领取日不能被
     // 再标记日覆盖（取消→再标记只恢复标记，日期回到原来的那天）。月度计数
     // 不变（这次领取当初已经计过）。
-    row[cycle] = { ...entry, last: entry.last || day, cleared: undefined };
+    row[cycle] = { ...entry, last: entry.last || day, updatedAt: new Date().toISOString() };
+    delete row[cycle].cleared;
   } else {
     // (Re-)claim on a fresh day: a new last plus one more lifetime count, and
     // one more claim in THIS month (monthKey switches → counter resets).
     const monthKey = day.slice(0, 7);
     const monthCount = entry.monthKey === monthKey ? (entry.monthCount || 0) + 1 : 1;
-    row[cycle] = { last: day, count: (entry.count || 0) + 1, monthKey, monthCount, cleared: undefined };
+    row[cycle] = { last: day, count: (entry.count || 0) + 1, monthKey, monthCount, updatedAt: new Date().toISOString() };
   }
   if (Object.keys(row).length) next[item.id] = row;
   else delete next[item.id];
@@ -291,7 +333,9 @@ export function setPerkClaimDate(claims, item, cycle, date, today) {
   const entry = normalizeCycleEntry(claims?.[item.id]?.[cycle]);
   if (!entry?.last) return claims;
   if (entry.last === date) return claims;
-  const row = { ...claims[item.id], [cycle]: { ...entry, last: date, cleared: undefined } };
+  const nextEntry = { ...entry, last: date, updatedAt: new Date().toISOString() };
+  delete nextEntry.cleared;
+  const row = { ...claims[item.id], [cycle]: nextEntry };
   return { ...claims, [item.id]: row };
 }
 
@@ -305,22 +349,59 @@ export function setPerkClaimDate(claims, item, cycle, date, today) {
 export const PERKS_BACKFILL_KEY = "tokentracker.perks.backfill.v1";
 
 export function normalizePerkBackfill(value, providers) {
-  if (!isRecord(value) || value.schema !== 1 || !isRecord(value.cards)) return {};
+  const empty = { schema: 2, cards: {}, removed: {}, revisions: {} };
+  if (!isRecord(value)) return empty;
+  const schema = value.schema === 2 ? 2 : value.schema === 1 ? 1 : null;
+  if (!schema || !isRecord(value.cards)) return empty;
   const ids = new Set(providers.map((item) => item.id));
   const today = getPerkClaimDay();
-  const rows = [];
+  const cards = {};
+  const removed = {};
+  const revisions = {};
   for (const [id, date] of Object.entries(value.cards)) {
     if (!ids.has(id) || !validDate(date) || date > today) continue;
-    rows.push([id, date]);
+    cards[id] = date;
+    if (schema === 2 && typeof value.revisions?.[id] === "string" && Number.isFinite(Date.parse(value.revisions[id]))) {
+      revisions[id] = value.revisions[id];
+    }
   }
-  return Object.fromEntries(rows);
+  if (schema === 2 && isRecord(value.removed)) {
+    for (const [id, at] of Object.entries(value.removed)) {
+      if (!ids.has(id) || typeof at !== "string" || !Number.isFinite(Date.parse(at))) continue;
+      // A tombstone only survives when it is newer than the surviving card.
+      if (cards[id] && Date.parse(at) <= Date.parse(cards[id] + "T00:00:00Z")) continue;
+      delete cards[id];
+      removed[id] = at;
+      revisions[id] = [revisions[id], at].filter(Boolean).sort().pop();
+    }
+  }
+  return { schema: 2, cards, removed, revisions };
 }
 
 // 标记/撤销同一入口：已有补录则摘除（撤销），否则盖上当天日期。
-export function togglePerkBackfill(backfill, itemId, day) {
+// 撤销不只是删除 key，而是写 tombstone（removed + revisions），这样别的设备
+// /旧缓存里的补录不会在下次合并时把它复活。
+export function togglePerkBackfill(backfill, itemId, day, nowIso = new Date().toISOString()) {
   if (!validDate(day)) throw new TypeError("Invalid perk backfill date");
-  const cards = { ...(isRecord(backfill) ? backfill.cards : {}) };
-  if (cards[itemId]) delete cards[itemId];
-  else cards[itemId] = day;
-  return { schema: 1, cards };
+  if (typeof itemId !== "string" || !itemId) throw new TypeError("Invalid perk backfill id");
+  const current = isRecord(backfill) ? backfill : {};
+  const cards = { ...(isRecord(current.cards) ? current.cards : {}) };
+  const removed = { ...(isRecord(current.removed) ? current.removed : {}) };
+  const revisions = { ...(isRecord(current.revisions) ? current.revisions : {}) };
+  if (cards[itemId]) {
+    delete cards[itemId];
+    removed[itemId] = nowIso;
+  } else {
+    cards[itemId] = day;
+    delete removed[itemId];
+  }
+  revisions[itemId] = nowIso;
+  return { schema: 2, cards, removed, revisions };
+}
+
+export function getPerkBackfillDate(backfill, itemId) {
+  if (!isRecord(backfill)) return null;
+  if (isRecord(backfill.cards) && typeof backfill.cards[itemId] === "string") return backfill.cards[itemId];
+  // Legacy callers may still hold the v1 map.
+  return typeof backfill[itemId] === "string" ? backfill[itemId] : null;
 }
