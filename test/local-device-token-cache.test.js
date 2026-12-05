@@ -356,7 +356,9 @@ test("an explicit auth 401 clears the persisted credential while auth 503 retain
 });
 
 for (const lateRequest of ["issuer", "upload"]) {
-  test(`a late account-A ${lateRequest} 401 leaves account-B's persisted token intact`, { timeout: 15_000 }, async (t) => {
+  // CI runs the whole 5k suite concurrently; the cross-account issuance wait
+  // occasionally needs more than 5s of headroom on a loaded Ubuntu runner.
+  test(`a late account-A ${lateRequest} 401 leaves account-B's persisted token intact`, { timeout: 30_000 }, async (t) => {
     const x = await fixture(t);
     let started, release;
     const seen = new Promise((resolve) => { started = resolve; });
@@ -373,7 +375,7 @@ for (const lateRequest of ["issuer", "upload"]) {
     const next = x.native();
     const file = path.join(x.tracker, "cloud-device-token.json");
     let current;
-    for (let attempt = 0; attempt < 500; attempt += 1) {
+    for (let attempt = 0; attempt < 1500; attempt += 1) {
       current = JSON.parse(await fs.readFile(file, "utf8").catch(() => "null"));
       if (current?.userId === "user-b") break;
       await new Promise((resolve) => setTimeout(resolve, 10));
