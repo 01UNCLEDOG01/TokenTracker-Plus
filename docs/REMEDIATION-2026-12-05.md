@@ -223,6 +223,8 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - 2f226f18 feat(perks): split first-batch offers and make leaderboard counts explicit
 - 7d052fcf fix(perks): merge claim blobs server-side and document the remediation
 - c631d7b8 docs: record the final test count
+- 190e01fb fix(privacy,perks): close review findings A-I
+- aed6b6be fix(sync): converge new-row CAS and protect the next account
 - 分支已推送：origin/fix/perks-privacy-accuracy-2026-12-05
 - PR：https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/10
 
