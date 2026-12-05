@@ -18,6 +18,75 @@ function json(data: unknown, status = 200) {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+const CLAIM_CYCLES = ["daily", "monthly", "once"] as const;
+
+type ClaimEntry = { last?: string; count?: number; cleared?: string; monthKey?: string; monthCount?: number };
+
+/**
+ * Merge one claim entry. Higher lifetime count wins; ties go to the later
+ * date. This is the server-side safety net for older clients that only know
+ * the provider-level shape: their write can add/refresh a claim but cannot
+ * delete a newer offer-keyed claim it does not understand.
+ */
+function mergeClaimEntry(current: unknown, incoming: unknown): ClaimEntry | null {
+  if (!isRecord(current)) return isRecord(incoming) ? (incoming as ClaimEntry) : null;
+  if (!isRecord(incoming)) return current as ClaimEntry;
+  const a = current as ClaimEntry;
+  const b = incoming as ClaimEntry;
+  const ac = Number.isSafeInteger(a.count) && Number(a.count) > 0 ? Number(a.count) : (a.last ? 1 : 0);
+  const bc = Number.isSafeInteger(b.count) && Number(b.count) > 0 ? Number(b.count) : (b.last ? 1 : 0);
+  const winner = ac > bc ? a : bc > ac ? b : ((b.last || "") > (a.last || "") ? b : a);
+  const entry: ClaimEntry = { ...winner, count: Math.max(ac, bc) };
+  const monthKey = [a.monthKey, b.monthKey].filter((key): key is string => typeof key === "string").sort().pop();
+  if (monthKey) {
+    entry.monthKey = monthKey;
+    entry.monthCount = Math.max(
+      a.monthKey === monthKey ? (a.monthCount || 1) : 0,
+      b.monthKey === monthKey ? (b.monthCount || 1) : 0,
+      1,
+    );
+  } else {
+    delete entry.monthKey;
+    delete entry.monthCount;
+  }
+  if (!(a.cleared && b.cleared && a.cleared === b.cleared)) delete entry.cleared;
+  if (!entry.last && !entry.count) return null;
+  return entry;
+}
+
+function mergeClaimsBlob(current: unknown, incoming: unknown): Record<string, unknown> {
+  if (!isRecord(current) || current.schema !== 3 || !isRecord(current.providers)) return incoming as Record<string, unknown>;
+  if (!isRecord(incoming) || incoming.schema !== 3 || !isRecord(incoming.providers)) return incoming as Record<string, unknown>;
+  const providers: Record<string, unknown> = {};
+  const ids = new Set([...Object.keys(current.providers), ...Object.keys(incoming.providers)]);
+  for (const id of ids) {
+    const a = isRecord(current.providers[id]) ? current.providers[id] as Record<string, unknown> : null;
+    const b = isRecord(incoming.providers[id]) ? incoming.providers[id] as Record<string, unknown> : null;
+    if (!a && !b) continue;
+    const row: Record<string, unknown> = {};
+    const cycles = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]);
+    for (const cycle of cycles) {
+      if (!CLAIM_CYCLES.includes(cycle as (typeof CLAIM_CYCLES)[number])) continue;
+      const entry = mergeClaimEntry(a?.[cycle], b?.[cycle]);
+      if (entry) row[cycle] = entry;
+    }
+    if (Object.keys(row).length) providers[id] = row;
+  }
+  const cards: Record<string, string> = {};
+  const aCards = isRecord(current.backfill) && isRecord(current.backfill.cards) ? current.backfill.cards : {};
+  const bCards = isRecord(incoming.backfill) && isRecord(incoming.backfill.cards) ? incoming.backfill.cards : {};
+  for (const [id, date] of Object.entries({ ...bCards, ...aCards })) {
+    if (typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) cards[id] = date;
+  }
+  const result: Record<string, unknown> = { schema: 3, providers };
+  if (Object.keys(cards).length) result.backfill = { schema: 1, cards };
+  return result;
+}
+
 function b64urlToBytes(s: string): Uint8Array {
   const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
   const pad = (4 - (b64.length % 4)) % 4;
@@ -172,6 +241,22 @@ export default async function (req: Request): Promise<Response> {
         normalizedPerksClaims = serialized.length < 200_000 ? body.perks_claims : null;
       } else {
         normalizedPerksClaims = null;
+      }
+    }
+
+    // Server-side merge (2026-12-05): an older client only knows the
+    // provider-level claim shape and would otherwise overwrite offer-keyed
+    // claims it cannot see. Merge by key and lifetime count before the upsert;
+    // an explicit null still clears (the user asked to wipe the ledger).
+    if (normalizedPerksClaims && typeof normalizedPerksClaims === "object") {
+      const { data: current } = await client.database
+        .from("tokentracker_user_settings")
+        .select("perks_claims")
+        .eq("user_id", userId)
+        .maybeSingle();
+      normalizedPerksClaims = mergeClaimsBlob(current?.perks_claims, normalizedPerksClaims);
+      if (JSON.stringify(normalizedPerksClaims).length >= 200_000) {
+        return json({ error: "Claim ledger is too large" }, 413);
       }
     }
 
