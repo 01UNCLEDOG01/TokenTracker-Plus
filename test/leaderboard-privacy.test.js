@@ -158,7 +158,7 @@ test("public page hides private users before paging/counting and keeps ranks con
     const allowed = new Set([
       "user_id", "device_id", "display_name", "avatar_url", "github_url", "rank",
       "total_tokens", "estimated_cost_usd", "input_tokens", "output_tokens",
-      "cached_input_tokens", "conversation_count", "gpt_tokens", "claude_tokens",
+"conversation_count", "gpt_tokens", "claude_tokens",
       "gemini_tokens", "cursor_tokens", "opencode_tokens", "openclaw_tokens",
       "hermes_tokens", "kiro_tokens", "copilot_tokens", "kimi_tokens", "zcode_tokens",
       "dsh_tokens", "trae_cn_tokens", "workbuddy_tokens", "workbuddy_ai_tokens",
