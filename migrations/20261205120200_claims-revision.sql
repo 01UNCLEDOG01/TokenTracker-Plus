@@ -9,3 +9,8 @@
 
 ALTER TABLE public.tokentracker_user_settings
   ADD COLUMN IF NOT EXISTS claims_revision bigint NOT NULL DEFAULT 0;
+
+-- The hosted schema already has the ledger column; the self-host
+-- reconstruction did not. CAS writes need it on both deployments.
+ALTER TABLE public.tokentracker_user_settings
+  ADD COLUMN IF NOT EXISTS perks_claims jsonb;

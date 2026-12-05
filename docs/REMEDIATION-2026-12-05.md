@@ -170,7 +170,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 | 命令 | 结果 |
 |---|---|
-| npm test | 5028 个测试，5004 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
+| npm test | 5030 个测试，5006 通过，24 跳过，0 失败（首次全量有 1 个未复现的偶发失败，后续全量 0 失败） |
 | npm --prefix dashboard run test | 171 个文件，1536 个测试全部通过 |
 | npm --prefix dashboard run typecheck | 通过 |
 | npm --prefix dashboard run lint | 通过 |
@@ -249,7 +249,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **补充测试结果**
 
-- npm test：5028 个测试，5004 通过，24 跳过，0 失败
+- npm test：5030 个测试，5006 通过，24 跳过，0 失败
 - dashboard 测试：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 全部通过
 
@@ -279,7 +279,7 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 
 **第三轮测试结果**
 
-- npm test：5028 个测试，5004 通过，24 跳过，0 失败
+- npm test：5030 个测试，5006 通过，24 跳过，0 失败
 - dashboard：171 个文件、1536 个测试全部通过
 - typecheck / lint / build / validate:fast 11/11 / validate:perks 通过
 - CI：待本轮推送后重新运行（上一轮 38012ffd 的四项检查已全绿；本轮改动会重新触发）
@@ -289,3 +289,27 @@ PGlite 数据库测试（test/leaderboard-privacy.test.js，5 个用例全部通
 - 旧全局 `tokentracker.perks.claims.v3` 与 `tokentracker.perks.backfill.v1` 不删除；首次读取时复制到 anonymous 命名空间，登录账号不会读取它们。
 - 登录账号首次没有自己的 scoped 键时从空账本开始，随后与自己的云端记录合并；不会把旧全局键或另一个账号的 scoped 键合并进来。
 - 旧 `tokentracker.perks.sync.v1` 队列键保留但不再被登录账号认领；新队列按账号分别写入 `tokentracker.perks.sync.v2:user:<id>`。
+## 十二、第四轮审查补修（N）
+
+**根因**：`normalizeItemClaims()` 把旧 provider 记录折叠进新 offer 时，`mergeLegacyEntry()` 仍按「count 大者获胜 + 双方 cleared 相同才保留」处理；旧 provider 的历史 count 通常更大，会覆盖新 offer 较新的 `cleared`/`updatedAt`/领取日期。
+
+**修复**（dashboard/src/lib/perks-claims.mjs）：
+
+- 显式 offer 状态默认优先；旧 provider 只补足历史 count 和 month 计数，不覆盖操作状态。
+- 只有旧 provider 带**严格更新**的 `updatedAt` 时才赢操作状态（版本时间判断）。
+- `last` 取最新日期但 `cleared` 只来自获胜状态；`count` 仍取最大值，不重复累计。
+- 同日重新领取（offer 较新的 updatedAt、无 cleared）不会被旧 provider 的 cleared 复活。
+
+**回归测试**（test/perks-claims-compat.test.js）：
+
+1. 同一服务商同时有旧 provider 与新 offer；新 offer 取消后云端重新下载 normalize，cleared 保留，count/month 取旧历史。
+2. 真实 `togglePerkClaim` 取消 → 下载 → normalize → 同日重新领取 → 再下载 normalize，cleared 不复活。
+3. 多设备 merge 后取消仍在、count 不翻倍。
+4. 旧 provider 带更新 updatedAt 时仍可按版本时间获胜。
+5. re-normalize 幂等。
+
+**额外发现并修复**：沙箱实际 POST 首次领取返回 500，原因是自托管 settings 表没有 `perks_claims` 列。`20261205120200_claims-revision.sql` 现在同时补 `perks_claims jsonb`；修复后首次领取 200、revision=1。
+
+**测试结果**：npm test 5030 个测试，5006 通过，24 跳过，0 失败；dashboard 171 文件/1536 tests；typecheck/lint/build/validate:fast/validate:perks 通过。
+
+**预发布**：见 docs/PRE-RELEASE-CHECKLIST.md。当前没有托管预发布实例凭据，托管备份/迁移/Edge 发布/真实双设备步骤标记 BLOCKED；沙箱实际 HTTP/DB 结果已记录，生产未改动。

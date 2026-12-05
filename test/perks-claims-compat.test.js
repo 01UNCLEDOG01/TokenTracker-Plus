@@ -110,3 +110,105 @@ test("backfill normalization uses the revision time, not the claim date", async 
   assert.equal(removed.cards.devin, undefined);
   assert.equal(removed.removed.devin, "2026-12-05T04:00:00.000Z");
 });
+test("legacy provider history cannot erase a newer offer cancel/re-claim", async () => {
+  const { normalizePerkClaims } = await import(CLAIMS);
+  const { mergePerkClaims } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "lib", "perks-sync-queue.mjs")).href);
+  const mobileclaw = {
+    id: "mobileclaw",
+    offers: [{ offerId: "mobileclaw-daily", claimCycle: "daily", status: "active" }],
+  };
+  const legacy = { last: "2026-12-04", count: 10, monthKey: "2026-12", monthCount: 8 };
+  const cloud = {
+    schema: 3,
+    providers: {
+      mobileclaw: { daily: legacy },
+      "mobileclaw-daily": {
+        daily: {
+          last: "2026-12-05", count: 2, cleared: "2026-12-05",
+          monthKey: "2026-12", monthCount: 2, updatedAt: "2026-12-05T03:00:00.000Z",
+        },
+      },
+    },
+  };
+  const normalized = normalizePerkClaims(cloud, [mobileclaw]);
+  const merged = normalized["mobileclaw-daily"].daily;
+  assert.equal(merged.count, 10, "legacy history still contributes the higher lifetime count");
+  assert.equal(merged.cleared, "2026-12-05", "new offer cancel is preserved");
+  assert.equal(merged.updatedAt, "2026-12-05T03:00:00.000Z");
+  assert.equal(merged.monthCount, 8, "month history is kept without double-counting");
+
+  // Same-day re-claim on the new offer: no cleared, newer updatedAt. The old
+  // legacy cancel must not come back.
+  const reclaim = normalizePerkClaims({
+    schema: 3,
+    providers: {
+      mobileclaw: { daily: { last: "2026-12-05", count: 10, cleared: "2026-12-05", updatedAt: "2026-12-05T02:00:00.000Z" } },
+      "mobileclaw-daily": { daily: { last: "2026-12-05", count: 10, updatedAt: "2026-12-05T04:00:00.000Z" } },
+    },
+  }, [mobileclaw]);
+  assert.equal(reclaim["mobileclaw-daily"].daily.cleared, undefined, "re-claim stays un-cleared");
+
+  // A genuine newer legacy write still wins the operation state (version time).
+  const legacyNewer = normalizePerkClaims({
+    schema: 3,
+    providers: {
+      mobileclaw: { daily: { last: "2026-12-05", count: 10, cleared: "2026-12-05", updatedAt: "2026-12-05T05:00:00.000Z" } },
+      "mobileclaw-daily": { daily: { last: "2026-12-05", count: 10, updatedAt: "2026-12-05T04:00:00.000Z" } },
+    },
+  }, [mobileclaw]);
+  assert.equal(legacyNewer["mobileclaw-daily"].daily.cleared, "2026-12-05");
+
+  // Multi-device merge after download: the cancel survives a second device's
+  // older claimed row and the count is not doubled.
+  const remote = normalizePerkClaims({
+    schema: 3,
+    providers: {
+      mobileclaw: { daily: { last: "2026-12-04", count: 10, monthKey: "2026-12", monthCount: 8 } },
+      "mobileclaw-daily": { daily: { last: "2026-12-04", count: 9, monthKey: "2026-12", monthCount: 8 } },
+    },
+  }, [mobileclaw]);
+  const multi = mergePerkClaims(normalized, remote, [mobileclaw]);
+  assert.equal(multi["mobileclaw-daily"].daily.cleared, "2026-12-05");
+  assert.equal(multi["mobileclaw-daily"].daily.count, 10);
+  assert.equal(multi["mobileclaw-daily"].daily.monthCount, 8);
+
+  // Re-normalizing the merged output is idempotent.
+  const again = normalizePerkClaims({ schema: 3, providers: multi }, [mobileclaw]);
+  assert.deepEqual(again["mobileclaw-daily"].daily, multi["mobileclaw-daily"].daily);
+});
+test("cancel from the offer survives a full download + legacy fold, and same-day re-claim clears it", async () => {
+  const { normalizePerkClaims, togglePerkClaim, perkOfferTarget } = await import(CLAIMS);
+  const mobileclaw = {
+    id: "mobileclaw",
+    offers: [{ offerId: "mobileclaw-daily", claimCycle: "daily", status: "active" }],
+  };
+  const day = "2026-12-05";
+  const legacy = { last: "2026-12-04", count: 10, monthKey: "2026-12", monthCount: 8 };
+  const cloud = {
+    schema: 3,
+    providers: {
+      mobileclaw: { daily: legacy },
+      "mobileclaw-daily": { daily: { last: day, count: 2, monthKey: "2026-12", monthCount: 2 } },
+    },
+  };
+  const downloaded = normalizePerkClaims(cloud, [mobileclaw]);
+  const target = perkOfferTarget(mobileclaw.offers[0]);
+  const canceled = togglePerkClaim(downloaded, target, "daily", day);
+  assert.equal(canceled["mobileclaw-daily"].daily.cleared, day);
+
+  // Simulate the next download: the old provider row is still present.
+  const redownloaded = normalizePerkClaims({
+    schema: 3,
+    providers: { ...canceled, mobileclaw: { daily: legacy } },
+  }, [mobileclaw]);
+  assert.equal(redownloaded["mobileclaw-daily"].daily.cleared, day, "cancel survives re-download");
+  assert.equal(redownloaded["mobileclaw-daily"].daily.count, 10);
+
+  const reclaimed = togglePerkClaim(redownloaded, target, "daily", day);
+  assert.equal(reclaimed["mobileclaw-daily"].daily.cleared, undefined);
+  const afterReclaim = normalizePerkClaims({
+    schema: 3,
+    providers: { ...reclaimed, mobileclaw: { daily: legacy } },
+  }, [mobileclaw]);
+  assert.equal(afterReclaim["mobileclaw-daily"].daily.cleared, undefined, "same-day re-claim survives re-download");
+});

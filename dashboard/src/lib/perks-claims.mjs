@@ -118,21 +118,44 @@ function normalizeStoredRow(stored) {
   return entries.length ? Object.fromEntries(entries) : null;
 }
 
-function mergeLegacyEntry(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  const winner = (a.count || 0) >= (b.count || 0) ? a : b;
-  const entry = { ...winner, count: Math.max(a.count || 0, b.count || 0) };
-  const monthKey = [a.monthKey, b.monthKey].filter(Boolean).sort().pop();
+/**
+ * Fold a pre-offer provider row into an explicit offer row.
+ *
+ * The explicit offer state is authoritative by default (it is the target the
+ * current client writes). The legacy row only contributes history: the higher
+ * lifetime count and month counters. A legacy row wins the operation state only
+ * when it carries a strictly newer updatedAt than the offer, so an old cached
+ * "claimed" row cannot erase a newer cancel/re-claim on the offer.
+ */
+function mergeLegacyEntry(offer, legacy) {
+  if (!offer) return { ...legacy };
+  if (!legacy) return { ...offer };
+  let newest = offer;
+  if (offer.updatedAt && legacy.updatedAt
+    && Date.parse(legacy.updatedAt) > Date.parse(offer.updatedAt)) {
+    newest = legacy;
+  }
+  const last = [offer.last, legacy.last].filter(Boolean).sort().pop();
+  const entry = { ...newest, count: Math.max(offer.count || 0, legacy.count || 0) };
+  if (last) entry.last = last;
+  const monthKey = [offer.monthKey, legacy.monthKey].filter(Boolean).sort().pop();
   if (monthKey) {
     entry.monthKey = monthKey;
     entry.monthCount = Math.max(
-      a.monthKey === monthKey ? (a.monthCount || 1) : 0,
-      b.monthKey === monthKey ? (b.monthCount || 1) : 0,
+      offer.monthKey === monthKey ? (offer.monthCount || 1) : 0,
+      legacy.monthKey === monthKey ? (legacy.monthCount || 1) : 0,
       1,
     );
+  } else {
+    delete entry.monthKey;
+    delete entry.monthCount;
   }
-  if (!(a.cleared && b.cleared && a.cleared === b.cleared)) delete entry.cleared;
+  // Offer state is explicit; do not inherit a legacy cleared marker just
+  // because the two rows happen to share a date. Only the row that won the
+  // operation timestamp may carry it.
+  if (newest.cleared && (!last || newest.cleared >= last)) entry.cleared = newest.cleared;
+  else delete entry.cleared;
+  if (newest.updatedAt) entry.updatedAt = newest.updatedAt;
   return entry;
 }
 
