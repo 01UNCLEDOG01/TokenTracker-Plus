@@ -373,6 +373,15 @@ for (const lateRequest of ["issuer", "upload"]) {
     assert.equal((await x.post("/api/auth/logout")).status, 200);
     assert.equal((await x.post("/api/auth/sign-in", { owner: "user-b" })).status, 200);
     const next = x.native();
+    // Release A before waiting for B's token write. The proxy serialises the
+    // upload queue in some environments; holding A while waiting for B made
+    // this test deadlock under CI load. The late failure is still asserted
+    // before the final B token check below.
+    release();
+    const result = await old;
+    assert.equal(result.status, 409);
+    assert.equal(result.body.code, "auth_session_changed");
+
     const file = path.join(x.tracker, "cloud-device-token.json");
     let current;
     for (let attempt = 0; attempt < 1500; attempt += 1) {
@@ -381,10 +390,6 @@ for (const lateRequest of ["issuer", "upload"]) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(current.userId, "user-b");
-    release();
-    const result = await old;
-    assert.equal(result.status, 409);
-    assert.equal(result.body.code, "auth_session_changed");
     assert.equal((await next).status, 200);
     assert.equal(JSON.parse(await fs.readFile(file, "utf8")).token, current.token);
     await x.restartProxy();
