@@ -7,6 +7,9 @@ import {
 } from "../../lib/perks-claims.mjs";
 import { PERK_PROVIDERS } from "../../data/perksData.js";
 import { PERKS_AIHOT_PROVIDERS, AIHOT_DROP_SEAL_ALWAYS } from "../../data/perks-aihot-map.js";
+import { perkDaysLeft } from "../../lib/perks-time.mjs";
+
+export { perkDaysLeft };
 
 export function readPerksClaims() {
   try {
@@ -178,16 +181,9 @@ export function retiredActivityCount(item) {
   return Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
 }
 
-// 活动截止倒计时：endsAt 两种格式都收——自家数据是北京时间自然日（YYYY-MM-DD，
-// 当日 23:59 失效）；AIHOT 快照是完整 ISO 时间戳（含 T/Z，直接 parse）。
+// 活动截止倒计时统一由 perks-time.mjs 解析：自然日按北京时间当日 23:59:59，
+// 带时区的 ISO 用绝对时刻，无时区的 ISO 也按北京时间（不读浏览器时区）。
 // 只给写明截止日的卡显示，没写的不编。
-export function perkDaysLeft(endsAt, nowMs = Date.now()) {
-  if (!endsAt) return null;
-  const end = Date.parse(endsAt.includes("T") ? endsAt : `${endsAt}T23:59:59+08:00`);
-  if (!Number.isFinite(end)) return null;
-  const ms = end - nowMs;
-  return { ended: ms <= 0, days: Math.max(0, Math.ceil(ms / 86400000)) };
-}
 
 // 卡册稀有度（站主 2026-11-12 拍板五档）：蓝→铜→银→金→闪。
 // 每天能领的累计 7/15/30/60/90 天；每月能领的 1/2/3/4/5 次；

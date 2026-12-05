@@ -292,7 +292,14 @@ export function AlbumVitrine({ entries, unclaimedEntries, flipKeys, onSealedClic
   );
 }
 
-function AlbumStats({ claimableTodayYuan, claimedMonthYuan, totalClaimedYuan, claimDay, collected, total, sealedCount, sealedCollected }) {
+const PERK_SYNC_LABELS = {
+  local: () => copy("perks.sync.local"),
+  syncing: () => copy("perks.sync.syncing"),
+  synced: () => copy("perks.sync.synced"),
+  error: () => copy("perks.sync.error"),
+};
+
+function AlbumStats({ claimableTodayYuan, claimedMonthYuan, totalClaimedYuan, claimDay, collected, total, sealedCount, sealedCollected, claimsSync }) {
   const [nowMs, setNowMs] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
@@ -330,6 +337,25 @@ function AlbumStats({ claimableTodayYuan, claimedMonthYuan, totalClaimedYuan, cl
       <p className="text-[10px] leading-tight text-oai-gray-400 dark:text-oai-gray-500">
         {copy("perks.album.note")}
       </p>
+      <p className="text-[10px] leading-tight text-oai-gray-400 dark:text-oai-gray-500">
+        {copy("perks.album.note_detail")}
+      </p>
+      {claimsSync ? (
+        <p className="flex items-center gap-1.5 text-[10px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+          <span
+            className={
+              claimsSync.state === "error"
+                ? "h-1.5 w-1.5 rounded-full bg-rose-500"
+                : claimsSync.state === "syncing"
+                  ? "h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500"
+                  : claimsSync.state === "synced"
+                    ? "h-1.5 w-1.5 rounded-full bg-emerald-500"
+                    : "h-1.5 w-1.5 rounded-full bg-oai-gray-400"
+            }
+          />
+          {(PERK_SYNC_LABELS[claimsSync.state] || PERK_SYNC_LABELS.local)()}
+        </p>
+      ) : null}
       <p className="text-[11px] font-medium text-oai-gray-600 dark:text-oai-gray-300">
         {copy("perks.album.collected", { collected, total })}
         {sealedCount > 0 ? ` · ${copy("perks.album.sealed_summary", { total: sealedCount, collected: sealedCollected || 0 })}` : null}
@@ -342,7 +368,7 @@ function AlbumStats({ claimableTodayYuan, claimedMonthYuan, totalClaimedYuan, cl
 // AIHOT 的灵魂：统计头（今天还能领/本月已领到/下次刷新倒计时）+ 常驻卡牌带
 // （扑克式小卡：面值角标+logo+品牌名；未收=暗卡藏品牌，收了才揭晓）+
 // 「N 张收了 M 张」进度 + 圆点翻页。亮度档沿用累计领取 7/15/30 次。
-export function AlbumStrip({ items, stripItems, claimDay, page, onPageChange, onPreview, flipKeys, aihotSums, vitrineCount = 0 }) {
+export function AlbumStrip({ items, stripItems, claimDay, page, onPageChange, onPreview, flipKeys, aihotSums, vitrineCount = 0, claimsSync = null }) {
   const totalPages = Math.max(1, Math.ceil(stripItems.length / ALBUM_PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);
   // 翻页状态机（2026-11-14 实扒 AIHOT free-tokens JS 对齐）：一次翻页只有一层在动、
@@ -447,6 +473,7 @@ export function AlbumStrip({ items, stripItems, claimDay, page, onPageChange, on
         total={items.length}
         sealedCount={sealedCount}
         sealedCollected={vitrineCount}
+        claimsSync={claimsSync}
       />
       <div
         className="min-w-0 flex-1 rounded-2xl border border-oai-gray-200/80 bg-oai-gray-50/60 p-4 dark:border-oai-gray-800 dark:bg-oai-gray-950/50"

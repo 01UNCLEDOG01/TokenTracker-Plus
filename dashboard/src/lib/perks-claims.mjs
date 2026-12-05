@@ -81,7 +81,12 @@ export function normalizePerkClaims(value, providers) {
     const stored = value.providers[item.id];
     if (!isRecord(stored)) continue;
     const entries = [];
-    for (const cycle of getPerkClaimCycles(item)) {
+    // Keep every valid stored cycle, even when it is no longer advertised on
+    // the card. Changing a card's claim cycle (ZCode once -> daily, CodeArts
+    // monthly removed) must not silently erase historical claim counts; the UI
+    // only renders current cycles, while the ledger and stats can still read
+    // the old record.
+    for (const cycle of CLAIM_CYCLES) {
       const entry = normalizeCycleEntry(stored[cycle]);
       if (entry) entries.push([cycle, entry]);
     }
@@ -106,7 +111,7 @@ export function migrateLegacyPerkClaims(value, providers) {
       continue;
     }
     const entries = [];
-    for (const cycle of getPerkClaimCycles(item)) {
+    for (const cycle of CLAIM_CYCLES) {
       const entry = normalizeCycleEntry(stored[cycle]);
       if (entry) entries.push([cycle, entry]);
     }

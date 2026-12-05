@@ -1,0 +1,55 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const ROOT = path.resolve(__dirname, "..");
+const CLAIMS = pathToFileURL(path.join(ROOT, "dashboard", "src", "lib", "perks-claims.mjs")).href;
+
+test("changing a card's claim cycle keeps the old cycle's claim history", async () => {
+  const { normalizePerkClaims, migrateLegacyPerkClaims } = await import(CLAIMS);
+  // ZCode used to be recorded as once; it is now daily.
+  const zcode = { id: "zcode", claimCycles: ["daily"] };
+  const blob = {
+    schema: 3,
+    providers: {
+      zcode: {
+        once: { last: "2026-11-12", count: 9, monthKey: "2026-11", monthCount: 9 },
+        daily: { last: "2026-12-05", count: 2, monthKey: "2026-12", monthCount: 2 },
+      },
+    },
+  };
+  const normalized = normalizePerkClaims(blob, [zcode]);
+  assert.equal(normalized.zcode.once.count, 9, "the old once count is not dropped");
+  assert.equal(normalized.zcode.daily.count, 2);
+  // The UI still only advertises daily, so a toggle cannot resurrect once.
+  const { getPerkClaimCycles } = await import(CLAIMS);
+  assert.deepEqual(getPerkClaimCycles(zcode), ["daily"]);
+
+  // v2 data for a card whose monthly cycle was removed keeps the monthly record.
+  const codearts = { id: "huawei_codearts", category: ["daily_claim"] };
+  const v2 = { huawei_codearts: { daily: "2026-11-30", monthly: "2026-11-01" } };
+  const migrated = migrateLegacyPerkClaims(v2, [codearts]);
+  assert.equal(migrated.huawei_codearts.daily.count, 1);
+  assert.equal(migrated.huawei_codearts.monthly.count, 1, "removed monthly record survives for audit");
+});
+
+test("MobileClaw history is re-valued at the corrected price, not the stored amount", async () => {
+  const { computePerkEstimates } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "lib", "perks-estimates.mjs")).href);
+  const result = computePerkEstimates({
+    providers: [{ id: "mobileclaw", claimCycles: ["daily", "monthly", "once"] }],
+    claims: {
+      mobileclaw: {
+        daily: { last: "2026-12-05", count: 10, monthKey: "2026-12", monthCount: 10 },
+        monthly: { last: "2026-12-01", count: 1, monthKey: "2026-12", monthCount: 1 },
+        once: { last: "2026-11-20", count: 1 },
+      },
+    },
+    claimDay: "2026-12-05",
+    prices: { mobileclaw: { daily: 1.5, monthly: 15, once: 37.5 } },
+  });
+  assert.equal(result.totalClaimed, 67.5, "10 x 1.50 + 1 x 15 + 1 x 37.50");
+  assert.equal(result.monthly, 30, "10 x 1.50 + 1 x 15");
+});

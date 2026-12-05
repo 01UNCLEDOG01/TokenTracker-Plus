@@ -33,6 +33,10 @@ import {
   togglePerkClaim, setPerkClaimDate,
   normalizePerkBackfill, togglePerkBackfill,
 } from "../lib/perks-claims.mjs";
+import {
+  createPerksSyncController, mergePerkClaims, mergePerkBackfill, perksClaimsSignature,
+} from "../lib/perks-sync-queue.mjs";
+import { computePerkEstimates } from "../lib/perks-estimates.mjs";
 
 // 价值等级筛选：label 用函数包一层字面量 copy()，这样切语言时实时生效、
 // 又不会因为拼串 key 让 copy 注册表误判成「未使用」。
@@ -59,26 +63,84 @@ export function PerksPage() {
     backfillRef.current = next;
     setBackfillState(next);
   };
-  // 领取记录绑定账号（站主 2026-11-12）：登录态下与服务端同步。
+  // 领取记录绑定账号（站主 2026-11-12）：本地立即生效，云端走可靠队列
+  // （站主 2026-12-05：旧实现用 claimsSyncBusy 直接丢写入，连续领取会漏同步）。
   const auth = useInsforgeAuth();
   const claimsSyncAdopted = useRef(false);
-  const claimsSyncBusy = useRef(false);
+  const syncController = useRef(null);
+  const syncBaseline = useRef(null);
+  const [claimsSync, setClaimsSync] = useState({ state: "local", pending: false });
+
+  // Conflict-aware write: read the server blob, merge by claim count, then
+  // write. A device that edited a different perk keeps its edit; the same perk
+  // keeps the higher lifetime count instead of last-writer-wins.
+  const sendClaims = async (payload) => {
+    const token = await auth?.getAccessToken?.();
+    if (!token) {
+      const error = new Error("not signed in");
+      error.noRetry = true;
+      throw error;
+    }
+    const remote = await getPublicVisibility({ accessToken: token });
+    const remoteClaims = normalizePerkClaims(remote?.perks_claims, PERK_PROVIDERS);
+    const remoteBackfill = normalizePerkBackfill(remote?.perks_claims?.backfill, PERK_PROVIDERS);
+    const remoteSignature = perksClaimsSignature(remoteClaims, remoteBackfill);
+    let outgoing = payload;
+    if (syncBaseline.current && remoteSignature !== syncBaseline.current) {
+      const merged = mergePerkClaims(payload.providers, remoteClaims, PERK_PROVIDERS);
+      const mergedBackfill = mergePerkBackfill(payload.backfill, remoteBackfill);
+      outgoing = { schema: 3, providers: merged, backfill: mergedBackfill };
+      setClaims(merged);
+      writePerksClaims(merged);
+      setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
+      writePerkBackfill(mergedBackfill);
+    }
+    await setPublicVisibility({ accessToken: token, perks_claims: outgoing });
+    syncBaseline.current = perksClaimsSignature(outgoing.providers, outgoing.backfill);
+  };
+  const sendClaimsRef = useRef(sendClaims);
+  sendClaimsRef.current = sendClaims;
 
   const pushClaimsToServer = (next, nextBackfill) => {
-    if (!auth?.signedIn || !auth?.getAccessToken || claimsSyncBusy.current) return;
-    claimsSyncBusy.current = true;
-    (async () => {
-      try {
-        const token = await auth.getAccessToken();
-        if (!token) return;
-        // 补录桶搭 perks_claims blob 顶层便车（服务端整包存储 ≤200KB 不变）。
-        const blobBackfill = nextBackfill ?? backfillRef.current ?? {};
-        await setPublicVisibility({ accessToken: token, perks_claims: { schema: 3, providers: next, backfill: blobBackfill } });
-      } catch { /* 静默：本地已保存 */ } finally {
-        claimsSyncBusy.current = false;
-      }
-    })();
+    const controller = syncController.current;
+    if (!controller) {
+      setClaimsSync({ state: "local", pending: true });
+      return;
+    }
+    // 补录桶搭 perks_claims blob 顶层便车（服务端整包存储 ≤200KB 不变）。
+    controller.enqueue({
+      schema: 3,
+      providers: next,
+      backfill: nextBackfill ?? backfillRef.current ?? { schema: 1, cards: {} },
+    });
   };
+
+  useEffect(() => {
+    if (!auth?.signedIn || !auth?.getAccessToken) {
+      syncController.current?.stop();
+      syncController.current = null;
+      return undefined;
+    }
+    const controller = createPerksSyncController({
+      send: (payload) => sendClaimsRef.current(payload),
+      storage: window.localStorage,
+      owner: auth?.user?.id || null,
+      onStatus: (status) => setClaimsSync({
+        state: status.state,
+        pending: status.pending,
+        retryInMs: status.retryInMs,
+      }),
+    });
+    syncController.current = controller;
+    const online = () => controller.resume();
+    window.addEventListener("online", online);
+    controller.resume();
+    return () => {
+      window.removeEventListener("online", online);
+      controller.stop();
+      if (syncController.current === controller) syncController.current = null;
+    };
+  }, [auth?.signedIn, auth?.user?.id]);
 
   useEffect(() => {
     if (!auth?.signedIn || !auth?.getAccessToken || claimsSyncAdopted.current) return;
@@ -88,23 +150,24 @@ export function PerksPage() {
         const token = await auth.getAccessToken();
         if (!token || !alive) return;
         const data = await getPublicVisibility({ accessToken: token });
-        const serverClaims = data?.perks_claims;
-        if (!alive || !serverClaims || typeof serverClaims !== "object") return;
-        const normalized = normalizePerkClaims(serverClaims, PERK_PROVIDERS);
-        // 补录桶随 blob 一起采纳（服务端优先，与领取记录同向；blob 无 backfill
-        // 键=旧客户端写入的载荷，保留本地不动）。
-        const serverBackfill = normalizePerkBackfill(serverClaims.backfill, PERK_PROVIDERS);
-        if (!Object.keys(normalized).length && !Object.keys(serverBackfill).length) return;
+        if (!alive) return;
+        const serverClaims = normalizePerkClaims(data?.perks_claims, PERK_PROVIDERS);
+        const serverBackfill = normalizePerkBackfill(data?.perks_claims?.backfill, PERK_PROVIDERS);
+        const localClaims = unsavedClaims.current ?? readPerksClaims() ?? claims;
+        const merged = mergePerkClaims(localClaims, serverClaims, PERK_PROVIDERS);
+        const mergedBackfill = mergePerkBackfill(backfillRef.current, serverBackfill);
         claimsSyncAdopted.current = true;
-        if (Object.keys(normalized).length) {
-          setClaims(normalized);
-          writePerksClaims(normalized);
+        // The signature we just read is the conflict baseline. Local data that
+        // the server does not have yet is merged in and queued below.
+        syncBaseline.current = perksClaimsSignature(serverClaims, serverBackfill);
+        setClaims(merged);
+        writePerksClaims(merged);
+        setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
+        writePerkBackfill(mergedBackfill);
+        if (perksClaimsSignature(merged, mergedBackfill) !== syncBaseline.current) {
+          pushClaimsToServer(merged, mergedBackfill);
         }
-        if (Object.keys(serverBackfill).length) {
-          setBackfill(serverBackfill);
-          writePerkBackfill({ schema: 1, cards: serverBackfill });
-        }
-      } catch { /* 服务端不可达时保持本地 */ }
+      } catch { /* 服务端不可达时保持本地；队列会在恢复后重试 */ }
     })();
     return () => { alive = false; };
   }, [auth?.signedIn]);
@@ -140,49 +203,25 @@ export function PerksPage() {
     return { byProvider, dropped: new Set(aihotData?.dropped_providers || []) };
   }, [aihotData]);
 
-  // 「今天还能领」按 AIHOT 全目录口径（站主 2026-11-12：我们的 ¥6 vs AIHOT ¥583 =
-  // 只统计了映射卡）；「本月已领到 / 累计领取」按**自家审计价**（站主 2026-11-13：
-  // AIHOT 定价不再是标准——他们的快照 2026-11-13 起 56 条 deal 只有 17 条带 ¥，
-  // 恰好我们映射的卡全被摘价，两列因此归零）。AIHOT 有单 deal 精确价的仍优先用。
-  const aihotSums = useMemo(() => {
-    const DEAL_KIND_CYCLE = { daily: "daily", monthly: "monthly", once: "once", limited: "once" };
-    let claimable = 0;
-    for (const [provider, deal] of aihotIndex.byProvider) {
-      if (aihotIndex.dropped.has(provider)) continue;
-      const cardId = AIHOT_PROVIDER_TO_CARD.get(provider);
-      const item = cardId ? PERK_PROVIDERS.find((row) => row.id === cardId) : null;
-      if (item && isPerkClaimed(item, claims, claimDay, "all")) continue;
-      const cycle = DEAL_KIND_CYCLE[deal.kind] || "once";
-      const aiYuan = Number.isFinite(deal.yuan) ? deal.yuan : null;
-      const ours = item ? PERKS_CLAIM_YUAN[item.id]?.[cycle] : null;
-      const price = aiYuan ?? (Number.isFinite(ours) ? ours : 0);
-      claimable += price;
-    }
-    let monthly = 0;
-    let totalClaimed = 0;
-    const monthKey = claimDay.slice(0, 7);
-    for (const item of PERK_PROVIDERS) {
-      const row = claims?.[item.id];
-      if (!row) continue;
-      for (const cycle of getPerkClaimCycles(item)) {
-        const entry = row[cycle];
-        if (!entry) continue;
-        const price = PERKS_CLAIM_YUAN[item.id]?.[cycle];
-        if (!Number.isFinite(price)) continue;
-        totalClaimed += price * (entry.count || 0);
-        // 本月已领到 = 当月真实领取次数 × 审计价（站主 2026-11-21 口径修正：
-        // 旧版只数月领卡、日签天天领也永远不动，整月冻结）。月度计数
-        // （monthKey/monthCount）随每次领取累加、换月自动重置；升级前的旧
-        // 记录月度次数不可重建——last 落在本月的最少记 1 次；补录桶不参与
-        // （金额账本以实测为准）；取消不回退，与累计同口径。
-        const monthCount = entry.monthKey === monthKey
-          ? (entry.monthCount || 1)
-          : (!entry.monthKey && entry.last && entry.last.slice(0, 7) === monthKey ? 1 : 0);
-        monthly += price * monthCount;
-      }
-    }
-    return { claimable, monthly, totalClaimed };
-  }, [aihotIndex, claims, claimDay]);
+  // AIHOT deals are mapped to OUR card ids before estimation. The estimator
+  // treats them as reference values only: an audited price wins, counted=false
+  // / stale / expired deals are skipped, and a provider with several deals is
+  // counted once per card+cycle instead of collapsing to the latest row.
+  const aihotDealsForStats = useMemo(() => (aihotData?.items || []).map((deal) => ({
+    ...deal,
+    cardId: AIHOT_PROVIDER_TO_CARD.get(deal.provider) || null,
+  })), [aihotData]);
+
+  // 「今日可领取 / 本月已标记 / 累计已标记」：纯函数计算，有独立测试。
+  // 金额是审计估算，不是现金或平台确认到账；结束的优惠不进今日可领。
+  const aihotSums = useMemo(() => computePerkEstimates({
+    providers: PERK_PROVIDERS,
+    claims,
+    claimDay,
+    prices: PERKS_CLAIM_YUAN,
+    aihotItems: aihotDealsForStats,
+    droppedProviders: aihotData?.dropped_providers || [],
+  }), [aihotDealsForStats, claims, claimDay, aihotData]);
 
   useEffect(() => {
     document.title = `${copy("perks.title")} | TokenTracker`;
@@ -569,6 +608,7 @@ export function PerksPage() {
             flipKeys={flipKeys}
             aihotSums={aihotSums}
             vitrineCount={vitrineItems.length}
+            claimsSync={claimsSync}
           />
 
           {/* 绝版展示柜：独立于主卡册（站主 2026-11-12 玻璃柜方案）；未收集绝版
