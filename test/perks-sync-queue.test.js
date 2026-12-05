@@ -130,3 +130,14 @@ test("backfill merges by union and keeps the earliest actual claim date", async 
   );
   assert.deepEqual(merged.cards, { a: "2026-10-01", b: "2026-08-15", c: "2026-07-01" });
 });
+test("merge keeps offer-keyed claims, not just the provider id", async () => {
+  const { mergePerkClaims } = await import(MODULE);
+  const providers = [{ id: "mobileclaw", offers: [{ offerId: "mc-daily", claimCycle: "daily" }, { offerId: "mc-monthly", claimCycle: "monthly" }] }];
+  const merged = mergePerkClaims(
+    { "mc-daily": { daily: { last: "2026-12-05", count: 4 } } },
+    { "mc-monthly": { monthly: { last: "2026-12-01", count: 1 } } },
+    providers,
+  );
+  assert.equal(merged["mc-daily"].daily.count, 4);
+  assert.equal(merged["mc-monthly"].monthly.count, 1);
+});

@@ -33,6 +33,7 @@ function isAnon(value) {
  */
 export function LeaderboardMeChip({
   me,
+  totalUsers,
   totalEntries,
   meLabel,
   onOpenProfile,
@@ -43,7 +44,9 @@ export function LeaderboardMeChip({
   const rank = me && typeof me.rank === "number" ? me.rank : null;
   if (!rank) return null;
 
-  const total = Number(totalEntries) || 0;
+  // Percentile is per PERSON, not per snapshot row: device-split rows would
+  // make a two-device user look like two people.
+  const total = Number(totalUsers ?? totalEntries) || 0;
   const percentile = computePercentile(rank, total);
 
   const rawName = trimName(me?.display_name);

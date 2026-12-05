@@ -52,9 +52,10 @@ export const PERKS_CLAIM_YUAN = {
   reducto: { once: 1000 },          // 新户 $150 × 6.6683（美元券口径）≈¥1,000（一次性，2026-11-23 官网核实）；档位同 deepgram 先例归 purple
   telnyx: { once: 167 },            // 预试用 $25 × 6.6683 ≈¥167（一次性，2026-11-23 官方支持页核实）
   assemblyai: { once: 333 },        // 新户 $50 × 6.6683 ≈¥333（一次性，2026-11-23 官网核实；官页未写过期条款）
-  // opencode：2026-11-30 官方当前限免名单已轮换，保守按 ¥6/日估算；once ¥30 仅供
-  // AIHOT limited deal 的「今天还能领」估值（deal kind=limited→once）。
-  opencode: { daily: 6, once: 30 },
+  // opencode：2026-11-30 官方当前限免名单已轮换，保守按 ¥6/日估算。
+  // 旧 once ¥30 只给 AIHOT limited deal 用；估算器已把 daily 卡上的 limited
+  // deal 归到 daily，once 成了不可领取的孤立周期，2026-12-05 移除。
+  opencode: { daily: 6 },
   opencode_go: {},                  // 纯付费渠道，无免费额度
   autoclaw: { daily: 1.0 },         // 站主折扣口径 ≈¥30/月 ÷30（新户礼数额不锚定，不入单次）
   autoclaw_intl: { daily: 1.2 },    // ≈¥36/月 ÷30

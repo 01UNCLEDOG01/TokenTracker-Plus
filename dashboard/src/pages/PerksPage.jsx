@@ -30,7 +30,7 @@ import {
   PERKS_CLAIMS_KEY, PERKS_LEGACY_CLAIMS_KEY, PERKS_V1_CLAIMS_KEY,
   getPerkClaimDay, nextPerkClaimDayDelay,
   getPerkClaimCycles, getPerkClaimDate, getPerkClaimStreak, isPerkClaimed, normalizePerkClaims,
-  togglePerkClaim, setPerkClaimDate,
+  togglePerkClaim, setPerkClaimDate, perkOfferTarget,
   normalizePerkBackfill, togglePerkBackfill,
 } from "../lib/perks-claims.mjs";
 import {
@@ -281,16 +281,16 @@ export function PerksPage() {
     }, delay);
   };
 
-  const toggleClaim = (item, cycle, opts = {}) => {
+  const toggleClaim = (item, cycle, opts = {}, target = item) => {
     const day = getPerkClaimDay();
-    const wasClaimed = isPerkClaimed(item, claims, claimDay, selectedCategory);
-    const next = togglePerkClaim(unsavedClaims.current ?? readPerksClaims() ?? claims, item, cycle, day);
+    const wasClaimed = isPerkClaimed(target, claims, claimDay, selectedCategory);
+    const next = togglePerkClaim(unsavedClaims.current ?? readPerksClaims() ?? claims, target, cycle, day);
     setClaimDay(day);
     setClaims(next);
     unsavedClaims.current = writePerksClaims(next) ? null : next;
     pushClaimsToServer(next);
     if (!wasClaimed) {
-      const key = `${item.id}:${cycle}`;
+      const key = `${target.id}:${cycle}`;
       setKeepClaimedKey(key);
       window.setTimeout(() => setKeepClaimedKey(null), 1600);
       if (opts.fromModal) {
@@ -721,6 +721,7 @@ export function PerksPage() {
                   claims={claims}
                   claimDay={claimDay}
                   onToggleClaim={(item, cycle) => toggleClaim(item, cycle, { fromModal: true })}
+                onToggleOffer={(offer) => toggleClaim(item, offer.claimCycle, { fromModal: true }, perkOfferTarget(offer))}
                   onAdjustClaimDate={adjustClaimDate}
                   aihot={buildAihotSignal(previewItem, aihotIndex)}
                 />
@@ -940,6 +941,7 @@ export function PerksPage() {
                   claims={claims}
                   claimDay={claimDay}
                   onToggleClaim={toggleClaim}
+                onToggleOffer={(offer) => toggleClaim(item, offer.claimCycle, {}, perkOfferTarget(offer))}
                   onAdjustClaimDate={adjustClaimDate}
                   aihot={buildAihotSignal(item, aihotIndex)}
                 />

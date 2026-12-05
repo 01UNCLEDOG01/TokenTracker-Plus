@@ -135,13 +135,20 @@ test("绝版卡都带绝版活动计数，玻璃柜不再用领取次数代替",
   const { PERK_PROVIDERS } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "data", "perksData.js")).href);
   const counts = {
     apigoto: 1,
-    qoder_cn: 2,
     qoder: 2,
     vyceai: 1,
     workbuddy_intl: 2,
     workbuddy: 2,
     stepaudio: 1,
   };
+  // Qoder CN keeps an active new-user gift card until 2026-12-21, so the
+  // provider card must stay visible while the ended HungerG offer is archived
+  // inside it. The old whole-card seal hid an active benefit.
+  const qoderCn = PERK_PROVIDERS.find((row) => row.id === "qoder_cn");
+  assert.equal(qoderCn?.retired, false);
+  assert.equal(qoderCn?.retiredActivityCount, 2);
+  assert.ok(qoderCn?.offers?.some((offer) => offer.status === "active" && offer.claimCycle === "once"));
+
   for (const [id, count] of Object.entries(counts)) {
     const card = PERK_PROVIDERS.find((row) => row.id === id);
     assert.equal(card?.retired, true, `${id} must stay retired`);
@@ -305,7 +312,7 @@ test("门禁对合规的邀请链与同主域放绿", () => {
 test("checkedAt 过期只提醒不判红", () => {
   const res = run(GOOD_ROW.replace("2026-10-31", "2020-01-01"));
   assert.equal(res.status, 0, res.out);
-  assert.match(res.out, /已超过 45 天/);
+  assert.match(res.out, /已超过 30 天/);
 });
 
 test("门禁挡住重复条目（同一官网主机出现两次）", () => {

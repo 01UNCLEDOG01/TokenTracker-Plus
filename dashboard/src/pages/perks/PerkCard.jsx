@@ -11,11 +11,11 @@ import {
   ArrowUpRight,
   Flag,
 } from "lucide-react";
-import { copy } from "../../lib/copy";
+import { copy, getCopyLocale } from "../../lib/copy";
 import { cn } from "../../lib/cn";
 import { showToast } from "../../ui/components/Toast.jsx";
 import { ProviderIcon, hasProviderIcon } from "../../ui/dashboard/components/ProviderIcon.jsx";
-import { getPerkClaimCycles, getPerkClaimDate } from "../../lib/perks-claims.mjs";
+import { getPerkClaimCycles, getPerkClaimDate, perkOfferTarget } from "../../lib/perks-claims.mjs";
 import { perkDaysLeft, buildPerksFeedbackUrl } from "./album-data.js";
 import { getBadgeStyle } from "./tier-styles.js";
 
@@ -311,7 +311,34 @@ function ClaimDateAdjust({ date, today, monthScoped, onApply }) {
   );
 }
 
-export function PerkCard({ item, claims, claimDay, onToggleClaim, onAdjustClaimDate, aihot }) {
+const OFFER_STATUS_LABELS = {
+  active: () => copy("perks.offer.status.active"),
+  ended: () => copy("perks.offer.status.ended"),
+  pending_verification: () => copy("perks.offer.status.pending"),
+  paused: () => copy("perks.offer.status.paused"),
+};
+const OFFER_KIND_LABELS = {
+  free: () => copy("perks.offer.kind.free"),
+  new_user: () => copy("perks.offer.kind.new_user"),
+  student: () => copy("perks.offer.kind.student"),
+  trial: () => copy("perks.offer.kind.trial"),
+  paid_promotion: () => copy("perks.offer.kind.paid"),
+  invite: () => copy("perks.offer.kind.invite"),
+  contest: () => copy("perks.offer.kind.contest"),
+};
+const OFFER_ELIGIBILITY_LABELS = {
+  none: () => copy("perks.offer.eligibility.none"),
+  new_user: () => copy("perks.offer.eligibility.new_user"),
+  student: () => copy("perks.offer.eligibility.student"),
+  paid_or_trial: () => copy("perks.offer.eligibility.paid_or_trial"),
+  paid: () => copy("perks.offer.eligibility.paid"),
+  real_name: () => copy("perks.offer.eligibility.real_name"),
+  contest: () => copy("perks.offer.eligibility.contest"),
+  invite: () => copy("perks.offer.eligibility.invite"),
+};
+
+export function PerkCard({ item, claims, claimDay, onToggleClaim, onToggleOffer, onAdjustClaimDate, aihot }) {
+  const locale = getCopyLocale();
   // 活动截止倒计时：自家人工 endsAt 优先，AIHOT 映射 deal 的最早 ends_at 兜底
   // （AIHOT 列表红字「还剩 N 天」同源数据，2026-11-14 联动）。
   const deadline = perkDaysLeft(item.endsAt || aihot?.endsAt);
@@ -433,6 +460,11 @@ export function PerkCard({ item, claims, claimDay, onToggleClaim, onAdjustClaimD
                 {copy("perks.aihot.dropped")}
               </span>
             )}
+            {item.verification === "pending" ? (
+              <span className="inline-flex items-center rounded-md bg-amber-500/10 px-1.5 py-0.5 font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                {copy("perks.card.pending")}
+              </span>
+            ) : null}
             <a
               href={item.sourceUrl}
               target="_blank"
@@ -524,7 +556,82 @@ export function PerkCard({ item, claims, claimDay, onToggleClaim, onAdjustClaimD
           </a>
         ) : null}
 
-        {getPerkClaimCycles(item).map((cycle) => {
+        {Array.isArray(item.offers) && item.offers.length ? (
+          <div className="mt-3 space-y-2">
+            {item.offers.map((offer) => {
+              const cycle = offer.claimCycle;
+              const target = perkOfferTarget(offer);
+              const status = offer.status || "active";
+              const deadline = perkDaysLeft(offer.endsAt);
+              const effectiveStatus = deadline?.ended && status === "active" ? "ended" : status;
+              const claimable = cycle !== "none" && effectiveStatus === "active";
+              const claimedAt = claimable ? getPerkClaimDate(target, claims, cycle, claimDay) : null;
+              const title = locale === "en" && offer.titleEn ? offer.titleEn : offer.title;
+              const labelKey = cycle === "daily"
+                ? (claimedAt ? "perks.claim.daily_claimed" : "perks.claim.daily_mark")
+                : cycle === "monthly"
+                  ? (claimedAt ? "perks.claim.monthly_claimed" : "perks.claim.monthly_mark")
+                  : (claimedAt ? "perks.claim.claimed" : "perks.claim.mark");
+              return (
+                <div
+                  key={offer.offerId}
+                  className="rounded-xl border border-oai-gray-200/80 bg-oai-gray-50/40 p-2.5 dark:border-oai-gray-800 dark:bg-oai-gray-950/40"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 text-[11px] font-semibold leading-snug text-oai-gray-800 dark:text-oai-gray-100">
+                      {title}
+                    </p>
+                    <span className={cn(
+                      "shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium",
+                      effectiveStatus === "active"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : "bg-oai-gray-200/70 text-oai-gray-500 dark:bg-oai-gray-800 dark:text-oai-gray-400",
+                    )}>
+                      {(OFFER_STATUS_LABELS[effectiveStatus] || OFFER_STATUS_LABELS.active)()}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-oai-gray-500 dark:text-oai-gray-400">
+                    <span>{(OFFER_KIND_LABELS[offer.kind] || OFFER_KIND_LABELS.free)()}</span>
+                    {offer.eligibility && offer.eligibility !== "none" ? (
+                      <span>· {(OFFER_ELIGIBILITY_LABELS[offer.eligibility] || (() => offer.eligibility))()}</span>
+                    ) : null}
+                    {Number.isFinite(offer.amount) ? (
+                      <span>· {offer.amount.toLocaleString()} {offer.unit || ""}</span>
+                    ) : null}
+                    {Number.isFinite(offer.estimateYuan) ? (
+                      <span>· ≈¥{offer.estimateYuan}</span>
+                    ) : null}
+                    {deadline ? (
+                      <span className={deadline.ended ? "text-rose-600 dark:text-rose-400" : ""}>
+                        · {deadline.ended ? copy("perks.deal.ended") : copy("perks.deal.left_days", { days: deadline.days })}
+                      </span>
+                    ) : null}
+                  </div>
+                  {claimable ? (
+                    <button
+                      type="button"
+                      onClick={() => { if (!claimedAt) onToggleOffer?.(offer); }}
+                      disabled={Boolean(claimedAt)}
+                      aria-disabled={Boolean(claimedAt)}
+                      aria-pressed={Boolean(claimedAt)}
+                      className={cn(
+                        "mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border py-1 text-[10px] font-medium transition active:scale-[0.98]",
+                        claimedAt
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                          : "border-oai-gray-200/90 bg-white text-oai-gray-500 hover:bg-oai-gray-50 hover:text-oai-gray-800 dark:border-oai-gray-500 dark:bg-oai-gray-800/60 dark:text-oai-gray-300",
+                      )}
+                    >
+                      {claimedAt ? <Check className="h-3 w-3" aria-hidden /> : <Sparkles className="h-3 w-3" aria-hidden />}
+                      <span>{copy(labelKey, { date: claimedAt })}</span>
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {!(Array.isArray(item.offers) && item.offers.length) ? getPerkClaimCycles(item).map((cycle) => {
           const claimedAt = getPerkClaimDate(item, claims, cycle, claimDay);
           const labelKey = cycle === "once" ? (claimedAt ? "perks.claim.claimed" : "perks.claim.mark")
             : cycle === "daily" ? (claimedAt ? "perks.claim.daily_claimed" : "perks.claim.daily_mark")
@@ -561,7 +668,7 @@ export function PerkCard({ item, claims, claimDay, onToggleClaim, onAdjustClaimD
               ) : null}
             </React.Fragment>
           );
-        })}
+        }) : null}
       </div>
     </div>
   );

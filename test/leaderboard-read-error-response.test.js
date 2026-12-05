@@ -51,7 +51,7 @@ function profileClient(failure) {
     from(table) {
       if (table === "tokentracker_devices") return query(failure === "device"
         ? { data: null, error: { message: privateDetail } } : { data: [{ id: userId }], error: null });
-      return query({ data: { user_id: userId, rank: 1 }, error: null });
+      return query({ data: { user_id: userId, rank: 1, leaderboard_public: true, leaderboard_anonymous: false }, error: null });
     },
     async rpc(name) {
       if (name === "user_badges_full") return failure === "badges"
@@ -63,20 +63,21 @@ function profileClient(failure) {
   } };
 }
 
-async function fixedFailure(response, expected) {
+async function fixedFailure(response, expected, extra = {}) {
   assert.equal(response.status, 500);
   assert.equal(response.headers.get("Content-Type"), "application/json");
   const body = await response.json();
-  assert.deepEqual(body, { error: expected });
+  assert.deepEqual(body, { error: expected, ...extra });
   assert.ok(!JSON.stringify(body).includes("private-database-details"));
 }
 
 test("public leaderboard query failures do not expose backend SQL details", async () => {
   const handler = await fixture("tokentracker-leaderboard", { database: {
     from: () => query({ data: null, error: { message: privateDetail } }),
+    rpc: async () => ({ data: null, error: { message: privateDetail } }),
   } });
   await fixedFailure(await handler(new Request("https://backend.test/leaderboard?period=week")),
-    "Failed to fetch leaderboard");
+    "Failed to fetch leaderboard", { code: "LEADERBOARD_READ_FAILED" });
 });
 
 for (const failure of ["device", "usage", "unknown"]) {
@@ -106,7 +107,10 @@ test("unauthenticated badges remain forbidden before any database read", async (
 test("empty public leaderboard responses retain their success shape", async () => {
   const handler = await fixture("tokentracker-leaderboard", { database: {
     from: () => query({ data: [], error: null, count: 0 }),
-    rpc() { assert.fail("Empty leaderboards need no badge query"); },
+    rpc(name) {
+      assert.equal(name, "leaderboard_public_page");
+      return { data: { entries: [], total_entries: 0, unique_user_count: 0, active_device_count: 0 }, error: null };
+    },
   } });
   const response = await handler(new Request("https://backend.test/leaderboard?period=week"));
   assert.equal(response.status, 200);

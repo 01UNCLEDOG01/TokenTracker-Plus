@@ -27,7 +27,37 @@ const DATA_PATH = process.argv[2]
   ? path.resolve(ROOT, process.argv[2])
   : path.join(ROOT, "dashboard/src/data/perksData.js");
 const DATA_REL = path.relative(ROOT, DATA_PATH).replace(/\\/g, "/");
-const STALE_DAYS = Number(process.env.PERK_STALE_DAYS || 45);
+const STALE_DAYS = Number(process.env.PERK_STALE_DAYS || 30);
+const OFFER_KINDS = new Set(["free", "trial", "discount", "paid_promotion", "invite", "new_user", "student", "contest"]);
+const OFFER_STATUSES = new Set(["active", "ended", "pending_verification", "paused"]);
+const OFFER_CYCLES = new Set(["daily", "monthly", "once", "none"]);
+const OFFER_ELIGIBILITY = new Set(["none", "new_user", "student", "paid_or_trial", "paid", "real_name", "contest", "invite"]);
+const OFFER_NON_FREE_KINDS = new Set(["discount", "paid_promotion", "invite"]);
+const ISO_OR_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function beijingToday() {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function addDays(day, days) {
+  const d = new Date(Date.parse(day + "T00:00:00Z") + days * 86400000);
+  return d.toISOString().slice(0, 10);
+}
+
+function staleDaysFor(row) {
+  const offers = Array.isArray(row.offers) ? row.offers : [];
+  const today = beijingToday();
+  const soon = addDays(today, 7);
+  const shortPromo = offers.some((offer) => {
+    if (offer?.status !== "active") return false;
+    const end = typeof offer.endsAt === "string" ? offer.endsAt.slice(0, 10) : "";
+    return (end && end >= today && end <= soon) || offer.kind === "trial" || offer.kind === "contest";
+  });
+  if (shortPromo) return 7;
+  if (row.category?.includes("daily_claim") || row.category?.includes("monthly_claim")
+    || offers.some((offer) => offer?.claimCycle === "daily" || offer?.claimCycle === "monthly")) return 14;
+  return STALE_DAYS;
+}
 
 const errors = [];
 const warnings = [];
@@ -82,6 +112,7 @@ function hostOf(value) {
 if (!rows.length) fail("PERK_PROVIDERS 为空");
 
 const seenIds = new Map();
+const seenOfferIds = new Map();
 const seenHosts = new Map();
 // 允许多张条目共用 officialUrl 主机的白名单（产品族拆周期卡时用）。
 const SHARED_OFFICIAL_HOSTS = new Set(["ima.qq.com"]);
@@ -131,7 +162,8 @@ for (const [index, row] of rows.entries()) {
     fail(`${id}: checkedAt 必须是 YYYY-MM-DD（当前 ${row.checkedAt}）`);
   } else if (DATE_RE.test(row.checkedAt || "")) {
     const ageDays = (Date.now() - Date.parse(`${row.checkedAt}T00:00:00Z`)) / 86400000;
-    if (ageDays > STALE_DAYS) warn(`${id}: checkedAt ${row.checkedAt} 已超过 ${STALE_DAYS} 天，需重新核对`);
+    const threshold = staleDaysFor(row);
+    if (ageDays > threshold) warn(`${id}: checkedAt ${row.checkedAt} 已超过 ${threshold} 天，需重新核对`);
     if (ageDays < -1) fail(`${id}: checkedAt ${row.checkedAt} 在未来`);
   }
 
@@ -164,6 +196,86 @@ for (const [index, row] of rows.entries()) {
       fail(`${id}: ${key} 的「${dayMonth[0]}」带截止/活动语境却没写年份，改为 2026-10-30 这类绝对日期`);
     }
   }
+
+  const offers = row.offers;
+  if (offers !== undefined) {
+    if (!Array.isArray(offers) || !offers.length) {
+      fail(`${id}: offers 必须是非空数组（没有就删掉该字段）`);
+    } else {
+      for (const [offerIndex, offer] of offers.entries()) {
+        const oid = offer?.offerId || `${id}#${offerIndex}`;
+        if (!offer || typeof offer !== "object" || Array.isArray(offer)) {
+          fail(`${id}: offers[${offerIndex}] 必须是对象`);
+          continue;
+        }
+        for (const key of ["offerId", "providerId", "title", "titleEn", "kind", "claimCycle", "status", "sourceUrl", "verifiedAt"]) {
+          if (typeof offer[key] !== "string" || !offer[key].trim()) fail(`${oid}: 缺少 ${key}`);
+        }
+        if (offer.providerId && offer.providerId !== row.id) {
+          fail(`${oid}: providerId "${offer.providerId}" 与所属条目 "${row.id}" 不一致`);
+        }
+        if (offer.offerId) {
+          if (seenOfferIds.has(offer.offerId)) {
+            fail(`${oid}: offerId 与第 ${seenOfferIds.get(offer.offerId) + 1} 行重复`);
+          }
+          seenOfferIds.set(offer.offerId, index);
+        }
+        if (!OFFER_KINDS.has(offer.kind)) fail(`${oid}: kind "${offer.kind}" 不在允许集合`);
+        if (!OFFER_STATUSES.has(offer.status)) fail(`${oid}: status "${offer.status}" 不在允许集合`);
+        if (!OFFER_CYCLES.has(offer.claimCycle)) fail(`${oid}: claimCycle "${offer.claimCycle}" 不在允许集合`);
+        if (!OFFER_ELIGIBILITY.has(offer.eligibility)) fail(`${oid}: eligibility "${offer.eligibility}" 不在允许集合`);
+
+        for (const key of ["startsAt", "endsAt"]) {
+          const value = offer[key];
+          if (value == null) continue;
+          if (typeof value !== "string" || !ISO_OR_DATE_RE.test(value)) {
+            fail(`${oid}: ${key} 必须是 YYYY-MM-DD 或带时区的 ISO 8601（当前 ${value}）`);
+            continue;
+          }
+          if (value.includes("T") && !/(?:Z|[+-]\d{2}:?\d{2})$/.test(value)) {
+            warn(`${oid}: ${key} 没有时区，按北京时间解释；建议写全 +08:00`);
+          }
+        }
+        if (typeof offer.verifiedAt === "string" && !DATE_RE.test(offer.verifiedAt)) {
+          fail(`${oid}: verifiedAt 必须是 YYYY-MM-DD`);
+        }
+        let sourceUrl;
+        try {
+          sourceUrl = new URL(offer.sourceUrl);
+        } catch {
+          fail(`${oid}: sourceUrl 不是合法绝对 URL`);
+        }
+        if (sourceUrl && sourceUrl.protocol !== "https:") fail(`${oid}: sourceUrl 必须走 https`);
+
+        const estimate = offer.estimateYuan;
+        if (estimate !== null && estimate !== undefined) {
+          if (!Number.isFinite(Number(estimate)) || Number(estimate) < 0) {
+            fail(`${oid}: estimateYuan 必须是非负数字或 null`);
+          } else if (OFFER_NON_FREE_KINDS.has(offer.kind) && Number(estimate) > 0) {
+            fail(`${oid}: ${offer.kind} 不能计入免费估值（estimateYuan 应为 null）`);
+          }
+        }
+        if (offer.claimCycle === "none" && Number(estimate) > 0) {
+          fail(`${oid}: 非领取型权益不能有领取估值`);
+        }
+        if (offer.amount != null && Number.isFinite(Number(offer.amount)) && !offer.unit) {
+          fail(`${oid}: 有 amount 就必须有 unit`);
+        }
+        if (offer.validForDays != null && (!Number.isInteger(offer.validForDays) || offer.validForDays <= 0)) {
+          fail(`${oid}: validForDays 必须是正整数`);
+        }
+
+        const today = beijingToday();
+        const endDay = typeof offer.endsAt === "string" ? offer.endsAt.slice(0, 10) : "";
+        if (offer.status === "active" && endDay && endDay < today) {
+          fail(`${oid}: 状态 active 但 endsAt ${offer.endsAt} 已过期`);
+        }
+        if (offer.startsAt && offer.endsAt && String(offer.startsAt) > String(offer.endsAt)) {
+          fail(`${oid}: startsAt 晚于 endsAt`);
+        }
+      }
+    }
+  }
 }
 
 // ── 图标可解析性（软检查）───────────────────────────────────────────────
@@ -192,12 +304,36 @@ try {
   warn("ProviderIcon.jsx 读不到，跳过图标可解析性检查");
 }
 
-import("../dashboard/src/data/perks-sort.mjs").then(({ getPerkSortKey }) => {
+Promise.all([
+  import("../dashboard/src/data/perks-sort.mjs"),
+  import("../dashboard/src/data/perks-claim-yuan.js"),
+  import("../dashboard/src/lib/perks-claims.mjs"),
+]).then(([{ getPerkSortKey }, { PERKS_CLAIM_YUAN }, { getPerkClaimCycles }]) => {
   for (const row of rows) {
     try {
       getPerkSortKey(row);
     } catch (error) {
       fail(`${row.id}: ${error.message}`);
+    }
+    const allowed = new Set(getPerkClaimCycles(row));
+    for (const cycle of Object.keys(PERKS_CLAIM_YUAN[row.id] || {})) {
+      if (!allowed.has(cycle)) {
+        fail(`${row.id}: 金额表存在不可领取的孤立周期 "${cycle}"（当前周期：${[...allowed].join(", ") || "无"}）`);
+      }
+    }
+  }
+  // Cross-table checks only make sense for the real data file; the fixture
+  // tests intentionally contain one row while importing the real price table.
+  if (!process.argv[2]) {
+    for (const [id, prices] of Object.entries(PERKS_CLAIM_YUAN)) {
+      if (!rows.some((row) => row.id === id)) {
+        fail(`${id}: 金额表有条目，但 PERK_PROVIDERS 中没有该 id`);
+      }
+      for (const [cycle, value] of Object.entries(prices)) {
+        if (value != null && (!Number.isFinite(value) || value < 0)) {
+          fail(`${id}.${cycle}: 估值必须是非负数字`);
+        }
+      }
     }
   }
   if (warnings.length) {

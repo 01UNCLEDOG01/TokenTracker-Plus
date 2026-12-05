@@ -92,3 +92,46 @@ test("deadline parsing uses Beijing time, including zone-less ISO and exact hour
   assert.equal(left.hours, 2);
   assert.equal(perkDaysLeft("not-a-date", Date.now()), null);
 });
+test("offer cards value each offer independently and never assume special eligibility", async () => {
+  const { computePerkEstimates } = await import(EST);
+  const mobileclaw = {
+    id: "mobileclaw",
+    offers: [
+      { offerId: "m-daily", claimCycle: "daily", kind: "free", eligibility: "real_name", estimateYuan: 1.5, status: "active" },
+      { offerId: "m-monthly", claimCycle: "monthly", kind: "free", eligibility: "real_name", estimateYuan: 15, status: "active" },
+      { offerId: "m-new", claimCycle: "once", kind: "new_user", eligibility: "new_user", estimateYuan: 37.5, status: "active" },
+    ],
+  };
+  const codearts = {
+    id: "codearts",
+    offers: [
+      { offerId: "c-new", claimCycle: "once", kind: "new_user", eligibility: "new_user", estimateYuan: 14.7, status: "active" },
+      { offerId: "c-student", claimCycle: "once", kind: "student", eligibility: "student", estimateYuan: 196, status: "active" },
+      { offerId: "c-daily", claimCycle: "daily", kind: "free", eligibility: "none", estimateYuan: 2.45, status: "active" },
+      { offerId: "c-contest", claimCycle: "once", kind: "contest", eligibility: "contest", estimateYuan: 245, status: "active" },
+      { offerId: "c-paid", claimCycle: "none", kind: "paid_promotion", eligibility: "paid", estimateYuan: null, status: "active" },
+    ],
+  };
+  const fresh = computePerkEstimates({
+    providers: [mobileclaw, codearts],
+    claimDay: "2026-12-05",
+    nowMs: Date.parse("2026-12-05T12:00:00+08:00"),
+  });
+  assert.equal(fresh.claimable, 18.95, "daily/monthly 16.5 + CodeArts daily 2.45; conditional offers are not assumed");
+  assert.deepEqual(fresh.claimableOffers.map((o) => o.offerId).sort(), ["c-daily", "m-daily", "m-monthly"]);
+
+  const claimed = computePerkEstimates({
+    providers: [mobileclaw, codearts],
+    claimDay: "2026-12-05",
+    nowMs: Date.parse("2026-12-05T12:00:00+08:00"),
+    claims: {
+      "m-daily": { daily: { last: "2026-12-05", count: 3, monthKey: "2026-12", monthCount: 3 } },
+      "m-monthly": { monthly: { last: "2026-12-01", count: 1, monthKey: "2026-12", monthCount: 1 } },
+      "m-new": { once: { last: "2026-11-20", count: 1 } },
+      "c-student": { once: { last: "2026-11-25", count: 1 } },
+    },
+  });
+  assert.equal(claimed.totalClaimed, 253, "3x1.5 + 15 + 37.5 + 196; paid promo contributes 0");
+  assert.equal(claimed.monthly, 19.5);
+  assert.equal(claimed.claimable, 2.45, "already claimed daily/monthly; CodeArts daily still open");
+});

@@ -203,9 +203,19 @@ export function useCommunityStats({ enabled = true } = {}) {
           ? modelsData.top_models
           : (persistentCache?.data?.topModels || []);
 
+        const lowerBound = !(communityTotalTokens > 0);
         const readyData = {
           tokenFloor,
-          totalEntries: Number(data?.total_entries) || entries.length,
+          // "Users" must be a de-duplicated account count. Device-split rows
+          // are entries, not people; keep all three counts explicit.
+          totalEntries: Number(data?.unique_user_count) || Number(data?.total_entries) || entries.length,
+          entryCount: Number(data?.total_entries) || entries.length,
+          uniqueUserCount: Number(data?.unique_user_count) || 0,
+          activeDeviceCount: Number(data?.active_device_count) || 0,
+          tokenIsLowerBound: lowerBound,
+          tokenSource: lowerBound
+            ? (cachedTokenFloor > 0 ? "cache" : "leaderboard_sample")
+            : "community_models",
           top: entries.slice(0, 3),
           topModels,
           providers: Array.isArray(modelsData?.providers) ? modelsData.providers : [],
@@ -226,7 +236,7 @@ export function useCommunityStats({ enabled = true } = {}) {
             : Number(modelsData.developer_growth_pct),
           generatedAt: typeof modelsData?.generated_at === "string"
             ? modelsData.generated_at
-            : null,
+            : (typeof data?.generated_at === "string" ? data.generated_at : null),
         };
         setState({ status: "ready", ...readyData });
         // Do not make an old authoritative total look fresh when only the

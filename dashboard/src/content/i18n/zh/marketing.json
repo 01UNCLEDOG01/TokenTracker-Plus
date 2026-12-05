@@ -38,7 +38,7 @@
   "limits.zcode.reset_bank.earliest": "最早 {{time}} 到期",
   "leaderboard.range": "UTC {{period}} · {{from}} – {{to}}",
   "leaderboard.range_loading": "UTC {{period}} · …",
-  "leaderboard.range.total": "全部时间",
+  "leaderboard.range.total": "全部历史记录",
   "leaderboard.generated_at": "更新于 {{ts}}",
   "leaderboard.period.week": "周",
   "leaderboard.period.month": "月",

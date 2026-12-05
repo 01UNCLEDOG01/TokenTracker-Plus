@@ -285,8 +285,16 @@ limits.zcode.reset_bank.earliest,dashboard,LimitsPage,UsageLimitsPanel,detail,Ea
 limits.grok.shares_are_used,dashboard,LimitsPage,UsageLimitsPanel,detail,Product shares are portions of the amount used.,,active
 leaderboard.range,dashboard,LeaderboardPage,LeaderboardPage,range,UTC {{period}} · {{from}} – {{to}},,active
 leaderboard.range_loading,dashboard,LeaderboardPage,LeaderboardPage,range_loading,UTC {{period}} · …,,active
-leaderboard.range.total,dashboard,LeaderboardPage,LeaderboardPage,range_total,All time,,active
+leaderboard.range.total,dashboard,LeaderboardPage,LeaderboardPage,range_total,All recorded history (UTC),,active
 leaderboard.generated_at,dashboard,LeaderboardPage,LeaderboardPage,generated_at,Updated {{ts}},,active
+leaderboard.generated_stale,dashboard,LeaderboardPage,LeaderboardPage,generated_stale,Snapshot may be stale,,active
+leaderboard.counts,dashboard,LeaderboardPage,LeaderboardPage,counts,{{users}} users · {{entries}} entries · {{devices}} devices,,active
+leaderboard.scope_note,dashboard,LeaderboardPage,LeaderboardPage,scope_note,The global board uses UTC; the personal Dashboard "All" covers the last 24 months.,,active
+leaderboard.community.modal.total_tokens_lower,dashboard,CommunityStatsModal,CommunityStatsModal,total_tokens_lower,Total tokens (lower bound),,active
+leaderboard.community.source.community,dashboard,CommunityStatsModal,CommunityStatsModal,source_community,authoritative community aggregate,,active
+leaderboard.community.source.cache,dashboard,CommunityStatsModal,CommunityStatsModal,source_cache,cached community aggregate,,active
+leaderboard.community.source.sample,dashboard,CommunityStatsModal,CommunityStatsModal,source_sample,sampled leaderboard rows,,active
+leaderboard.community.source.line,dashboard,CommunityStatsModal,CommunityStatsModal,source_line,Source: {{source}} · updated {{time}},,active
 leaderboard.period.week,dashboard,LeaderboardPage,LeaderboardPage,period_week,Week,,active
 leaderboard.period.month,dashboard,LeaderboardPage,LeaderboardPage,period_month,Month,,active
 leaderboard.period.total,dashboard,LeaderboardPage,LeaderboardPage,period_total,All,,active
@@ -915,6 +923,7 @@ perks.disclaimer,ui,PerksPage,PerksPage,disclaimer,📢 Notice & Disclaimer: eve
 perks.card.checked,ui,PerksPage,PerksPage,card_checked,Checked {{date}},,active
 perks.card.source,ui,PerksPage,PerksPage,card_source,Source,,active
 perks.card.feedback,ui,PerksPage,PerksPage,card_feedback,Report a change,,active
+perks.card.pending,ui,PerksPage,PerksPage,pending_verification,Pending verification,,active
 perks.legend.title,ui,PerksPage,PerksPage,legend_title,Value tier,,active
 perks.legend.neutral,ui,PerksPage,PerksPage,legend_neutral,No free quota,,active
 perks.legend.success,ui,PerksPage,PerksPage,legend_success,Small free,,active
@@ -1206,7 +1215,7 @@ leaderboard.profile_modal.error,dashboard,LeaderboardProfileModal,LeaderboardPro
 leaderboard.profile_modal.empty,dashboard,LeaderboardProfileModal,LeaderboardProfileModal,empty,This profile is not public.,,active
 leaderboard.profile_modal.row_aria,dashboard,LeaderboardPage,LeaderboardRow,row_aria,Open profile for {{name}},,active
 leaderboard.profile_modal.rank,dashboard,LeaderboardProfileModal,Hero,rank,#{{rank}},,active
-leaderboard.profile_modal.stat.total_cost,dashboard,LeaderboardProfileModal,StatCards,total_cost,Total Cost,,active
+leaderboard.profile_modal.stat.total_cost,dashboard,LeaderboardProfileModal,StatCards,total_cost,Estimated API Cost,,active
 leaderboard.profile_modal.stat.total_tokens,dashboard,LeaderboardProfileModal,StatCards,total_tokens,Total Tokens,,active
 leaderboard.profile_modal.stat.active_days,dashboard,LeaderboardProfileModal,StatCards,active_days,Active Days,,active
 leaderboard.profile_modal.stat.avg_per_day,dashboard,LeaderboardProfileModal,StatCards,avg_per_day,Avg/Day,,active
@@ -2269,6 +2278,25 @@ perks.sync.local,ui,PerksPage,PerksPage,sync_local,Saved locally,,active
 perks.sync.syncing,ui,PerksPage,PerksPage,sync_syncing,Syncing…,,active
 perks.sync.synced,ui,PerksPage,PerksPage,sync_synced,Synced,,active
 perks.sync.error,ui,PerksPage,PerksPage,sync_error,Sync failed - will retry,,active
+perks.offer.status.active,ui,PerksPage,PerksPage,offer_status_active,Active,,active
+perks.offer.status.ended,ui,PerksPage,PerksPage,offer_status_ended,Ended,,active
+perks.offer.status.pending,ui,PerksPage,PerksPage,offer_status_pending,Pending verification,,active
+perks.offer.status.paused,ui,PerksPage,PerksPage,offer_status_paused,Paused,,active
+perks.offer.kind.free,ui,PerksPage,PerksPage,offer_kind_free,Free,,active
+perks.offer.kind.new_user,ui,PerksPage,PerksPage,offer_kind_new_user,New user,,active
+perks.offer.kind.student,ui,PerksPage,PerksPage,offer_kind_student,Student,,active
+perks.offer.kind.trial,ui,PerksPage,PerksPage,offer_kind_trial,Limited free,,active
+perks.offer.kind.paid,ui,PerksPage,PerksPage,offer_kind_paid,Paid promo,,active
+perks.offer.kind.invite,ui,PerksPage,PerksPage,offer_kind_invite,Invite,,active
+perks.offer.kind.contest,ui,PerksPage,PerksPage,offer_kind_contest,Contest,,active
+perks.offer.eligibility.none,ui,PerksPage,PerksPage,offer_elig_none,No extra requirement,,active
+perks.offer.eligibility.new_user,ui,PerksPage,PerksPage,offer_elig_new_user,New users,,active
+perks.offer.eligibility.student,ui,PerksPage,PerksPage,offer_elig_student,Student verification,,active
+perks.offer.eligibility.paid_or_trial,ui,PerksPage,PerksPage,offer_elig_paid_or_trial,Paid or trial users,,active
+perks.offer.eligibility.paid,ui,PerksPage,PerksPage,offer_elig_paid,Paid plan,,active
+perks.offer.eligibility.real_name,ui,PerksPage,PerksPage,offer_elig_real_name,Real-name verification,,active
+perks.offer.eligibility.contest,ui,PerksPage,PerksPage,offer_elig_contest,Contest signup,,active
+perks.offer.eligibility.invite,ui,PerksPage,PerksPage,offer_elig_invite,Invite action required,,active
 perks.album.page,ui,PerksPage,PerksPage,album_page,Page {{page}} of {{pages}},,active
 perks.album.prev,ui,PerksPage,PerksPage,album_prev,Previous page,,active
 perks.album.refresh,ui,PerksPage,PerksPage,album_refresh,Next refresh,,active

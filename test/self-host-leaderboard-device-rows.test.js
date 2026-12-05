@@ -137,10 +137,12 @@ test("leaderboard-profile accepts a device scope and pins the RPC to it", () => 
   assert.match(profileEdge, /const UUID_RE =/);
   assert.match(profileEdge, /url\.searchParams\.get\("device_id"\)/);
   assert.match(profileEdge, /p_device_id: deviceId && UUID_RE\.test\(deviceId\) \? deviceId : null/);
-  // The snapshot row behind rank/name must follow the same scope.
-  assert.match(profileEdge, /\.eq\("device_id", deviceId\)/);
+  // The snapshot row behind rank/name must follow the same scope. Anonymous
+  // viewers are forced to the account scope (no device fingerprint).
+  assert.match(profileEdge, /\.eq\("device_id", effectiveDeviceId\)/);
+  assert.match(profileEdge, /const effectiveDeviceId = anonymousViewer \? null : deviceId/);
   // And the modal title falls back to the snapshot name so device rows differ.
-  assert.match(profileEdge, /device_id: deviceId,/);
+  assert.match(profileEdge, /device_id: effectiveDeviceId,/);
 });
 
 test("dashboard provider columns match the writer's column set", () => {

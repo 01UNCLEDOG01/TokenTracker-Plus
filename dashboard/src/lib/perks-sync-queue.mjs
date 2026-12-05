@@ -69,15 +69,30 @@ export function mergePerkClaims(local, remote, providers) {
   const localMap = isRecord(local) ? local : {};
   const remoteMap = isRecord(remote) ? remote : {};
   for (const item of providers || []) {
-    const lrow = isRecord(localMap[item.id]) ? localMap[item.id] : null;
-    const rrow = isRecord(remoteMap[item.id]) ? remoteMap[item.id] : null;
-    if (!lrow && !rrow) continue;
-    const row = {};
-    for (const cycle of CYCLES) {
-      const entry = mergeCycleEntry(lrow?.[cycle], rrow?.[cycle]);
-      if (entry) row[cycle] = entry;
+    // A provider with independent offers stores claims under each offerId, so
+    // merging only item.id would erase every offer claim on the next sync.
+    const targetIds = [item.id];
+    if (Array.isArray(item.offers)) {
+      for (const offer of item.offers) {
+        if (offer && typeof offer.offerId === "string") targetIds.push(offer.offerId);
+      }
     }
-    if (Object.keys(row).length) out[item.id] = row;
+    for (const targetId of new Set(targetIds)) {
+      const lrow = isRecord(localMap[targetId]) ? localMap[targetId] : null;
+      const rrow = isRecord(remoteMap[targetId]) ? remoteMap[targetId] : null;
+      if (!lrow && !rrow) continue;
+      const row = {};
+      const cycles = new Set([
+        ...Object.keys(lrow || {}),
+        ...Object.keys(rrow || {}),
+        ...CYCLES,
+      ]);
+      for (const cycle of cycles) {
+        const entry = mergeCycleEntry(lrow?.[cycle], rrow?.[cycle]);
+        if (entry) row[cycle] = entry;
+      }
+      if (Object.keys(row).length) out[targetId] = row;
+    }
   }
   return out;
 }

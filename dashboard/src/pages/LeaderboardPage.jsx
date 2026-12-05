@@ -99,10 +99,13 @@ function readStoredPageSize() {
 }
 
 function formatCost(value, currency, rate) {
+  // null/undefined = unavailable; 0 = a real zero, not missing data.
+  if (value == null || value === "") return "—";
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return "-";
+  if (!Number.isFinite(n) || n < 0) return "—";
   const symbol = getCurrencySymbol(currency);
   const converted = currency === CURRENCY_USD ? n : n * rate;
+  if (converted === 0) return `${symbol}0.00`;
   if (converted >= 1000) return `${symbol}${Math.round(converted).toLocaleString()}`;
   if (converted >= 10) return `${symbol}${Math.round(converted)}`;
   return `${symbol}${converted.toFixed(2)}`;
@@ -167,6 +170,7 @@ function CommunityStatsChip({ communityStats, onClick }) {
       <span className="flex items-center gap-1">
         <span className="font-semibold text-oai-black dark:text-white tabular-nums">
           <span title={formatTokensTooltip(communityStats.tokenFloor)}>
+            {communityStats.tokenIsLowerBound ? "≥ " : ""}
             {formatTokens(communityStats.tokenFloor)}
           </span>
         </span>
@@ -825,6 +829,8 @@ export function LeaderboardPage({
 
   const totalPages = listData?.total_pages ?? null;
   const totalEntries = listData?.total_entries ?? 0;
+  const uniqueUserCount = listData?.unique_user_count ?? totalEntries;
+  const activeDeviceCount = listData?.active_device_count ?? null;
   const currentPage = listData?.page ?? listPage;
   const pageItems = useMemo(() => {
     return buildPageItems(currentPage, totalPages);
@@ -834,6 +840,8 @@ export function LeaderboardPage({
   const to = listData?.to || null;
   const generatedAt = listData?.generated_at || null;
   const generatedAtTime = formatLeaderboardUpdatedAt(generatedAt);
+  const generatedStale = listData?.generated_at_is_stale === true
+    || (generatedAt ? Date.now() - Date.parse(generatedAt) > 24 * 60 * 60 * 1000 : false);
 
   const communityStats = useCommunityStats({ enabled: !localHistory });
   const me = listData?.me || null;
@@ -1220,7 +1228,7 @@ export function LeaderboardPage({
             <h1 className="col-start-1 row-start-1 min-w-0 whitespace-nowrap text-3xl font-semibold tracking-tight text-oai-black dark:text-white sm:col-span-2 sm:row-start-1 sm:text-4xl">
               {copy(localHistory ? "leaderboard.title.local" : "leaderboard.title")}
             </h1>
-            <p className="col-span-2 row-start-2 hidden text-sm text-oai-gray-500 dark:text-oai-gray-400 sm:block sm:row-start-2 sm:text-base">
+            <p className="col-span-2 row-start-2 block text-sm text-oai-gray-500 dark:text-oai-gray-400 sm:row-start-2 sm:text-base">
               {period === "total"
                 ? copy("leaderboard.range.total")
                 : from && to
@@ -1230,11 +1238,26 @@ export function LeaderboardPage({
                 <time
                   dateTime={generatedAtTime.dateTime}
                   title={copy("leaderboard.generated_at", { ts: generatedAtTime.exact })}
-                  className="ml-2 hidden border-l border-oai-gray-200 pl-2 text-xs text-oai-gray-500 dark:border-oai-gray-800 dark:text-oai-gray-400 sm:inline-block"
+                  className="ml-2 inline-block border-l border-oai-gray-200 pl-2 text-xs text-oai-gray-500 dark:border-oai-gray-800 dark:text-oai-gray-400"
                 >
                   {copy("leaderboard.generated_at", { ts: generatedAtTime.display })}
                 </time>
               )}
+              {generatedStale ? (
+                <span className="ml-2 inline-flex items-center rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  {copy("leaderboard.generated_stale")}
+                </span>
+              ) : null}
+              <span className="mt-1 block text-xs text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("leaderboard.counts", {
+                  users: String(uniqueUserCount),
+                  entries: String(totalEntries),
+                  devices: String(activeDeviceCount ?? uniqueUserCount),
+                })}
+              </span>
+              <span className="mt-0.5 block text-[11px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("leaderboard.scope_note")}
+              </span>
             </p>
             <div className="col-start-2 row-start-1 inline-flex h-9 shrink-0 items-center rounded-full border border-oai-gray-200 p-1 dark:border-oai-gray-800 sm:col-start-1 sm:row-start-3 sm:justify-self-start">
               {["week", "month", "total"].map((p) => {
@@ -1275,7 +1298,7 @@ export function LeaderboardPage({
             )}
             <LeaderboardMeChip
               me={me ? { ...me, display_name: getEntryIdentity(me).name, avatar_url: getEntryIdentity(me).avatarUrl } : null}
-              totalEntries={totalEntries}
+              totalUsers={uniqueUserCount}
               meLabel={meLabel}
               onOpenProfile={me?.user_id ? () => openProfileModal(me.user_id) : undefined}
               onJumpToMe={handleJumpToMe}

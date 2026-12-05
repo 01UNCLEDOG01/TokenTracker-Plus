@@ -321,7 +321,7 @@ export default async function (req: Request): Promise<Response> {
     to: to_day,
     generated_at: snapshotGeneratedAt,
     generated_at_is_stale: snapshotGeneratedAt
-      ? Date.now() - Date.parse(snapshotGeneratedAt) > 2 * 60 * 60 * 1000
+      ? Date.now() - Date.parse(snapshotGeneratedAt) > 24 * 60 * 60 * 1000
       : null,
   });
 }

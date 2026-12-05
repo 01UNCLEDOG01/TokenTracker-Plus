@@ -53,3 +53,39 @@ test("MobileClaw history is re-valued at the corrected price, not the stored amo
   assert.equal(result.totalClaimed, 67.5, "10 x 1.50 + 1 x 15 + 1 x 37.50");
   assert.equal(result.monthly, 30, "10 x 1.50 + 1 x 15");
 });
+test("offer ids are independent claim targets and legacy cycles fold into them", async () => {
+  const {
+    normalizePerkClaims, isPerkClaimed, perkOfferTarget, togglePerkClaim,
+  } = await import(CLAIMS);
+  const mobileclaw = {
+    id: "mobileclaw",
+    offers: [
+      { offerId: "mobileclaw-daily", claimCycle: "daily", status: "active" },
+      { offerId: "mobileclaw-monthly", claimCycle: "monthly", status: "active" },
+      { offerId: "mobileclaw-new-user", claimCycle: "once", status: "active", eligibility: "new_user" },
+    ],
+  };
+  const normalized = normalizePerkClaims({
+    schema: 3,
+    providers: {
+      // Pre-offer history lives under the provider id.
+      mobileclaw: { daily: { last: "2026-12-04", count: 5 } },
+      "mobileclaw-daily": { daily: { last: "2026-12-05", count: 2 } },
+      "mobileclaw-new-user": { once: { last: "2026-11-20", count: 1 } },
+    },
+  }, [mobileclaw]);
+  assert.equal(normalized["mobileclaw-daily"].daily.count, 5, "provider history folds into the matching offer, not double-counted");
+  assert.equal(normalized.mobileclaw, undefined, "matched provider cycles move to their offer");
+  assert.equal(normalized["mobileclaw-new-user"].once.count, 1);
+
+  const claims = {
+    "mobileclaw-daily": { daily: { last: "2026-12-05", count: 1 } },
+    "mobileclaw-monthly": { monthly: { last: "2026-12-01", count: 1 } },
+  };
+  assert.equal(isPerkClaimed(mobileclaw, claims, "2026-12-05"), false, "the new-user once offer is still unclaimed");
+
+  const target = perkOfferTarget(mobileclaw.offers[2]);
+  const next = togglePerkClaim(claims, target, "once", "2026-12-05");
+  assert.equal(next["mobileclaw-new-user"].once.count, 1);
+  assert.equal(next["mobileclaw-daily"].daily.count, 1, "claiming one offer does not touch another");
+});

@@ -33,6 +33,7 @@ import { EquippedTitleBadge } from "../../ui/achievements/EquippedTitleBadge.jsx
 const BadgeDetailModal = React.lazy(() => import("../../ui/achievements/BadgeDetailModal.jsx"));
 
 function formatCost(value, currency, rate) {
+  if (value == null || value === "") return "—";
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return "—";
   if (n > 0 && n < 0.01) {
@@ -48,6 +49,7 @@ function formatCost(value, currency, rate) {
  * out the 4-column grid alongside a 3-character token count like "56.4B".
  */
 function formatCostCompact(value, currency, rate) {
+  if (value == null || value === "") return "—";
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return "—";
   if (n < 1000) return formatCost(n, currency, rate);

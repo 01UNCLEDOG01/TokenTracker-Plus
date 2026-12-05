@@ -22,19 +22,44 @@ export function nextPerkClaimDayDelay(nowMs = Date.now()) {
 
 const CLAIM_CYCLES = new Set(["daily", "monthly", "once"]);
 
+const CYCLE_ORDER = ["daily", "monthly", "once"];
+
 export function getPerkClaimCycles(item) {
   // 显式 claimCycles（2026-11-14 ima：同一产品既有「每日登录 50 算力」又有
   // 「新人 500 算力」两种周期）优先于 category 推导——一张条目按 provider×cycle
   // 展开成多张周期卡，与 workbuddy 日/月两卡同一模型，且不用为同官网开第二张条目
   // （officialUrl 主机全局唯一的门禁不为此放宽）。
+  const cycles = new Set();
   if (Array.isArray(item?.claimCycles)) {
-    const cycles = [...new Set(item.claimCycles)].filter((cycle) => CLAIM_CYCLES.has(cycle));
-    if (cycles.length) return cycles;
+    for (const cycle of item.claimCycles) if (CLAIM_CYCLES.has(cycle)) cycles.add(cycle);
   }
-  const cycles = [];
-  if (item.category?.includes("daily_claim")) cycles.push("daily");
-  if (item.category?.includes("monthly_claim")) cycles.push("monthly");
-  return cycles.length ? cycles : ["once"];
+  if (item?.category?.includes("daily_claim")) cycles.add("daily");
+  if (item?.category?.includes("monthly_claim")) cycles.add("monthly");
+  if (Array.isArray(item?.offers)) {
+    for (const offer of item.offers) {
+      if (offer && CLAIM_CYCLES.has(offer.claimCycle)) cycles.add(offer.claimCycle);
+    }
+  }
+  if (!cycles.size) return ["once"];
+  return CYCLE_ORDER.filter((cycle) => cycles.has(cycle));
+}
+
+/** A single offer behaves like a tiny claim card: id = offerId, one cycle. */
+export function perkOfferTarget(offer) {
+  return {
+    id: offer.offerId,
+    claimCycles: [offer.claimCycle],
+    category: [],
+    offers: [],
+  };
+}
+
+export function getClaimableOffers(item) {
+  if (!Array.isArray(item?.offers)) return [];
+  return item.offers.filter((offer) => offer
+    && typeof offer.offerId === "string"
+    && CLAIM_CYCLES.has(offer.claimCycle)
+    && (offer.status == null || offer.status === "active"));
 }
 
 function validDate(value) {
@@ -74,23 +99,77 @@ function normalizeCycleEntry(value) {
   return entry;
 }
 
+function normalizeStoredRow(stored) {
+  if (!isRecord(stored)) return null;
+  const entries = [];
+  // Keep every valid stored cycle, even when it is no longer advertised on
+  // the card. Changing a card's claim cycle (ZCode once -> daily, CodeArts
+  // monthly removed) must not silently erase historical claim counts; the UI
+  // only renders current cycles, while the ledger and stats can still read
+  // the old record.
+  for (const cycle of CLAIM_CYCLES) {
+    const entry = normalizeCycleEntry(stored[cycle]);
+    if (entry) entries.push([cycle, entry]);
+  }
+  return entries.length ? Object.fromEntries(entries) : null;
+}
+
+function mergeLegacyEntry(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const winner = (a.count || 0) >= (b.count || 0) ? a : b;
+  const entry = { ...winner, count: Math.max(a.count || 0, b.count || 0) };
+  const monthKey = [a.monthKey, b.monthKey].filter(Boolean).sort().pop();
+  if (monthKey) {
+    entry.monthKey = monthKey;
+    entry.monthCount = Math.max(
+      a.monthKey === monthKey ? (a.monthCount || 1) : 0,
+      b.monthKey === monthKey ? (b.monthCount || 1) : 0,
+      1,
+    );
+  }
+  if (!(a.cleared && b.cleared && a.cleared === b.cleared)) delete entry.cleared;
+  return entry;
+}
+
+/**
+ * An offer is its own claim target: claims[offerId] = { [claimCycle]: entry }.
+ * The provider id remains a fallback for pre-offer history; legacy cycles are
+ * folded into the first matching offer so counts survive the split.
+ */
+export function normalizeItemClaims(providerClaims, item) {
+  if (!isRecord(providerClaims) || !item) return [];
+  const offers = Array.isArray(item.offers)
+    ? item.offers.filter((offer) => offer && typeof offer.offerId === "string")
+    : [];
+  const legacy = normalizeStoredRow(providerClaims[item.id]);
+  if (!offers.length) return legacy ? [[item.id, legacy]] : [];
+  const rows = new Map();
+  for (const offer of offers) {
+    const row = normalizeStoredRow(providerClaims[offer.offerId]);
+    if (row) rows.set(offer.offerId, row);
+  }
+  const leftovers = {};
+  for (const [cycle, entry] of Object.entries(legacy || {})) {
+    const target = offers.find((offer) => offer.claimCycle === cycle && offer.status !== "ended" && offer.status !== "paused")
+      || offers.find((offer) => offer.claimCycle === cycle);
+    if (!target) {
+      leftovers[cycle] = entry;
+      continue;
+    }
+    const row = rows.get(target.offerId) || {};
+    row[cycle] = mergeLegacyEntry(row[cycle], entry);
+    rows.set(target.offerId, row);
+  }
+  if (Object.keys(leftovers).length) rows.set(item.id, leftovers);
+  return Array.from(rows.entries());
+}
+
 export function normalizePerkClaims(value, providers) {
   if (!isRecord(value) || value.schema !== 3 || !isRecord(value.providers)) return {};
   const rows = [];
   for (const item of providers) {
-    const stored = value.providers[item.id];
-    if (!isRecord(stored)) continue;
-    const entries = [];
-    // Keep every valid stored cycle, even when it is no longer advertised on
-    // the card. Changing a card's claim cycle (ZCode once -> daily, CodeArts
-    // monthly removed) must not silently erase historical claim counts; the UI
-    // only renders current cycles, while the ledger and stats can still read
-    // the old record.
-    for (const cycle of CLAIM_CYCLES) {
-      const entry = normalizeCycleEntry(stored[cycle]);
-      if (entry) entries.push([cycle, entry]);
-    }
-    if (entries.length) rows.push([item.id, Object.fromEntries(entries)]);
+    rows.push(...normalizeItemClaims(value.providers, item));
   }
   return Object.fromEntries(rows);
 }
@@ -107,15 +186,19 @@ export function migrateLegacyPerkClaims(value, providers) {
     const stored = providersRecord[item.id];
     if (!isRecord(stored)) {
       if (!(v1 && validDate(stored))) continue;
-      rows.push([item.id, Object.fromEntries(getPerkClaimCycles(item).map((cycle) => [cycle, { last: stored, count: 1 }]))]);
+      const offers = Array.isArray(item.offers) ? item.offers : [];
+      const entries = getPerkClaimCycles(item).map((cycle) => {
+        const target = offers.find((offer) => offer.claimCycle === cycle);
+        return [target?.offerId || item.id, { [cycle]: { last: stored, count: 1 } }];
+      });
+      // Multiple cycles may map to the same target when a card has several
+      // offers of one cycle; merge them into one row.
+      const row = {};
+      for (const [id, value] of entries) row[id] = { ...(row[id] || {}), ...value };
+      rows.push(...Object.entries(row));
       continue;
     }
-    const entries = [];
-    for (const cycle of CLAIM_CYCLES) {
-      const entry = normalizeCycleEntry(stored[cycle]);
-      if (entry) entries.push([cycle, entry]);
-    }
-    if (entries.length) rows.push([item.id, Object.fromEntries(entries)]);
+    rows.push(...normalizeItemClaims(providersRecord, item));
   }
   return Object.fromEntries(rows);
 }
@@ -138,11 +221,30 @@ export function getPerkClaimDate(item, claims, cycle, day) {
 // 越领越亮). Zero when never claimed; unclaiming does not reduce it.
 export function getPerkClaimStreak(item, claims, cycle) {
   if (!getPerkClaimCycles(item).includes(cycle)) return 0;
+  if (Array.isArray(item.offers) && item.offers.length) {
+    return item.offers
+      .filter((offer) => offer?.claimCycle === cycle)
+      .reduce((sum, offer) => {
+        const count = claims?.[offer.offerId]?.[cycle]?.count;
+        return sum + (Number.isSafeInteger(count) && count > 0 ? count : 0);
+      }, 0);
+  }
   const count = claims?.[item.id]?.[cycle]?.count;
   return Number.isSafeInteger(count) && count > 0 ? count : 0;
 }
 
 export function isPerkClaimed(item, claims, day, category = "all") {
+  if (Array.isArray(item.offers) && item.offers.length) {
+    const offers = getClaimableOffers(item).filter((offer) => (
+      category === "daily_claim" ? offer.claimCycle === "daily"
+        : category === "monthly_claim" ? offer.claimCycle === "monthly"
+          : true
+    ));
+    if (!offers.length) return false;
+    return offers.every((offer) => Boolean(
+      getPerkClaimDate(perkOfferTarget(offer), claims, offer.claimCycle, day),
+    ));
+  }
   const cycles = category === "daily_claim" ? ["daily"]
     : category === "monthly_claim" ? ["monthly"] : getPerkClaimCycles(item);
   return cycles.every((cycle) => Boolean(getPerkClaimDate(item, claims, cycle, day)));

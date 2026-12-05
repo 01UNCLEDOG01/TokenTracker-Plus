@@ -494,9 +494,16 @@ function CommunityStatsModalContent({ isOpen, onClose, communityStats }) {
   if (!view) return null;
 
   const totalTokens = Number(communityStats.tokenFloor) || 0;
-  const developersTotal = Number(communityStats.activeDevelopersTotal)
+  // Accounts, not snapshot rows: a multi-device account is one developer.
+  const developersTotal = Number(communityStats.uniqueUserCount)
+    || Number(communityStats.activeDevelopersTotal)
     || Number(communityStats.totalEntries)
     || 0;
+  const tokenSourceLabel = communityStats.tokenSource === "community_models"
+    ? copy("leaderboard.community.source.community")
+    : communityStats.tokenSource === "cache"
+      ? copy("leaderboard.community.source.cache")
+      : copy("leaderboard.community.source.sample");
   const tokens30d = Number(communityStats.tokens30d) || 0;
 
   const onTablistKeyDown = (event) => {
@@ -527,8 +534,22 @@ function CommunityStatsModalContent({ isOpen, onClose, communityStats }) {
                 </Dialog.Close>
               </div>
 
+              <p className="mt-2 text-[11px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("leaderboard.community.source.line", {
+                  source: tokenSourceLabel,
+                  time: communityStats.generatedAt
+                    ? new Date(communityStats.generatedAt).toLocaleString()
+                    : "—",
+                })}
+              </p>
               <div className="mt-4 grid grid-cols-3 gap-x-5">
-                <Metric label={copy("leaderboard.community.modal.total_tokens")} value={formatTokens(totalTokens)} title={formatTokensTooltip(totalTokens)} />
+                <Metric
+                  label={communityStats.tokenIsLowerBound
+                    ? copy("leaderboard.community.modal.total_tokens_lower")
+                    : copy("leaderboard.community.modal.total_tokens")}
+                  value={(communityStats.tokenIsLowerBound ? "≥ " : "") + formatTokens(totalTokens)}
+                  title={formatTokensTooltip(totalTokens)}
+                />
                 <Metric label={copy("leaderboard.community.modal.tokens_30d")} value={formatTokens(tokens30d)} title={formatTokensTooltip(tokens30d)} delta={communityStats.tokenGrowthPct} deltaLabel={copy("leaderboard.community.modal.vs_previous_week")} />
                 <Metric label={copy("leaderboard.community.modal.contributors")} value={compactCount(developersTotal)} title={developersTotal.toLocaleString()} />
               </div>

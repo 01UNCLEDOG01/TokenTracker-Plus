@@ -41,6 +41,7 @@
     "validate:readme": "node scripts/validate-readme-stats.cjs",
     "validate:docs": "node scripts/validate-doc-facts.cjs",
     "validate:perks": "node scripts/validate-perks-data.cjs",
+    "report:perks": "node scripts/report-perks-audit.cjs",
     "validate:about": "node scripts/validate-about-gate.cjs",
     "validate:copy": "node scripts/validate-copy-registry.cjs",
     "validate:locale": "node scripts/validate-locale-coverage.cjs",

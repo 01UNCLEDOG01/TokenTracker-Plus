@@ -303,7 +303,7 @@
   "leaderboard.profile_modal.row_aria": "檢視 {{name}} 的資料",
   "leaderboard.profile_modal.rank": "#{{rank}}",
   "leaderboard.profile.hero.rank_label": "排名",
-  "leaderboard.profile_modal.stat.total_cost": "總花費",
+  "leaderboard.profile_modal.stat.total_cost": "預估 API 費用",
   "leaderboard.profile_modal.stat.total_tokens": "總 Token",
   "leaderboard.profile_modal.stat.active_days": "活躍天數",
   "leaderboard.profile_modal.stat.avg_per_day": "日均花費",

@@ -275,7 +275,7 @@ describe("PerksPage", () => {
     //   permanent_free（31→33）；Vyce AI 下架进玻璃柜（计数口径不含 retired 过滤，不变）。
     // 2026-11-30：Cerebras 改为 $5 一次性绑卡额度，移出 permanent_free（33→32）；
     //   QwenWork 从月领改日签，daily_claim 27→28。
-    expect(screen.getByText("长期免费").closest("button")).toHaveTextContent("32");
+    expect(screen.getByText("长期免费").closest("button")).toHaveTextContent("31");
     expect(screen.getByText("每日可领取积分").closest("button")).toHaveTextContent("28");
     expect(screen.getByText("个人 AI 助手").closest("button")).toHaveTextContent("3");
   });
@@ -499,8 +499,8 @@ describe("PerksPage", () => {
       providers: {
         // minimax_code：连领 31 次（tier 4）且今天领过 → 翻成正面揭示（图3）
         minimax_code: { daily: { last: getPerkClaimDay(), count: 31 } },
-        // qoder_cn：免费调用已下线（retired）→ 绝版纸卡 + 章 + ×8
-        qoder_cn: { daily: { last: "2020-01-01", count: 8 } },
+        // qoder（国际版）：HungerG 结束且无其它免费领取 → 绝版纸卡 + 章 + ×8
+        qoder: { daily: { last: "2020-01-01", count: 8 } },
         // agentrouter：领过 1 次、今天没领 → 青色卡背等待态（图2，×1）
         agentrouter: { daily: { last: "2020-01-01", count: 1 } },
       },
@@ -516,8 +516,8 @@ describe("PerksPage", () => {
 
     // 卡册常驻：不需要切换按钮，页首直接有「我的卡册」+ 统计头
     expect(screen.getByText("我的卡册")).toBeInTheDocument();
-    expect(screen.getByText("今天还能领")).toBeInTheDocument();
-    expect(screen.getByText("本月已领到")).toBeInTheDocument();
+    expect(screen.getByText("今日可领取福利估值")).toBeInTheDocument();
+    expect(screen.getByText("本月已标记领取估值")).toBeInTheDocument();
     expect(screen.getByText("下次刷新")).toBeInTheDocument();
     expect(screen.getByText(/{{collected}} \/ {{total}} 张已收/)).toBeInTheDocument();
     // qoder_cn retired → 统计行 + 玻璃柜各带一份绝版计数
@@ -592,8 +592,8 @@ describe("PerksPage", () => {
     expect(endBadge).toBeTruthy();
     expect(endBadge.textContent).toBe("还剩 2 天");
     expect(endBadge.className).toContain("perk-cd-end-hot");
-    // retired 卡（qoder_cn 免费调用下线）：玻璃柜里的做旧纸卡 + 绝版章 + 「N 个绝版活动」小字；
-    // 同一张卡的日常形态仍留在主卡册（站主 2026-11-12 定谳：两个形态并存）
+    // retired 卡（Qoder 国际版 HungerG 已结束）：玻璃柜里的做旧纸卡 + 绝版章 +
+    // 「N 个绝版活动」小字；同一张卡的日常形态仍留在主卡册（两个形态并存）
     const sealedCard = [...document.querySelectorAll(".perk-mini")].find((card) => card.querySelector(".perk-seal"));
     expect(sealedCard).toBeTruthy();
     expect(sealedCard.querySelector(".perk-card-aged")).toBeTruthy();
@@ -602,13 +602,13 @@ describe("PerksPage", () => {
     expect(sealedCard.querySelectorAll(".perk-deck").length).toBe(0);
     expect(sealedCard.querySelector(".perk-cnt")).toBeNull();
     expect(screen.getAllByText(/{{count}} 个绝版活动/).length).toBeGreaterThanOrEqual(1);
-    // 日常形态并存：主卡册里也有 Qoder CN（不带章）——档位排序后可能在后面的页，逐页找
+    // 日常形态并存：主卡册里也有 Qoder 国际版（不带章）——档位排序后可能在后面的页，逐页找
     const stripDots = [...document.querySelectorAll("button")].filter(function (b) { return b.className.includes("rounded-full") && !b.querySelector("svg"); });
     let albumQoder = false;
     for (let page = 0; page < stripDots.length && !albumQoder; page += 1) {
       fireEvent.click(stripDots[page]);
       albumQoder = [...document.querySelectorAll(".perk-mini")]
-        .some((card) => card.getAttribute("aria-label").startsWith("Qoder CN") && !card.querySelector(".perk-seal"));
+        .some((card) => card.getAttribute("aria-label").startsWith("Qoder (国际版)") && !card.querySelector(".perk-seal"));
     }
     expect(albumQoder).toBe(true);
 
@@ -740,9 +740,9 @@ describe("PerksPage", () => {
     );
     // 累计 = 110.36 + 10 = 120.36 → ¥120；本月已领到 = ¥10（断言收敛到统计行内，
     // 避免和卡片正文里的 ¥120 撞车）
-    const totalRow = screen.getByText("累计领取").closest("div");
+    const totalRow = screen.getByText("累计已标记领取估值").closest("div");
     expect(within(totalRow).getByText("¥120")).toBeInTheDocument();
-    const monthRow = screen.getByText("本月已领到").closest("div");
+    const monthRow = screen.getByText("本月已标记领取估值").closest("div");
     expect(within(monthRow).getByText("¥10")).toBeInTheDocument();
   });
 
@@ -821,7 +821,7 @@ describe("PerksPage", () => {
     localStorage.setItem("tokentracker.perks.claims.v3", JSON.stringify({
       schema: 3,
       providers: {
-        qoder_cn: { daily: { last: "2020-01-01", count: 8 } },
+        qoder: { daily: { last: "2020-01-01", count: 8 } },
       },
     }));
     render(
@@ -830,26 +830,21 @@ describe("PerksPage", () => {
       </ToastProvider>
     );
 
-    // 玻璃柜里的绝版卡：面值条显示 retiredDeal.label 而非 AIHOT faceValue
-    const sealedMini = [...document.querySelectorAll(".perk-mini")].find((card) => card.querySelector(".perk-seal"));
+    // 玻璃柜里的绝版卡：面值条显示 retiredDeal.label 而非 AIHOT faceValue。
+    // Qoder CN 仍有一个生效中的新户礼品卡（至 2026-12-21），所以整卡不再绝版；
+    // 用仍绝版的 Qoder 国际版验证玻璃柜。
+    const sealedMini = [...document.querySelectorAll('.perk-mini[data-perk-id="qoder"]')]
+      .find((card) => card.querySelector(".perk-seal"));
     expect(sealedMini).toBeTruthy();
     expect(sealedMini.textContent).toContain("模型限时免费");
     expect(sealedMini.querySelector(".perk-card-aged")).toBeTruthy();
-    // 双形态并存：日常形态在主卡册（无章，可能在后面页），玻璃柜是第二形态
-    const popupDots = [...document.querySelectorAll("button")].filter(function (b) { return b.className.includes("rounded-full") && !b.querySelector("svg"); });
-    let dailyCopyFound = false;
-    for (let page = 0; page < popupDots.length && !dailyCopyFound; page += 1) {
-      fireEvent.click(popupDots[page]);
-      dailyCopyFound = [...document.querySelectorAll(".perk-mini")]
-        .some((card) => card.getAttribute("aria-label").startsWith("Qoder CN") && !card.querySelector(".perk-seal"));
-    }
-    expect(dailyCopyFound).toBe(true);
+    expect(document.querySelector('.perk-mini[data-perk-id="qoder_cn"] .perk-seal')).toBeNull();
 
     // 初始无弹窗 → 点击绝版卡 → 弹窗出现（标题=卡名 + 详情文案）
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(sealedMini);
     const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("Qoder CN (国内版)");
+    expect(dialog.textContent).toContain("Qoder (国际版)");
     expect(dialog.textContent).toContain("模型限时免费");
     expect(dialog.textContent).toContain("已下线");
 
@@ -903,9 +898,9 @@ describe("PerksPage", () => {
   it("perkDaysLeft：按北京时间自然日算剩余天数，过期判定为已结束", () => {
     const now = Date.parse("2026-11-12T01:00:00+08:00");
     expect(perkDaysLeft(undefined, now)).toBeNull();
-    expect(perkDaysLeft("2026-11-13", now)).toEqual({ ended: false, days: 2 });
-    expect(perkDaysLeft("2026-11-30", now)).toEqual({ ended: false, days: 19 });
-    expect(perkDaysLeft("2026-11-11", now)).toEqual({ ended: true, days: 0 });
+    expect(perkDaysLeft("2026-11-13", now)).toMatchObject({ ended: false, days: 2 });
+    expect(perkDaysLeft("2026-11-30", now)).toMatchObject({ ended: false, days: 19 });
+    expect(perkDaysLeft("2026-11-11", now)).toMatchObject({ ended: true, days: 0 });
     expect(perkDaysLeft("not-a-date", now)).toBeNull();
   });
 
@@ -1040,10 +1035,11 @@ describe("PerksPage", () => {
         <PerksPage />
       </ToastProvider>
     );
-    // 本月 = 4.9×20 + 24.75×1 + 5.0×1 = 127.75 → ¥128（doubaowork 上月不进）
-    expect(screen.getByText("¥128")).toBeInTheDocument();
-    // 累计 = 4.9×20 + 24.75×3 + 5.0×7 + 6.48×10 = 272.05 → ¥272
-    expect(screen.getByText("¥272")).toBeInTheDocument();
+    // CodeArts 免费档已改为 2.45/日；20 次 = 49，WorkBuddy 月领 24.75，
+    // TRAE 本月 1 次 = 5 → 本月 78.75 → ¥79（doubaowork 上月不进）。
+    expect(screen.getByText("¥79")).toBeInTheDocument();
+    // 累计 = 2.45×20 + 24.75×3 + 5×7 + 6.48×10 = 223.05 → ¥223。
+    expect(screen.getByText("¥223")).toBeInTheDocument();
   });
 
   it("装机前补录：弹窗标记 → 独立桶落盘 + 玻璃柜移入已收 + 金额口径不动 + 可撤销", () => {
@@ -1051,7 +1047,7 @@ describe("PerksPage", () => {
     vi.setSystemTime(new Date("2026-12-06T10:00:00+08:00"));
     localStorage.setItem("tokentracker.perks.claims.v3", JSON.stringify({
       schema: 3,
-      providers: { qoder_cn: { daily: { last: "2026-12-05", count: 1 } } },
+      providers: { qwen_work: { daily: { last: "2026-12-05", count: 1 } } },
     }));
     render(
       <ToastProvider>
@@ -1059,8 +1055,8 @@ describe("PerksPage", () => {
       </ToastProvider>
     );
 
-    // 累计金额 = qoder_cn 日签 ¥7.2 ×1 → 展示 ¥7；补录不得改变它
-    expect(screen.getAllByText("¥7").length).toBeGreaterThan(0);
+    // 累计金额 = QwenWork 日签 ¥1 ×1 → 展示 ¥1；补录不得改变它
+    expect(screen.getAllByText("¥1").length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByText("未收集 {{count}} 张"));
     const devinMini = document.querySelector('.perk-vitrine .perk-mini[data-perk-id="devin"]');
@@ -1077,7 +1073,7 @@ describe("PerksPage", () => {
     expect(dialog.textContent).toContain("补录");
     expect(screen.getByText("撤销补录")).toBeTruthy();
     // 金额口径不受影响
-    expect(screen.getAllByText("¥7").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("¥1").length).toBeGreaterThan(0);
 
     // 撤销 → 桶清空，卡回到未收集
     fireEvent.click(screen.getByText("撤销补录"));
