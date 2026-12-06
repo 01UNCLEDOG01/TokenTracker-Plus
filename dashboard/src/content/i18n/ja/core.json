@@ -761,6 +761,17 @@
   "limits.label.minimax_code_5h": "5時間",
   "limits.label.minimax_code_weekly": "週間",
   "limits.label.minimax_code_video": "動画生成",
+  "limits.provider.teleagent": "TeleAgent",
+  "limits.label.teleagent_points": "ポイント",
+  "limits.provider.astudio": "AStudio",
+  "limits.label.astudio_balance": "ポイント残高：{{balance}}",
+  "limits.label.astudio_balance_sources": "ポイント残高：{{balance}} · {{sources}}",
+  "limits.label.astudio_consumed": "ローカル使用量：{{points}} ポイント · {{turns}} ターン",
+  "limits.label.astudio_session_expired": "オンライン残高は AStudio への再ログイン後に更新されます",
+  "limits.label.astudio_member": "メンバー",
+  "limits.label.astudio_buy": "購入",
+  "limits.label.astudio_activity": "キャンペーン",
+  "limits.label.astudio_spark": "Spark",
   "usage.account_fallback_note": "クラウド集計に一時的に接続できません。現在はこの端末のローカル値を表示しています。自動的に復旧します。",
   "usage.account_stale_note": "クラウド集計に一時的に接続できません。前回取得に成功したクラウドデータを表示しています。"
 }

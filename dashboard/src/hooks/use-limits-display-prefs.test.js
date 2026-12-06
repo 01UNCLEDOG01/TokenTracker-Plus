@@ -167,6 +167,10 @@ describe("useLimitsDisplayPrefs", () => {
         "zcode",
         "hark",
         "todayCn",
+        // TT-plus additions: TeleAgent online points pools and the AStudio
+        // points balance + observed local consumption.
+        "teleagent",
+        "astudio",
       ].sort(),
     );
   });

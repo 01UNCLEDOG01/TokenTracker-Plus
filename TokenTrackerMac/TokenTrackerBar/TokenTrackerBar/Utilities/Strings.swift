@@ -138,6 +138,40 @@ enum Strings {
     static var todayMonthlyLabel: String { "Total usage (%)" }
     static func todayResetsLine(_ count: Int) -> String { "Quota resets left: (count)" }
 
+    // TeleAgent / AStudio (TT-plus additions). Interpolation is done here with
+    // \(value) before t() picks the locale — the correct pattern used by
+    // limitCreditsDetail / islandTodayConversations.
+    static var providerTeleagent: String { "TeleAgent" }
+    static var providerAStudio: String { "AStudio" }
+    static var teleagentPointsLabel: String { t("Points", "积分", "積分", "ポイント", "포인트", "Punkte") }
+
+    /// AStudio cumulative pool. Two variants so an empty breakdown never renders
+    /// a stray separator (the web card picks between the same two copy keys).
+    static func astudioBalanceLine(balance: String) -> String {
+        t("Points balance: \(balance)", "积分余额：\(balance)", "積分餘額：\(balance)", "ポイント残高：\(balance)", "포인트 잔액: \(balance)", "Punktestand: \(balance)")
+    }
+    static func astudioBalanceSourcesLine(balance: String, sources: String) -> String {
+        t("Points balance: \(balance) · \(sources)", "积分余额：\(balance) · \(sources)", "積分餘額：\(balance) · \(sources)", "ポイント残高：\(balance) · \(sources)", "포인트 잔액: \(balance) · \(sources)", "Punktestand: \(balance) · \(sources)")
+    }
+    static func astudioConsumedLine(points: String, turns: Int) -> String {
+        t("Local usage: \(points) points · \(turns) turns", "本地已消耗：\(points) 积分 · \(turns) 轮", "本機已消耗：\(points) 積分 · \(turns) 輪", "ローカル使用量：\(points) ポイント · \(turns) ターン", "로컬 사용량: \(points) 포인트 · \(turns) 턴", "Lokaler Verbrauch: \(points) Punkte · \(turns) Turns")
+    }
+    static var astudioSessionExpiredLine: String {
+        t("Online balance needs an AStudio re-login to refresh", "线上余额需重新登录 AStudio 后刷新", "線上餘額需重新登入 AStudio 後重新整理", "オンライン残高は AStudio への再ログイン後に更新されます", "온라인 잔액은 AStudio 재로그인 후 갱신됩니다", "Online-Guthaben wird nach erneuter AStudio-Anmeldung aktualisiert")
+    }
+    /// One AStudio point source bucket. The type is the producer's own
+    /// normalization enum (not an API display name), so it maps to a label here;
+    /// an unknown future type returns nil and is skipped rather than shown raw.
+    static func astudioSourceLabel(_ type: String?) -> String? {
+        switch type {
+        case "member": return t("Member", "会员", "會員", "メンバー", "멤버", "Mitglied")
+        case "buy": return t("Purchased", "购买", "購買", "購入", "구매", "Gekauft")
+        case "activity": return t("Campaign", "活动", "活動", "キャンペーン", "이벤트", "Aktion")
+        case "spark": return t("Spark", "星火", "星火", "Spark", "Spark", "Spark")
+        default: return nil
+        }
+    }
+
     /// One Qoder credit pool row, named the way the official usage panel names
     /// it (dashboard `QODER_POOL_LABEL_KEYS`).
     static func qoderPoolLabel(_ key: String?) -> String {

@@ -29,7 +29,7 @@
 **Windows / macOS 使用者免構建**：直接到 [Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) 下載安裝即可——Windows 下載 `TokenTracker-Setup.exe`；macOS 下載 `TokenTracker-plus-1.26.0.dmg` 拖進「應用程式」（通用二進制）——安裝包內建 Node 執行時，無需帳號、無需 API Key、不連任何雲端服務。第一次使用建議先讀《[普通使用者上手指南](./docs/getting-started.zh-CN.md)》（簡體）。
 
 > 💡 **關於 Windows Defender / SmartScreen 提示**：本軟體為個人開源作品，尚未購買企業數位簽章憑證，初次安裝時 Windows SmartScreen 可能會提示「已保護你的電腦（未知發佈者）」。此為正常安全機制，點擊「更多資訊」→「仍要執行」即可完成安裝；程式碼 100% 開源，資料 100% 留在本機，請放心使用。
-> 🍎 **macOS 原生用戶端（1.26.0 起為 TT-Plus 自己的版本）**：保留原生 SwiftUI 選單列形態（通用二進制，Apple silicon / Intel 皆可），介面 6 語言（簡中 / 繁中 / 英 / 日 / 韓 / 德）；**本機優先**——不連接雲端，也沒有帳號 / 登入 / OAuth 介面；頁面選單涵蓋 13 個 fork 頁面並支援 `tokentracker://open?path=` 深鏈，桌面寵物內建 7 個形象（含庚戌 / 貓也）；「檢查更新」只讀本儲存庫 Releases（資產名 `TokenTracker-plus-<版本>.dmg`）。WidgetKit 桌面小工具隨套件發布（4 個：彙總 / 熱力圖 / 頂級模型 / 限額；ad-hoc 簽章 + 沙箱，無需 App Group）；桌面額度浮窗與限額頁 35 個 provider 的窗口口徑已隨本版本包含。
+> 🍎 **macOS 原生用戶端（1.26.0 起為 TT-Plus 自己的版本）**：保留原生 SwiftUI 選單列形態（通用二進制，Apple silicon / Intel 皆可），介面 6 語言（簡中 / 繁中 / 英 / 日 / 韓 / 德）；**本機優先**——不連接雲端，也沒有帳號 / 登入 / OAuth 介面；頁面選單涵蓋 13 個 fork 頁面並支援 `tokentracker://open?path=` 深鏈，桌面寵物內建 7 個形象（含庚戌 / 貓也）；「檢查更新」只讀本儲存庫 Releases（資產名 `TokenTracker-plus-<版本>.dmg`）。WidgetKit 桌面小工具隨套件發布（4 個：彙總 / 熱力圖 / 頂級模型 / 限額；ad-hoc 簽章 + 沙箱，無需 App Group）；桌面額度浮窗與限額頁 37 個 provider 的窗口口徑已隨本版本包含。
 
 > 💡 **關於 macOS Gatekeeper 提示**：macOS 版同為未簽名發行，首次開啟若提示「無法驗證開發者」，在應用程式上**右鍵 → 打開**，或執行 `xattr -cr /Applications/TokenTracker-plus.app` 後再開啟即可。
 
@@ -150,7 +150,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 |:---|:---:|:---:|:---:|
 | **定位與架構** | **宏觀全局帳本 + 深度拓撲 + 即時速率** | 通用全能看板（含官方雲託管） | 極簡桌面即時懸浮窗 |
 | **支援的 AI 工具數** | **59 款**（覆蓋國內外全譜系工具與本地端） | 47 款 | ~15 款（主要覆蓋主流模型 API 與常見 CLI） |
-| **限額追蹤** | **✅ 35 項配額/餘額來源**（即時限額窗口與重置倒數計時） | 10 家 provider | ⚠️ 基礎限額展示 |
+| **限額追蹤** | **✅ 37 項配額/餘額來源**（即時限額窗口與重置倒數計時） | 10 家 provider | ⚠️ 基礎限額展示 |
 | **主要交互方式** | **Windows 系統匣 + macOS 選單列 + Web Dashboard + 小組件（Windows）+ CLI** | macOS 選單列 + Web Dashboard + 小組件 + CLI | 桌面極簡懸浮窗 |
 | **數據隱私與存儲** | **100% 本地優先**（零強制外傳，多端 WAL 感知） | 本地 SQLite + 可選官方雲端同步 | 本地 SQLite WAL（無宏觀歷史報表） |
 | **Token 速率 (tok/s)** | **✅ 原生支援**（多來源時序解析，區分思考 tokens，協同 TM） | ❌ 僅統計總量與花費，無速率計算 | ✅ 支援（懸浮窗主打核心亮點） |
@@ -246,7 +246,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 | **TRAE CN** (字節跳動) | 逐請求解析合併架構與會話拓撲下鑽；快取命中為估算值（用戶端 2026-09 後不再寫快取欄位） |
 | **TRAE** (國際版) | 逐請求解析並讀取精確快取；多安裝副本按請求 id 去重 |
 
-**限額與帳號來源擴展（本分支，合計 35 項）：**
+**限額與帳號來源擴展（本分支，合計 37 項）：**
 
 | 來源 | 接入方式與說明 |
 |---|---|
@@ -257,6 +257,8 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 | **Mistral** | 官方額度接入 |
 | **MiniMax Code（OAuth）** | OAuth 車道接入 |
 | **OpenCode Go** | 額度導入改造（本地 CLI key 橋接） |
+| **TeleAgent（電信桌面端）** | 複用本機登入態讀取官方積分介面：各積分池剩餘/已用積分與重置時間；憑據經 DPAPI 本機解密，不傳第三方 |
+| **AStudio（訊飛星辰桌面端）** | 本地計費庫為真值、官方餘額介面修正：積分餘額與來源拆分、已消耗積分與結算輪次；會話過期時保留本地消耗並提示重新登入 |
 
 ---
 

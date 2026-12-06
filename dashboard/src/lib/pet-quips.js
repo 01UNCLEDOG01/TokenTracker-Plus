@@ -340,6 +340,8 @@ const PET_LIMIT_PROVIDER_COPY_NAME_KEYS = {
   qoderCn: "limits.provider.qoder_cn",
   minimax: "limits.provider.minimax",
   traeMain: "limits.provider.trae_main",
+  teleagent: "limits.provider.teleagent",
+  astudio: "limits.provider.astudio",
 };
 
 // Qoder's three credit pools, named the way the official usage panel names
@@ -593,6 +595,22 @@ function collectPetLimitRows(limits) {
     [copy("limits.label.raccoon_daily"), limits.raccoon?.raccoon_daily_usage_window, "daily"],
   ]);
 
+  // TeleAgent point pools mirror the panel spec (teleagent::pool-<i>). The pool
+  // name comes from the portal API, so it is display-only; the key stays
+  // positional and the same limit_credits > 0 filter runs BEFORE indexing, so
+  // the pet picker's stored keys match the panel's byte for byte.
+  if (limits.teleagent?.configured === true && limits.teleagent?.error == null
+      && Array.isArray(limits.teleagent.teleagent_points_windows)) {
+    limits.teleagent.teleagent_points_windows
+      .filter((w) => w && Number(w.limit_credits) > 0)
+      .forEach((window, i) => {
+        const label = typeof window.label === "string" && window.label
+          ? window.label
+          : copy("limits.label.teleagent_points");
+        addWindow("teleagent", label, limits.teleagent, window, (w) => w?.used_percent, (w) => w?.reset_at, `pool-${i}`);
+      });
+  }
+
   // Wallet rows (Trae/CodeArts credits, AgentRouter balance) carry the
   // REMAINING percent by pet-card convention — the hover card always frames a
   // wallet as "how much is left", while the Limits page's own wallet bars now
@@ -648,6 +666,15 @@ function collectPetLimitRows(limits) {
     if (!Number.isFinite(balance) || !Number.isFinite(used)) return null;
     const total = balance + used;
     return total ? Math.max(0, Math.min(100, (balance / total) * 100)) : null;
+  }), "balance");
+  // AStudio's cumulative pool: remaining share of the lifetime grant, the same
+  // wallet convention as AgentRouter. No total published -> no row (never a
+  // fabricated denominator). The panel itself draws no bar for this provider.
+  pushWalletRow("astudio", copy("limits.label.wallet_balance"), walletRemaining("astudio", (data) => {
+    const balance = Number(data.astudio_points_balance);
+    const total = Number(data.astudio_points_total);
+    if (!Number.isFinite(balance) || !Number.isFinite(total) || total <= 0) return null;
+    return Math.max(0, Math.min(100, (balance / total) * 100));
   }), "balance");
 
   const rank = (row) => {

@@ -445,6 +445,9 @@ const USAGE_GAP_SOURCE_BY_CARD = {
   minimaxCode: "minimax-code",
   raccoon: "raccoon",
   trae: "trae",
+  // TeleAgent's desktop sessions are tracked under the same source id, so the
+  // points card can carry the shared "source went quiet" warning.
+  teleagent: "teleagent",
 };
 
 function StatusBadge({ label, age = null, tone = "live", tooltip = null }) {
@@ -893,6 +896,16 @@ function AgentRouterWalletExtra({ data, picker, mode = LIMIT_DISPLAY_MODES.USED 
   );
 }
 
+// AStudio's per-source point pools. These types are our own normalization enum
+// (src/lib/astudio-limits.js normalizeBalance), not API display names, so they
+// resolve through copy keys like every other static label.
+const ASTUDIO_SOURCE_LABEL_KEYS = {
+  member: "limits.label.astudio_member",
+  buy: "limits.label.astudio_buy",
+  activity: "limits.label.astudio_activity",
+  spark: "limits.label.astudio_spark",
+};
+
 function renderProviderExtra(kind, data, picker = null, mode = LIMIT_DISPLAY_MODES.USED) {
   if (kind === "zcode_reset_bank") {
     if (!data.reset_credits) return null;
@@ -1049,6 +1062,46 @@ function renderProviderExtra(kind, data, picker = null, mode = LIMIT_DISPLAY_MOD
         })}
       </StatusLine>
     );
+  }
+  if (kind === "astudio_balance") {
+    // AStudio points are a cumulative pool with no resetting window, so the
+    // balance reads as a status line (the raccoon wallet shape), never a bar.
+    // The observed local consumption is an independent lane that survives an
+    // expired SSO session; when the session lapses we say so instead of
+    // resurrecting the contradicted local outbox snapshot.
+    const lines = [];
+    const balance = Number(data.astudio_points_balance);
+    if (Number.isFinite(balance)) {
+      const amount = formatCreditAmount(balance, { maximumFractionDigits: 0 });
+      const sources = (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
+        .filter((entry) => ASTUDIO_SOURCE_LABEL_KEYS[entry?.type] && Number(entry.balance) !== 0)
+        .map((entry) => `${copy(ASTUDIO_SOURCE_LABEL_KEYS[entry.type])} ${formatCreditAmount(Number(entry.balance), { maximumFractionDigits: 0 })}`)
+        .join(" · ");
+      lines.push(
+        <StatusLine key="balance">
+          {sources
+            ? copy("limits.label.astudio_balance_sources", { balance: amount, sources })
+            : copy("limits.label.astudio_balance", { balance: amount })}
+        </StatusLine>,
+      );
+    }
+    const consumed = Number(data.astudio_consumed_points);
+    if (Number.isFinite(consumed)) {
+      lines.push(
+        <StatusLine key="consumed">
+          {copy("limits.label.astudio_consumed", {
+            points: formatCreditAmount(consumed, { maximumFractionDigits: 0 }),
+            turns: Number(data.astudio_consumed_turns) || 0,
+          })}
+        </StatusLine>,
+      );
+    }
+    if (data.astudio_session_state === "expired") {
+      lines.push(
+        <StatusLine key="expired" tone="error">{copy("limits.label.astudio_session_expired")}</StatusLine>,
+      );
+    }
+    return lines.length ? <>{lines}</> : null;
   }
   if (kind === "hark_topup" && Number(data.hark_topup) > 0) {
     // Enabled automatic top-up with positive spend: an unmetered USD line
@@ -2907,8 +2960,8 @@ function QoderCookieInput({ namespace = "cn", onSaved }) {
 // The key is entered here and stored by the backend in a 0600 file — never in
 // the launch environment, whose global scope is what leaked it into other apps
 // (issue 837). The panel only ever sends the key to the loopback backend.
-export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, grok, antigravity, apigoto, sensenova, copilot, zcode, opencodeGo, commandCode, qoder, qoderCn, codingPlan, agentPlan, devin, workbuddy, workbuddyAi, raccoon, deepseek, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn, order, visibility, displayMode, onProviderKeySaved = null, onProviderRefresh = null, usageGaps = null }) {
-  const dataById = { claude, codex, cursor, gemini, kimi, kiro, grok, antigravity, apigoto, sensenova, copilot, zcode, opencodeGo, commandCode, qoder, qoderCn, codingPlan, agentPlan, devin, workbuddy, workbuddyAi, raccoon, deepseek, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn };
+export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, grok, antigravity, apigoto, sensenova, copilot, zcode, opencodeGo, commandCode, qoder, qoderCn, codingPlan, agentPlan, devin, workbuddy, workbuddyAi, raccoon, deepseek, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn, teleagent, astudio, order, visibility, displayMode, onProviderKeySaved = null, onProviderRefresh = null, usageGaps = null }) {
+  const dataById = { claude, codex, cursor, gemini, kimi, kiro, grok, antigravity, apigoto, sensenova, copilot, zcode, opencodeGo, commandCode, qoder, qoderCn, codingPlan, agentPlan, devin, workbuddy, workbuddyAi, raccoon, deepseek, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn, teleagent, astudio };
   // Dead-key purge: a picked key that matches no rendered row (a legacy key we
   // could not migrate, or a provider since unconfigured) still counts against
   // the six-row cap and would lock the picker. Prune it and persist the
@@ -2956,7 +3009,7 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
       if (pruned.length === prev.length) return prev;
       return writePetLimitSelection(pruned);
     });
-  }, [dataById.claude, dataById.codex, dataById.cursor, dataById.gemini, dataById.kimi, dataById.kiro, dataById.grok, dataById.antigravity, dataById.apigoto, dataById.sensenova, dataById.copilot, dataById.zcode, dataById.opencodeGo, dataById.commandCode, dataById.qoder, dataById.qoderCn, dataById.codingPlan, dataById.agentPlan, dataById.devin, dataById.workbuddy, dataById.workbuddyAi, dataById.minimax, dataById.trae, dataById.traeMain, dataById.codearts, dataById.agentRouter, dataById.opendesign, dataById.mistral, dataById.openaiCredits, dataById.minimaxCode, dataById.raccoon, dataById.hark, dataById.todayCn]);
+  }, [dataById.claude, dataById.codex, dataById.cursor, dataById.gemini, dataById.kimi, dataById.kiro, dataById.grok, dataById.antigravity, dataById.apigoto, dataById.sensenova, dataById.copilot, dataById.zcode, dataById.opencodeGo, dataById.commandCode, dataById.qoder, dataById.qoderCn, dataById.codingPlan, dataById.agentPlan, dataById.devin, dataById.workbuddy, dataById.workbuddyAi, dataById.minimax, dataById.trae, dataById.traeMain, dataById.codearts, dataById.agentRouter, dataById.opendesign, dataById.mistral, dataById.openaiCredits, dataById.minimaxCode, dataById.raccoon, dataById.hark, dataById.todayCn, dataById.teleagent, dataById.astudio]);
   const containerRef = useRef(null);
   const labelWidth = useWidestLabelWidth(containerRef);
   const [expandedId, setExpandedId] = useState(null);

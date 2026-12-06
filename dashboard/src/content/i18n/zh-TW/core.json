@@ -1105,6 +1105,17 @@
   "limits.label.minimax_code_5h": "5 小時",
   "limits.label.minimax_code_weekly": "每週",
   "limits.label.minimax_code_video": "影片生成",
+  "limits.provider.teleagent": "TeleAgent",
+  "limits.label.teleagent_points": "積分",
+  "limits.provider.astudio": "AStudio",
+  "limits.label.astudio_balance": "積分餘額：{{balance}}",
+  "limits.label.astudio_balance_sources": "積分餘額：{{balance}} · {{sources}}",
+  "limits.label.astudio_consumed": "本機已消耗：{{points}} 積分 · {{turns}} 輪",
+  "limits.label.astudio_session_expired": "線上餘額需重新登入 AStudio 後重新整理",
+  "limits.label.astudio_member": "會員",
+  "limits.label.astudio_buy": "購買",
+  "limits.label.astudio_activity": "活動",
+  "limits.label.astudio_spark": "星火",
   "usage.account_fallback_note": "雲端彙總暫時無法連線，以下暫按本機資料顯示，稍後自動恢復。",
   "usage.account_stale_note": "雲端彙總暫時無法連線，目前顯示的是上一次成功取得的雲端資料。"
 }

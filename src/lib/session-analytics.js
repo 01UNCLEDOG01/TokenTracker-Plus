@@ -89,6 +89,7 @@ const { discoverT3Databases, readT3NativeMetadata } = require("./t3-native-metad
 const { USD_TICKS_PER_USD, normalizeGrokUsage } = require("./grok-usage");
 const wsl = require("./wsl-probe");
 const { resolveLoomyDbPaths } = require("./loomy-paths");
+const { resolveTeleagentDbPaths } = require("./teleagent-paths");
 const { readTraeSessionRows, readTraeCnRequestSessionRows, resolveTraeDbPaths, resolveTraeCnLocalDbPath } = require("./trae-db");
 const { normalizeTraeUsage, normalizeTraeModel } = require("./trae-usage");
 const { discoverKimiWireFiles, kimiSessionDependencies, readKimiSessions } = require("./kimi-session");
@@ -2639,7 +2640,19 @@ function getOpencodeInputCacheStatsForTests() {
 // source labels, and the "one database → many cached rows" bookkeeping below
 // treats them identically.
 function isOpencodeFamilySource(source) {
-  return source === "opencode" || source === "loomy" || source === "codearts";
+  return source === "opencode" || source === "loomy" || source === "codearts" || source === "teleagent";
+}
+
+// TeleAgent routes every model call through its NewApi gateway, so the stored
+// modelID is the confidential routed model name. Collapse it to a generic label
+// before it reaches the persisted sidecar or the UI — token counts are unaffected
+// and the dedup fingerprint still hashes the raw fields (never persisted raw).
+// Preset TeleAgent tiers (chat-pro/flash/...) are product labels, not routed
+// model identifiers, so only the NewApi provider is anonymized.
+const TELEAGENT_ROUTED_MODEL_LABEL = "routed-model";
+function teleagentDisplayModel(data, model) {
+  if (String(data?.providerID || "") === "NewApi") return TELEAGENT_ROUTED_MODEL_LABEL;
+  return model;
 }
 
 async function scanOpencodeSessions(dbPaths, options = {}) {
@@ -2734,7 +2747,8 @@ async function scanOpencodeSessions(dbPaths, options = {}) {
       if (delta && delta.total_tokens > 0) {
         const owner = fingerprint && owners.get(fingerprint);
         if (owner && owner !== sessionId) continue;
-        const model = normalizeSessionModel(normalizeOpencodeModelFields(data).modelId) || "unknown";
+        let model = normalizeSessionModel(normalizeOpencodeModelFields(data).modelId) || "unknown";
+        if (familySource === "teleagent") model = teleagentDisplayModel(data, model);
         addTotals(group.tokens, delta);
         const usage = group.models.get(model) || { model, ...emptyTotals(), usage_events: 0 };
         addTotals(usage, delta);
@@ -4259,6 +4273,9 @@ async function discoverSessionFiles(home, env = process.env, deps = {}) {
       return [];
     }
   })();
+  // TeleAgent keeps one OpenCode-schema database per account under its XDG data
+  // root; list every account under the distinct "teleagent" source.
+  const teleagent = resolveTeleagentDbPaths({ env, home }).filter((dbPath) => fs.existsSync(dbPath));
   // Qoder international + CN write per-conversation transcripts beside the
   // other agent CLIs; list both editions under their own sources.
   const qoder = listQoderSessionFiles(path.join(home, ".qoder", "projects"), incomplete);
@@ -4346,6 +4363,7 @@ async function discoverSessionFiles(home, env = process.env, deps = {}) {
     opencode,
     loomy,
     codearts,
+    teleagent,
     kimi,
     kiro,
     omp,
@@ -5300,7 +5318,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...discovered.grok.map(grokSummaryPathFor),
     ...discovered.grok.map(grokSignalsPathFor),
     // db + its WAL sidecars: the trio is one logical file for change detection.
-    ...[...(discovered.zcode || []), ...(discovered.opencode || []), ...(discovered.loomy || [])].flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
+    ...[...(discovered.zcode || []), ...(discovered.opencode || []), ...(discovered.loomy || []), ...(discovered.teleagent || [])].flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
     ...(discovered.codearts || []).flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
@@ -5342,6 +5360,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     }] : []),
     ...(discovered.opencode.length ? [{ source: "opencode", filePath: discovered.opencode, scan: scanOpencodeSessions }] : []),
     ...((discovered.loomy || []).length ? [{ source: "loomy", filePath: discovered.loomy, scan: (paths) => scanOpencodeSessions(paths, { source: "loomy" }) }] : []),
+    ...((discovered.teleagent || []).length ? [{ source: "teleagent", filePath: discovered.teleagent, scan: (paths) => scanOpencodeSessions(paths, { source: "teleagent" }) }] : []),
     ...((discovered.codearts || []).length ? [{ source: "codearts", filePath: discovered.codearts, scan: (paths) => scanOpencodeSessions(paths, { source: "codearts" }) }] : []),
     ...((discovered.trae || []).length ? [{ source: "trae", filePath: discovered.trae, scan: (paths) => scanTraeSessions(paths, { source: "trae" }) }] : []),
     ...((discovered.traeCn || []).length ? [{ source: "trae-cn", filePath: discovered.traeCn, scan: scanTraeCnSessions }] : []),
@@ -5420,6 +5439,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     zcode: buildRescanDue(incompleteZcodeMarker, discovered.zcode),
     opencode: buildRescanDue(incompleteOpencodeMarker, discovered.opencode),
     loomy: buildRescanDue(incompleteOpencodeMarker, discovered.loomy),
+    teleagent: buildRescanDue(incompleteOpencodeMarker, discovered.teleagent),
     kimi: buildRescanDue(incompleteKimiMarker, discovered.kimi),
     omp: buildRescanDue(incompleteOmpMarker, discovered.omp),
   };
@@ -5899,6 +5919,7 @@ function resumeCommandFor(source, sessionId) {
   if (source === "codex") return `codex resume ${id}`;
   if (source === "opencode") return `opencode --session ${id}`;
   if (source === "loomy") return `loomy --session ${id}`;
+  if (source === "teleagent") return `teleagent --session ${id}`;
   if (source === "kimi") return `kimi --session ${id}`;
   // Grok Build: `grok --resume <session-id>` (also accepts a title). The
   // command must still be run from the session's project_ref cwd.

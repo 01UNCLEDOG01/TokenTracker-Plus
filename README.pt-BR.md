@@ -22,7 +22,7 @@
 - 🪟 **Integração no Windows** —— bandeja do sistema, pet e widgets de cota; o instalador já embute o Node (sem build).
 - 🌍 **Dois rankings globais de modelos** — Alterne entre inteligência da Artificial Analysis e ranking geral da AIHOT para comparar notas, preços de entrada/saída/cache, contexto e velocidade. Cada ranking tem cache próprio e fallback para um snapshot identificado. Métricas ausentes aparecem como “—”; zeros medidos continuam como zero. O ranking AIHOT vem do projeto open source AIHOT (aihot.news), de Kazik (数字生命卡兹克); agradecemos ao autor.
 - 🎁 **Guia de benefícios dos provedores** — 88 serviços e clientes, apresentados como um álbum de cartões estilo AIHOT (cabeçalho de estatísticas, faixa de cartões paginada, cinco raridades e vitrine de selados), com créditos iniciais, benefícios diários/mensais, planos gratuitos e check-in. Cartões com campanhas ativas trazem convite; todos têm link oficial, data de verificação e fonte. A ordem A–Z usa o nome que vem primeiro entre o pinyin completo do nome chinês e a marca em inglês, com filtros, busca e marcação de resgate. Os lembretes são redefinidos à meia-noite de Pequim diariamente ou no primeiro dia de cada mês. Cartões com os dois ciclos têm marcações separadas; resgates únicos permanecem marcados. A página atualiza após a virada do dia ou suspensão, com migração das datas antigas.
-- **Cotas e status dos serviços** — 35 fontes de cota/saldo. Em falhas temporárias, o Cursor usa um cache válido da mesma conta; credenciais expiradas continuam pedindo login. O OpenCode mostra o status oficial. WorkBuddy China e internacional mantêm saldos separados; o detalhe ao passar o mouse informa o primeiro dia de expiração no horário de Pequim e os créditos que expiram nesse dia, preservando decimais.
+- **Cotas e status dos serviços** — 37 fontes de cota/saldo. Em falhas temporárias, o Cursor usa um cache válido da mesma conta; credenciais expiradas continuam pedindo login. O OpenCode mostra o status oficial. WorkBuddy China e internacional mantêm saldos separados; o detalhe ao passar o mouse informa o primeiro dia de expiração no horário de Pequim e os créditos que expiram nesse dia, preservando decimais.
 - **Detalhamento por velocidade do Codex** — Expanda um modelo para ver tokens medidos de Standard / Fast / Ultrafast e o custo completo de cada faixa, incluindo cache e contexto longo. Cartões de ferramentas e a visão de todos os modelos compartilham o cálculo; o total permanece consistente.
 - **Escopo de uso e comparação somente leitura** — O indicador identifica dados locais ou da conta; o padrão é local. A comparação temporária exige nuvem configurada por você, login, sincronização ativa e leitura da nuvem disponível. Não muda preferências de envio e é redefinida ao trocar de conta ou desativar a sincronização.
 - **Retenção de estatísticas e backup local** — Explore sessões locais das duas edições do Qoder, MiniMax, Devin e outras. Snapshots gzip leves preservam apenas estatísticas já coletadas após excluir a origem; não recuperam conversas não coletadas. Exporte `.ttbackup` nas configurações; a importação em outro PC mostra uma prévia e adiciona somente dados ausentes.
@@ -39,7 +39,7 @@
 |:---|:---:|:---:|:---:|
 | **Posicionamento e arquitetura** | **Macro-contabilidade completa + topologia profunda + velocidade em tempo real** | Dashboard genérico (com cloud hosting oficial) | Exibição de desktop minimalista |
 | **Ferramentas de IA suportadas** | **59** (cobre o espectro nacional/internacional e clientes locais) | 47 | ~15 (principalmente APIs de modelos populares e CLIs comuns) |
-| **Rastreamento de cotas** | **✅ 35 fontes** (janela de cotas em tempo real e contagem regressiva de renovação) | 10 provedores | ⚠️ exibição básica de cotas |
+| **Rastreamento de cotas** | **✅ 37 fontes** (janela de cotas em tempo real e contagem regressiva de renovação) | 10 provedores | ⚠️ exibição básica de cotas |
 | **Interação principal** | **Bandeja do Windows + barra de menu do macOS + Web Dashboard + widgets (Windows) + CLI** | Barra de menu do macOS + Web Dashboard + widgets + CLI | janela flutuante minimalista |
 | **Dados e privacidade** | **100% local primeiro** (sem upload forçado, WAL multi-fonte) | SQLite local + sincronização opcional na nuvem oficial | SQLite WAL local (sem relatórios históricos) |
 | **Velocidade de tokens (tok/s)** | **✅ suporte nativo** (análise de séries multi-fonte, tokens de raciocínio separados, coopera com o TM) | ❌ apenas totais e custos, sem cálculo de velocidade | ✅ suportado (destaque da janela flutuante) |
@@ -85,7 +85,7 @@
 | **TRAE CN** (ByteDance) | Arquitetura de análise mesclada por requisição com drill-down de sessões; acerto de cache estimado (o cliente parou de gravar campos de cache após 2026-09) |
 | **TRAE** (internacional) | Análise por requisição com cache exato; cópias deduplicadas por id de requisição |
 
-**Extensões de fontes de cota/conta (este fork, 35 fontes no total):**
+**Extensões de fontes de cota/conta (este fork, 37 fontes no total):**
 
 | Fonte | Integração e notas |
 |---|---|
@@ -96,6 +96,8 @@
 | **Mistral** | Integração oficial de cotas |
 | **MiniMax Code (OAuth)** | Integração pela lane OAuth |
 | **OpenCode Go** | Reforma da importação de cotas (ponte com a chave CLI local) |
+| **TeleAgent (desktop da China Telecom)** | Lê a API oficial de pontos com o estado de login local: pontos restantes/usados por pool e horários de renovação; credenciais descriptografadas localmente via DPAPI, nunca enviadas a terceiros |
+| **AStudio (desktop da iFLYTEK)** | Banco de cobrança local como verdade, corrigido pela API oficial de saldo: saldo de pontos e detalhamento por origem, pontos consumidos e turnos liquidados; mantém o consumo local e pede novo login quando a sessão expira |
 
 ## ⚡ Início rápido
 
@@ -103,7 +105,7 @@
 
 **No Windows/macOS, sem build**: baixe em [Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) e instale — `TokenTracker-Setup.exe` no Windows; no macOS (Apple silicon / Intel), arraste o `TokenTracker-plus-1.26.0.dmg` para "Aplicativos". O build macOS não é assinado: se a primeira abertura avisar "não é possível verificar o desenvolvedor", clique com o botão direito → "Abrir", ou execute `xattr -cr /Applications/TokenTracker-plus.app`. Para o primeiro contato, veja o [guia para iniciantes](./docs/getting-started.zh-CN.md) (em chinês).
 
-> 🍎 **Cliente nativo do macOS — build próprio do TT-Plus desde a 1.26.0**: mantém a forma nativa de menu bar em SwiftUI (binário universal, Apple silicon / Intel), com seis idiomas de interface (zh-CN / zh-TW / en / ja / ko / de); **local-first**, sem conta na nuvem, login ou telas de OAuth; o menu de páginas cobre as 13 páginas do fork e aceita deep links `tokentracker://open?path=`; sete pets de desktop embutidos (incluindo Gengxu 庚戌 / YeaCat 猫也); a verificação de atualização lê apenas as Releases deste repositório (asset `TokenTracker-plus-<version>.dmg`). Os widgets WidgetKit agora acompanham o pacote (resumo / mapa de calor / principais modelos / limites; assinatura ad-hoc + sandbox, sem App Group); a janela de cota e a cobertura completa dos 35 provedores de limites já estão incluídas nesta versão.
+> 🍎 **Cliente nativo do macOS — build próprio do TT-Plus desde a 1.26.0**: mantém a forma nativa de menu bar em SwiftUI (binário universal, Apple silicon / Intel), com seis idiomas de interface (zh-CN / zh-TW / en / ja / ko / de); **local-first**, sem conta na nuvem, login ou telas de OAuth; o menu de páginas cobre as 13 páginas do fork e aceita deep links `tokentracker://open?path=`; sete pets de desktop embutidos (incluindo Gengxu 庚戌 / YeaCat 猫也); a verificação de atualização lê apenas as Releases deste repositório (asset `TokenTracker-plus-<version>.dmg`). Os widgets WidgetKit agora acompanham o pacote (resumo / mapa de calor / principais modelos / limites; assinatura ad-hoc + sandbox, sem App Group); a janela de cota e a cobertura completa dos 37 provedores de limites já estão incluídas nesta versão.
 
 ```bash
 git clone https://github.com/01UNCLEDOG01/TokenTracker-Plus.git

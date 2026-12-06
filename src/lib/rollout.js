@@ -17461,6 +17461,7 @@ const GATEWAY_CLIENT_SOURCES = new Map([
   ["openclaw", "openclaw"],
   ["everycode", "every-code"],
   ["claudescience", "claude-science"],
+  ["teleagent", "teleagent"],
 ]);
 
 function gatewayClientSource(value) {

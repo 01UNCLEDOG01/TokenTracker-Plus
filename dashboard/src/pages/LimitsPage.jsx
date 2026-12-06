@@ -274,6 +274,8 @@ export function LimitsPage() {
                 minimaxCode={usageLimits?.minimaxCode}
                 hark={usageLimits?.hark}
                 todayCn={usageLimits?.todayCn}
+                teleagent={usageLimits?.teleagent}
+                astudio={usageLimits?.astudio}
                 usageGaps={usageLimits?.usage_gaps}
                 onProviderRefresh={refreshProvider}
                 order={prefs.order}

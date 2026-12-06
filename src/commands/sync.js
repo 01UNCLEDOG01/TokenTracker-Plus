@@ -13,6 +13,7 @@ const { resolveInstallPaths, resolveZcodeNativeDbPath, resolveMimoNativeDbPath, 
 const { multiInstallParse, mergeBothFileSources } = require("../lib/multi-install-parser");
 const { resolveDumateDbPaths, parseDumateIncremental } = require("../lib/dumate");
 const { resolveLoomyDbPaths } = require("../lib/loomy-paths");
+const { resolveTeleagentDbPaths } = require("../lib/teleagent-paths");
 const wsl = require("../lib/wsl-probe");
 const {
   T3_ANTIGRAVITY_REL,
@@ -438,6 +439,7 @@ const AUTO_SYNC_SOURCES = new Set([
   "trae-cn",
   "trae",
   "tuanjie-cowork",
+  "teleagent",
   "unsloth",
   "vibe",
   "jcode",
@@ -1693,6 +1695,43 @@ async function cmdSync(argv, context = {}) {
           loomyResult = loomyTotals;
         } catch (err) {
           warnProviderParseFailure("Loomy", err, opts);
+        }
+      }
+    }
+
+    // TeleAgent embeds an OpenCode-shaped runtime; its per-account databases parse
+    // with the same reader under the distinct source key "teleagent" so its tokens
+    // stay out of the standalone OpenCode and Loomy buckets. One account = one db.
+    let teleagentResult = { filesProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
+    if (sourceAllowed("teleagent")) {
+      const teleagentDbPaths = resolveTeleagentDbPaths({ env: process.env, home, platform: process.platform });
+      if (teleagentDbPaths.length > 0) {
+        if (progress?.enabled) {
+          progress.start(`Parsing TeleAgent ${renderBar(0)} | buckets 0`);
+        }
+        try {
+          const teleagentTotals = { filesProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
+          for (const teleagentDbPath of teleagentDbPaths) {
+            const dbRead = readOpencodeDbMessagesIncremental(teleagentDbPath, cursors?.teleagent?.dbCursor);
+            if (dbRead.messages.length === 0 && !dbRead.cursor) continue;
+            const parsed = await parseOpencodeDbIncremental({
+              dbMessages: dbRead.messages,
+              dbCursor: dbRead.cursor,
+              dbPath: teleagentDbPath,
+              cursors,
+              queuePath,
+              projectQueuePath,
+              source: "teleagent",
+              cursorKey: "teleagent",
+              opencodeCursorStore: cursorStore,
+            });
+            teleagentTotals.filesProcessed += parsed.messagesProcessed || 0;
+            teleagentTotals.eventsAggregated += parsed.eventsAggregated || 0;
+            teleagentTotals.bucketsQueued += parsed.bucketsQueued || 0;
+          }
+          teleagentResult = teleagentTotals;
+        } catch (err) {
+          warnProviderParseFailure("TeleAgent", err, opts);
         }
       }
     }
@@ -3986,6 +4025,7 @@ async function cmdSync(argv, context = {}) {
       geminiResult.filesProcessed +
       antigravityResult.filesProcessed +
       opencodeResult.filesProcessed +
+      teleagentResult.filesProcessed +
       qoderResult.recordsProcessed +
       qoderCnResult.recordsProcessed +
       claudeScienceResult.recordsProcessed +
@@ -4039,6 +4079,7 @@ async function cmdSync(argv, context = {}) {
       geminiResult.bucketsQueued +
       antigravityResult.bucketsQueued +
       opencodeResult.bucketsQueued +
+      teleagentResult.bucketsQueued +
       qoderResult.bucketsQueued +
       qoderCnResult.bucketsQueued +
       claudeScienceResult.bucketsQueued +

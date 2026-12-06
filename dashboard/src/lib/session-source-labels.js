@@ -8,6 +8,7 @@ const SESSION_SOURCE_LABELS = {
   opencode: "OpenCode",
   antigravity: "Antigravity",
   loomy: "Loomy",
+  teleagent: "TeleAgent",
   grok: "Grok",
   workbuddy: "WorkBuddy",
   "workbuddy-ai": "WorkBuddy AI",

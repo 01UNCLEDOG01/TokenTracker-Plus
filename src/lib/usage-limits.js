@@ -60,6 +60,8 @@ const { fetchTodayLimits } = require("./today-limits");
 const { fetchMistralLimits } = require("./mistral-limits");
 const { fetchOpenaiCreditsLimits } = require("./openai-credits-limits");
 const { fetchMinimaxCodeLimits } = require("./minimax-code-limits");
+const { fetchTeleagentLimits } = require("./teleagent-limits");
+const { fetchAStudioLimits } = require("./astudio-limits");
 const { fetchTraeLimits, fetchTraeMainLimits, fetchCodeartsLimits, fetchClinePassLimits } = require("./gateway-limits");
 const { fetchArkCodingPlanLimits } = require("./ark-coding-plan-limits");
 const { fetchArkAgentPlanLimits } = require("./ark-agent-plan-limits");
@@ -101,6 +103,7 @@ const USAGE_LIMITS_PROVIDER_IDS = Object.freeze([
   "workbuddyAi", "raccoon", "deepseek", "minimax", "traeMain", "trae",
   "codearts", "clinePass", "agentRouter", "vyceai", "opendesign",
   "mistral", "openaiCredits", "minimaxCode", "hark", "todayCn",
+  "teleagent", "astudio",
 ]);
 
 // Normalize a caller-supplied hidden-provider list (array, Set, or
@@ -5207,7 +5210,7 @@ async function fetchUsageLimitsUncached({
   // (#956).
   const hiddenSentinel = Promise.resolve({ configured: false });
   const hiddenSettled = Promise.resolve({ status: "fulfilled", value: { configured: false } });
-  const [claudeResult, codexResult, cursor, kimi, gemini, kiro, antigravity, copilot, grok, zcode, opencodeGoRaw, qoder, qoderCn, codingPlan, agentPlan, commandCodeRaw, devinRaw, workbuddy, workbuddyAi, apigoto, sensenova, claudeServiceStatus, raccoon, raccoonDaily, deepseek, minimax, traeGateway, traeMainGateway, codeartsGateway, clinePassGateway, agentRouter, vyceai, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn] = await Promise.all([
+  const [claudeResult, codexResult, cursor, kimi, gemini, kiro, antigravity, copilot, grok, zcode, opencodeGoRaw, qoder, qoderCn, codingPlan, agentPlan, commandCodeRaw, devinRaw, workbuddy, workbuddyAi, apigoto, sensenova, claudeServiceStatus, raccoon, raccoonDaily, deepseek, minimax, traeGateway, traeMainGateway, codeartsGateway, clinePassGateway, agentRouter, vyceai, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn, teleagent, astudio] = await Promise.all([
     claudeToken && !freshClaudeCache && !claudeRetryAtMs
       ? withProviderTimeout(fetchClaudeUsageLimits(claudeToken, { fetchImpl: providerFetch, maxAttempts: 1 }), "Claude", providerTimeoutMs).then(
           (value) => ({ status: "fulfilled", value }),
@@ -5393,6 +5396,40 @@ async function fetchUsageLimitsUncached({
     // last so the positional destructure above stays aligned (order guard:
     // provider-order test).
     hiddenSet.has("todayCn") ? hiddenSentinel : fetchTodayLimits({ home, fetchImpl: providerFetch, nowMs }),
+    // TeleAgent (China Telecom desktop super-agent) online points pools. The
+    // login JWT is DPAPI+AES-GCM encrypted at rest, so this is a win32-only
+    // credential read; an absent install stays invisible. Appended last so the
+    // positional destructure above stays aligned (order guard: provider-order).
+    hiddenSet.has("teleagent") ? hiddenSentinel : withAbortableProviderTimeout(
+      (signal) => fetchTeleagentLimits({
+        home,
+        env,
+        platform,
+        fetchImpl: providerFetch,
+        nowMs,
+        timeoutMs: providerTimeoutMs,
+        signal,
+      }),
+      "TeleAgent",
+      providerTimeoutMs,
+    ).catch((reason) => ({ configured: true, error: reason?.message || "Unknown error" })),
+    // AStudio (iFLYTEK astron-studio) online points balance + observed local
+    // settled-turn consumption. Two independent lanes: the balance needs the
+    // SSO cookie, the consumption only needs the local state.sqlite. Appended
+    // last so the positional destructure stays aligned (order guard).
+    hiddenSet.has("astudio") ? hiddenSentinel : withAbortableProviderTimeout(
+      (signal) => fetchAStudioLimits({
+        home,
+        env,
+        platform,
+        fetchImpl: providerFetch,
+        nowMs,
+        timeoutMs: providerTimeoutMs,
+        signal,
+      }),
+      "AStudio",
+      providerTimeoutMs,
+    ).catch((reason) => ({ configured: true, error: reason?.message || "Unknown error" })),
   ]);
 
   let claude;
@@ -5937,6 +5974,13 @@ async function fetchUsageLimitsUncached({
     minimaxCode: withPlanLabel(minimaxCode, minimaxCode?.plan_name, "MiniMax Code"),
     hark: withPlanLabel(hark, hark?.plan_name, "Hark"),
     todayCn: withPlanLabel(todayCn, todayCn?.plan_name, "Today"),
+    // TeleAgent points pools carry an honest total/used/balance + validity end,
+    // so the panel draws real bars (unit "points"). plan_name is never set.
+    teleagent: withPlanLabel(teleagent, teleagent?.plan_name, "TeleAgent"),
+    // AStudio is a cumulative pool with no resetting window: balance renders as
+    // a status line (raccoon shape), never a fabricated percentage. The local
+    // consumption lane survives an expired online session.
+    astudio: withPlanLabel(astudio, astudio?.plan_name, "AStudio"),
   };
 
   for (const [providerName, provider] of Object.entries(data)) {

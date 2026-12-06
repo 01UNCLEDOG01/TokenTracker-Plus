@@ -551,6 +551,36 @@ export const PROVIDER_LIMIT_SPECS = {
       return [...rows, ...features].filter((row) => row.window);
     },
   },
+  teleagent: {
+    // TeleAgent (中国电信桌面超级智能体) campaign point pools. Every pool publishes
+    // an honest totalQuota/usedQuota/balance plus a validity end, so these are
+    // real percent bars in "points" units — never a balance-only line. Pool names
+    // come from the portal API, so they ride as `label` (the dynamic-name
+    // exception) with a copy-key fallback when the API omits one.
+    windows(data) {
+      const pools = Array.isArray(data.teleagent_points_windows) ? data.teleagent_points_windows : [];
+      return pools
+        .filter((w) => w && Number(w.limit_credits) > 0)
+        .map((w, i) => ({
+          key: `pool-${i}`,
+          ...(typeof w.label === "string" && w.label
+            ? { label: w.label }
+            : { labelKey: "limits.label.teleagent_points" }),
+          window: w,
+        }));
+    },
+  },
+  astudio: {
+    // AStudio (讯飞 astron-studio) points are a cumulative pool with NO resetting
+    // validity window, so there is no honest used_percent: the balance and its
+    // per-source breakdown render as status lines (the raccoon shape), never a
+    // fabricated bar. Observed local consumption is a second, independent lane
+    // that survives an expired online session.
+    extra: "astudio_balance",
+    windows() {
+      return [];
+    },
+  },
 };
 
 const GROK_PRODUCT_LABEL_KEYS = {
@@ -663,5 +693,16 @@ export function usageLimitsLabelCopyAnchor() {
     copy("limits.label.hark_daily"),
     copy("limits.label.hark_monthly"),
     copy("limits.label.hark_topup"),
+    copy("limits.provider.teleagent"),
+    copy("limits.label.teleagent_points"),
+    copy("limits.provider.astudio"),
+    copy("limits.label.astudio_balance"),
+    copy("limits.label.astudio_balance_sources"),
+    copy("limits.label.astudio_consumed"),
+    copy("limits.label.astudio_session_expired"),
+    copy("limits.label.astudio_member"),
+    copy("limits.label.astudio_buy"),
+    copy("limits.label.astudio_activity"),
+    copy("limits.label.astudio_spark"),
   ];
 }

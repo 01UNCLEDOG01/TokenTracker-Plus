@@ -29,7 +29,7 @@
 **Windows / macOS users — no build needed**: download from [Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) and install — `TokenTracker-Setup.exe` on Windows, or on macOS the universal `TokenTracker-plus-1.26.0.dmg` (drag into Applications; runs on Apple silicon and Intel). The packages bundle their own Node runtime — no account, no API key, no cloud service. New to the tool? Start with the [beginner's guide](./docs/getting-started.zh-CN.md) (Chinese).
 
 > 💡 **About the Windows SmartScreen prompt**: This is an individual open-source project without a paid code-signing certificate, so Windows SmartScreen may show an "Unknown publisher" warning on first install. This is normal — click "More info" → "Run anyway" to proceed. The code is 100% open source and all data stays on your machine.
-> 🍎 **Native macOS client — TT-Plus's own build since 1.26.0**: keeps the native SwiftUI menu-bar form (universal binary, Apple silicon / Intel) with six UI languages (zh-CN / zh-TW / en / ja / ko / de); **local-first**, with no cloud account, sign-in or OAuth surfaces; the page menu covers all 13 fork pages and supports `tokentracker://open?path=` deep links; seven built-in desktop pets (including Gengxu 庚戌 / YeaCat 猫也); update checks read this repository's Releases only (asset `TokenTracker-plus-<version>.dmg`). WidgetKit widgets now ship (summary / heatmap / top models / limits; ad-hoc signed + sandboxed, no App Group needed); the desktop quota window and the full 35-provider limits coverage ship in this version.
+> 🍎 **Native macOS client — TT-Plus's own build since 1.26.0**: keeps the native SwiftUI menu-bar form (universal binary, Apple silicon / Intel) with six UI languages (zh-CN / zh-TW / en / ja / ko / de); **local-first**, with no cloud account, sign-in or OAuth surfaces; the page menu covers all 13 fork pages and supports `tokentracker://open?path=` deep links; seven built-in desktop pets (including Gengxu 庚戌 / YeaCat 猫也); update checks read this repository's Releases only (asset `TokenTracker-plus-<version>.dmg`). WidgetKit widgets now ship (summary / heatmap / top models / limits; ad-hoc signed + sandboxed, no App Group needed); the desktop quota window and the full 37-provider limits coverage ship in this version.
 
 > 💡 **About the macOS Gatekeeper prompt**: the macOS build is unsigned too. If first launch says "cannot verify the developer", right-click the app → Open, or run `xattr -cr /Applications/TokenTracker-plus.app` and open again.
 
@@ -150,7 +150,7 @@ node bin/tracker.js doctor     # System diagnostics and health check
 |:---|:---:|:---:|:---:|
 | **Architecture & Focus** | **Macro Ledger + Deep Topology + Real-Time Speed** | General All-in-One Dashboard (optional hosted cloud) | Minimalist Desktop Floating Widget |
 | **AI tools supported** | **59** | 47 Tools | ~15 Tools (Mainstream model APIs & common CLIs) |
-| **Rate-limit tracking** | **✅ 35 quota/balance sources** (Real-time quota windows & reset timers) | 10 providers | ⚠️ Basic quota display |
+| **Rate-limit tracking** | **✅ 37 quota/balance sources** (Real-time quota windows & reset timers) | 10 providers | ⚠️ Basic quota display |
 | **Primary Interaction** | **Windows Tray + macOS Menu Bar + Web Dashboard + Widgets (Windows) + CLI** | macOS Menu Bar + Web Dashboard + Widgets + CLI | Minimal Desktop Floating Widget |
 | **Data Privacy & Storage** | **100% Local-First** (Zero cloud requirement, WAL-aware) | Local SQLite + Optional official cloud sync | Local SQLite WAL (No macro historical reporting) |
 | **Token Speed (tok/s)** | **✅ Native Support** (Source timing measurements, reasoning tokens) | ❌ Only totals and spend; no speed metrics | ✅ Supported (Key highlight of floating widget) |
@@ -246,7 +246,7 @@ The repo supports **59 AI coding tools** (from `SUPPORTED_PROVIDERS` in `src/com
 | **TRAE CN** | Per-request parsing of the merged architecture & session drill-down; cache hit is estimated (the client stopped writing cache fields after 2026-09) |
 | **TRAE** (Intl) | Per-request parsing with exact cache; copies deduplicated by request id |
 
-**Quota & account source extensions (this fork, 35 sources in total):**
+**Quota & account source extensions (this fork, 37 sources in total):**
 
 | Source | Integration & notes |
 |---|---|
@@ -257,6 +257,8 @@ The repo supports **59 AI coding tools** (from `SUPPORTED_PROVIDERS` in `src/com
 | **Mistral** | Official quota integration |
 | **MiniMax Code (OAuth)** | OAuth lane integration |
 | **OpenCode Go** | Reworked quota import (local CLI key bridge) |
+| **TeleAgent (Telecom desktop app)** | Reads the official points API using the local login state: per-pool remaining/used points and reset times; credentials are decrypted locally via DPAPI and never sent to third parties |
+| **AStudio (iFLYTEK desktop app)** | Local billing database as ground truth, corrected by the official balance API: points balance and source breakdown, consumed points and settled turns; keeps local consumption and prompts re-login when the session expires |
 
 ---
 

@@ -37,6 +37,8 @@ export const LIMIT_PROVIDER_IDS = [
   "minimaxCode",
   "hark",
   "todayCn",
+  "teleagent",
+  "astudio",
 ];
 
 /** Keys for ProviderIcon — mono logos use inline SVG; colored logos use /brand-logos/. */
@@ -109,6 +111,13 @@ export const LIMIT_PROVIDER_ICON_KEYS = {
   hark: "HARK",
   // Today (todayai.cn) — colored logo from the official site (brand-logos/today-cn.png).
   todayCn: "TODAY_CN",
+  // TeleAgent (中国电信桌面超级智能体) online points pools. Uses the TELEAGENT
+  // shield mark, NOT the TELEAI key — that one is the 天翼 AI 开放平台, a
+  // different product from this consumer app (see ProviderIcon).
+  teleagent: "TELEAGENT",
+  // AStudio (讯飞 astron-studio 桌面端) points balance — the mark already
+  // shipped for the AIHOT card (brand-logos/astudio.svg).
+  astudio: "ASTUDIO",
 };
 
 export function limitProviderIconKey(id) {
@@ -187,6 +196,10 @@ export function limitProviderName(id) {
       return copy("limits.provider.hark");
     case "todayCn":
       return copy("limits.provider.today_cn");
+    case "teleagent":
+      return copy("limits.provider.teleagent");
+    case "astudio":
+      return copy("limits.provider.astudio");
     default:
       return String(id || "");
   }

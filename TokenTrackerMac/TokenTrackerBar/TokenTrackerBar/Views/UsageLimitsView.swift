@@ -295,6 +295,14 @@ struct UsageLimitsView: View {
             if let today = limits.todayCn, today.configured, today.error == nil {
                 return toolSection(id: id, title: planTitle(Strings.providerTodayCn, today.planLabel), assetName: nil, toolName: Strings.providerTodayCn, specs: todaySpecs(today), statusLines: todayStatusLines(today), updatedAtISO: today.capturedAt)
             }
+        case "teleagent":
+            if let teleagent = limits.teleagent, teleagent.configured, teleagent.error == nil {
+                return toolSection(id: id, title: planTitle(Strings.providerTeleagent, teleagent.planLabel), assetName: nil, toolName: Strings.providerTeleagent, specs: teleagentSpecs(teleagent), updatedAtISO: teleagent.capturedAt, isStale: teleagent.stale ?? false)
+            }
+        case "astudio":
+            if let astudio = limits.astudio, astudio.configured, astudio.error == nil {
+                return toolSection(id: id, title: planTitle(Strings.providerAStudio, astudio.planLabel), assetName: nil, toolName: Strings.providerAStudio, specs: [], statusLines: astudioStatusLines(astudio), updatedAtISO: astudio.capturedAt, isStale: astudio.stale ?? false)
+            }
         default:
             break
         }
@@ -783,6 +791,54 @@ struct UsageLimitsView: View {
     private func todayStatusLines(_ t: TodayCnLimits) -> [String] {
         guard let resets = t.todayResets, resets.isFinite, resets >= 0 else { return [] }
         return [Strings.todayResetsLine(Int(resets))]
+    }
+
+    /// TeleAgent point pools: one real percent row per pool, named by the
+    /// portal's own pool label. Rows without a label are skipped rather than
+    /// given a fake name (the hark/today convention); a pool with no finite
+    /// percent or no positive total is dropped instead of drawn as an empty bar.
+    private func teleagentSpecs(_ t: TeleagentLimits) -> [LimitWindowSpec] {
+        var specs: [LimitWindowSpec] = []
+        for window in t.teleagentPointsWindows ?? [] {
+            guard let label = window.label, !label.isEmpty,
+                  let pct = window.usedPercent, pct.isFinite,
+                  let total = window.limitCredits, total > 0 else { continue }
+            var spec = makeSpec(label, pct, iso: window.resetAt)
+            if let used = window.usedCredits, let remaining = window.remainingCredits {
+                spec.creditsDetail = Strings.limitCreditsDetail(used: used, total: total, remaining: remaining)
+            }
+            specs.append(spec)
+        }
+        return specs
+    }
+
+    /// AStudio status lines: the online balance (+ per-source breakdown), the
+    /// independent observed local consumption, and the re-login hint when the
+    /// SSO session lapsed. Mirrors the web card's `astudio_balance` extra. No
+    /// percentage is ever invented — the pool has no resetting window.
+    private func astudioStatusLines(_ a: AStudioLimits) -> [String] {
+        var lines: [String] = []
+        if let balance = a.astudioPointsBalance, balance.isFinite {
+            let amount = Strings.creditAmountText(balance, maximumFractionDigits: 0)
+            let sources = (a.astudioPointsBreakdown ?? []).compactMap { entry -> String? in
+                guard let label = Strings.astudioSourceLabel(entry.type),
+                      let value = entry.balance, value.isFinite, value != 0 else { return nil }
+                return "\(label) \(Strings.creditAmountText(value, maximumFractionDigits: 0))"
+            }.joined(separator: " · ")
+            lines.append(sources.isEmpty
+                ? Strings.astudioBalanceLine(balance: amount)
+                : Strings.astudioBalanceSourcesLine(balance: amount, sources: sources))
+        }
+        if let consumed = a.astudioConsumedPoints, consumed.isFinite {
+            lines.append(Strings.astudioConsumedLine(
+                points: Strings.creditAmountText(consumed, maximumFractionDigits: 0),
+                turns: Int(a.astudioConsumedTurns ?? 0)
+            ))
+        }
+        if a.astudioSessionState == "expired" {
+            lines.append(Strings.astudioSessionExpiredLine)
+        }
+        return lines
     }
     private func minimaxCodeStatusLines(_ m: MinimaxCodeLimits) -> [String] {
         guard let points = m.minimaxCodePoints, points.isFinite else { return [] }

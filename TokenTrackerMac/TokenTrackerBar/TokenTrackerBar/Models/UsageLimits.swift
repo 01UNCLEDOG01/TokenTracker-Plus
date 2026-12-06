@@ -40,6 +40,8 @@ struct UsageLimitsResponse: Codable, Equatable {
     let minimaxCode: MinimaxCodeLimits?
     let hark: HarkLimits?
     let todayCn: TodayCnLimits?
+    let teleagent: TeleagentLimits?
+    let astudio: AStudioLimits?
 
     enum CodingKeys: String, CodingKey {
         case fetchedAt = "fetched_at"
@@ -47,7 +49,7 @@ struct UsageLimitsResponse: Codable, Equatable {
         case opencodeGo = "opencodeGo"
         case commandCode = "commandCode"
         case deepseek
-        case apigoto, sensenova, raccoon, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn
+        case apigoto, sensenova, raccoon, minimax, trae, traeMain, codearts, clinePass, agentRouter, opendesign, mistral, openaiCredits, minimaxCode, hark, todayCn, teleagent, astudio
     }
 }
 
@@ -1448,6 +1450,106 @@ struct TodayCnLimits: Codable, Equatable {
         case capturedAt = "captured_at"
     }
 }
+
+/// One TeleAgent campaign point pool (`src/lib/teleagent-limits.js`). The portal
+/// publishes an honest total/used/balance plus a validity end, so these are real
+/// percent rows in points, never a balance-only line. The pool name comes from
+/// the API, so it decodes as a string rather than a copy key — same convention
+/// as HarkFeatureWindow.
+///
+/// Every numeric field is optional on purpose: the producer's clampPercent()
+/// returns null when neither usedRate nor usedQuota is finite, and a required
+/// Double decode would throw typeMismatch and nil the WHOLE usage-limits
+/// response (the B3b reviewer P0 failure mode).
+struct TeleagentPointWindow: Codable, Equatable {
+    let label: String?
+    let usedPercent: Double?
+    let resetAt: String?
+    let limitCredits: Double?
+    let usedCredits: Double?
+    let remainingCredits: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case usedPercent = "used_percent"
+        case resetAt = "reset_at"
+        case limitCredits = "limit_credits"
+        case usedCredits = "used_credits"
+        case remainingCredits = "remaining_credits"
+    }
+}
+
+/// TeleAgent (中国电信桌面超级智能体) online points pools. Windows-only: the
+/// aggregate balance is already conveyed by the pools themselves.
+struct TeleagentLimits: Codable, Equatable {
+    let configured: Bool
+    let error: String?
+    let planLabel: String?
+    let planName: String?
+    let teleagentPointsWindows: [TeleagentPointWindow]?
+    let teleagentPointsBalance: Double?
+    let teleagentUserRole: String?
+    let source: String?
+    let stale: Bool?
+    let capturedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case configured, error, source, stale
+        case planLabel = "plan_label"
+        case planName = "plan_name"
+        case teleagentPointsWindows = "teleagent_points_windows"
+        case teleagentPointsBalance = "teleagent_points_balance"
+        case teleagentUserRole = "teleagent_user_role"
+        case capturedAt = "captured_at"
+    }
+}
+
+/// One AStudio point source bucket (member / buy / activity / spark). The type
+/// is the producer's own normalization enum, so the view maps it to a label.
+struct AStudioPointSource: Codable, Equatable {
+    let type: String?
+    let balance: Double?
+}
+
+/// AStudio (讯飞 astron-studio) cumulative points pool plus the observed local
+/// settled-turn consumption (`src/lib/astudio-limits.js`). The pool has NO
+/// resetting validity window, so there is no honest used_percent: the balance
+/// and breakdown render as status lines (the raccoon shape), never a bar.
+///
+/// The two lanes are independent — an expired SSO session drops the online
+/// balance while the local consumption stays visible, flagged by sessionState.
+struct AStudioLimits: Codable, Equatable {
+    let configured: Bool
+    let error: String?
+    let planLabel: String?
+    let planName: String?
+    let astudioPointsBalance: Double?
+    let astudioPointsTotal: Double?
+    let astudioPointsBreakdown: [AStudioPointSource]?
+    let astudioConsumedPoints: Double?
+    let astudioConsumedTurns: Double?
+    let astudioLastSettledAt: String?
+    let astudioBalanceOnline: Bool?
+    let astudioSessionState: String?
+    let source: String?
+    let stale: Bool?
+    let capturedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case configured, error, source, stale
+        case planLabel = "plan_label"
+        case planName = "plan_name"
+        case astudioPointsBalance = "astudio_points_balance"
+        case astudioPointsTotal = "astudio_points_total"
+        case astudioPointsBreakdown = "astudio_points_breakdown"
+        case astudioConsumedPoints = "astudio_consumed_points"
+        case astudioConsumedTurns = "astudio_consumed_turns"
+        case astudioLastSettledAt = "astudio_last_settled_at"
+        case astudioBalanceOnline = "astudio_balance_online"
+        case astudioSessionState = "astudio_session_state"
+        case capturedAt = "captured_at"
+    }
+}
 /// Helper to decide whether a response from the limits API contains at least one
 /// usable (configured + no error) provider record. Used by the ViewModel to
 /// protect the "last good record" on partial failures (do not overwrite a
@@ -1490,6 +1592,8 @@ extension UsageLimitsResponse {
             (minimaxCode?.configured ?? false, minimaxCode?.error),
             (hark?.configured ?? false, hark?.error),
             (todayCn?.configured ?? false, todayCn?.error),
+            (teleagent?.configured ?? false, teleagent?.error),
+            (astudio?.configured ?? false, astudio?.error),
         ]
         return providers.contains { $0.0 && $0.1 == nil }
     }
@@ -1546,7 +1650,9 @@ extension UsageLimitsResponse {
             openaiCredits: openaiCredits,
             minimaxCode: minimaxCode,
             hark: hark,
-            todayCn: todayCn
+            todayCn: todayCn,
+            teleagent: teleagent,
+            astudio: astudio
         )
     }
 }
