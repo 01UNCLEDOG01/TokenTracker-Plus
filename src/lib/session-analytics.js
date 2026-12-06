@@ -392,7 +392,7 @@ const { resolvePricingModel } = require("./routed-model-pricing");
 function repriceSessionRecord(record) {
   if (Array.isArray(record.usage_buckets)) {
     record.usage_buckets = record.usage_buckets.map((bucket) => ({
-      ...bucket, cost_usd: computeRowCost({ source: record.source, model: resolvePricingModel({ model: bucket.model, source: record.source }), ...bucket }),
+      ...bucket, cost_usd: computeRowCost({ source: record.source, ...bucket, model: resolvePricingModel({ model: bucket.model, source: record.source }) }),
     }));
   }
   const modelUsage = normalizeModelUsageRows(record?.model_usage);
@@ -400,7 +400,7 @@ function repriceSessionRecord(record) {
     let hasUnpricedUsage = false;
     for (const row of modelUsage) {
       const pricingModel = resolvePricingModel({ model: row.model, source: record.source });
-      row.cost_usd = computeRowCost({ source: record.source, model: pricingModel, ...row });
+      row.cost_usd = computeRowCost({ source: record.source, ...row, model: pricingModel });
       row.pricing = getModelPricingInfo(pricingModel, { source: record.source });
       if (row.total_tokens > 0 && row.pricing.status === "unpriced") hasUnpricedUsage = true;
     }
@@ -423,7 +423,7 @@ function repriceSessionRecord(record) {
       ? record.cost_usd
       : record.cost_source === "provider_reported" && Number.isFinite(providerCost) && providerCost >= 0
         ? providerCost
-        : computeRowCost({ source: record.source, model: resolvePricingModel({ model: record.model, source: record.source }), ...record.tokens });
+        : computeRowCost({ source: record.source, ...record.tokens, model: resolvePricingModel({ model: record.model, source: record.source }) });
     if (record.cost_source !== "provider_reported" && finite(record.total_tokens || record.tokens?.total_tokens) > 0
       && getModelPricingInfo(resolvePricingModel({ model: record.model, source: record.source }), { source: record.source }).status === "unpriced") record.cost_is_partial = true;
   }
@@ -471,7 +471,7 @@ function modelUsageForAggregation(record) {
     pricing: getModelPricingInfo(resolvePricingModel({ model: row.model, source: record.source }), { source: record.source }),
     cost_usd: Number.isFinite(Number(row.cost_usd))
       ? Number(row.cost_usd)
-      : computeRowCost({ source: record.source, model: resolvePricingModel({ model: row.model, source: record.source }), ...row }),
+      : computeRowCost({ source: record.source, ...row, model: resolvePricingModel({ model: row.model, source: record.source }) }),
   }));
   if (record.cost_source === "provider_reported" && priced.length === 1) priced[0].cost_usd = finite(record.cost_usd);
   // Sum(rows.edit_turns) has to equal record.edit_turns or the by_model column

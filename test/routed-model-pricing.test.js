@@ -12,6 +12,7 @@ const {
   writeRoutedModelOverride,
   resolvePricingModel,
 } = require("../src/lib/routed-model-pricing");
+const { repriceSessionRecord } = require("../src/lib/session-analytics");
 
 test("routed-model pricing override round-trips through the tracker root", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "routed-pricing-"));
@@ -56,4 +57,38 @@ test("resolvePricingModel only redirects anonymized teleagent rows", async (t) =
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), "routed-pricing-bare-"));
   t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
   assert.equal(resolvePricingModel({ model: "routed-model", source: "teleagent", home: bare }), "routed-model");
+});
+
+test("reprice prices a routed-model row with the override, not the row's own label", async (t) => {
+  // Regression: computeRowCost received { model: pricingModel, ...row } — the row's
+  // own `model` field (the anonymized label) spread AFTER the override and
+  // silently won, pricing every routed-model row as unpriced. The override must
+  // survive the spread.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "routed-pricing-reprice-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const prevHome = process.env.TOKENTRACKER_HOME;
+  process.env.TOKENTRACKER_HOME = home;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.TOKENTRACKER_HOME;
+    else process.env.TOKENTRACKER_HOME = prevHome;
+  });
+  writeRoutedModelOverride("qwen4-max", { home });
+
+  const record = {
+    source: "teleagent",
+    model: "routed-model",
+    model_usage: [{
+      model: "routed-model",
+      input_tokens: 1_000_000,
+      cached_input_tokens: 0,
+      output_tokens: 100_000,
+      total_tokens: 1_100_000,
+    }],
+    total_tokens: 1_100_000,
+  };
+  repriceSessionRecord(record);
+  assert.ok(record.model_usage[0].cost_usd > 0,
+    "the override must survive the row spread: priced rows carry a real cost");
+  assert.equal(record.model_usage[0].pricing.status, "priced");
+  assert.equal(record.cost_source, "model_pricing");
 });
