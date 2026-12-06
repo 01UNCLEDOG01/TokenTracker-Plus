@@ -13,6 +13,7 @@ const {
   decryptTokenBlob,
   normalizePointsWindows,
   buildHeaders,
+  KEY_RUNNER_TIMEOUT_MS,
 } = require("../src/lib/teleagent-limits");
 
 const KEY = crypto.randomBytes(32);
@@ -154,4 +155,23 @@ test("fetchTeleagentLimits surfaces an error when the key cannot be unprotected 
   const out = await fetchTeleagentLimits({ home, env: {}, platform: "win32", keyRunner: async () => ({ status: 1, stdout: "" }), fetchImpl: mockFetch() });
   assert.equal(out.configured, true);
   assert.ok(out.error);
+});
+
+test("TeleAgent key-runner budget leaves room for the network read inside the provider timeout", () => {
+  // Regression (2026-12-06): the DPAPI key step was budgeted 4s, but it measurably
+  // takes 2280-3158ms on the owner's machine (7 runs, median ~2.4s). Under app load
+  // it timed out, readOsCryptKey returned null, and the card silently served a
+  // disk-cache snapshot instead of live points. local-api.js gives this whole
+  // provider 6500ms, and the points read after the key step costs ~316ms, so the
+  // key budget must stay high enough to survive the measured worst case yet leave
+  // >=1s for the network leg.
+  const PROVIDER_TIMEOUT_MS = 6500; // src/lib/local-api.js -> providerTimeoutMs
+  assert.ok(
+    KEY_RUNNER_TIMEOUT_MS >= 4500,
+    `key budget ${KEY_RUNNER_TIMEOUT_MS}ms is too tight for a measured 2.3-3.2s DPAPI step`
+  );
+  assert.ok(
+    PROVIDER_TIMEOUT_MS - KEY_RUNNER_TIMEOUT_MS >= 1000,
+    `key budget ${KEY_RUNNER_TIMEOUT_MS}ms leaves under 1s of the ${PROVIDER_TIMEOUT_MS}ms provider budget for the network read`
+  );
 });

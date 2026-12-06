@@ -41,7 +41,12 @@ const API_BASE = "https://agent.teleai.com.cn/superCowork/sapi";
 const POINTS_DETAIL_PATH = "/user/portal/points/detail";
 const DEFAULT_APP_VERSION = "3.1.1";
 const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
-const KEY_RUNNER_TIMEOUT_MS = 4_000;
+// DPAPI key decryption via PowerShell measurably takes 2280-3158ms on the owner's
+// machine (7 runs, median ~2.4s), so 4s intermittently timed out under app load and
+// the card silently served a disk-cache snapshot instead of live points. Budget 5s:
+// local-api.js allows this provider 6500ms total and the points read costs ~316ms,
+// leaving ~1.2s spare. Pinned by test/teleagent-limits.test.js.
+const KEY_RUNNER_TIMEOUT_MS = 5_000;
 const TELEAGENT_KEY_BLOB_PREFIX = "teleagent-key-b64:";
 // A live portal read is current as of now; the last-good fallback ages out via
 // the shared provenance pass (10-minute rule) once cached_at goes stale.
@@ -338,4 +343,5 @@ module.exports = {
   dataRoot,
   API_BASE,
   DEFAULT_APP_VERSION,
+  KEY_RUNNER_TIMEOUT_MS,
 };
