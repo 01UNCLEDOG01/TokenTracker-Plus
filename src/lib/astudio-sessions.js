@@ -120,6 +120,9 @@ function buildRow(thread, usage, turnCount, projectRefById) {
     started_at: thread.created_at || null,
     ended_at: thread.updated_at || null,
     total_tokens: usage.input + usage.output + usage.reasoning,
+    // No per-turn timestamps: the app reports cumulative counters only, so any
+    // duration would be a lifecycle-span guess full of idle time — not an
+    // honest speed basis. The speed column renders "—" for this source.
     active_ms: 0,
     speed_active_ms: 0,
     turns: turnCount,

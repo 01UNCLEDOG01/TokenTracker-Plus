@@ -141,6 +141,7 @@ vi.mock("../components/settings/Controls.jsx", () => ({
       disabled={disabled}
     />
   ),
+  SETTINGS_INPUT_CLASS: "",
 }));
 
 function Location() {

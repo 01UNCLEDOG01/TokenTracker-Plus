@@ -193,6 +193,43 @@ async function readSessionSidecarRows(sidecarPath) {
   return rows;
 }
 
+// AStudio conversation sessions live in the session sidecar, not the queue —
+// the queue is the billing ledger and AStudio bills points inside its own app,
+// so its conversations never reach queue.jsonl. Like raccoon/joycode, derive
+// its usage rows at read time so its usage-page card shares one aggregation
+// path with the queue-backed cards (summary, daily, model breakdown, heatmap).
+//
+// Session-level data only: the app reports cumulative per-thread token
+// counters, never per-event timestamps, so each session folds into the hour
+// bucket of its started_at. Day-level totals are exact; the intra-day spread
+// is an approximation a session-level source cannot do better than.
+async function astudioSidecarUsageRows(sidecarPath) {
+  const rows = [];
+  await streamSessionSidecarLines(sidecarPath, (session) => {
+    if (String(session?.source || "") !== "astudio") return;
+    const startedMs = Date.parse(session?.started_at || "");
+    if (!Number.isFinite(startedMs) || !(Number(session?.total_tokens) > 0)) return;
+    const hour = new Date(startedMs);
+    hour.setUTCMinutes(0, 0, 0);
+    rows.push({
+      source: "astudio",
+      model: String(session.model || "unknown"),
+      hour_start: hour.toISOString(),
+      total_tokens: Number(session.total_tokens) || 0,
+      cost_usd: Number(session.cost_usd) || 0,
+      // Session sidecar rows carry the token split under `tokens`, not at the
+      // top level (unlike queue rows) — read from there, not session.input_tokens.
+      input_tokens: Number(session.tokens?.input_tokens) || 0,
+      cached_input_tokens: Number(session.tokens?.cached_input_tokens) || 0,
+      cache_creation_input_tokens: Number(session.tokens?.cache_creation_input_tokens) || 0,
+      output_tokens: Number(session.tokens?.output_tokens) || 0,
+      reasoning_output_tokens: Number(session.tokens?.reasoning_output_tokens) || 0,
+      conversation_count: 1,
+    });
+  });
+  return rows;
+}
+
 
 // Pseudo-project written by the pre-fix claude-mem observer attribution;
 // mirrored Claude Code sessions, not a real repository. Excluded at read
@@ -1259,8 +1296,13 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
     // 商汤小浣熊's own agent trace (not gateway traffic): derived at read time so
     // its card and the queue-backed cards share one aggregation path.
     const raccoonRows = includeJoycode ? raccoonOfficeUsageRows() : [];
-    const mergedRows = estimatedRows.length || intlCreditRows.length || joycodeRows.length || raccoonRows.length
-      ? dedupedRows.concat(estimatedRows, intlCreditRows, joycodeRows, raccoonRows)
+    // AStudio's conversation sessions live in the sidecar, not the queue —
+    // derived at read time so its card shares the same aggregation path.
+    const astudioRows = await astudioSidecarUsageRows(
+      path.join(path.dirname(queuePath), "session.queue.jsonl"),
+    );
+    const mergedRows = estimatedRows.length || intlCreditRows.length || joycodeRows.length || raccoonRows.length || astudioRows.length
+      ? dedupedRows.concat(estimatedRows, intlCreditRows, joycodeRows, raccoonRows, astudioRows)
       : dedupedRows;
     return {
       scope,

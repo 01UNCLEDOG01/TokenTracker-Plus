@@ -330,7 +330,9 @@ const SessionRow = React.memo(function SessionRow({
         </div>
         <div className="sessions-row-value">
           <dt className="text-xs text-oai-gray-600 dark:text-oai-gray-300 md:sr-only">{copy("sessions.col.speed")}</dt>
-          <dd className="mt-1 min-h-5 text-sm tabular-nums text-oai-gray-600 dark:text-oai-gray-300 md:mt-0"><SessionPerformance performance={session.performance} /></dd>
+          <dd className="mt-1 min-h-5 text-sm tabular-nums text-oai-gray-600 dark:text-oai-gray-300 md:mt-0">
+            <SessionPerformance performance={session.performance} />{session.performance?.estimated_tokens_per_second == null ? "—" : null}
+          </dd>
         </div>
       </dl>
       <button
