@@ -255,6 +255,13 @@
       "cache_write": 1.875,
       "note": "Retired 2026-11-25; the legacy ID remains callable and Alibaba routes it to qwen4-max. Standard qwen4-max rates apply after the preview discount ended."
     },
+    "xing4.1-preview": {
+      "input": 0.2083,
+      "output": 0.8333,
+      "cache_read": 0,
+      "cache_write": 0.2083,
+      "note": "China Telecom Xing4.1-Preview (星辰 Xing, agent.teleai.com.cn), official standard list CNY per MTok: input 1.5, output 6 — converted at the repo's 7.2 CNY/USD basis. The 0.3-input promo window ran to 2026-12-20; owner ruling 2026-12-07 carries the STANDARD rate, not the promo. Cache-hit price is not published on the platform (cached input bills at $0 until it is); cache_write carries input per the hy4 convention. Dated snapshots (xing4.1-preview-YYYY-MM-DD) share this card."
+    },
     "hy4-preview": {
       "input": 0.833,
       "output": 2.5,
@@ -1639,6 +1646,14 @@
     {
       "match": "qwen4-max",
       "ref": "qwen4-max"
+    },
+    {
+      "match": "xing4.1-preview",
+      "ref": "xing4.1-preview"
+    },
+    {
+      "match": "xing-4.1-preview",
+      "ref": "xing4.1-preview"
     },
     {
       "match": "muse-wonder-1.0",
