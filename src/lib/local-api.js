@@ -6685,6 +6685,35 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return true;
     }
 
+    // --- TeleAgent routed-model pricing override ---
+    // TeleAgent anonymizes its gateway modelID to `routed-model`, so priced
+    // rows need the owner to name the SKU the gateway actually serves. This
+    // endpoint reads/writes that one-field mapping; the file lives alongside
+    // pet-prefs.json in the tracker data dir. Writes are mutations and need
+    // the loopback token like every other write route.
+    if (p === "/functions/tokentracker-routed-model-pricing") {
+      if (String(req.method || "GET").toUpperCase() === "POST") {
+        if (!isAuthorizedLocalMutation(req)) {
+          json(res, { error: "Unauthorized" }, 401);
+          return true;
+        }
+        try {
+          const raw = (await readBodyLimited(req, 64 * 1024)).toString("utf8");
+          const body = raw.trim() ? JSON.parse(raw) : {};
+          const model = typeof body?.model === "string" ? body.model.trim() : "";
+          const { writeRoutedModelOverride } = require("./routed-model-pricing");
+          writeRoutedModelOverride(model, { home: os.homedir() });
+          json(res, { ok: true, model: model || null });
+        } catch (error) {
+          json(res, { error: error?.message || "invalid pricing override body" }, 400);
+        }
+        return true;
+      }
+      const { readRoutedModelOverride } = require("./routed-model-pricing");
+      json(res, { model: readRoutedModelOverride({ home: os.homedir() }) });
+      return true;
+    }
+
     // --- T3 Code quota source (opt-in HTTP surface for external clients) ---
     // Read-only: relays the freshly-read Kimi coding-plan windows in the T3
     // Code v1 quota schema. Disabled (404) until TOKENTRACKER_T3_QUOTA_TOKEN is

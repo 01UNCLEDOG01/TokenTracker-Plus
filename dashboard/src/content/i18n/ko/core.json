@@ -773,5 +773,13 @@
   "limits.label.astudio_activity": "이벤트",
   "limits.label.astudio_spark": "Spark",
   "usage.account_fallback_note": "클라우드 집계에 일시적으로 연결할 수 없습니다 — 지금은 이 기기의 로컬 데이터를 표시하며 곧 자동 복구됩니다.",
-  "usage.account_stale_note": "클라우드 집계에 일시적으로 연결할 수 없습니다 — 마지막으로 가져온 클라우드 데이터를 표시합니다."
+  "usage.account_stale_note": "클라우드 집계에 일시적으로 연결할 수 없습니다 — 마지막으로 가져온 클라우드 데이터를 표시합니다.",
+  "settings.routedModel.title": "TeleAgent 모델 가격 지정",
+  "settings.routedModel.hint": "TeleAgent는 게이트웨이 모델을 “routed-model”로 익명화합니다. 실제 서비스 모델 이름을 입력하면 해당 세션을 그 모델로 가격 책정하고, 입력하지 않으면 “미가격” 상태를 유지합니다.",
+  "settings.routedModel.model_label": "가격 지정 모델",
+  "settings.routedModel.placeholder": "예: qwen4-max",
+  "settings.routedModel.save": "저장",
+  "settings.routedModel.saved_with": "{model}(으)로 가격 지정됨",
+  "settings.routedModel.saved_empty": "가격 미지정(정직한 상태)",
+  "settings.routedModel.load_failed": "현재 매핑을 읽어올 수 없습니다"
 }

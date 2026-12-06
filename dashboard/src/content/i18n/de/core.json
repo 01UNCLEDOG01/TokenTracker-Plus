@@ -770,5 +770,13 @@
   "limits.label.astudio_activity": "Aktion",
   "limits.label.astudio_spark": "Spark",
   "usage.account_fallback_note": "Die Cloud-Zusammenfassung ist vorübergehend nicht erreichbar — vorübergehend werden die Daten dieses Geräts angezeigt; die Ansicht stellt sich automatisch wieder her.",
-  "usage.account_stale_note": "Die Cloud-Zusammenfassung ist vorübergehend nicht erreichbar — es werden die zuletzt erfolgreich abgerufenen Cloud-Daten angezeigt."
+  "usage.account_stale_note": "Die Cloud-Zusammenfassung ist vorübergehend nicht erreichbar — es werden die zuletzt erfolgreich abgerufenen Cloud-Daten angezeigt.",
+  "settings.routedModel.title": "TeleAgent-Modellpreiskonfiguration",
+  "settings.routedModel.hint": "TeleAgent anonymisiert das Gateway-Modell als „routed-model“. Gib das Modellname ein, das tatsächlich dient, um diese Sitzungen zu preisen; leer lassen bedeutet „nicht preisbar“.",
+  "settings.routedModel.model_label": "Preismodell",
+  "settings.routedModel.placeholder": "z. B. qwen4-max",
+  "settings.routedModel.save": "Speichern",
+  "settings.routedModel.saved_with": "Gerechnet als {model}",
+  "settings.routedModel.saved_empty": "Nicht preisbar (ehrlicher Zustand)",
+  "settings.routedModel.load_failed": "Aktuelle Zuordnung konnte nicht geladen werden"
 }

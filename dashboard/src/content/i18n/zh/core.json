@@ -1148,5 +1148,13 @@
   "limits.label.astudio_activity": "活动",
   "limits.label.astudio_spark": "星火",
   "usage.account_fallback_note": "云端汇总暂时不可达，以下暂按本机数据显示，稍后自动恢复。",
-  "usage.account_stale_note": "云端汇总暂时不可达，当前显示的是上一次成功获取的云端数据。"
+  "usage.account_stale_note": "云端汇总暂时不可达，当前显示的是上一次成功获取的云端数据。",
+  "settings.routedModel.title": "TeleAgent 计价模型",
+  "settings.routedModel.hint": "TeleAgent 把网关模型匿名化为「routed-model」。填上它实际服务的模型名，这些会话就按该模型计价；留空则保持「未定价」的诚实状态。",
+  "settings.routedModel.model_label": "计价模型",
+  "settings.routedModel.placeholder": "如 qwen4-max",
+  "settings.routedModel.save": "保存",
+  "settings.routedModel.saved_with": "已按 {model} 计价",
+  "settings.routedModel.saved_empty": "未设置计价（诚实状态）",
+  "settings.routedModel.load_failed": "读取当前映射失败"
 }

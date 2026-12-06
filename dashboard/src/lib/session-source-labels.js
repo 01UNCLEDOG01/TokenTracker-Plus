@@ -21,6 +21,7 @@ const SESSION_SOURCE_LABELS = {
   "tuanjie-cowork": "Tuanjie Cowork",
   raccoon: "SenseTime Raccoon",
   kimi: "Kimi",
+  astudio: "AStudio",
   omp: "oh-my-pi",
   pi: "Pi",
   trae: "Trae",

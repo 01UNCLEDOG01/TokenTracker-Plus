@@ -773,5 +773,13 @@
   "limits.label.astudio_activity": "キャンペーン",
   "limits.label.astudio_spark": "Spark",
   "usage.account_fallback_note": "クラウド集計に一時的に接続できません。現在はこの端末のローカル値を表示しています。自動的に復旧します。",
-  "usage.account_stale_note": "クラウド集計に一時的に接続できません。前回取得に成功したクラウドデータを表示しています。"
+  "usage.account_stale_note": "クラウド集計に一時的に接続できません。前回取得に成功したクラウドデータを表示しています。",
+  "settings.routedModel.title": "TeleAgent のモデル価格設定",
+  "settings.routedModel.hint": "TeleAgent はゲートウェイのモデル名を「routed-model」と匿名化します。実際に使われているモデルを入力すると該当セッションをそのモデルで計価します。入力しない限り「未計価」のままです。",
+  "settings.routedModel.model_label": "計価モデル",
+  "settings.routedModel.placeholder": "例: qwen4-max",
+  "settings.routedModel.save": "保存",
+  "settings.routedModel.saved_with": "{model} で計価中",
+  "settings.routedModel.saved_empty": "未計価（正直な状態）",
+  "settings.routedModel.load_failed": "現在のマッピングを読み込めませんでした"
 }

@@ -2323,3 +2323,11 @@ limits.label.astudio_member,ui,LimitsPage,UsageLimitsPanel,astudio_member,Member
 limits.label.astudio_buy,ui,LimitsPage,UsageLimitsPanel,astudio_buy,Purchased,,active
 limits.label.astudio_activity,ui,LimitsPage,UsageLimitsPanel,astudio_activity,Campaign,,active
 limits.label.astudio_spark,ui,LimitsPage,UsageLimitsPanel,astudio_spark,Spark,,active
+settings.routedModel.title,ui,SettingsPage,SettingsPage,routed_model,TeleAgent model pricing,,active
+settings.routedModel.hint,ui,SettingsPage,SettingsPage,routed_model,TeleAgent anonymizes its gateway model as “routed-model”. Name the model it actually serves to price those sessions; leave blank to keep them unpriced.,,active
+settings.routedModel.model_label,ui,SettingsPage,SettingsPage,routed_model,Pricing model,,active
+settings.routedModel.placeholder,ui,SettingsPage,SettingsPage,routed_model,e.g. qwen4-max,,active
+settings.routedModel.save,ui,SettingsPage,SettingsPage,routed_model,Save,,active
+settings.routedModel.saved_with,ui,SettingsPage,SettingsPage,routed_model,Priced as {model},,active
+settings.routedModel.saved_empty,ui,SettingsPage,SettingsPage,routed_model,Unpriced (honest state),,active
+settings.routedModel.load_failed,ui,SettingsPage,SettingsPage,routed_model,Could not load the current mapping,,active

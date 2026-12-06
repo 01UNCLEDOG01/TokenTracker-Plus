@@ -113,17 +113,20 @@ async function readRegistryDataRoot({ registryRunner, timeoutMs, signal } = {}) 
 // Resolve the AStudio data root and its userdata artifacts. ASTUDIO_HOME /
 // SYNARA_HOME (the app's own override) wins; otherwise the Windows registry
 // record. Injected registryRunner keeps this testable off-Windows.
+//
+// The registry record is machine-global (HKCU), so it must not leak into an
+// isolated run: an overridden home means "read only that tree", the same
+// convention the session scanners follow. The comparison runs against the
+// boot-time homedir because tests relocate os.homedir() (withHome swaps
+// USERPROFILE/HOME) — comparing against the live value would let an isolated
+// home pass as "real" and read the machine's live install.
+const BOOT_HOMEDIR = os.homedir();
 async function resolveAStudioPaths({ home, env = process.env, platform = process.platform, registryRunner, signal } = {}) {
   const explicit = ["ASTUDIO_HOME", "SYNARA_HOME"]
     .map((key) => (typeof env[key] === "string" ? env[key].trim() : ""))
     .find(Boolean);
   let baseDir = explicit ? path.resolve(explicit) : "";
-  // The registry record is machine-global (HKCU), so it must not leak into an
-  // isolated run: an overridden home means "read only that tree", the same
-  // convention the session scanners follow. Without this gate a tmp-home test
-  // on a machine that really has AStudio installed would discover the live
-  // install and issue real requests against the caller's fetchImpl.
-  const homeIsReal = !home || path.resolve(String(home)) === path.resolve(os.homedir());
+  const homeIsReal = !home || path.resolve(String(home)) === path.resolve(BOOT_HOMEDIR);
   if (!baseDir && platform === "win32" && homeIsReal) {
     baseDir = (await readRegistryDataRoot({ registryRunner, signal })) || "";
   }

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Database, FlaskConical, Gauge, Globe, Monitor, Palette, UserRound } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { LimitsSettingsPanel } from "../components/LimitsSettingsPanel.jsx";
@@ -13,6 +13,7 @@ import {
   SectionCard,
   SegmentedControl,
   SettingsRow,
+  SETTINGS_INPUT_CLASS,
   ToggleSwitch,
 } from "../components/settings/Controls.jsx";
 import { MenuBarSection, NativeAppFooter } from "../components/settings/MenuBarSection.jsx";
@@ -50,6 +51,88 @@ function LimitsDisplayModeControl({ prefs }) {
       value={prefs.displayMode}
       onChange={prefs.setDisplayMode}
     />
+  );
+}
+
+// TeleAgent anonymizes its gateway modelID to `routed-model`, so priced rows
+// need the owner to name the SKU the gateway actually serves. This card reads
+// and writes that one-field mapping through the local API; an empty value
+// keeps the honest "unpriced" state.
+async function postRoutedModelPricing(model) {
+  const response = await fetch("/functions/tokentracker-routed-model-pricing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function RoutedModelPricingSection() {
+  const [draft, setDraft] = useState("");
+  const [savedModel, setSavedModel] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/functions/tokentracker-routed-model-pricing")
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((body) => { if (active) setSavedModel(body?.model || null); })
+      .catch(() => { if (active) setLoadFailed(true); });
+    return () => { active = false; };
+  }, []);
+
+  const save = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const body = await postRoutedModelPricing(draft.trim());
+      setSavedModel(body?.model || null);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SectionCard title={copy("settings.routedModel.title")}>
+      <form onSubmit={save}>
+        <SettingsRow
+          label={copy("settings.routedModel.model_label")}
+          hint={copy("settings.routedModel.hint")}
+          control={
+            <input
+              type="text"
+              value={draft}
+              placeholder={copy("settings.routedModel.placeholder")}
+              onChange={(event) => setDraft(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className={SETTINGS_INPUT_CLASS}
+              aria-label={copy("settings.routedModel.model_label")}
+            />
+          }
+        />
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="submit"
+            disabled={busy}
+            className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          >
+            {copy("settings.routedModel.save")}
+          </button>
+          <span className="text-xs text-muted-foreground">
+            {loadFailed
+              ? copy("settings.routedModel.load_failed")
+              : savedModel
+                ? copy("settings.routedModel.saved_with", { model: savedModel })
+                : copy("settings.routedModel.saved_empty")}
+          </span>
+        </div>
+      </form>
+    </SectionCard>
   );
 }
 
@@ -182,6 +265,7 @@ export function SettingsPage() {
           <SectionCard title={copy("settings.limits.providers")}>
             <LimitsSettingsPanel prefs={limitsPrefs} />
           </SectionCard>
+          <RoutedModelPricingSection />
         </div>
       ),
     },

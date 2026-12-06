@@ -1117,5 +1117,13 @@
   "limits.label.astudio_activity": "活動",
   "limits.label.astudio_spark": "星火",
   "usage.account_fallback_note": "雲端彙總暫時無法連線，以下暫按本機資料顯示，稍後自動恢復。",
-  "usage.account_stale_note": "雲端彙總暫時無法連線，目前顯示的是上一次成功取得的雲端資料。"
+  "usage.account_stale_note": "雲端彙總暫時無法連線，目前顯示的是上一次成功取得的雲端資料。",
+  "settings.routedModel.title": "TeleAgent 計價模型",
+  "settings.routedModel.hint": "TeleAgent 將網關模型匿名化為「routed-model」。填上它實際服務的模型名，這些會話就按該模型計價；留空則保持「未定價」的誠實狀態。",
+  "settings.routedModel.model_label": "計價模型",
+  "settings.routedModel.placeholder": "如 qwen4-max",
+  "settings.routedModel.save": "儲存",
+  "settings.routedModel.saved_with": "已按 {model} 計價",
+  "settings.routedModel.saved_empty": "未設定計價（誠實狀態）",
+  "settings.routedModel.load_failed": "讀取目前映射失敗"
 }

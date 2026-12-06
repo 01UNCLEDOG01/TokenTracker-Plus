@@ -86,6 +86,7 @@ const { readSqliteJsonRows, readSqliteJsonRowsAsync } = require("./sqlite-reader
 const { resolveZcodeNativeDbPath, resolveInstallPaths } = require("./install-resolver");
 const { readCursorStateSummary } = require("./cursor-store");
 const { discoverT3Databases, readT3NativeMetadata } = require("./t3-native-metadata");
+const { readAstudioSessions } = require("./astudio-sessions");
 const { USD_TICKS_PER_USD, normalizeGrokUsage } = require("./grok-usage");
 const wsl = require("./wsl-probe");
 const { resolveLoomyDbPaths } = require("./loomy-paths");
@@ -386,18 +387,21 @@ function serializeSessionRecord(row) {
   return JSON.stringify({ ...row, model_usage: row.model_usage.map(serializeModelUsageRow) });
 }
 
+const { resolvePricingModel } = require("./routed-model-pricing");
+
 function repriceSessionRecord(record) {
   if (Array.isArray(record.usage_buckets)) {
     record.usage_buckets = record.usage_buckets.map((bucket) => ({
-      ...bucket, cost_usd: computeRowCost({ source: record.source, ...bucket }),
+      ...bucket, cost_usd: computeRowCost({ source: record.source, model: resolvePricingModel({ model: bucket.model, source: record.source }), ...bucket }),
     }));
   }
   const modelUsage = normalizeModelUsageRows(record?.model_usage);
   if (modelUsage.length > 0) {
     let hasUnpricedUsage = false;
     for (const row of modelUsage) {
-      row.cost_usd = computeRowCost({ source: record.source, ...row });
-      row.pricing = getModelPricingInfo(row.model, { source: record.source });
+      const pricingModel = resolvePricingModel({ model: row.model, source: record.source });
+      row.cost_usd = computeRowCost({ source: record.source, model: pricingModel, ...row });
+      row.pricing = getModelPricingInfo(pricingModel, { source: record.source });
       if (row.total_tokens > 0 && row.pricing.status === "unpriced") hasUnpricedUsage = true;
     }
     record.model_usage = modelUsage;
@@ -419,9 +423,9 @@ function repriceSessionRecord(record) {
       ? record.cost_usd
       : record.cost_source === "provider_reported" && Number.isFinite(providerCost) && providerCost >= 0
         ? providerCost
-        : computeRowCost({ source: record.source, model: record.model, ...record.tokens });
+        : computeRowCost({ source: record.source, model: resolvePricingModel({ model: record.model, source: record.source }), ...record.tokens });
     if (record.cost_source !== "provider_reported" && finite(record.total_tokens || record.tokens?.total_tokens) > 0
-      && getModelPricingInfo(record.model, { source: record.source }).status === "unpriced") record.cost_is_partial = true;
+      && getModelPricingInfo(resolvePricingModel({ model: record.model, source: record.source }), { source: record.source }).status === "unpriced") record.cost_is_partial = true;
   }
   record.cost_per_edit = record.edit_turns > 0 ? record.cost_usd / record.edit_turns : null;
   return record;
@@ -459,15 +463,15 @@ function modelUsageForAggregation(record) {
       cost_usd: finite(record?.cost_usd),
       edit_turns: editTurns,
       performance: normalizePerformance(record?.performance),
-      pricing: getModelPricingInfo(record?.model, { source: record?.source }),
+      pricing: getModelPricingInfo(resolvePricingModel({ model: record?.model, source: record?.source }), { source: record?.source }),
     })];
   }
   const priced = rows.map((row) => denseModelUsageRow({
     ...row,
-    pricing: getModelPricingInfo(row.model, { source: record.source }),
+    pricing: getModelPricingInfo(resolvePricingModel({ model: row.model, source: record.source }), { source: record.source }),
     cost_usd: Number.isFinite(Number(row.cost_usd))
       ? Number(row.cost_usd)
-      : computeRowCost({ source: record.source, ...row }),
+      : computeRowCost({ source: record.source, model: resolvePricingModel({ model: row.model, source: record.source }), ...row }),
   }));
   if (record.cost_source === "provider_reported" && priced.length === 1) priced[0].cost_usd = finite(record.cost_usd);
   // Sum(rows.edit_turns) has to equal record.edit_turns or the by_model column
@@ -5264,6 +5268,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const incompleteOmpPath = `${metaPath}.omp-incomplete`;
   const incompleteOmpMarker = readIncompleteMarker(incompleteOmpPath);
   const retryOmpScan = Boolean(incompleteOmpMarker);
+  const incompleteAstudioPath = `${metaPath}.astudio-incomplete`;
+  const incompleteAstudioMarker = readIncompleteMarker(incompleteAstudioPath);
+  const retryAstudioScan = Boolean(incompleteAstudioMarker);
   let previousMeta = null;
   try {
     previousMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
@@ -5271,7 +5278,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   if (!force) {
     const checkedAt = Date.parse(previousMeta?.checked_at || previousMeta?.generated_at || "");
     if (
-      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && previousMeta?.version === SIDECAR_VERSION &&
+      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION &&
       Number.isFinite(checkedAt) &&
       Date.now() - checkedAt < Math.max(0, Number(cacheTtlMs) || 0)
     ) {
@@ -5325,7 +5332,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...discoverT3Databases({ home, env: process.env })
       .flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
   ]);
-  if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
+  if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`);
     return readSidecar(sidecarPath);
   }
@@ -5411,6 +5418,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   let incompleteOpencodeScan = false;
   let incompleteKimiScan = false;
   let incompleteOmpScan = false;
+  let incompleteAstudioScan = false;
   // A retry is a per-source decision. Gating every entry on every marker meant
   // one locked database (ZCode, held open by its app) also invalidated the
   // per-file cache for Codex's 266 rollouts and Claude's transcripts — measured
@@ -5552,6 +5560,39 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     nextFiles[cacheKey] = { stat_key: statKey };
   }
 
+  // AStudio keeps its conversation inventory in one SQLite db
+  // (userdata/state.sqlite): projection_threads carries title/model/timestamps
+  // and provider_runtime_events carries cumulative per-thread token counters.
+  // Like dsh it is a database rather than a file list, so it hangs off the
+  // main loop with its own stat key; only threads that actually produced
+  // token usage become rows. A locked or unreadable db keeps the last
+  // complete snapshot (the marker below re-reads it on the next build).
+  let astudioRows = [];
+  try {
+    astudioRows = await readAstudioSessions({ home, verifyRead: force });
+  } catch (error) {
+    incompleteAstudioScan = true;
+    if (!process.env.NODE_TEST_CONTEXT) {
+      console.warn(`[session-analytics] skipped astudio session db: ${error?.message || error}`);
+    }
+  }
+  for (const { row, statKey } of astudioRows) {
+    if (!row.session_hash) row.session_hash = sessionHash("astudio", row.session_id || row.model);
+    const cacheKey = "astudio|" + (row.session_id || row.session_hash);
+    if (!force && previousFiles[cacheKey]?.stat_key === statKey) {
+      const cached = previousRowsByFile.get(cacheKey);
+      if (cached) {
+        sessions.push(cached);
+        nextFiles[cacheKey] = previousFiles[cacheKey];
+        continue;
+      }
+    }
+    row._cache_key = cacheKey;
+    repriceSessionRecord(row);
+    sessions.push(row);
+    nextFiles[cacheKey] = { stat_key: statKey };
+  }
+
 
 
   if (incompleteKimiScan) {
@@ -5561,6 +5602,10 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   if (incompleteOmpScan) {
     await writeIncompleteMarker(incompleteOmpPath, incompleteOmpMarker);
     sessions.push(...readSidecar(sidecarPath).filter((row) => row.source === "omp" && row.version === SIDECAR_VERSION));
+  }
+  if (incompleteAstudioScan) {
+    await writeIncompleteMarker(incompleteAstudioPath, incompleteAstudioMarker);
+    sessions.push(...readSidecar(sidecarPath).filter((row) => row.source === "astudio" && row.version === SIDECAR_VERSION));
   }
   const archived = reconcileSessionArchive(sessions, archiveSeed);
   for (const row of archived.retained) {
@@ -5604,7 +5649,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // Unreadable discovery directories stay a hard stop even on a first build:
   // there the inventory itself is unknown, so a snapshot could silently drop
   // whole providers.
-  const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan;
+  const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan && !incompleteAstudioScan;
   const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION;
   if (incompleteDirs.length === 0 && (completeScan || !hasPreviousSnapshot)) {
     await writeAtomic(sessionArchivePath(home), serializeSessionArchive(archived.snapshots));

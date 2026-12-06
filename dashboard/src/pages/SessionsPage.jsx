@@ -42,6 +42,7 @@ const SOURCE_FILTERS = [
   { id: "antigravity", label: () => "Antigravity" },
   { id: "loomy", label: () => "Loomy" },
   { id: "teleagent", label: () => "TeleAgent" },
+  { id: "astudio", label: () => "AStudio" },
   { id: "grok", label: () => "Grok" },
   { id: "workbuddy", label: () => "WorkBuddy" },
   { id: "workbuddy-ai", label: () => "WorkBuddy AI" },
