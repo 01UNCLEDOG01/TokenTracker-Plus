@@ -586,7 +586,7 @@ export const PROVIDER_LIMIT_SPECS = {
       const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
       return [{
         key: "balance",
-        labelKey: "limits.label.astudio_balance",
+        label: "AStudio",
         window: { used_percent: pct, reset_at: null },
       }];
     },
