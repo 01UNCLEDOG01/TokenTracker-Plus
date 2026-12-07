@@ -583,13 +583,13 @@ export const PROVIDER_LIMIT_SPECS = {
       const turns = Number(data.astudio_consumed_turns) || 0;
       const fmt = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
       const hoverKeys = {
-        balance,
-        consumed,
+        balance: fmt(balance),
+        consumed: fmt(consumed),
         turns,
         sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
         .filter((e) => e && Number(e.balance) !== 0)
         .map((e) => `${e.type || "?"}: ${fmt(Number(e.balance))}`)
-        .join(" ﾷ "),
+        .join(" · "),
       };
       if (total <= 0) {
         if (consumed <= 0 && turns <= 0) return [];

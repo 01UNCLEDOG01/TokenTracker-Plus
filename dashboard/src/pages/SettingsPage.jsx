@@ -6,6 +6,7 @@ import { AccountSection } from "../components/settings/AccountSection.jsx";
 import { LocalProfileSection } from "../components/settings/LocalProfileSection.jsx";
 import { LocalDataSection } from "../components/settings/LocalDataSection.jsx";
 import { isLocalOnlyDeployment } from "../lib/insforge-config";
+import { getLocalApiAuthHeaders } from "../lib/local-api-auth";
 import { useAccountProfileSettings } from "../components/settings/useAccountProfileSettings.js";
 import { AppearanceSection } from "../components/settings/AppearanceSection.jsx";
 import { LabsSection } from "../components/settings/LabsSection.jsx";
@@ -59,9 +60,11 @@ function LimitsDisplayModeControl({ prefs }) {
 // and writes that one-field mapping through the local API; an empty value
 // keeps the honest "unpriced" state.
 async function postRoutedModelPricing(model) {
+  // Writes are local mutations: the loopback server rejects them without the
+  // per-run token, exactly like every other settings write.
   const response = await fetch("/functions/tokentracker-routed-model-pricing", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(await getLocalApiAuthHeaders()) },
     body: JSON.stringify({ model }),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -78,7 +81,14 @@ function RoutedModelPricingSection() {
     let active = true;
     fetch("/functions/tokentracker-routed-model-pricing")
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
-      .then((body) => { if (active) setSavedModel(body?.model || null); })
+      .then((body) => {
+        if (!active) return;
+        const model = body?.model || null;
+        setSavedModel(model);
+        // Seed the input with the stored mapping: an empty field would invite
+        // the user to "save" and silently wipe the override.
+        setDraft(model || "");
+      })
       .catch(() => { if (active) setLoadFailed(true); });
     return () => { active = false; };
   }, []);
@@ -88,7 +98,9 @@ function RoutedModelPricingSection() {
     setBusy(true);
     try {
       const body = await postRoutedModelPricing(draft.trim());
-      setSavedModel(body?.model || null);
+      const model = body?.model || null;
+      setSavedModel(model);
+      setDraft(model || "");
     } catch {
       setLoadFailed(true);
     } finally {

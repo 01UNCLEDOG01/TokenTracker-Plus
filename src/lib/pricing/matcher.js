@@ -54,7 +54,11 @@ function normalizeAntigravityModel(model) {
   if (/^claude-(sonnet|opus|haiku|fable|mythos)-4\.\d+/.test(lower)) {
     return lower.replace(/^claude-(sonnet|opus|haiku)-4\.(\d+)/, "claude-$1-4-$2");
   }
-  if (lower.startsWith("gpt-oss-120b") && !lower.endsWith("-free")) return "antigravity-gpt-oss-120b";
+  // NOTE: keep the -free suffix on the same card. Fork rule (AGENTS.md): the
+  // upstream "-free => zero price" semantics is permanently rejected, so a free
+  // route is still valued at the published list rate. Excluding it here made
+  // those rows unpriced ($0), which is the rejected behaviour by another name.
+  if (lower.startsWith("gpt-oss-120b")) return "antigravity-gpt-oss-120b";
   if (lower === "orchestrator" || lower === "antigravity-orchestrator" || (lower.includes("orchestrator") && lower.includes("argon"))) return "antigravity-orchestrator";
 
   return lower;

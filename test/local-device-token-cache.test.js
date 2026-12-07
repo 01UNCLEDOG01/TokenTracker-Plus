@@ -396,8 +396,17 @@ for (const lateRequest of ["issuer", "upload"]) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     assert.equal(current.userId, "user-b");
-    assert.equal((await next).status, 200);
+    // B's request may arrive while A's upload still holds the global sync lock;
+    // the local API answers 202/SYNC_BUSY and lets that in-flight sync cover it.
+    // Either way B's credential must survive, and a drained sync must complete.
+    const nextResult = await next;
+    assert.ok([200, 202].includes(nextResult.status), `B sync accepted, got ${nextResult.status}`);
+    if (nextResult.status === 202) {
+      assert.equal(nextResult.body.code, "SYNC_BUSY");
+      assert.equal(nextResult.body.deferred, true);
+    }
     assert.equal(JSON.parse(await fs.readFile(file, "utf8")).token, current.token);
+    assert.equal((await x.native({ drain: true })).status, 200, "a drained B sync completes after the late A failure");
     await x.restartProxy();
     assert.equal((await x.native()).status, 200);
     assert.equal(x.counts().issueCount, 2, "late A failure must not force B to reissue");

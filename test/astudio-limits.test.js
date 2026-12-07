@@ -168,3 +168,14 @@ test("fetchAStudioLimits stays invisible when only an expired session and no loc
   assert.equal(out.astudio_session_state, "expired");
   assert.equal(out.astudio_consumed_points, undefined);
 });
+test("AStudio balance read refuses redirects so the SSO cookie cannot follow one", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => require("node:fs").rmSync(root, { recursive: true, force: true }));
+  let seenInit = null;
+  const recordingFetch = async (_url, init) => {
+    seenInit = init;
+    return { ok: true, status: 200, json: async () => ({ flag: true, code: 0, data: BALANCE_DATA }) };
+  };
+  await fetchAStudioLimits({ home, env: { ASTUDIO_HOME: baseDir }, platform: "win32", fetchImpl: recordingFetch });
+  assert.equal(seenInit.redirect, "error");
+});
