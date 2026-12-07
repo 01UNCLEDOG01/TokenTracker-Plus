@@ -435,10 +435,25 @@ enum WidgetSnapshotWriter {
             }
         }
 
-        // Antigravity
+        // Antigravity — all four windows (Claude 7d, Claude 5h, Gemini 7d, Gemini 5h)
         if limits.antigravity.configured {
             if let w = limits.antigravity.primaryWindow {
-                out.append(LimitProvider(source: "antigravity", label: "Antigravity",
+                out.append(LimitProvider(source: "antigravity", label: "Antigravity · Claude 7d",
+                                         fraction: w.usedPercent / 100.0,
+                                         resetsAt: parseISO(w.resetAt)))
+            }
+            if let w = limits.antigravity.secondaryWindow {
+                out.append(LimitProvider(source: "antigravity", label: "Antigravity · Claude 5h",
+                                         fraction: w.usedPercent / 100.0,
+                                         resetsAt: parseISO(w.resetAt)))
+            }
+            if let w = limits.antigravity.tertiaryWindow {
+                out.append(LimitProvider(source: "antigravity", label: "Antigravity · Gemini 7d",
+                                         fraction: w.usedPercent / 100.0,
+                                         resetsAt: parseISO(w.resetAt)))
+            }
+            if let w = limits.antigravity.quaternaryWindow {
+                out.append(LimitProvider(source: "antigravity", label: "Antigravity · Gemini 5h",
                                          fraction: w.usedPercent / 100.0,
                                          resetsAt: parseISO(w.resetAt)))
             }

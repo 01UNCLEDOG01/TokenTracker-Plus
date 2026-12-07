@@ -696,8 +696,12 @@ function collectPetLimitRows(limits) {
 /**
  * Return all active, not-yet-full provider windows for the desktop pet. Empty
  * windows and saturated 100% windows stay on the full Limits page instead of
- * taking over the small conversation bubble. The card is capped at six rows:
- * the pinned dashboard takes them first, and urgency rows fill what is left.
+ * taking over the small conversation bubble. The card is capped at six rows.
+ *
+ * When the user has picked rows on the Limits page (selection is non-empty),
+ * ONLY those picked rows are shown — no pinned or urgency rows are appended.
+ * When no selection exists (null), fall back to the default: pinned rows
+ * first, then urgency rows (0 < used < 100), capped at six.
  */
 export function buildPetLimitSummaries(limits, selection = null) {
   const rows = collectPetLimitRows(limits);
@@ -706,16 +710,19 @@ export function buildPetLimitSummaries(limits, selection = null) {
     if (!picked) return -1;
     return picked.indexOf(`${row.providerId}::${row.windowKey}`);
   };
-  // Pinned rows are the owner's fixed dashboard: show them even at 0% (a
-  // freshly reset window is still worth watching), unlike the urgency rows.
-  // A row picked on the Limits page always shows too — an explicitly chosen
-  // 0% window is a watching request, not noise — and picked rows lead the
-  // card in the order they were picked. Wallet rows (remaining-% based) only
-  // ever surface when picked: a nearly full wallet is not "urgent".
-  const kept = rows.filter((row) =>
-    pickedAt(row) !== -1
-    || (!row.wallet && (isPinnedPetLimitRow(row.providerId, row.windowKey)
-      || (row.usedPercent > 0 && row.usedPercent < 100))));
+  // When the user has picked rows, show ONLY those — an explicitly chosen
+  // window is a watching request, not noise. No pinned/urgent auto-append:
+  // the owner's checkbox is the single source of truth for the pet card.
+  // When no selection exists, fall back to pinned + urgency (the original
+  // default for users who never opened the Limits page picker).
+  let kept;
+  if (picked) {
+    kept = rows.filter((row) => pickedAt(row) !== -1);
+  } else {
+    kept = rows.filter((row) =>
+      (!row.wallet && (isPinnedPetLimitRow(row.providerId, row.windowKey)
+        || (row.usedPercent > 0 && row.usedPercent < 100))));
+  }
   const rank = (row) => {
     const i = PET_PINNED_LIMIT_ROWS.findIndex(([p, k]) => row.providerId === p && row.windowKey === k);
     return i === -1 ? PET_PINNED_LIMIT_ROWS.length : i;

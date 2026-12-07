@@ -317,19 +317,21 @@ describe("pet card picked-row semantics", () => {
     },
   };
 
-  it("shows a picked 0% row and leads the card with it", () => {
+  it("shows ONLY picked rows when the user has picked (no pinned/urgent append)", () => {
     const readings = buildPetLimitSummaries(baseLimits, ["sensenova::flash-lite-5h"]);
     expect(readings[0]).toMatchObject({ providerId: "sensenova", windowKey: "flash-lite-5h", usedPercent: 0 });
-    // The remaining slots still follow pinned/urgency ordering after the pick.
-    expect(readings.map((r) => r.windowKey)).toContain("gemini-weekly");
+    // Only the picked row shows — no pinned or urgency rows are appended.
+    expect(readings.map((r) => r.windowKey)).toEqual(["flash-lite-5h"]);
+    expect(readings.map((r) => r.windowKey)).not.toContain("gemini-weekly");
   });
 
-  it("keeps unpinned unpicked 0% rows off the card while pinned ones stay", () => {
+  it("shows ONLY picked rows when picking antigravity (no pinned sensenova)", () => {
     const readings = buildPetLimitSummaries(baseLimits, ["antigravity::gemini-5h"]);
-    // flash-lite-5h is 0% and neither picked nor pinned -> hidden.
+    // flash-lite-5h is 0% and not picked -> hidden.
     expect(readings.map((r) => r.windowKey)).not.toContain("flash-lite-5h");
-    // general-5h is 0% but pinned -> the owner's fixed dashboard keeps it.
-    expect(readings.map((r) => r.windowKey)).toContain("general-5h");
+    // general-5h is pinned but not picked -> hidden when user has picked.
+    expect(readings.map((r) => r.windowKey)).not.toContain("general-5h");
+    expect(readings.map((r) => r.windowKey)).toContain("gemini-5h");
   });
 
   it("surfaces a wallet row only when it is picked", () => {
