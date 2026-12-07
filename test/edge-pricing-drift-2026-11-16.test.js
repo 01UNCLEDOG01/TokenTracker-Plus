@@ -36,8 +36,8 @@ const pricing = require("../src/lib/pricing");
 // LiteLLM fetch state.
 const CURATED_RATES = {
   "google/gemma-4-26b-a4b-it:free": { input: 0.09, output: 0.34, cache_read: 0.009, cache_write: 0.09 },
-  "minimax-m3.1-flash": { input: 0.3, output: 1.2, cache_read: 0.03, cache_write: 0.3 },
-  "minimax-m3.1-flash-preview": { input: 0.3, output: 1.2, cache_read: 0.03, cache_write: 0.3 },
+  "minimax-m3.1-flash": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
+  "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
   "antigravity-orchestrator": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
 };
@@ -111,8 +111,8 @@ test("a cache-heavy row bills identically on the local chain and the edge copies
     output_tokens: 1_800_000,
     reasoning_output_tokens: 0,
   });
-  // 19×0.3 + 790×0.03 + 1.8×1.2 = 5.7 + 23.7 + 2.16 = 31.56
-  assert.ok(Math.abs(localCost - 31.56) < 1e-9, `local M3.1 cost: ${localCost} != 31.56`);
+  // 19×0.15 + 790×0.015 + 1.8×0.6 = 2.85 + 11.85 + 1.08 = 15.78
+  assert.ok(Math.abs(localCost - 15.78) < 1e-9, `local M3.1 cost: ${localCost} != 15.78`);
 
   for (const name of [CANONICAL, ...MIRRORS]) {
     const edgePricing = loadEdgePricing(name);
@@ -130,8 +130,8 @@ test("a cache-heavy row bills identically on the local chain and the edge copies
     // 0.06) must not capture either SKU, bare or -preview.
     for (const sku of ["MiniMax-M3.1-Flash", "minimax-m3.1-flash-preview"]) {
       const m31 = edgePricing(sku, "minimax-code");
-      assert.equal(m31.cache_read, 0.03, `${name}: ${sku} captured by the generic minimax-m3 card`);
-      assert.equal(m31.cache_write, 0.3, `${name}: ${sku} cache_write from the wrong card`);
+      assert.equal(m31.cache_read, 0.015, `${name}: ${sku} captured by the generic minimax-m3 card`);
+      assert.equal(m31.cache_write, 0.15, `${name}: ${sku} cache_write from the wrong card`);
     }
     // Effort-suffixed and prefixed spellings ride the same cards (the exact
     // key alone would bill them at $0).

@@ -303,10 +303,11 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // its cache read is 0.03, not 0.06 (curated-overrides.json, official launch
   // pricing). Without this key the fuzzy chain matched minimax-m3 and
   // over-priced the owner's cache-heavy M3.1 rows by $24 (2026-11-16).
-  "minimax-m3.1-flash": { input: 0.3, output: 1.2, cache_read: 0.03, cache_write: 0.3 },
+  "minimax-m3.1-flash": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   // Same card for the -preview SKU (curated exact key): without it the fuzzy
   // chain captures minimax-m3 and doubles the cache-read rate (2026-11-16).
-  "minimax-m3.1-flash-preview": { input: 0.3, output: 1.2, cache_read: 0.03, cache_write: 0.3 },
+  "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
+  "minimax-m4": { input: 0.8, output: 3.1, cache_read: 0.05, cache_write: 0.8 },
   // MiniMax Code's agent model (litellm:prefix-strip, 2026-11-16).
   "agnes-2.5-flash": { input: 0.03, output: 0.15, cache_read: 0, cache_write: 0 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
@@ -717,6 +718,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gemini-3") && lower.includes("pro")) return MODEL_PRICING["gemini-3-pro-preview"];
   if (lower.includes("gemini-3")) return MODEL_PRICING["gemini-3-flash-preview"];
   if (lower.includes("gemini-2.5")) return MODEL_PRICING["gemini-2.5-pro"];
+  if (lower.includes("minimax-m4")) return MODEL_PRICING["minimax-m4"];
   if (lower.includes("minimax-m3")) return MODEL_PRICING["minimax-m3"];
   if (lower.includes("minimax-m2.7-highspeed")) return MODEL_PRICING["MiniMax-M2.7-highspeed"];
   if (lower.includes("minimax-m2.7")) return MODEL_PRICING["MiniMax-M2.7"];

@@ -383,17 +383,24 @@
       "cache_write": 0
     },
     "minimax-m3.1-flash": {
-      "input": 0.3,
-      "output": 1.2,
-      "cache_read": 0.03,
-      "cache_write": 0.3,
-      "note": "MiniMax M3.1 Flash official launch pricing: input $0.30 / output $1.20 / cache read $0.03 per MTok, cache write = input. Same source as the space-bunny alias note; the generic minimax-m3 entry (0.06/0) must not capture the 3.1 SKU."
+      "input": 0.15,
+      "output": 0.6,
+      "cache_read": 0.015,
+      "cache_write": 0.15,
+      "note": "MiniMax M3.1 Flash international pricing (platform.minimax.io, verified 2026-12-07; absorbed from upstream TT #1237). $0.15/M input, $0.60/M output, $0.015/M cache hit, cache write = input. Updated from launch pricing ($0.30/$1.20/$0.03) to current international rates."
     },
     "minimax-m3.1-flash-preview": {
-      "input": 0.3,
-      "output": 1.2,
-      "cache_read": 0.03,
-      "cache_write": 0.3
+      "input": 0.15,
+      "output": 0.6,
+      "cache_read": 0.015,
+      "cache_write": 0.15
+    },
+    "MiniMax-M4": {
+      "input": 0.8,
+      "output": 3.1,
+      "cache_read": 0.05,
+      "cache_write": 0.8,
+      "note": "MiniMax M4 international pricing (platform.minimax.io, verified 2026-12-07; absorbed from upstream TT #1237). $0.80/M input, $3.10/M output, $0.05/M cache hit, cache write = input."
     },
     "deepseek-v4-flash": {
       "input": 0.3,
@@ -1644,6 +1651,30 @@
       "ref": "gemini-4-neon"
     },
     {
+      "match": "gemini-4-carbon-control",
+      "ref": "gemini-4-carbon"
+    },
+    {
+      "match": "gemini-4-carbon-tiered",
+      "ref": "gemini-4-carbon"
+    },
+    {
+      "match": "gemini-4-hydrogen-control",
+      "ref": "gemini-4-hydrogen"
+    },
+    {
+      "match": "gemini-4-hydrogen-tiered",
+      "ref": "gemini-4-hydrogen"
+    },
+    {
+      "match": "gemini-4-neon-control",
+      "ref": "gemini-4-neon"
+    },
+    {
+      "match": "gemini-4-neon-tiered",
+      "ref": "gemini-4-neon"
+    },
+    {
       "match": "qwen4-max",
       "ref": "qwen4-max"
     },
@@ -1742,6 +1773,18 @@
     {
       "match": "minimax-m3",
       "ref": "minimax-m3"
+    },
+    {
+      "match": "minimax-m3.1-flash",
+      "ref": "minimax-m3.1-flash"
+    },
+    {
+      "match": "minimax-m3-1-flash",
+      "ref": "minimax-m3.1-flash"
+    },
+    {
+      "match": "minimax-m4",
+      "ref": "MiniMax-M4"
     },
     {
       "match": "minimax-m2.7-highspeed",

@@ -35,7 +35,7 @@ function normalizeAntigravityModel(model) {
   let lower = model
     .trim()
     .replace(/\([^)]*\)/g, " ")
-    .replace(/\b(thinking|xhigh|high|medium|low|fast)\b/gi, " ")
+    .replace(/\b(thinking|minimal|xhigh|high|medium|low|fast)\b/gi, " ")
     .toLowerCase()
     .replace(/[^a-z0-9.]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -54,7 +54,7 @@ function normalizeAntigravityModel(model) {
   if (/^claude-(sonnet|opus|haiku|fable|mythos)-4\.\d+/.test(lower)) {
     return lower.replace(/^claude-(sonnet|opus|haiku)-4\.(\d+)/, "claude-$1-4-$2");
   }
-  if (lower.startsWith("gpt-oss-120b")) return "antigravity-gpt-oss-120b";
+  if (lower.startsWith("gpt-oss-120b") && !lower.endsWith("-free")) return "antigravity-gpt-oss-120b";
   if (lower === "orchestrator" || lower === "antigravity-orchestrator" || (lower.includes("orchestrator") && lower.includes("argon"))) return "antigravity-orchestrator";
 
   return lower;
@@ -433,15 +433,16 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     if (!served) return { hit: false, source: "miss", value: null };
   }
 
-  // Gemini 4 Neon is strict (upstream TT #1149): the bare id, dotted spellings
-  // and effort suffixes share the card; `-lite` and other unknown suffixes
-  // stay unpriced. Argon/carbon/hydrogen keep their #1075 variant inheritance
-  // — only the new Neon SKU is guarded.
+  // Gemini 4 Neon is strict (upstream TT #1149): the bare id, dotted spellings,
+  // effort suffixes and Antigravity serving-arm variants (-control, -tiered)
+  // share the card; `-lite` and other unknown suffixes stay unpriced.
+  // Argon/carbon/hydrogen keep their #1075 variant inheritance — only the
+  // new Neon SKU is guarded. Serving-arm suffixes resolved via fuzzy aliases.
   const neonCandidates = [lower.trim(), dotForm.trim()]
     .filter((value) => /(?:^|\/)gemini-4[.-]neon/.test(value));
   if (neonCandidates.length) {
     const served = neonCandidates.some((value) => (
-      /(?:^|\/)gemini-4[.-]neon(?:-(?:minimal|low|medium|high|xhigh))?$/.test(value)
+      /(?:^|\/)gemini-4[.-]neon(?:-(?:control|tiered)(?:-(?:minimal|low|medium|high|xhigh))?|-(?:minimal|low|medium|high|xhigh)(?:-(?:control|tiered))?)?$/.test(value)
     ));
     if (!served) return { hit: false, source: "miss", value: null };
   }
