@@ -175,3 +175,26 @@ test("TeleAgent key-runner budget leaves room for the network read inside the pr
     `key budget ${KEY_RUNNER_TIMEOUT_MS}ms leaves under 1s of the ${PROVIDER_TIMEOUT_MS}ms provider budget for the network read`
   );
 });
+test("TeleAgent points read refuses redirects so the X-Token JWT cannot follow one", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => require("node:fs").rmSync(root, { recursive: true, force: true }));
+  let seenInit = null;
+  const recordingFetch = async (_url, init) => {
+    seenInit = init;
+    return { ok: true, status: 200, json: async () => POINTS_BODY };
+  };
+  await fetchTeleagentLimits({ home, env: {}, platform: "win32", keyRunner: mockKeyRunner, fetchImpl: recordingFetch });
+  assert.equal(seenInit.redirect, "error");
+});
+
+test("TeleAgent redirect rejection degrades to last-good instead of throwing", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => require("node:fs").rmSync(root, { recursive: true, force: true }));
+  const good = await fetchTeleagentLimits({ home, env: {}, platform: "win32", keyRunner: mockKeyRunner, fetchImpl: mockFetch() });
+  assert.equal(good.stale, false);
+  const redirecting = async () => { throw new TypeError("unexpected redirect"); };
+  const out = await fetchTeleagentLimits({ home, env: {}, platform: "win32", keyRunner: mockKeyRunner, fetchImpl: redirecting });
+  assert.equal(out.configured, true);
+  assert.equal(out.stale, true);
+  assert.equal(out.teleagent_points_balance, 5396.66);
+});

@@ -2036,3 +2036,26 @@ test("Qoder credits rows are priced at the rate their tokens were derived from",
   const row = { source: "qoder", model: "Qwen3.8-Flash（积分）", input_tokens: 1e6, output_tokens: 0, total_cost_usd: 0.25 };
   assert.equal(pricing.computeRowCost(row), 0.25, "the credits money still wins when the row carries it");
 });
+test("index: Antigravity -free variants keep the list-price card (fork rule)", async () => {
+  pricing.resetPricingForTests();
+  const cachePath = tmpCachePath();
+  await pricing.ensurePricingLoaded({
+    cachePath,
+    fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
+  });
+  const paid = pricing.getModelPricingInfo("gpt-oss-120b", { source: "antigravity" });
+  const free = pricing.getModelPricingInfo("gpt-oss-120b-free", { source: "antigravity" });
+  assert.equal(free.status, "priced", "a free route must not become unpriced ($0)");
+  assert.equal(free.input, paid.input);
+  assert.equal(free.output, paid.output);
+  const row = {
+    input_tokens: 1000,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    output_tokens: 1000,
+    reasoning_output_tokens: 0,
+  };
+  const cost = pricing.computeRowCost({ ...row, model: "gpt-oss-120b-free", source: "antigravity" });
+  assert.equal(cost, pricing.computeRowCost({ ...row, model: "gpt-oss-120b", source: "antigravity" }));
+  assert.ok(cost > 0);
+});

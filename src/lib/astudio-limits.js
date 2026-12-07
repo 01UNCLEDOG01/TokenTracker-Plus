@@ -185,6 +185,9 @@ async function fetchOnlineBalance(fetchImpl, session, { studioVersion, clientTyp
   const res = await fetchImpl(`${STUDIO_API_BASE}${POINTS_BALANCE_PATH}`, {
     method: "GET",
     headers: buildHeaders(session, { studioVersion, clientType }),
+    // The SSO session rides in a Cookie header; never let a redirect carry it
+    // to another origin (same rule as the other credential readers).
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
   let body;

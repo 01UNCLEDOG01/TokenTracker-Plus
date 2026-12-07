@@ -205,6 +205,11 @@ async function fetchPointsDetail(fetchImpl, token, headers, timeoutMs) {
   const res = await fetchImpl(`${API_BASE}${POINTS_DETAIL_PATH}`, {
     method: "GET",
     headers,
+    // The login JWT rides in a custom X-Token header. undici only strips
+    // Authorization/Cookie on cross-origin redirects, so following one could
+    // hand the token to whatever host the redirect names. Refuse redirects,
+    // the same rule the other credential-bearing readers use.
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`TeleAgent HTTP ${res.status}`);

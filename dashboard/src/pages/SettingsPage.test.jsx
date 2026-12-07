@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -292,5 +292,45 @@ describe("SettingsPage category navigation", () => {
 
     expect(providersCard.dataset.sectionCardTitle).toBe("Providers");
     expect(within(providersCard).getByTestId("limits-content")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage routed-model pricing", () => {
+  beforeEach(() => {
+    nativeSettingsMock.windows = false;
+    nativeSettingsMock.available = true;
+    profileSettingsMock.hook.mockReset();
+  });
+
+  it("seeds the stored mapping and posts the loopback auth header", async () => {
+    const calls = [];
+    const fetchMock = vi.fn(async (url, init) => {
+      calls.push({ url: String(url), init: init || {} });
+      if (String(url).endsWith("/api/local-auth")) {
+        return { ok: true, json: async () => ({ token: "local-token" }) };
+      }
+      if (init && init.method === "POST") {
+        return { ok: true, json: async () => ({ ok: true, model: "qwen4-max" }) };
+      }
+      return { ok: true, json: async () => ({ model: "minimax-m4" }) };
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock;
+    try {
+      renderSettings("/settings?section=limits");
+      const input = await screen.findByLabelText("settings.routedModel.model_label");
+      await waitFor(() => expect(input).toHaveValue("minimax-m4"));
+      await userEvent.clear(input);
+      await userEvent.type(input, "qwen4-max");
+      await userEvent.click(screen.getByRole("button", { name: "settings.routedModel.save" }));
+      await waitFor(() => {
+        const post = calls.find((call) => call.init.method === "POST");
+        expect(post).toBeTruthy();
+        expect(post.init.headers["x-tokentracker-local-auth"]).toBe("local-token");
+        expect(JSON.parse(post.init.body)).toEqual({ model: "qwen4-max" });
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
