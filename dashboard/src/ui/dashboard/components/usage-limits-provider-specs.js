@@ -572,13 +572,23 @@ export const PROVIDER_LIMIT_SPECS = {
   },
   astudio: {
     // AStudio (讯飞 astron-studio) points are a cumulative pool with NO resetting
-    // validity window, so there is no honest used_percent: the balance and its
-    // per-source breakdown render as status lines (the raccoon shape), never a
-    // fabricated bar. Observed local consumption is a second, independent lane
-    // that survives an expired online session.
+    // validity window. The bar shows total-granted vs current balance (authoritative
+    // online data when available, local observation as fallback). The balance
+    // breakdown still renders as status lines below the bar.
     extra: "astudio_balance",
-    windows() {
-      return [];
+    windows(data) {
+      const total = Number(data.astudio_points_total) || 0;
+      const balance = Number(data.astudio_points_balance) || 0;
+      const consumed = Number(data.astudio_consumed_points) || 0;
+      // Prefer authoritative online balance; fall back to local observation.
+      const used = total > 0 ? Math.max(0, total - balance) : consumed;
+      if (total <= 0 && consumed <= 0) return [];
+      const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
+      return [{
+        key: "balance",
+        labelKey: "limits.label.astudio_balance",
+        window: { used_percent: pct, reset_at: null },
+      }];
     },
   },
 };
