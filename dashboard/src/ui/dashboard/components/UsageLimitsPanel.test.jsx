@@ -1878,11 +1878,9 @@ describe("QoderCookieInput", () => {
     expect(screen.getByLabelText(/paste the qoder website cookie/i)).toBeTruthy();
   });
 
-  it("keeps picked rows for a configured provider whose windows are momentarily absent", () => {
-    // A failed refresh drops a provider's windows for one cycle; the purge
-    // used to read that gap as "the row is gone" and silently rewrote the
-    // shared pet-prefs file, eating the user's picks (the pet kept showing
-    // six rows while the page showed two checked). Absence is not evidence.
+  it("prunes picked rows for a provider with an error (auto-uncheck on disconnect)", async () => {
+    // A provider that was working but now has an error is disconnected:
+    // its pet picks are pruned so they don't block the 6-row cap.
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);
     window.localStorage.setItem("tt.pet.limitRows", JSON.stringify([
@@ -1899,11 +1897,15 @@ describe("QoderCookieInput", () => {
       />,
     );
 
-    const prunePosts = fetchMock.mock.calls.filter(
-      ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
-    );
-    expect(prunePosts).toHaveLength(0);
-    expect(window.localStorage.getItem("tt.pet.limitRows")).toContain("gemini-weekly");
+    await waitFor(() => {
+      const prunePosts = fetchMock.mock.calls.filter(
+        ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+      );
+      expect(prunePosts.length).toBeGreaterThanOrEqual(1);
+    });
+    // Antigravity picks are pruned (error = disconnected).
+    expect(window.localStorage.getItem("tt.pet.limitRows")).not.toContain("gemini-weekly");
+    // Apigoto stays (healthy).
     expect(window.localStorage.getItem("tt.pet.limitRows")).toContain("apigoto::weekly");
     window.localStorage.removeItem("tt.pet.limitRows");
   });

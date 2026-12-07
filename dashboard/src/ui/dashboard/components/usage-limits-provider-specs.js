@@ -571,16 +571,13 @@ export const PROVIDER_LIMIT_SPECS = {
     },
   },
   astudio: {
-    // AStudio (讯飞 astron-studio) points are a cumulative pool with NO resetting
-    // validity window. The bar shows total-granted vs current balance (authoritative
-    // online data when available, local observation as fallback). The balance
-    // breakdown still renders as status lines below the bar.
-    extra: "astudio_balance",
+    // AStudio (讯飞 astron-studio) points are a cumulative pool. The bar shows
+    // total-granted vs current balance. Balance breakdown and local consumption
+    // ride in the bar's hover tooltip, not as permanent status lines.
     windows(data) {
       const total = Number(data.astudio_points_total) || 0;
       const balance = Number(data.astudio_points_balance) || 0;
       const consumed = Number(data.astudio_consumed_points) || 0;
-      // Prefer authoritative online balance; fall back to local observation.
       const used = total > 0 ? Math.max(0, total - balance) : consumed;
       if (total <= 0 && consumed <= 0) return [];
       const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
@@ -588,6 +585,16 @@ export const PROVIDER_LIMIT_SPECS = {
         key: "balance",
         label: "AStudio",
         window: { used_percent: pct, reset_at: null },
+        // Hover detail: balance + sources + local consumption.
+        hoverExtra: {
+          balance: formatCreditAmount(balance, { maximumFractionDigits: 0 }),
+          consumed: formatCreditAmount(consumed, { maximumFractionDigits: 0 }),
+          turns: Number(data.astudio_consumed_turns) || 0,
+          sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
+          .filter((e) => e && Number(e.balance) !== 0)
+          .map((e) => `${e.type || "?"}: ${formatCreditAmount(Number(e.balance), { maximumFractionDigits: 0 })}`)
+          .join(" ﾷ "),
+        },
       }];
     },
   },

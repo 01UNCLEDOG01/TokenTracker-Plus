@@ -182,6 +182,13 @@ function buildWindowHoverDetail(spec, pace, mode) {
   const quota = buildQuotaDetail(spec.window, spec.creditPrecision);
   if (quota) lines.push(quota);
   if (spec.note) lines.push(spec.note);
+  // AStudio: append balance breakdown + local consumption to the hover tooltip.
+  if (spec.hoverExtra) {
+    const he = spec.hoverExtra;
+    lines.push(`Balance: ${he.balance}`);
+    if (he.sources) lines.push(`Sources: ${he.sources}`);
+    lines.push(`Local consumed: ${he.consumed} (${he.turns} turns)`);
+  }
   return lines.join("\n");
 }
 
@@ -2978,15 +2985,14 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
     const healthyRows = new Set();
     const unavailableProviders = new Set();
     for (const [id, provider] of Object.entries(dataById)) {
-      // Explicitly not connected is positive evidence that none of this
-      // provider's rows can be picked. A configured provider with an error or
-      // momentarily missing windows is different: keep those picks until a
-      // later healthy refresh proves the row is gone.
-      if (provider?.configured === false) {
+      // Any provider that is not currently healthy loses its pet picks:
+      // explicitly not connected (configured === false) OR has an error
+      // (was working, now broken). This auto-unchecks when a provider
+      // disconnects, so stale keys don't block the 6-row cap.
+      if (provider?.configured !== true || provider?.error != null) {
         unavailableProviders.add(id);
         continue;
       }
-      if (provider?.configured !== true || provider?.error != null) continue;
       const spec = PROVIDER_LIMIT_SPECS[id];
       if (!spec?.windows) continue;
       let rows = [];
