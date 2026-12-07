@@ -1878,16 +1878,18 @@ describe("QoderCookieInput", () => {
     expect(screen.getByLabelText(/paste the qoder website cookie/i)).toBeTruthy();
   });
 
-  it("prunes picked rows for a provider with an error (auto-uncheck on disconnect)", async () => {
-    // A provider that was working but now has an error is disconnected:
-    // its pet picks are pruned so they don't block the 6-row cap.
+  it("keeps picked rows for a provider with a transient error", async () => {
+    // A failed refresh (timeout, 429, expired SSO) is not proof that the row
+    // is gone. Pruning on it silently ate the user's pet picks on every
+    // partial refresh — only configured:false is positive evidence.
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);
-    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify([
+    const picks = [
       "antigravity::gemini-weekly",
       "antigravity::gemini-5h",
       "apigoto::weekly",
-    ]));
+    ];
+    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(picks));
 
     render(
       <UsageLimitsPanel
@@ -1897,16 +1899,20 @@ describe("QoderCookieInput", () => {
       />,
     );
 
-    await waitFor(() => {
-      const prunePosts = fetchMock.mock.calls.filter(
-        ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
-      );
-      expect(prunePosts.length).toBeGreaterThanOrEqual(1);
+    // Let the prune effect (if any) run, then assert both the stored picks and
+    // the absence of a rewrite. Healthy apigoto has nothing to prune here.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
     });
-    // Antigravity picks are pruned (error = disconnected).
-    expect(window.localStorage.getItem("tt.pet.limitRows")).not.toContain("gemini-weekly");
-    // Apigoto stays (healthy).
-    expect(window.localStorage.getItem("tt.pet.limitRows")).toContain("apigoto::weekly");
+    expect(JSON.parse(window.localStorage.getItem("tt.pet.limitRows"))).toEqual(picks);
+    // A normal remote save on mount is fine; what must not happen is a prune
+    // that drops the provider's keys because its refresh returned an error.
+    const savePosts = fetchMock.mock.calls.filter(
+      ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+    );
+    for (const [, options] of savePosts) {
+      expect(JSON.parse(options.body).limitRows).toEqual(picks);
+    }
     window.localStorage.removeItem("tt.pet.limitRows");
   });
 

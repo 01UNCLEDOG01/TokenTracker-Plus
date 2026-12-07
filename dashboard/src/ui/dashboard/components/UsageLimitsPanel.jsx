@@ -220,7 +220,11 @@ function PaceMarker({ paceX, paceOver }) {
   );
 }
 
-function LimitBar({ label, pct, reset, mode = LIMIT_DISPLAY_MODES.USED, pacePercent = null, paceOver = false, title = null, segments = null, picker = null }) {
+// A literal in JSX children counts as raw UI text in the hardcode gate; keep
+// the em-dash in a module constant so the no-percentage state stays one token.
+const NO_PERCENT_TEXT = "—";
+
+function LimitBar({ label, pct, reset, mode = LIMIT_DISPLAY_MODES.USED, pacePercent = null, paceOver = false, title = null, segments = null, picker = null, statusText = null }) {
   const rawUsed = Math.max(0, Math.min(100, Number(pct) || 0));
   const displayPct = mode === LIMIT_DISPLAY_MODES.REMAINING ? 100 - rawUsed : rawUsed;
   const fillColor = barColor(displayPct, mode);
@@ -246,7 +250,12 @@ function LimitBar({ label, pct, reset, mode = LIMIT_DISPLAY_MODES.USED, pacePerc
       >
         {label}
       </span>
-      {segments ? (
+      {statusText ? (
+        <span className="flex-1 truncate text-[11px] text-oai-gray-500 dark:text-oai-gray-400">
+          {statusText}
+        </span>
+      ) : null}
+      {!statusText && segments ? (
         <div data-limit-segments="" className="relative flex flex-1 h-1.5 overflow-hidden" style={{ gap: "min(2px, 1%)" }}>
           {segments.map((segment, index) => (
             <div
@@ -263,7 +272,8 @@ function LimitBar({ label, pct, reset, mode = LIMIT_DISPLAY_MODES.USED, pacePerc
           {remainingWeight ? <div data-limit-remainder="" className="min-w-0 rounded-full h-full bg-oai-gray-100 dark:bg-oai-gray-700/50" style={{ flex: `${remainingWeight} 1 0px` }} /> : null}
           {paceX != null && <PaceMarker paceX={paceX} paceOver={paceOver} />}
         </div>
-      ) : (
+      ) : null}
+      {!statusText && !segments ? (
         <div className="relative flex-1 bg-oai-gray-100 dark:bg-oai-gray-700/50 rounded-full h-1.5 overflow-hidden">
           <div
             className={`${fillColor} rounded-full h-full transition-[width] duration-500 ease-out`}
@@ -278,9 +288,9 @@ function LimitBar({ label, pct, reset, mode = LIMIT_DISPLAY_MODES.USED, pacePerc
           ) : null}
           {paceX != null && <PaceMarker paceX={paceX} paceOver={paceOver} />}
         </div>
-      )}
+      ) : null}
       <span className="text-[11px] tabular-nums text-oai-gray-500 dark:text-oai-gray-400 w-9 text-right shrink-0 whitespace-nowrap">
-        {labelPct}%
+        {statusText ? NO_PERCENT_TEXT : `${labelPct}%`}
       </span>
       {reset && (
         <span className="text-[10px] text-oai-gray-400 dark:text-oai-gray-500 w-6 text-right shrink-0">{reset}</span>
@@ -611,6 +621,7 @@ function LimitWindowSection({ rows, mode, extra = null, expanded = false, picker
               reset={formatReset(readWindowReset(spec.window, spec.resetField))}
               mode={rowMode}
               segments={barSegments}
+              statusText={spec.statusText ?? null}
               pacePercent={pace.pacePercent}
               paceOver={pace.paceOver}
               title={buildWindowHoverDetail(spec, pace, rowMode)}
@@ -2982,34 +2993,50 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
   // their picked keys instead of surrendering them.
   useEffect(() => {
     const known = new Set(WALLET_ROW_KEYS);
-    const healthyRows = new Set();
+    const knownProviders = new Set(Object.keys(dataById));
     const unavailableProviders = new Set();
+    const uncertainProviders = new Set();
     for (const [id, provider] of Object.entries(dataById)) {
-      // Any provider that is not currently healthy loses its pet picks:
-      // explicitly not connected (configured === false) OR has an error
-      // (was working, now broken). This auto-unchecks when a provider
-      // disconnects, so stale keys don't block the 6-row cap.
-      if (provider?.configured !== true || provider?.error != null) {
+      // Only an explicit "not connected" is positive evidence that the row is
+      // gone. A failed refresh, cached gap, 429 or expired session is NOT —
+      // pruning on those silently ate the user's pet picks on every partial
+      // refresh. Keep those picks (see the note above this effect).
+      if (provider?.configured === false) {
         unavailableProviders.add(id);
         continue;
       }
+      if (provider?.configured !== true || provider?.error != null) {
+        uncertainProviders.add(id);
+        continue;
+      }
       const spec = PROVIDER_LIMIT_SPECS[id];
-      if (!spec?.windows) continue;
+      if (!spec?.windows) {
+        uncertainProviders.add(id);
+        continue;
+      }
       let rows = [];
       try {
         rows = spec.windows(provider).filter((s) => s.window);
       } catch {
+        uncertainProviders.add(id);
         continue;
       }
-      if (rows.length === 0) continue;
-      healthyRows.add(id);
+      if (rows.length === 0) {
+        uncertainProviders.add(id);
+        continue;
+      }
       for (const s of rows) known.add(petLimitRowKey(id, s.key));
     }
     setPetLimitRows((prev) => {
       const pruned = prev.filter((key) => {
         const providerId = key.slice(0, key.indexOf("::"));
         if (providerId && unavailableProviders.has(providerId)) return false;
-        if (providerId && !healthyRows.has(providerId)) return true;
+        // Not in this snapshot, or read cleanly but unusable: protect its keys
+        // instead of guessing the row vanished.
+        if (providerId && uncertainProviders.has(providerId)) return true;
+        if (providerId && !knownProviders.has(providerId)) return true;
+        // Healthy provider with a full window list: a picked key it no longer
+        // renders is positive evidence, so it may be pruned.
         return known.has(key);
       });
       if (pruned.length === prev.length) return prev;

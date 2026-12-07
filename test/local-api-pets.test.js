@@ -107,6 +107,26 @@ describe("local Codex pet API", () => {
     assert.match(result.body.pets[0].assetUrl, /^\/api\/pets\/local\/api-v2-pet\/spritesheet\.webp\?v=/);
   });
 
+  it("returns 404 instead of crashing when the spritesheet vanishes before the stat", async () => {
+    // resolvePetAsset() proves the package exists, not the file. A bare
+    // statSync here used to reject the async handler and kill the process.
+    const sprite = path.join(process.env.TOKENTRACKER_PETS_DIR, "api-v2-pet", "spritesheet.webp");
+    try {
+      fs.unlinkSync(sprite);
+      const missing = await call(handler, {
+        pathname: "/api/pets/local/api-v2-pet/spritesheet.webp",
+      });
+      assert.equal(missing.status, 404);
+    } finally {
+      seedPet(); // restore for the remaining tests
+    }
+    const restored = await call(handler, {
+      method: "HEAD",
+      pathname: "/api/pets/local/api-v2-pet/spritesheet.webp",
+    });
+    assert.equal(restored.status, 200);
+  });
+
   it("lists, previews, and protects reverse imports from Codex", async () => {
     seedCodexPet();
     const listed = await call(handler, { pathname: "/functions/tokentracker-pets?scope=codex" });

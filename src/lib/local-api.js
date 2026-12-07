@@ -200,16 +200,26 @@ async function readSessionSidecarRows(sidecarPath) {
 // path with the queue-backed cards (summary, daily, model breakdown, heatmap).
 //
 // Session-level data only: the app reports cumulative per-thread token
-// counters, never per-event timestamps, so each session folds into the hour
-// bucket of its started_at. Day-level totals are exact; the intra-day spread
-// is an approximation a session-level source cannot do better than.
+// counters, never per-event timestamps. Attribute the whole session to its
+// LAST active day (ended_at, falling back to started_at) — a thread created
+// weeks ago and used today belongs to today, not to its creation day. This is
+// an attribution, not an exact per-day split: no per-day token data exists.
 async function astudioSidecarUsageRows(sidecarPath) {
   const rows = [];
+  const seen = new Set();
   await streamSessionSidecarLines(sidecarPath, (session) => {
     if (String(session?.source || "") !== "astudio") return;
-    const startedMs = Date.parse(session?.started_at || "");
-    if (!Number.isFinite(startedMs) || !(Number(session?.total_tokens) > 0)) return;
-    const hour = new Date(startedMs);
+    // A sidecar rebuild can leave an older AStudio row alongside the fresh
+    // one. Deduplicate by the session identity when it exists; never invent a
+    // key from token counts, which would drop genuinely separate sessions.
+    const identity = session?.session_hash || session?.id;
+    if (identity) {
+      if (seen.has(identity)) return;
+      seen.add(identity);
+    }
+    const activeMs = Date.parse(session?.ended_at || "") || Date.parse(session?.started_at || "");
+    if (!Number.isFinite(activeMs) || !(Number(session?.total_tokens) > 0)) return;
+    const hour = new Date(activeMs);
     hour.setUTCMinutes(0, 0, 0);
     rows.push({
       source: "astudio",
@@ -4112,7 +4122,16 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         json(res, { error: "Pet not found" }, 404);
         return true;
       }
-      const stat = fs.statSync(pet.spritesheetPath);
+      // resolvePetAsset() only proves the path exists; the file can disappear
+      // before this stat. A bare throw here rejects the async handler and
+      // kills the process (Node's default unhandled-rejection behaviour).
+      let stat;
+      try {
+        stat = fs.statSync(pet.spritesheetPath);
+      } catch {
+        json(res, { error: "Pet asset unavailable" }, 404);
+        return true;
+      }
       res.writeHead(200, {
         "Content-Type": "image/webp",
         "Content-Length": stat.size,
@@ -7196,6 +7215,8 @@ function __setTraeFoldStateForTest({ byModel = null, recognizedRate = 0, edition
 
 module.exports = {
   createLocalApiHandler,
+  // AStudio 会话按「最近活跃日」归属 + 按会话身份去重，测试直接验这两条。
+  astudioSidecarUsageRows,
   // Compaction tool reuses the exact reader hooks so a compacted queue is
   // byte-equivalent in semantics to what the live readers fold.
   readQueueData,

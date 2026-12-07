@@ -698,14 +698,15 @@ function collectPetLimitRows(limits) {
  * windows and saturated 100% windows stay on the full Limits page instead of
  * taking over the small conversation bubble. The card is capped at six rows.
  *
- * When the user has picked rows on the Limits page (selection is non-empty),
- * ONLY those picked rows are shown — no pinned or urgency rows are appended.
- * When no selection exists (null), fall back to the default: pinned rows
- * first, then urgency rows (0 < used < 100), capped at six.
+ * When the user has picked rows on the Limits page, ONLY those picked rows are
+ * shown — no pinned or urgency rows are appended. An explicitly empty array
+ * means "unchecked everything", so the card shows no limit rows; only `null`
+ * (never configured) falls back to the default: pinned rows first, then
+ * urgency rows (0 < used < 100), capped at six.
  */
 export function buildPetLimitSummaries(limits, selection = null) {
   const rows = collectPetLimitRows(limits);
-  const picked = Array.isArray(selection) && selection.length > 0 ? selection : null;
+  const picked = Array.isArray(selection) ? selection : null;
   const pickedAt = (row) => {
     if (!picked) return -1;
     return picked.indexOf(`${row.providerId}::${row.windowKey}`);

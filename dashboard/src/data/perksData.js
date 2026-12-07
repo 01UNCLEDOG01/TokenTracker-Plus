@@ -536,7 +536,7 @@ export const PERK_PROVIDERS = [
         "unit": "积分",
         "estimateYuan": 245,
         "endsAt": "2026-12-05T23:59:59+08:00",
-        "status": "active",
+        "status": "ended",
         "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
         "verifiedAt": "2026-12-05"
       },

@@ -2325,7 +2325,7 @@ limits.label.astudio_activity,ui,LimitsPage,UsageLimitsPanel,astudio_activity,Ca
 limits.label.astudio_spark,ui,LimitsPage,UsageLimitsPanel,astudio_spark,Spark,,active
 limits.label.astudio_hover_balance,ui,LimitsPage,UsageLimitsPanel,astudio_hover_balance,余额：{{balance}},,active
 limits.label.astudio_hover_sources,ui,LimitsPage,UsageLimitsPanel,astudio_hover_sources,来源：{{sources}},,active
-limits.label.astudio_hover_consumed,ui,LimitsPage,UsageLimitsPanel,astudio_hover_consumed,本地已消耗：{{points}}（{{turns}} 轮）,,active
+limits.label.astudio_hover_consumed,ui,LimitsPage,UsageLimitsPanel,astudio_hover_consumed,Local consumed: {{points}} ({{turns}} turns),,active
 settings.routedModel.title,ui,SettingsPage,SettingsPage,routed_model,TeleAgent model pricing,,active
 settings.routedModel.hint,ui,SettingsPage,SettingsPage,routed_model,TeleAgent anonymizes its gateway model as “routed-model”. Name the model it actually serves to price those sessions; leave blank to keep them unpriced.,,active
 settings.routedModel.model_label,ui,SettingsPage,SettingsPage,routed_model,Pricing model,,active

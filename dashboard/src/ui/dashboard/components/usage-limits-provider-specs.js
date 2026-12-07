@@ -571,31 +571,43 @@ export const PROVIDER_LIMIT_SPECS = {
     },
   },
   astudio: {
-    // AStudio (讯飞 astron-studio) points are a cumulative pool. The bar shows
-    // total-granted vs current balance. Balance breakdown and local consumption
-    // ride in the bar's hover tooltip, not as permanent status lines.
+    // AStudio (讯飞 astron-studio) points are a cumulative pool. When the
+    // online balance read succeeds, totalAmount and totalBalance come from the
+    // SAME endpoint, so granted-minus-balance is an honest used share and we
+    // draw the bar. When that read fails there is no trusted denominator: show
+    // the local consumed count as text instead of a fake 0% bar.
     windows(data) {
       const total = Number(data.astudio_points_total) || 0;
       const balance = Number(data.astudio_points_balance) || 0;
       const consumed = Number(data.astudio_consumed_points) || 0;
-      const used = total > 0 ? Math.max(0, total - balance) : consumed;
-      if (total <= 0 && consumed <= 0) return [];
-      const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
+      const turns = Number(data.astudio_consumed_turns) || 0;
       const fmt = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+      const hoverKeys = {
+        balance,
+        consumed,
+        turns,
+        sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
+        .filter((e) => e && Number(e.balance) !== 0)
+        .map((e) => `${e.type || "?"}: ${fmt(Number(e.balance))}`)
+        .join(" ﾷ "),
+      };
+      if (total <= 0) {
+        if (consumed <= 0 && turns <= 0) return [];
+        return [{
+          key: "balance",
+          label: "AStudio",
+          window: { used_percent: null, reset_at: null },
+          statusText: copy("limits.label.astudio_hover_consumed", { points: fmt(consumed), turns }),
+          hoverKeys,
+        }];
+      }
+      const used = Math.max(0, total - balance);
+      const pct = Math.min(100, Math.max(0, (used / total) * 100));
       return [{
         key: "balance",
         label: "AStudio",
         window: { used_percent: pct, reset_at: null },
-        // Hover detail keys (i18n via copy()).
-        hoverKeys: {
-          balance,
-          consumed,
-          turns: Number(data.astudio_consumed_turns) || 0,
-          sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
-          .filter((e) => e && Number(e.balance) !== 0)
-          .map((e) => `${e.type || "?"}: ${fmt(Number(e.balance))}`)
-          .join(" ﾷ "),
-        },
+        hoverKeys,
       }];
     },
   },

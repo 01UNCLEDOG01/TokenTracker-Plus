@@ -334,6 +334,13 @@ describe("pet card picked-row semantics", () => {
     expect(readings.map((r) => r.windowKey)).toContain("gemini-5h");
   });
 
+  it("shows nothing when the user explicitly unchecked every row", () => {
+    // [] means "I configured the card to show no rows"; null means "never
+    // configured" and still gets the pinned/urgent default.
+    expect(buildPetLimitSummaries(baseLimits, [])).toEqual([]);
+    expect(buildPetLimitSummaries(baseLimits, null).length).toBeGreaterThan(0);
+  });
+
   it("surfaces a wallet row only when it is picked", () => {
     const limits = {
       ...baseLimits,
