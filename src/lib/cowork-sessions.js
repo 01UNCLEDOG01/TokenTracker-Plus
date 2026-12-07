@@ -107,6 +107,10 @@ function toCoworkSessionRecord(entry) {
       id: typeof msg.id === "string" && msg.id ? msg.id : undefined,
       model: msg.model,
       content: [],
+      // Cowork records are complete assistant responses; mark stop_reason
+      // so the performance collector marks the timing as complete and
+      // calculates estimated_tokens_per_second from the timestamp span.
+      stop_reason: "end_turn",
       usage: {
         input_tokens: input - cacheRead,
         cache_read_input_tokens: cacheRead,

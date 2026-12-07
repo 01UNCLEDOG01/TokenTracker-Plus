@@ -183,11 +183,11 @@ function buildWindowHoverDetail(spec, pace, mode) {
   if (quota) lines.push(quota);
   if (spec.note) lines.push(spec.note);
   // AStudio: append balance breakdown + local consumption to the hover tooltip.
-  if (spec.hoverExtra) {
-    const he = spec.hoverExtra;
-    lines.push(`Balance: ${he.balance}`);
-    if (he.sources) lines.push(`Sources: ${he.sources}`);
-    lines.push(`Local consumed: ${he.consumed} (${he.turns} turns)`);
+  if (spec.hoverKeys) {
+    const hk = spec.hoverKeys;
+    lines.push(copy("limits.label.astudio_hover_balance", { balance: hk.balance }));
+    if (hk.sources) lines.push(copy("limits.label.astudio_hover_sources", { sources: hk.sources }));
+    lines.push(copy("limits.label.astudio_hover_consumed", { points: hk.consumed, turns: hk.turns }));
   }
   return lines.join("\n");
 }

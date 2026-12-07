@@ -586,10 +586,10 @@ export const PROVIDER_LIMIT_SPECS = {
         key: "balance",
         label: "AStudio",
         window: { used_percent: pct, reset_at: null },
-        // Hover detail: balance + sources + local consumption.
-        hoverExtra: {
-          balance: fmt(balance),
-          consumed: fmt(consumed),
+        // Hover detail keys (i18n via copy()).
+        hoverKeys: {
+          balance,
+          consumed,
           turns: Number(data.astudio_consumed_turns) || 0,
           sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
           .filter((e) => e && Number(e.balance) !== 0)
