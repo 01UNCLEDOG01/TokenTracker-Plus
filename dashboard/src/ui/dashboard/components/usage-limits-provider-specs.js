@@ -581,18 +581,19 @@ export const PROVIDER_LIMIT_SPECS = {
       const used = total > 0 ? Math.max(0, total - balance) : consumed;
       if (total <= 0 && consumed <= 0) return [];
       const pct = total > 0 ? Math.min(100, Math.max(0, (used / total) * 100)) : 0;
+      const fmt = (n) => Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
       return [{
         key: "balance",
         label: "AStudio",
         window: { used_percent: pct, reset_at: null },
         // Hover detail: balance + sources + local consumption.
         hoverExtra: {
-          balance: formatCreditAmount(balance, { maximumFractionDigits: 0 }),
-          consumed: formatCreditAmount(consumed, { maximumFractionDigits: 0 }),
+          balance: fmt(balance),
+          consumed: fmt(consumed),
           turns: Number(data.astudio_consumed_turns) || 0,
           sources: (Array.isArray(data.astudio_points_breakdown) ? data.astudio_points_breakdown : [])
           .filter((e) => e && Number(e.balance) !== 0)
-          .map((e) => `${e.type || "?"}: ${formatCreditAmount(Number(e.balance), { maximumFractionDigits: 0 })}`)
+          .map((e) => `${e.type || "?"}: ${fmt(Number(e.balance))}`)
           .join(" ﾷ "),
         },
       }];
