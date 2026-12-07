@@ -10,6 +10,13 @@
 
 _（空）_
 
+## [1.51.0] - 2026-12-08
+
+- **MiniMax 新版牌价入表**：新增 MiniMax-M4 国际版牌价（input $0.80 / output $3.10 / cache hit $0.05）；MiniMax-M3.1-Flash 从首发价更新为当前国际版牌价（input $0.15 / output $0.60 / cache hit $0.015），消除旧版缓存命中价高估。
+- **Gemini 4 Antigravity serving-arm 计价覆盖**：Gemini 4 Neon/Carbon/Hydrogen 的 `-control` / `-tiered` Antigravity 后端变体现正确按基础 SKU 牌价计价，不再判为 unpriced；Antigravity 模型归一化新增 `minimal` 推理层级；`gpt-oss-120b` 排除 `-free` 后缀避免误计价。
+- **Kiro CLI 3.x 用量面板适配**：kiro-cli 3.x 需传 `--v2` 才能输出 V2 用量面板；旧版无此参数时自动回退，仅当 `--v2` 被明确拒绝时才重试无 v2 路径，避免每次刷新误启动 V3 会话；bonus credits 正则兼容 `Trial credits` 格式。
+- **Pet 精灵图流式读取守卫**：本地 API 流式输出 pet spritesheet 时文件消失或不可读不再导致服务器进程崩溃，改为安全销毁响应。
+
 ## [1.50.0] - 2026-12-05
 
 - **排行榜隐私门禁升级（服务端实时生效）**：公开榜单、用户详情、徽章与嵌入 SVG 全部改为读取实时隐私开关——关闭「公开上榜」立即从榜单、总数、名次中消失（不再等快照刷新），他人查看私密用户详情返回 404，本人不受影响；匿名上榜时榜单与详情一律不再返回真实昵称、头像、GitHub 链接和设备标识。服务端按实时开关过滤后才分页计数，榜单名次连续、总数不再混入隐藏用户。
