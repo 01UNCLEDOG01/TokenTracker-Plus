@@ -6,7 +6,7 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
-## [Unreleased]
+## [1.51.1] - 2026-12-08
 
 - **桌面宠物 hover 卡只显示你在限额页勾选的行**；macOS 菜单栏 Antigravity 从 1 个窗口扩到 4 个窗口（Claude 7d / Claude 5h / Gemini 7d / Gemini 5h）。把勾选行全部取消后，宠物卡按「一行都不要」处理，不再回落默认行。
 - **AStudio 限额卡口径修正**：有线上余额时用「累计授予 − 剩余余额」画进度条（两者来自同一接口）；余额没读到时只显示本地实际消耗文字，**不再画一条假的 0%**。窗口标签不再出现 `{{balance}}` 字面量，hover 明细补齐 i18n 占位符与数字格式。
