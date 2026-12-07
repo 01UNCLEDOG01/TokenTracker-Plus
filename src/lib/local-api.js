@@ -4120,7 +4120,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         "X-Content-Type-Options": "nosniff",
       });
       if (method === "HEAD") res.end();
-      else fs.createReadStream(pet.spritesheetPath).pipe(res);
+      else {
+        // An unhandled "error" event on the source stream would crash the process.
+        const stream = fs.createReadStream(pet.spritesheetPath);
+        stream.on("error", (error) => res.destroy(error));
+        stream.pipe(res);
+      }
       return true;
     }
 
