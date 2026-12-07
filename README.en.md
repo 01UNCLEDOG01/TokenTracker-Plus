@@ -257,8 +257,8 @@ The repo supports **59 AI coding tools** (from `SUPPORTED_PROVIDERS` in `src/com
 | **Mistral** | Official quota integration |
 | **MiniMax Code (OAuth)** | OAuth lane integration |
 | **OpenCode Go** | Reworked quota import (local CLI key bridge) |
-| **TeleAgent (Telecom desktop app)** | Reads the official points API using the local login state: per-pool remaining/used points and reset times; credentials are decrypted locally via DPAPI and never sent to third parties |
-| **AStudio (iFLYTEK desktop app)** | Local billing database as ground truth, corrected by the official balance API: points balance and source breakdown, consumed points and settled turns; keeps local consumption and prompts re-login when the session expires |
+| **TeleAgent (Telecom desktop app)** | Reads the official points API using the local login state: per-pool remaining/used points and reset times; credentials are decrypted locally via DPAPI and never sent to third parties; the gateway model is anonymized as routed-model — name the pricing model in Settings (e.g. xing4.1-preview) |
+| **AStudio (iFLYTEK desktop app)** | Local billing database as ground truth, corrected by the official balance API: points balance and source breakdown, consumed points and settled turns; keeps local consumption and prompts re-login when the session expires; the conversation lane reads threads and token detail from the local session db into the sessions and usage pages |
 
 ---
 

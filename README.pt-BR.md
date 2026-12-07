@@ -96,8 +96,8 @@
 | **Mistral** | Integração oficial de cotas |
 | **MiniMax Code (OAuth)** | Integração pela lane OAuth |
 | **OpenCode Go** | Reforma da importação de cotas (ponte com a chave CLI local) |
-| **TeleAgent (desktop da China Telecom)** | Lê a API oficial de pontos com o estado de login local: pontos restantes/usados por pool e horários de renovação; credenciais descriptografadas localmente via DPAPI, nunca enviadas a terceiros |
-| **AStudio (desktop da iFLYTEK)** | Banco de cobrança local como verdade, corrigido pela API oficial de saldo: saldo de pontos e detalhamento por origem, pontos consumidos e turnos liquidados; mantém o consumo local e pede novo login quando a sessão expira |
+| **TeleAgent (desktop da China Telecom)** | Lê a API oficial de pontos com o estado de login local: pontos restantes/usados por pool e horários de renovação; credenciais descriptografadas localmente via DPAPI, nunca enviadas a terceiros; o modelo do gateway é anonimizado como routed-model — nomeie o modelo de precificação em Configurações (ex.: xing4.1-preview) |
+| **AStudio (desktop da iFLYTEK)** | Banco de cobrança local como verdade, corrigido pela API oficial de saldo: saldo de pontos e detalhamento por origem, pontos consumidos e turnos liquidados; mantém o consumo local e pede novo login quando a sessão expira; a conversation lane lê tópicos e detalhamento de tokens do banco de sessões local para as páginas de sessões e uso |
 
 ## ⚡ Início rápido
 
