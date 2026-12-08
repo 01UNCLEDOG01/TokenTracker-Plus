@@ -2922,6 +2922,72 @@ function hasAntigravityWindow(limits) {
   return Boolean(limits?.primary_window || limits?.secondary_window || limits?.tertiary_window || limits?.quaternary_window);
 }
 
+// ── Antigravity partial-window merge (2026-12-08 review) ────────────────────
+// The Cloud Code quota summary can return a PARTIAL bucket set: a free-tier
+// account currently comes back with only the "3p-*" (Claude) group while the
+// Gemini buckets live in the same payload the local IDE language server sees.
+// Adopting that remote payload wholesale short-circuits the IDE path and the
+// Gemini windows silently disappear (macOS 2-row vs Windows 4-row). Fill the
+// gaps from the local language server when one is reachable; the remote values
+// stay authoritative for the windows it did return.
+
+function antigravityWindowsCount(limits) {
+  return [limits?.primary_window, limits?.secondary_window, limits?.tertiary_window, limits?.quaternary_window]
+    .filter(Boolean).length;
+}
+
+async function antigravityIdeWindowFill({
+  budgetedTimeoutMs,
+  requestFn,
+  signal,
+}) {
+  const processInfo = await detectAntigravityProcess({
+    commandRunner: null,
+    home: os.homedir(),
+    platform: process.platform,
+    timeoutMs: budgetedTimeoutMs(ANTIGRAVITY_PROCESS_SCAN_TIMEOUT_MS),
+    signal,
+  });
+  if (!processInfo?.configured || !processInfo.workingPort && !processInfo.httpsPort && !processInfo.httpPort) return null;
+  const quotaTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_LOCAL_REQUEST_TIMEOUT_MS);
+  if (quotaTimeoutMs <= 0) return null;
+  const request = async (scheme, port) => requestLocalJson({
+    scheme,
+    port,
+    path: "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+    body: antigravityDefaultBody(),
+    csrfToken: processInfo.csrfToken,
+    timeoutMs: quotaTimeoutMs,
+    requestFn,
+    signal,
+  });
+  let payload = null;
+  const ports = [
+    ["https", processInfo.httpsPort],
+    ["http", processInfo.httpPort],
+  ].filter(([, port]) => Number.isFinite(port) && port > 0);
+  for (const [scheme, port] of ports) {
+    try { payload = await request(scheme, port); break; } catch { /* next port */ }
+  }
+  if (!payload) return null;
+  try {
+    return normalizeAntigravityQuotaSummary(payload);
+  } catch {
+    return null;
+  }
+}
+
+// Fill only the missing windows; the remote row keeps its own reset time and
+// percent so a fresher remote reading never gets overwritten by the IDE.
+function antigravityMergeWindowGaps(remote, ideFill) {
+  if (!ideFill) return remote;
+  const merged = { ...remote };
+  for (const key of ["primary_window", "secondary_window", "tertiary_window", "quaternary_window"]) {
+    if (!merged[key] && ideFill[key]) merged[key] = ideFill[key];
+  }
+  return merged;
+}
+
 function normalizeAntigravityCachedLimits(raw, { nowMs = Date.now() } = {}) {
   const cachedAtMs = parseTimeMs(raw?.cached_at);
   if (!Number.isFinite(cachedAtMs)) return null;
@@ -4758,6 +4824,17 @@ async function antigravityUnavailableResult({ home, nowMs, platform, securityRun
  * site passed it as a TOTAL budget: one 15s budget bought 15s remote + 4s ps + 4s lsof
  * + 15s per probed port + 15s per local RPC (~83s for a single port).
  */
+// Wrap the IDE gap-fill so a slow or broken language server can never fail the
+// whole provider: any error or budget exhaustion returns the remote as-is.
+async function antigravityMergeWindowGapsWrap({ budgetedTimeoutMs, requestFn, signal, merge }) {
+  try {
+    const ideFill = await antigravityIdeWindowFill({ budgetedTimeoutMs, requestFn, signal });
+    return merge(ideFill);
+  } catch {
+    return merge(null);
+  }
+}
+
 async function fetchAntigravityLimits({
   home,
   commandRunner,
@@ -4839,8 +4916,20 @@ async function fetchAntigravityLimits({
         remoteTimeoutMs,
       );
       if (remote?.configured && !remote.error && hasAntigravityWindow(remote)) {
-        writeAntigravityLimitsCache(remote, { home, nowMs });
-        return remote;
+        // A partial remote payload (free-tier accounts currently get only the
+        // Claude "3p-*" buckets) must not short-circuit the local IDE language
+        // server, which still sees the Gemini buckets. Fill the gaps; when the
+        // IDE is unreachable this stays exactly the remote payload.
+        const filled = antigravityWindowsCount(remote) < 4
+          ? await antigravityMergeWindowGapsWrap({
+              budgetedTimeoutMs,
+              requestFn,
+              signal,
+              merge: (ideFill) => antigravityMergeWindowGaps(remote, ideFill),
+            })
+          : remote;
+        writeAntigravityLimitsCache(filled, { home, nowMs });
+        return filled;
       }
     } catch (error) {
       remoteError = error;
