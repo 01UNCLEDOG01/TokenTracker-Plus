@@ -11,6 +11,12 @@ DO $preflight$ BEGIN
   END IF;
 END $preflight$;
 
+-- Supabase's service_role has no SELECT on auth.users by default, while the
+-- self-host RPCs (e.g. cloud_issue_device_token / cloud_membership) check
+-- user existence through auth.users. Without this grant every service-role
+-- PostgREST RPC call fails with 42501 and Edge Functions surface it as 503.
+GRANT SELECT ON auth.users TO service_role;
+
 CREATE TABLE IF NOT EXISTS public.tokentracker_self_host_installations (
   step text PRIMARY KEY,
   checksum text NOT NULL,

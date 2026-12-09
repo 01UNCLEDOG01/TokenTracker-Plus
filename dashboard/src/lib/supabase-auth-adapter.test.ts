@@ -55,7 +55,26 @@ describe("Supabase frontend adapter and provider detection", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
     delete (window as any).__TOKENTRACKER_RUNTIME_CONFIG__;
+  });
+
+  it("reflects the providers GoTrue actually enables instead of the build default", async () => {
+    vi.stubEnv("VITE_SUPABASE_URL", "https://myproj.supabase.co");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "sb_publishable_abc123_XYZ");
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        external: { github: true, google: false, email: true, phone: false, anonymous_users: false },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cfg = await import("./insforge-config");
+    const client: any = await cfg.ensureInsforgeClient();
+    const { data } = await client.auth.getPublicAuthConfig();
+    expect(data.oAuthProviders).toEqual(["github"]);
+    // jsdom runs on localhost, so the adapter dials the loopback proxy.
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${window.location.origin}/api/cloud/supabase/auth/v1/settings`);
   });
 
   it("recognizes Supabase publishable keys and .supabase.co URLs while rejecting sb_secret_", () => {
@@ -111,6 +130,10 @@ describe("Supabase frontend adapter and provider detection", () => {
     const client: any = await cfg.ensureInsforgeClient();
     expect(client).toBeTruthy();
     expect(client.provider).toBe("supabase");
+    // Regression: the Supabase-backed client carries a provider suffix in its
+    // identity; isCurrentInsforgeClient must accept it or every sign-in is
+    // rejected with "instance changed".
+    expect(cfg.isCurrentInsforgeClient(client)).toBe(true);
 
     const loginRes = await client.auth.signInWithPassword({ email: "dev@example.com", password: "secret" });
     expect(loginRes.data.user.id).toBe("user-1");
@@ -126,5 +149,15 @@ describe("Supabase frontend adapter and provider detection", () => {
       provider: "github",
       options: { redirectTo: "tokentracker://auth/callback", skipBrowserRedirect: true },
     });
+
+    // A runtime instance switch must also invalidate a Supabase-backed client.
+    window.__TOKENTRACKER_RUNTIME_CONFIG__ = {
+      baseUrl: "https://other.supabase.co",
+      anonKey: "sb_publishable_other",
+    } as any;
+    const replacement: any = await cfg.ensureInsforgeClient();
+    expect(replacement).not.toBe(client);
+    expect(cfg.isCurrentInsforgeClient(client)).toBe(false);
+    expect(cfg.isCurrentInsforgeClient(replacement)).toBe(true);
   });
 });

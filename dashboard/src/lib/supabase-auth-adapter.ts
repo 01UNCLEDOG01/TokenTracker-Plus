@@ -241,6 +241,25 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         return { data, error };
       },
       async getPublicAuthConfig() {
+        // Ask GoTrue which providers are actually enabled instead of trusting a
+        // build-time default: the login card must not offer a provider the
+        // project has disabled (e.g. Google while only GitHub is configured).
+        try {
+          const res = await fetch(`${root}/auth/v1/settings`, {
+            headers: { apikey: config.anonKey, Accept: "application/json" },
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const settings = await res.json();
+            const external = settings && typeof settings.external === "object" ? settings.external : {};
+            const providers = Object.keys(external).filter(
+              (name) => external[name] === true && !["email", "phone", "anonymous_users"].includes(name),
+            );
+            return { data: { oAuthProviders: providers }, error: null };
+          }
+        } catch {
+          /* fall back to the build-time provider list below */
+        }
         return {
           data: {
             oAuthProviders: readOAuthProviders(),

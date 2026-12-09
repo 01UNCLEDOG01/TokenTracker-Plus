@@ -128,6 +128,15 @@ async function startSupabaseSandbox(slugsToLoad) {
         return;
       }
 
+      if (url.pathname === "/auth/v1/authorize" && req.method === "GET") {
+        // GoTrue answers with a 302 to the provider; the body is only a
+        // fallback link. The local proxy must forward Location or browsers
+        // render that body instead of continuing the login.
+        res.writeHead(302, { Location: "https://github.com/login/oauth/authorize?client_id=sandbox" });
+        res.end('<a href="https://github.com/login/oauth/authorize?client_id=sandbox">Found</a>.');
+        return;
+      }
+
       if (url.pathname === "/auth/v1/user" && req.method === "GET") {
         const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
         const parts = token.split(".");
@@ -578,4 +587,13 @@ test("Supabase PGlite end-to-end: ES256 auth, device flow, Raccoon ingest, summa
   assert.equal(authProxyJson.refresh_token, `sb_rt_rot_${owner}`);
   const cookiesSaved = JSON.parse(fs.readFileSync(path.join(trackerDir, "relay-cookies.json"), "utf8"));
   assert.ok(JSON.stringify(cookiesSaved).includes(`sb_rt_rot_${owner}`));
+
+  // OAuth authorize redirects must survive the proxy: without Location the
+  // system browser would render the 302 body instead of opening GitHub.
+  const authorizeRes = await sandbox.rawFetch(
+    `http://127.0.0.1:${proxyPort}/api/cloud/supabase/auth/v1/authorize?provider=github`,
+    { headers: { Origin: `http://127.0.0.1:${proxyPort}` }, redirect: "manual" },
+  );
+  assert.equal(authorizeRes.status, 302);
+  assert.equal(authorizeRes.headers.get("location"), "https://github.com/login/oauth/authorize?client_id=sandbox");
 });
