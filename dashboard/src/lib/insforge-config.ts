@@ -136,13 +136,27 @@ export function resetInsforgeClientForInstanceChange() {
   clientIdentity = "";
   restoreBlocked = true;
   clearSdkBrowserStorage();
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(INSFORGE_INSTANCE_CHANGED_EVENT));
+  // Don't fire INSFORGE_INSTANCE_CHANGED_EVENT — the dashboard handles
+  // instance changes silently by re-fetching runtime config.
 }
 export function shouldRestoreInsforgeSession(): boolean { return !restoreBlocked; }
 export function allowInsforgeSessionRestore(): void { restoreBlocked = false; }
 export function isCurrentInsforgeClient(client: unknown): boolean {
   const config = getInsforgeConfiguration();
-  return hasInsforgeCloudBackend(config) && client === insforgeClientSingleton && clientIdentity === `${config.baseUrl}\0${config.anonKey}`;
+  if (!hasInsforgeCloudBackend(config) || client !== insforgeClientSingleton) return false;
+  // The Supabase adapter is stored with a provider suffix so the identity also
+  // changes when both providers share a base URL/key pair. This check must use
+  // the same form, otherwise every Supabase client is judged stale and auth
+  // calls surface "instance changed".
+  const provider = detectCloudProvider({
+    baseUrl: config.baseUrl,
+    anonKey: config.anonKey,
+    cloudProvider: (config as { cloudProvider?: string }).cloudProvider,
+  });
+  const expectedIdentity = provider === "supabase"
+    ? `${config.baseUrl}\0${config.anonKey}\0supabase`
+    : `${config.baseUrl}\0${config.anonKey}`;
+  return clientIdentity === expectedIdentity;
 }
 
 export function getOrCreateInsforgeClient(): InsforgeClient | null {

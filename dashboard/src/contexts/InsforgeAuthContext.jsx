@@ -93,6 +93,9 @@ export function InsforgeAuthProvider({ children }) {
       clearCloudDeviceSession();
       clearLocalApiAuthToken();
       clearCloudPromptBackendState();
+      // Instance changed: reload to fetch fresh runtime config so the
+      // login flow uses the correct backend URL.
+      window.location.reload();
     };
     window.addEventListener(INSFORGE_INSTANCE_CHANGED_EVENT, changed);
     return () => window.removeEventListener(INSFORGE_INSTANCE_CHANGED_EVENT, changed);

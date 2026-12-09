@@ -4039,6 +4039,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     const selectedRuntime = getRuntime();
     const callerInstance = req.headers?.["x-tokentracker-instance"];
     if (callerInstance && normalizeInstanceBaseUrl(callerInstance) !== selectedRuntime.baseUrl) {
+      // Instance changed: serve the fresh runtime config so the dashboard
+      // re-fetches and sends the correct header on subsequent requests.
+      if (p === "/api/runtime-config.js") {
+        const descriptor = { baseUrl: normalizeInstanceBaseUrl(selectedRuntime.baseUrl) || "",
+          anonKey: selectedRuntime.configurationError ? null : selectedRuntime.anonKey,
+          ...(selectedRuntime.cloudProvider ? { cloudProvider: selectedRuntime.cloudProvider } : {}),
+          dashboardUrl: normalizeInstanceBaseUrl(selectedRuntime.dashboardUrl) || "", configurationError: selectedRuntime.configurationError,
+          localHistory: !normalizeInstanceBaseUrl(selectedRuntime.baseUrl),
+          localOnly: !normalizeInstanceBaseUrl(selectedRuntime.baseUrl) };
+        res.writeHead(200, { "Content-Type": "application/javascript", "Cache-Control": "no-store" });
+        res.end("window.__TOKENTRACKER_RUNTIME_CONFIG__=" + JSON.stringify(descriptor) + ";");
+        return true;
+      }
       json(res, { code: "instance_changed", error: "The configured backend instance changed. Reload and sign in again." }, 409);
       return true;
     }
@@ -4348,6 +4361,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           "Content-Type": upstream.headers.get("content-type") || "application/json",
           "Cache-Control": "no-store",
           "X-TT-Cloud-Proxy": "1",
+          // OAuth authorize answers 302 to the provider. Without Location the
+          // browser stays on the proxy URL and renders the bare redirect body
+          // ("<a href=...>Found</a>.") instead of continuing the login.
+          ...(upstream.headers.get("location") ? { Location: upstream.headers.get("location") } : {}),
         });
         res.end(resBody);
       } catch (error) {
