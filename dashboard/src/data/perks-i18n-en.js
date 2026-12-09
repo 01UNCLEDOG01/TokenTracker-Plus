@@ -207,21 +207,39 @@ export const PERKS_EN = {
   },
   qoder_cn: {
     name: "Qoder CN (China edition)",
-    badge: "⚠️ HungerG free until Nov 30, 24:00 · daily 100 credits for paid/trial users · ¥28 new-user gift cards",
+    badge: "⚠️ HungerG free until Nov 30, 24:00 · daily 100 credits for paid/trial users · gift cards on separate card",
     description:
-      "Alibaba-family Qoder China edition (qoder.cn). Since 2026-11-19 10:00 Beijing time, the daily 100-credit claim (valid 30 days from receipt) is limited to individual Pro/Ultra/Pro+ subscribers, membership-card holders and trial users; free users are excluded. New users get **300 credits + a two-week Pro trial** on first login. **HungerG is free from 2026-11-23 24:00 through 2026-11-30 24:00 Beijing time for all new and existing individual users, including free, membership-card and zero-balance accounts; calls consume no Credits** (official event page checked 2026-11-30). It works only in Qoder CN and Qoder CN IDE, not JetBrains, CLI, Wake, Cloud Agents, mobile or web. After the event, the published multiplier applies; peak-hour queues may still occur. The referral campaign resumed 2026-11-11 (three tiers: 50 / 100 / 1,000 credits). **New-user gift-card campaign (verified on the official event page 2026-11-24, runs 2026-11-20 12:00 → 2026-12-21 23:59)**: individual new users who register within the campaign window can, after completing on-product feature tasks and meeting activity-day requirements in the desktop client, claim **a ¥10 Tmall supermarket card and a ¥18 coffee voucher**; the two are independent and can be stacked, each capped at one per user. Claim path: desktop client → Settings → Benefits Center; **gift cards are daily-limited — if the day's quota runs out, the claim window reopens next day at 10:00 (Beijing time) with the qualification kept**; redemption closes 2026-12-25 23:59 — the coffee voucher must be used the same day it is redeemed, the Tmall card is valid until 2030-05.",
+      "Alibaba-family Qoder China edition (qoder.cn). Since 2026-11-19 10:00 Beijing time, the daily 100-credit claim (valid 30 days from receipt) is limited to individual Pro/Ultra/Pro+ subscribers, membership-card holders and trial users; free users are excluded. New users get **300 credits + a two-week Pro trial** on first login. **HungerG is free from 2026-11-23 24:00 through 2026-11-30 24:00 Beijing time for all new and existing individual users, including free, membership-card and zero-balance accounts; calls consume no Credits** (official event page checked 2026-11-30). It works only in Qoder CN and Qoder CN IDE, not JetBrains, CLI, Wake, Cloud Agents, mobile or web. After the event, the published multiplier applies; peak-hour queues may still occur. The referral campaign resumed 2026-11-11 (three tiers: 50 / 100 / 1,000 credits). The ¥28 new-user gift-card campaign (2026-11-20 → 2026-12-21) lives on the separate \u201cQoder CN (New-User Gift Cards)\u201d card.",
     tips:
-      "HungerG ends at 2026-11-30 24:00 Beijing time. Daily 100 credits remain paid/trial-only. New-user gift cards: claim under desktop Settings → Benefits Center; the coffee voucher must be used on the redemption day, and the Tmall card is valid until 2030-05.",
-    tags: ["Alibaba family", "Direct CN access", "HungerG limited free", "Daily claim", "New-user gift cards"],
+      "HungerG ends at 2026-11-30 24:00 Beijing time. Daily 100 credits remain paid/trial-only; see the separate gift-card card for the ¥10 Tmall + ¥18 coffee vouchers.",
+    tags: ["Alibaba family", "Direct CN access", "HungerG limited free", "Daily claim"],
+  },
+  qoder_cn_gift: {
+    name: "Qoder CN (New-User Gift Cards)",
+    badge: "¥28 new-user gift cards (¥10 Tmall + ¥18 coffee · until Dec 21)",
+    description:
+      "Qoder CN limited-time new-user gift-card campaign (verified on the official event page 2026-11-24, runs 2026-11-20 12:00 → 2026-12-21 23:59): individual new users who register within the campaign window can, after completing on-product feature tasks and meeting activity-day requirements in the desktop client, claim **a ¥10 Tmall supermarket card and a ¥18 coffee voucher**; the two are independent and can be stacked, each capped at one per user. Daily credits and archived free-model offers live on the main \u201cQoder CN (China edition)\u201d card.",
+    tips:
+      "Claim under desktop Settings → Benefits Center; gift cards are daily-limited — if a day's quota runs out, the window reopens next day at 10:00 Beijing time. Redemption closes 2026-12-25 23:59; use the coffee voucher the same day, Tmall card valid until 2030-05.",
+    tags: ["Alibaba family", "Direct CN access", "New-user gift cards", "Until 12-21"],
   },
   monkeycode: {
     name: "MonkeyCode AI Development Platform",
-    badge: "5,000 signup credits + 100 daily check-in + 5,000 per invite (max 10 invites)",
+    badge: "100 daily check-in + 5,000 per invite (max 10 invites) · signup 5,000 on separate card",
     description:
-      "Chaitin's all-in-one AI office & development platform (web, desktop and mobile clients; AGPL open-source edition available for self-hosting). **Benefits (verified on the official credits guide, 2026-11-24)**: **new users get 5,000 initial credits** (policy change effective 2026-11-11); **daily check-in grants 100 credits** (credits never expire); **inviting a friend who registers and activates grants 5,000 credits per person, up to 10 invites — a 50,000-credit cap**, credited in real time. Credits are spent **in-product** to unlock top-tier model APIs (GLM-5.1, DeepSeek v4 Pro, etc.). ⚠️ **since 2026-11-11, basic users no longer get a passive daily allowance** (Pro/Ultimate subscribers are unaffected); the base cloud servers and AI models are free forever — credits are optional and only unlock extra non-free resources. Other paths: bug feedback 2,000–3,000 credits, community events and project showcases up to 100,000 (see the official guide). **No open API endpoint — credits cannot be reverse-proxied into third-party clients.**",
+      "Chaitin's all-in-one AI office & development platform (web, desktop and mobile clients; AGPL open-source edition available for self-hosting). **Benefits (verified 2026-12-05)**: **daily check-in grants 100 credits** (credits never expire); **inviting a friend who registers and activates grants 5,000 credits per person, up to 10 invites — a 50,000-credit cap**, credited in real time. For the 5,000 new-user signup grant see the separate \u201cMonkeyCode (New-User Perks)\u201d card. Credits are spent **in-product** to unlock top-tier model APIs (GLM-5.1, DeepSeek v4 Pro, etc.). ⚠️ **since 2026-11-11, basic users no longer get a passive daily allowance** (Pro/Ultimate subscribers are unaffected); the base cloud servers and AI models are free forever. **No open API endpoint — credits cannot be reverse-proxied into third-party clients.**",
     tips:
-      "Site: https://monkeycode-ai.com. Check-in entry: client “Today's quota → Earn credits”. The invite link is attached to this card (5,000 credits each side per successful invite, 10-invite cap per account). Credits never expire; the 5,000 signup credit applies to registrations from 2026-11-11 on.",
+      "Site: https://monkeycode-ai.com. Check-in entry: client \u201cToday's quota → Earn credits\u201d. Credits never expire.",
     tags: ["By Chaitin", "AI office platform", "Daily check-in", "Invite cap 50k"],
+  },
+  monkeycode_once: {
+    name: "MonkeyCode (New-User Perks)",
+    badge: "5,000 signup credits for new users (≈¥20 · never expires)",
+    description:
+      "Chaitin's MonkeyCode AI Development Platform new-user grant (verified 2026-12-05): **since 2026-11-11, new users receive 5,000 initial credits (≈¥20, never expire)**, spent in-product on top-tier model APIs. For the 100 daily check-in and invite rewards see the main \u201cMonkeyCode AI Development Platform\u201d card.",
+    tips:
+      "Applies to new registrations from 2026-11-11 on; credits never expire.",
+    tags: ["By Chaitin", "New-user bonus", "5,000 credits", "Never expires"],
   },
   ekhos: {
     name: "EKHOS AI",
@@ -268,12 +286,21 @@ export const PERKS_EN = {
   },
   mobileclaw: {
     name: "China Mobile Cloud MobileClaw",
-    badge: "Double-11 campaign: 1M tokens daily · 10M monthly · 25M for new users",
+    badge: "Double-11 campaign: 1M tokens daily · 10M monthly · 25M new-user on separate card",
     description:
-      "China Mobile Cloud (ecloud.10086.cn) MobileClaw Double-11 campaign (until 2026-12-31, verified by AIHOT 11-16/19): **daily login grants 1M tokens (up to 55 claims during the campaign) + monthly login grants 10M tokens (twice, in Nov and Dec) + new users with ID verification get 25M tokens**. Free-tier models: DeepSeek V4.1 Flash and GLM-5.3-Flash (valued conservatively at input list rates in the audit table). **ID verification required, desktop client only, Hohhot resource pool**; each grant expires 30 days after claiming; in-product use only.",
+      "China Mobile Cloud (ecloud.10086.cn) MobileClaw Double-11 campaign (until 2026-12-31, verified 2026-12-05): **daily login grants 1M tokens (up to 55 claims during the campaign, ≈¥1.50/day) + monthly login grants 10M tokens (twice, in Nov and Dec, ≈¥15/month)**. For the 25M new-user grant see the separate \u201cChina Mobile Cloud MobileClaw (New-User ID Verified)\u201d card. Free-tier models: DeepSeek V4.1 Flash and GLM-5.3-Flash (valued conservatively at input list rates in the audit table). **ID verification required, desktop client only, Hohhot resource pool**; each grant expires 30 days after claiming; in-product use only.",
     tips:
       "Campaign page: https://ecloud.10086.cn/mobilecloud/act/2026-double11; claim via the desktop client after ID verification; the offer ends with the campaign.",
     tags: ["China Mobile Cloud", "Daily token grant", "ID verification", "Desktop only", "Until 12-31"],
+  },
+  mobileclaw_once: {
+    name: "China Mobile Cloud MobileClaw (New-User ID Verified)",
+    badge: "25M tokens for verified new users (≈¥37.50 · valid 30 days · until Dec 31)",
+    description:
+      "China Mobile Cloud (ecloud.10086.cn) MobileClaw Double-11 new-user campaign (until 2026-12-31, verified 2026-12-05): **new users with real-name ID verification get 25M tokens in the desktop client** (≈¥37.50 at ¥1.50/M conservative list rate; expires 30 days after claiming, in-product use only). Daily 1M and monthly 10M grants live on the main \u201cChina Mobile Cloud MobileClaw\u201d card.",
+    tips:
+      "Campaign page: https://ecloud.10086.cn/mobilecloud/act/2026-double11; requires ID verification, desktop client only, Hohhot resource pool.",
+    tags: ["China Mobile Cloud", "New-user verified", "25M tokens", "Desktop only", "Until 12-31"],
   },
   assemblyai: {
     badge: "$50 free speech-API credit on signup (no credit card)",

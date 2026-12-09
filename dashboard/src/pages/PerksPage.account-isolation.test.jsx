@@ -54,14 +54,14 @@ describe("PerksPage account isolation", () => {
       await waitFor(() => expect(screen.getByPlaceholderText(/搜索服务商/)).toBeInTheDocument());
     };
 
-    // A signs in and claims MobileClaw's daily offer.
+    // A signs in and claims MobileClaw's daily card.
     await switchTo("user-a");
     fireEvent.change(screen.getByPlaceholderText(/搜索服务商/), { target: { value: "MobileClaw" } });
     await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]')).toBeTruthy());
     fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "今日未领取 · 标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(stored("user-a")?.providers["mobileclaw-daily"].daily.count).toBe(1);
+    expect(stored("user-a")?.providers.mobileclaw.daily.count).toBe(1);
 
     // Log out: A's in-memory state must be cleared before B signs in.
     await switchTo(null);
@@ -70,21 +70,21 @@ describe("PerksPage account isolation", () => {
     // B signs in: A's claim must not be in B's state or storage.
     await switchTo("user-b");
     await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]')).toBeTruthy());
-    expect(stored("user-b")?.providers?.["mobileclaw-daily"]).toBeUndefined();
+    expect(stored("user-b")?.providers?.mobileclaw).toBeUndefined();
     fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "今日未领取 · 标记已领取" })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "今日未领取 · 标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(stored("user-b")?.providers["mobileclaw-daily"].daily.count).toBe(1);
-    expect(stored("user-a")?.providers["mobileclaw-daily"].daily.count).toBe(1);
+    expect(stored("user-b")?.providers.mobileclaw.daily.count).toBe(1);
+    expect(stored("user-a")?.providers.mobileclaw.daily.count).toBe(1);
 
     // A returns: A's own mark is restored, B's claim is not merged in.
     await switchTo("user-a");
     await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]')).toBeTruthy());
     fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "今日已领取（{{date}}）" })).toBeDisabled();
-    expect(stored("user-a")?.providers["mobileclaw-daily"].daily.count).toBe(1);
-    expect(stored("user-b")?.providers["mobileclaw-daily"].daily.count).toBe(1);
+    expect(stored("user-a")?.providers.mobileclaw.daily.count).toBe(1);
+    expect(stored("user-b")?.providers.mobileclaw.daily.count).toBe(1);
     // The legacy global key is not the account ledger.
     expect(localStorage.getItem("tokentracker.perks.claims.v3")).toBeNull();
   });

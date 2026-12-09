@@ -473,103 +473,80 @@ export const PERK_PROVIDERS = [
     "category": [
       "featured",
       "client",
-      "daily_claim"
+      "daily_claim",
+      "monthly_claim"
     ],
-    "offers": [
-      {
-        "offerId": "codearts-new-user",
-        "providerId": "huawei_codearts",
-        "title": "新用户注册 300 积分",
-        "titleEn": "300 new-user points",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 300,
-        "unit": "积分",
-        "estimateYuan": 14.7,
-        "validForDays": 30,
-        "status": "active",
-        "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "codearts-student",
-        "providerId": "huawei_codearts",
-        "title": "学生认证一次性 4,000 积分",
-        "titleEn": "4,000 points after student verification",
-        "kind": "student",
-        "claimCycle": "once",
-        "eligibility": "student",
-        "amount": 4000,
-        "unit": "积分",
-        "estimateYuan": 196,
-        "validForDays": 90,
-        "endsAt": "2026-12-31T23:59:59+08:00",
-        "status": "active",
-        "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "codearts-daily",
-        "providerId": "huawei_codearts",
-        "title": "免费档每日签到 50 积分",
-        "titleEn": "50 points on the free-tier daily check-in",
-        "kind": "free",
-        "claimCycle": "daily",
-        "eligibility": "none",
-        "amount": 50,
-        "unit": "积分",
-        "estimateYuan": 2.45,
-        "status": "active",
-        "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "codearts-contest",
-        "providerId": "huawei_codearts",
-        "title": "Skill 创新赛报名福利（2,000 + 新开通 3,000 积分）",
-        "titleEn": "Skill contest signup (2,000 + 3,000 new-service points)",
-        "kind": "contest",
-        "claimCycle": "once",
-        "eligibility": "contest",
-        "amount": 5000,
-        "unit": "积分",
-        "estimateYuan": 245,
-        "endsAt": "2026-12-05T23:59:59+08:00",
-        "status": "ended",
-        "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "codearts-paid-plan",
-        "providerId": "huawei_codearts",
-        "title": "付费套餐积分（畅享版 ¥98/月 = 2,000 分）",
-        "titleEn": "Paid plan credits (¥98/month = 2,000 points)",
-        "kind": "paid_promotion",
-        "claimCycle": "none",
-        "eligibility": "paid",
-        "amount": 2000,
-        "unit": "积分",
-        "estimateYuan": null,
-        "status": "active",
-        "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "新户 300 + 学生 4000 + 每日签到 50（免费档；付费档 100–150）",
+    "badge": "每日签到 50（免费档；付费档 100–150）· 另有新户/学生独立卡",
     "badgeType": "rose",
     "tags": [
       "华为云",
       "代码智能体",
-      "每日签到100",
-      "学生认证4000"
+      "每日签到50",
+      "免费档按日计",
+      "另有新户学生卡"
     ],
-    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。**2026-11-30 官方页与站主端内截图核对**：新用户注册送 **300 积分**（30 天有效）；完成学生认证一次性领 **4,000 积分**（90 天有效，活动至 2026-12-31）；每日签到按套餐分档：个人体验版/轻享版 **50 积分**，畅享版/优享版 **100 积分**，尊享版 **150 积分**，当日领取当日有效。**站主当前账号截图显示每日签到 100 积分、今日已领，但该账号属付费档；免费档按 50 分/日核算估值**（付费套餐权益不计入免费领取账本）。Skill 创新赛报名一次性 **2,000 积分**，报名后新开通服务再加 **3,000 积分**，赛期每日签到 **100 积分**，活动至 2026-12-05 23:59，积分有效至 2026-12-26。邀请奖励与历史套餐额度以端内积分明细为准。",
-    "tips": "支持 IDE 插件、桌面端、网页端与小程序；每日签到为 50 / 100 / 150 三档（免费档 50、付费档 100–150），估值按免费档 50 分/日。签到入口在「活动福利」，当日领取当日有效；Skill 赛积分统一有效至 2026-12-26。",
+    "description": "华为云推出的真实软件工程 AI 编码智能体（积分计费）。**2026-12-05 官方页与站主端内截图核对**：每日签到按套餐分档：个人体验版/轻享版 **50 积分**，畅享版/优享版 **100 积分**，尊享版 **150 积分**，当日领取当日有效。**站主当前账号截图显示每日签到 100 积分、今日已领，但该账号属付费档；免费档按 50 分/日核算估值（¥2.45/日 ≈ ¥73.50/月）**（付费套餐权益畅享版 ¥98/月 = 2,000 分不计入免费领取账本）。月度领取开关用于按月跟踪周期活动；新用户注册 300 积分（30 天有效）见「华为 CodeArts Agent（新户福利）」卡，学生认证 4,000 积分（90 天有效，活动至 2026-12-31）见「华为 CodeArts Agent（学生认证）」卡。Skill 创新赛活动已于 2026-12-05 23:59 结束（已领积分有效至 2026-12-26）。邀请奖励与历史套餐额度以端内积分明细为准。",
+    "tips": "支持 IDE 插件、桌面端、网页端与小程序；每日签到为 50 / 100 / 150 三档（免费档 50、付费档 100–150），估值按免费档 50 分/日。签到入口在「活动福利」，当日领取当日有效；Skill 赛已结束（积分有效至 2026-12-26）。",
     "inviteUrl": "https://devcloud.cn-north-4.huaweicloud.com/chat?source=dmzntgwlb&sourcead=dmzntgwlb1&invitecode=INV-taWTH2T2JcL8d0esH15UMseSLiQN99qbfeb5Gp50u21Mt01_mokNPORaI_CxM_LrKuoTZOJThp9prEXpEqLKxJIQWyMC6hxkWSbV1qmMNFT6eQVyw-81VuMzAonD1G1z-NMbHhOWdDYCrxKsgZHxDHIuFrDivfsf0lorAf7go8L-Ug",
     "officialUrl": "https://www.huaweicloud.com/product/codearts.html",
     "hasInvite": true,
-    "checkedAt": "2026-11-30",
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html"
+  },
+  {
+    "id": "huawei_codearts_new",
+    "name": "华为 CodeArts Agent（新户福利）",
+    "sortNames": [
+      "HUAWEI YUN MADAO XINHU",
+      "CODEARTS AGENT NEW"
+    ],
+    "provider": "codearts",
+    "category": [
+      "client"
+    ],
+    "badge": "新用户注册送 300 积分（≈¥14.70 · 30 天有效）",
+    "badgeType": "blue",
+    "tags": [
+      "华为云",
+      "代码智能体",
+      "新人福利",
+      "30天有效"
+    ],
+    "description": "华为云 CodeArts Agent 新用户一次性福利（2026-12-05 官方页核对）：**新用户注册送 300 积分（按畅享版积分单价约 ¥14.70，到账后 30 天有效）**。每日签到与月度活动见「华为 CodeArts Agent (华为云码道)」卡，学生认证 4,000 积分见「华为 CodeArts Agent（学生认证）」卡。",
+    "tips": "支持 IDE 插件、桌面端、网页端与小程序；新户 300 积分在端内「活动福利」查看，注意 30 天有效期。",
+    "inviteUrl": "https://devcloud.cn-north-4.huaweicloud.com/chat?source=dmzntgwlb&sourcead=dmzntgwlb1&invitecode=INV-taWTH2T2JcL8d0esH15UMseSLiQN99qbfeb5Gp50u21Mt01_mokNPORaI_CxM_LrKuoTZOJThp9prEXpEqLKxJIQWyMC6hxkWSbV1qmMNFT6eQVyw-81VuMzAonD1G1z-NMbHhOWdDYCrxKsgZHxDHIuFrDivfsf0lorAf7go8L-Ug",
+    "officialUrl": "https://www.huaweicloud.com/product/codearts.html",
+    "hasInvite": true,
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html"
+  },
+  {
+    "id": "huawei_codearts_student",
+    "name": "华为 CodeArts Agent（学生认证）",
+    "sortNames": [
+      "HUAWEI YUN MADAO XUESHENG",
+      "CODEARTS AGENT STUDENT"
+    ],
+    "provider": "codearts",
+    "category": [
+      "big_quota",
+      "client"
+    ],
+    "badge": "学生认证一次性领 4,000 积分（90 天有效 · 至 2026-12-31）",
+    "badgeType": "rose",
+    "tags": [
+      "华为云",
+      "代码智能体",
+      "学生认证",
+      "90天有效",
+      "至12-31"
+    ],
+    "description": "华为云 CodeArts Agent 学生专项权益（2026-12-05 官方页核对）：**完成学生认证一次性领 4,000 积分（按畅享版积分单价约 ¥196，90 天有效，活动至 2026-12-31 23:59）**。需满足高校学生认证资格，不计入无条件默认可领；每日签到见「华为 CodeArts Agent (华为云码道)」卡，新户 300 积分见「华为 CodeArts Agent（新户福利）」卡。",
+    "tips": "请在 2026-12-31 23:59 前完成学生认证并在端内「活动福利」领取，积分自领取起 90 天有效。",
+    "officialUrl": "https://www.huaweicloud.com/product/codearts.html",
+    "hasInvite": false,
+    "endsAt": "2026-12-31T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://support.huaweicloud.com/offers-codeartsagent/codeartsagent_offers_0004.html"
   },
   {
@@ -1241,69 +1218,7 @@ export const PERK_PROVIDERS = [
       "client",
       "daily_claim"
     ],
-    "offers": [
-      {
-        "offerId": "qwenwork-new-user",
-        "providerId": "qwen_work",
-        "title": "新人注册 1,000 积分",
-        "titleEn": "1,000 new-user points",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 1000,
-        "unit": "积分",
-        "estimateYuan": 10,
-        "status": "active",
-        "sourceUrl": "https://qwenwork.cn",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qwenwork-daily",
-        "providerId": "qwen_work",
-        "title": "每日签到 100 积分",
-        "titleEn": "100 points on daily check-in",
-        "kind": "free",
-        "claimCycle": "daily",
-        "eligibility": "none",
-        "amount": 100,
-        "unit": "积分",
-        "estimateYuan": 1,
-        "status": "active",
-        "sourceUrl": "https://qwenwork.cn",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qwenwork-invite",
-        "providerId": "qwen_work",
-        "title": "邀请双方各 1,000 积分",
-        "titleEn": "1,000 points for both inviter and invitee",
-        "kind": "invite",
-        "claimCycle": "none",
-        "eligibility": "invite",
-        "amount": 1000,
-        "unit": "积分",
-        "estimateYuan": null,
-        "status": "active",
-        "sourceUrl": "https://qwenwork.cn",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qwenwork-minimax",
-        "providerId": "qwen_work",
-        "title": "MiniMax-M3.1-Flash 限时免费",
-        "titleEn": "MiniMax-M3.1-Flash limited free window",
-        "kind": "trial",
-        "claimCycle": "once",
-        "eligibility": "none",
-        "estimateYuan": null,
-        "startsAt": "2026-11-26T11:00:00+08:00",
-        "endsAt": "2026-12-02T23:59:59+08:00",
-        "status": "ended",
-        "sourceUrl": "https://docs.qwenwork.cn/activity/minimax-m3-1-flash-free",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "新户 1000 · 每日签到 100 · 邀请双方各 1000 · MiniMax 限免至 12-02",
+    "badge": "新户 1000（见独立卡）· 每日签到 100 · 邀请双方各 1000 · MiniMax 限免至 12-02",
     "badgeType": "success",
     "tags": [
       "阿里大厂",
@@ -1313,7 +1228,7 @@ export const PERK_PROVIDERS = [
       "打通钉钉",
       "MiniMax限免"
     ],
-    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。**2026-11-30 站主端内实测：新用户注册合计获得 1,000 积分（站主绑定微信后按 200 + 800 到账），每日签到可得 100 积分**；官方说明 1,000 积分相当于 500 万 Tokens。**邀请活动：每位受邀好友注册并填写邀请码后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人**。**MiniMax-M3.1-Flash 限时免费（官方公告）：2026-11-26 11:00 至 2026-12-02 23:59（北京时间）**，个人版/企业标准版在官方渠道使用该模型不消耗积分，其他模型仍按正常规则计费；国际版与企业旗舰版不参与。按现有积分价值口径，日签 100 积分约 ¥1/日、新户 1,000 积分约 ¥10，仍属小额免费档；付费档与积分有效期以端内为准。",
+    "description": "阿里巴巴推出的一站式 AI Agent 办公平台，支持直接生成 Word、PPT、Excel 与可用代码。**2026-11-30 站主端内实测：每日签到可得 100 积分（约 ¥1/日）**；新用户注册 1,000 积分（约 ¥10，1,000 积分相当于 500 万 Tokens）见「千问办公（新人福利）」独立卡。**邀请活动：每位受邀好友注册并填写邀请码后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人**。**MiniMax-M3.1-Flash 限时免费（官方公告）：2026-11-26 11:00 至 2026-12-02 23:59（北京时间，已结束）**，个人版/企业标准版在官方渠道使用该模型不消耗积分，其他模型仍按正常规则计费；国际版与企业旗舰版不参与。按现有积分价值口径，日签 100 积分约 ¥1/日，仍属小额免费档；付费档与积分有效期以端内为准。",
     "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；邀请码在「左下角头像 → 权益兑换」填写。剩余积分与签到明细在端内「设置 → 订阅和用量」查看，其他积分经充值或活动获取、有效期以具体规则为准。MiniMax-M3.1-Flash 仅限个人版/企业标准版、官方渠道、活动期内文本推理不扣积分；多模态、联网搜索等附加能力仍可能扣积分。",
     "officialUrl": "https://qwenwork.cn",
     "inviteUrl": "https://qwenwork.cn",
@@ -1321,6 +1236,34 @@ export const PERK_PROVIDERS = [
     "hasInvite": true,
     "checkedAt": "2026-12-01",
     "sourceUrl": "https://docs.qwenwork.cn/activity/minimax-m3-1-flash-free"
+  },
+  {
+    "id": "qwen_work_once",
+    "name": "千问办公（新人福利）",
+    "sortNames": [
+      "QIANWEN BANGONG XINREN",
+      "QWENWORK ONCE"
+    ],
+    "provider": "qwenwork",
+    "category": [
+      "client"
+    ],
+    "badge": "新人注册 1,000 积分（≈500 万 Tokens）· 邀请双方各 1,000",
+    "badgeType": "blue",
+    "tags": [
+      "阿里大厂",
+      "新人福利",
+      "邀请各得1000",
+      "打通钉钉"
+    ],
+    "description": "千问办公新用户一次性福利（2026-12-05 核对）：**新用户注册合计获得 1,000 积分（约 ¥10，端内实测绑定微信后按 200 + 800 到账）**，官方说明 1,000 积分相当于 500 万 Tokens。**邀请活动**：每位受邀好友注册并填写邀请码（`503156`）后双方各得 1,000 积分（500 万 Tokens），最多邀请 20 人。每日签到 100 积分见「千问办公 (QwenWork)」卡。",
+    "tips": "支持 Windows / Mac 桌面客户端与网页端，手机号或钉钉扫码一键登录；邀请码在「左下角头像 → 权益兑换」填写（503156）。",
+    "officialUrl": "https://qwenwork.cn",
+    "inviteUrl": "https://qwenwork.cn",
+    "inviteCode": "503156",
+    "hasInvite": true,
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://qwenwork.cn"
   },
   {
     "id": "qiniu",
@@ -1354,9 +1297,9 @@ export const PERK_PROVIDERS = [
   },
   {
     "id": "qoder_cn",
-    "retired": false,
+    "retired": true,
     "retiredActivityCount": 2,
-    "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）限时免费，结束后按届时公示系数计费。每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领。"},
+    "retiredDeal": {"label":"模型限时免费","detail":"Qoduck 每日限免已下线；HungerG 于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）限时免费，结束后按届时公示系数计费。每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领；新户 28 元礼品卡活动见「Qoder CN（新户礼品卡）」独立卡。"},
     "name": "Qoder CN (国内版)",
     "sortNames": [
       "QODER CN",
@@ -1368,73 +1311,52 @@ export const PERK_PROVIDERS = [
       "client",
       "daily_claim"
     ],
-    "offers": [
-      {
-        "offerId": "qoder-cn-new-gift",
-        "providerId": "qoder_cn",
-        "title": "新户礼品卡（10 元天猫卡 + 18 元咖啡卡）",
-        "titleEn": "New-user gift cards (¥10 Tmall + ¥18 coffee)",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 28,
-        "unit": "CNY",
-        "estimateYuan": 28,
-        "startsAt": "2026-11-20T12:00:00+08:00",
-        "endsAt": "2026-12-21T23:59:59+08:00",
-        "status": "active",
-        "sourceUrl": "https://qoder.cn/activities",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qoder-cn-daily-credits",
-        "providerId": "qoder_cn",
-        "title": "每日 100 Credits（仅付费订阅/会员卡/试用期）",
-        "titleEn": "100 daily Credits (paid, membership, or trial only)",
-        "kind": "paid_promotion",
-        "claimCycle": "daily",
-        "eligibility": "paid_or_trial",
-        "amount": 100,
-        "unit": "Credits",
-        "estimateYuan": null,
-        "startsAt": "2026-11-19T10:00:00+08:00",
-        "status": "active",
-        "sourceUrl": "https://docs.qoder.cn/events/hungerg-free",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qoder-cn-hungerg",
-        "providerId": "qoder_cn",
-        "title": "HungerG 限时免费模型",
-        "titleEn": "HungerG limited free model",
-        "kind": "trial",
-        "claimCycle": "once",
-        "eligibility": "none",
-        "estimateYuan": null,
-        "startsAt": "2026-11-23T00:00:00+08:00",
-        "endsAt": "2026-11-30T23:59:59+08:00",
-        "status": "ended",
-        "sourceUrl": "https://docs.qoder.cn/events/hungerg-free",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "⚠️ HungerG 限免至 11-30 24:00 · 每日100 Credits仅付费档 · 新户28元礼品卡",
+    "badge": "⚠️ HungerG 限免至 11-30 24:00 · 每日100 Credits仅付费档 · 礼品卡见独立卡",
     "badgeType": "success",
     "tags": [
       "阿里通义系",
       "国内免翻",
       "每日主动领取",
-      "CLI 可查额度",
-      "新户礼品卡活动"
+      "CLI 可查额度"
     ],
-    "description": "阿里通义系的 Qoder 国内版（官网 qoder.cn）。**2026-11-19 10:00 起官方调整每日领取资格：每日 10:00 之后主动领取 100 通用 Credits（自到账起 30 天有效）不再对体验版（免费）用户开放，仅专业版/高级版/旗舰版个人订阅、会员卡与试用期用户可领**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新人下载登录送 **300 Credits + 两周 Pro 试用**（高级模型要在 14 天 Pro 试用期内用）；**HungerG 匿名模型于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）面向新老个人用户限时免费，调用不消耗 Credits，免费账号、会员卡用户及 0 余额账号均可参与**（2026-11-30 官方活动页核对）；仅 Qoder CN 与 Qoder CN IDE 支持，JetBrains 插件、CLI、Wake、Cloud Agents、移动端与网页端暂不支持；活动结束后按届时公示系数计费，不能把临时限免当常态。此前 Qoduck 每日限免已结束，高峰时段仍可能排队。**邀请活动 2026-11-11 已恢复**（端内活动页核实，三重好礼）：好友注册并下载 Qoder 后 7 天内完成一次对话或任务你得 **50 Credits**；好友注册后 7 天内累计 3 天完成对话或任务你得 **100 Credits**；好友注册后 30 天内完成首次订阅你得 **1,000 Credits**（好友另得 500）。**新户限时礼品卡活动（2026-11-24 官网活动页核实，活动期 2026-11-20 12:00 ~ 2026-12-21 23:59）**：活动期内**首次注册 Qoder CN 的个人版新用户**，在桌面端完成功能体验任务并达到活跃天数要求后，可领 **10 元天猫超市卡**与 **18 元咖啡免单卡**；两项互不冲突、分别达标可**叠加领取**，每项每人限领 1 张。领取路径：桌面端左侧导航「设置 → 权益中心」；**礼品卡每日限量、当日名额发完即止**，当日未领到的用户次日 10:00（北京时间）起资格保留可再领；兑换截止 2026-12-25 23:59，咖啡卡须兑换当日 23:59 前使用，天猫卡有效期至 2030-05。",
-    "tips": "⚠️ HungerG 限免至 2026-11-30 24:00（北京时间），结束后恢复按系数计费；每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领（官方活动页变更记录），免费档停发；生成排队严重、可用性差，仅作防衰减备份。国内网络直连低延迟，官方 CLI 与 TokenTracker 的 Qoder CN 卡片都能读到实时额度，无需手动填 token；错过 10:00 时段不补发，赠额自到账起 30 天有效；邀请奖励在活动页「邀请好友接着赚」进度查看。速度与排队：2026-11-12 站主实测**速度特别慢、最近用的人多、高峰时段经常排队**，赶时间的任务建议错峰或搭配其他路由。新户礼品卡活动：桌面端「设置 → 权益中心」领取，每日限量、当日发完次日 10:00 资格保留；咖啡卡须兑换当日 23:59 前用掉，天猫卡有效期至 2030-05。",
+    "description": "阿里通义系的 Qoder 国内版（官网 qoder.cn）。**2026-11-19 10:00 起官方调整每日领取资格：每日 10:00 之后主动领取 100 通用 Credits（自到账起 30 天有效）不再对体验版（免费）用户开放，仅专业版/高级版/旗舰版个人订阅、会员卡与试用期用户可领**（官方活动页变更记录，2026-11-21 核对）；已领 Credits 30 天内照常可用。新人下载登录送 **300 Credits + 两周 Pro 试用**（高级模型要在 14 天 Pro 试用期内用）；**HungerG 匿名模型于 2026-11-23 24:00 至 2026-11-30 24:00（北京时间）面向新老个人用户限时免费，调用不消耗 Credits，免费账号、会员卡用户及 0 余额账号均可参与**（2026-11-30 官方活动页核对）；仅 Qoder CN 与 Qoder CN IDE 支持，JetBrains 插件、CLI、Wake、Cloud Agents、移动端与网页端暂不支持；活动结束后按届时公示系数计费，不能把临时限免当常态。此前 Qoduck 每日限免已结束，高峰时段仍可能排队。**邀请活动 2026-11-11 已恢复**（三重好礼：50 / 100 / 1,000 Credits）。新户 28 元限时礼品卡活动（2026-11-20 ~ 2026-12-21）已独立拆卡，见「Qoder CN（新户礼品卡）」。",
+    "tips": "⚠️ HungerG 限免至 2026-11-30 24:00（北京时间），结束后恢复按系数计费；每日 100 Credits 自 2026-11-19 10:00 起仅付费订阅/会员卡/试用期用户可领（官方活动页变更记录），免费档停发；生成排队严重、可用性差，仅作防衰减备份。国内网络直连低延迟，官方 CLI 与 TokenTracker 的 Qoder CN 卡片都能读到实时额度，无需手动填 token；错过 10:00 时段不补发，赠额自到账起 30 天有效；新户礼品卡见独立卡。",
     "officialUrl": "https://qoder.cn",
     "inviteUrl": "https://qoder.cn/activities?referral_code=HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
     "inviteCode": "HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
     "hasInvite": true,
     "checkedAt": "2026-11-30",
     "sourceUrl": "https://docs.qoder.cn/events/hungerg-free"
+  },
+  {
+    "id": "qoder_cn_gift",
+    "retired": false,
+    "name": "Qoder CN（新户礼品卡）",
+    "sortNames": [
+      "QODER CN GIFT",
+      "QODER GUONEIBAN LIPINKA"
+    ],
+    "provider": "qoder-cn",
+    "category": [
+      "client"
+    ],
+    "badge": "新户 28 元礼品卡（10 元天猫卡 + 18 元咖啡卡 · 至 2026-12-21）",
+    "badgeType": "blue",
+    "tags": [
+      "阿里通义系",
+      "国内免翻",
+      "新户礼品卡",
+      "至12-21"
+    ],
+    "description": "**Qoder CN 新户限时礼品卡活动（2026-11-24 官网活动页核实，活动期 2026-11-20 12:00 ~ 2026-12-21 23:59）**：活动期内**首次注册 Qoder CN 的个人版新用户**，在桌面端完成功能体验任务并达到活跃天数要求后，可领 **10 元天猫超市卡**与 **18 元咖啡免单卡**；两项互不冲突、分别达标可**叠加领取**，每项每人限领 1 张。每日 100 Credits 与已结束的限免模型存档见「Qoder CN (国内版)」卡。",
+    "tips": "领取路径：桌面端左侧导航「设置 → 权益中心」；礼品卡每日限量、当日发完次日 10:00（北京时间）起资格保留可再领；兑换截止 2026-12-25 23:59，咖啡卡须兑换当日 23:59 前使用，天猫卡有效期至 2030-05。",
+    "officialUrl": "https://qoder.cn",
+    "inviteUrl": "https://qoder.cn/activities?referral_code=HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
+    "inviteCode": "HdkSxlgqvcG8KQzL1ZE8FqPbMxMkbqU5",
+    "hasInvite": true,
+    "endsAt": "2026-12-21T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://qoder.cn/activities"
   },
   {
     "id": "qoder",
@@ -1451,39 +1373,6 @@ export const PERK_PROVIDERS = [
       "featured",
       "client",
       "daily_claim"
-    ],
-    "offers": [
-      {
-        "offerId": "qoder-intl-daily-credits",
-        "providerId": "qoder",
-        "title": "每日 100 Credits（仅 Pro 试用/付费订阅）",
-        "titleEn": "100 daily Credits (Pro trial or paid subscription only)",
-        "kind": "paid_promotion",
-        "claimCycle": "daily",
-        "eligibility": "paid_or_trial",
-        "amount": 100,
-        "unit": "Credits",
-        "estimateYuan": null,
-        "startsAt": "2026-11-19T10:00:00+08:00",
-        "status": "active",
-        "sourceUrl": "https://docs.qoder.com/events/hungerg-free",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "qoder-intl-hungerg",
-        "providerId": "qoder",
-        "title": "HungerG 限时免费模型",
-        "titleEn": "HungerG limited free model",
-        "kind": "trial",
-        "claimCycle": "once",
-        "eligibility": "none",
-        "estimateYuan": null,
-        "startsAt": "2026-11-23T00:00:00+08:00",
-        "endsAt": "2026-11-30T23:59:59+08:00",
-        "status": "ended",
-        "sourceUrl": "https://docs.qoder.com/events/hungerg-free",
-        "verifiedAt": "2026-12-05"
-      }
     ],
     "badge": "⚠️ HungerG 限免至 11-30 24:00 · 每日 100 Credits 仅付费/试用期",
     "badgeType": "success",
@@ -1575,70 +1464,7 @@ export const PERK_PROVIDERS = [
       "daily_claim",
       "monthly_claim"
     ],
-    "offers": [
-      {
-        "offerId": "teleagent-daily",
-        "providerId": "teleagent",
-        "title": "每日登录 100 积分",
-        "titleEn": "100 points on daily login",
-        "kind": "free",
-        "claimCycle": "daily",
-        "eligibility": "none",
-        "amount": 100,
-        "unit": "积分",
-        "estimateYuan": 1.15,
-        "status": "active",
-        "sourceUrl": "https://www.teleai.com.cn/product/teleagent",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "teleagent-monthly",
-        "providerId": "teleagent",
-        "title": "每月登录赠礼 3,000 积分",
-        "titleEn": "3,000 points on monthly login",
-        "kind": "free",
-        "claimCycle": "monthly",
-        "eligibility": "none",
-        "amount": 3000,
-        "unit": "积分",
-        "estimateYuan": 34.5,
-        "status": "active",
-        "sourceUrl": "https://www.teleai.com.cn/product/teleagent",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "teleagent-first-login",
-        "providerId": "teleagent",
-        "title": "首次登录赠礼 3,000 积分",
-        "titleEn": "3,000 first-login points",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 3000,
-        "unit": "积分",
-        "estimateYuan": 34.5,
-        "validForDays": 90,
-        "status": "active",
-        "sourceUrl": "https://www.teleai.com.cn/product/teleagent",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "teleagent-invite",
-        "providerId": "teleagent",
-        "title": "邀请好友（邀请人 500 / 被邀请人 3,000）",
-        "titleEn": "Invite rewards (500 inviter / 3,000 invitee)",
-        "kind": "invite",
-        "claimCycle": "none",
-        "eligibility": "invite",
-        "amount": 500,
-        "unit": "积分",
-        "estimateYuan": null,
-        "status": "active",
-        "sourceUrl": "https://www.teleai.com.cn/product/teleagent",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "四重福利，月最多赠 39,000 积分 + 邀请返积分",
+    "badge": "日签 100 + 月度赠礼 3,000（合 ¥69/月）+ 邀请返积分 · 首登 3,000 见独立卡",
     "badgeType": "rose",
     "tags": [
       "中国电信",
@@ -1646,13 +1472,41 @@ export const PERK_PROVIDERS = [
       "执行式Agent",
       "邀请返积分"
     ],
-    "description": "中国电信天翼 AI 打造的星辰超级智能体，基于星辰基础大模型，支持智能问答与跨软件自主执行任务。端内实测构成（2026-11-02 积分福利社）：每日登录积分 100（每日单独发放、各约一个月内有效）、月度积分赠礼 3,000（活动期内每月登录再送、当月有效）、首登即赠积分礼 3,000（活动期内首次登录，仅此一项 3 个月内有效）；另有工作日夜间（22:00～次日 8:00）积分消耗 5 折与积分福利社活动（当前含双 11 福利狂欢季 2026-11-01～11-30）。官方宣传「月最多 39,000 积分」与实测构成吻合（日签约 3,000/月 + 月度 3,000 + 首登 3,000 + 邀请上限 30,000，首登仅首月计入）。邀请有礼：好友注册并 7 日内首次登录，邀请人得 500 积分（1 年内有效），被邀请人得 3,000 积分（1 个月内有效），双方积分即时到账；每个账号仅可绑定一位邀请人且绑定后不可更改，当月邀请获得积分累计上限 30,000。",
+    "description": "中国电信天翼 AI 打造的星辰超级智能体，基于星辰基础大模型，支持智能问答与跨软件自主执行任务。端内实测构成（2026-11-02 积分福利社 · 2026-12-05 核算）：**每日登录积分 100（每日单独发放、各约 1 个月内有效，约 ¥1.15/日）+ 月度积分赠礼 3,000（每月登录再送、当月有效，约 ¥34.50/月）**，稳定免费月值合 **¥69.00/月**。首次登录赠礼 3,000 积分（约 ¥34.50，3 个月有效）已独立拆卡，见「中国电信 TeleAgent（首登福利）」。另有工作日夜间（22:00～次日 8:00）积分消耗 5 折；官方「月最多 39,000 积分」包含日签 3,000 + 月礼 3,000 + 首登 3,000 + 邀请上限 30,000（邀请奖励 500/3,000 分需完成邀请动作，不计入默认可领）。",
     "tips": "已深度集成天翼云电脑等生态；积分在「我的权益 → 我的积分」查看明细与有效期（按扣减顺序排列、优先消耗较早到期的积分），邀请进度在端内邀请页跟踪。",
     "inviteUrl": "https://agent.teleai.com.cn/s/GBWCHZRGYA",
     "officialUrl": "https://www.teleai.com.cn",
     "inviteCode": "VLPEAF",
     "hasInvite": true,
-    "checkedAt": "2026-11-12",
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://www.teleai.com.cn/product/teleagent"
+  },
+  {
+    "id": "teleagent_once",
+    "name": "中国电信 TeleAgent（首登福利）",
+    "sortNames": [
+      "ZHONGGUO DIANXIN SHOUDENG",
+      "TELEAGENT ONCE"
+    ],
+    "provider": "teleagent",
+    "category": [
+      "client"
+    ],
+    "badge": "首次登录赠礼 3,000 积分（≈¥34.50 · 3 个月有效）",
+    "badgeType": "purple",
+    "tags": [
+      "中国电信",
+      "天翼AI",
+      "首次登录",
+      "3个月有效"
+    ],
+    "description": "中国电信 TeleAgent 首次登录一次性福利（2026-12-05 核对）：**活动期内首次登录即赠 3,000 积分（按个人标准版 ¥69 / 6,000 分单价折算 ≈¥34.50，3 个月内有效）**。**邀请有礼**：好友注册并 7 日内首次登录，邀请人得 500 积分（1 年内有效），被邀请人得 3,000 积分（1 个月内有效），当月邀请累计上限 30,000 积分。每日登录 100 分与每月赠礼 3,000 分见「中国电信 TeleAgent (星辰智能体)」卡。",
+    "tips": "每个账号仅可绑定一位邀请人且绑定后不可更改；积分在端内「我的权益 → 我的积分」查看明细与有效期。",
+    "inviteUrl": "https://agent.teleai.com.cn/s/GBWCHZRGYA",
+    "officialUrl": "https://www.teleai.com.cn",
+    "inviteCode": "VLPEAF",
+    "hasInvite": true,
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://www.teleai.com.cn/product/teleagent"
   },
   {
@@ -1876,7 +1730,6 @@ export const PERK_PROVIDERS = [
       "Z AI"
     ],
     "provider": "zcode",
-    "claimCycles": ["daily"],
     "category": [
       "client",
       "featured"
@@ -1907,7 +1760,6 @@ export const PERK_PROVIDERS = [
       "ZCODE INTERNATIONAL"
     ],
     "provider": "zcode",
-    "claimCycles": ["daily"],
     "category": [
       "client",
       "featured"
@@ -2401,70 +2253,32 @@ export const PERK_PROVIDERS = [
     "sortNames": ["YIDONGYUN MOBILECLAW", "MOBILECLAW"],
     "provider": "mobileclaw",
     "category": ["big_quota", "daily_claim", "monthly_claim"],
-    "offers": [
-      {
-        "offerId": "mobileclaw-daily",
-        "providerId": "mobileclaw",
-        "title": "每日登录领 100 万 Token",
-        "titleEn": "100万 tokens on daily login",
-        "kind": "free",
-        "claimCycle": "daily",
-        "eligibility": "real_name",
-        "amount": 1000000,
-        "unit": "Token",
-        "estimateYuan": 1.5,
-        "startsAt": "2026-11-19T00:00:00+08:00",
-        "endsAt": "2026-12-31T23:59:59+08:00",
-        "validForDays": 30,
-        "status": "active",
-        "sourceUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "mobileclaw-monthly",
-        "providerId": "mobileclaw",
-        "title": "每月登录领 1,000 万 Token",
-        "titleEn": "10M tokens on monthly login",
-        "kind": "free",
-        "claimCycle": "monthly",
-        "eligibility": "real_name",
-        "amount": 10000000,
-        "unit": "Token",
-        "estimateYuan": 15,
-        "startsAt": "2026-11-01T00:00:00+08:00",
-        "endsAt": "2026-12-31T23:59:59+08:00",
-        "validForDays": 30,
-        "status": "active",
-        "sourceUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "mobileclaw-new-user",
-        "providerId": "mobileclaw",
-        "title": "新人实名领 2,500 万 Token",
-        "titleEn": "25M new-user tokens after real-name verification",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 25000000,
-        "unit": "Token",
-        "estimateYuan": 37.5,
-        "startsAt": "2026-11-19T00:00:00+08:00",
-        "endsAt": "2026-12-31T23:59:59+08:00",
-        "validForDays": 30,
-        "status": "active",
-        "sourceUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "双11活动：每日领100万Token·月领1000万·新人2500万",
+    "badge": "双11活动：每日领100万Token · 月领1000万 · 新人2500万见独立卡",
     "badgeType": "purple",
     "tags": ["移动云", "每日领Token", "实名认证", "仅电脑端", "活动至12-31"],
-    "description": "中国移动云（ecloud.10086.cn）MobileClaw 双 11 活动（至 2026-12-31，11-19/16 AIHOT 核实）：**每日登录领 100 万 Token（活动期内最多领 55 天）+ 每月登录领 1000 万 Token（11、12 月共两次）+ 新人实名领 2500 万 Token**。免费体验模型为 DeepSeek V4.1 Flash、GLM-5.3-Flash（按输入牌价保守折算，见审计表）。**需实名认证、仅电脑客户端、呼和浩特资源池**；每次领取后 30 天有效、过期清零；限产品内使用。",
+    "description": "中国移动云（ecloud.10086.cn）MobileClaw 双 11 活动（至 2026-12-31，2026-12-05 核对）：**每日登录领 100 万 Token（活动期内最多领 55 天，约 ¥1.50/日）+ 每月登录领 1,000 万 Token（11、12 月共两次，约 ¥15/月）**。新人实名领 2,500 万 Token 见「移动云 MobileClaw（新人实名）」独立卡。免费体验模型为 DeepSeek V4.1 Flash、GLM-5.3-Flash（按输入牌价保守折算，见审计表）。**需实名认证、仅电脑客户端、呼和浩特资源池**；每次领取后 30 天有效、过期清零；限产品内使用。",
     "tips": "活动页 https://ecloud.10086.cn/mobilecloud/act/2026-double11；领取路径=实名后电脑客户端登录；活动结束即无。",
     "officialUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11",
     "hasInvite": false,
-    "checkedAt": "2026-11-23",
+    "endsAt": "2026-12-31T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11"
+  },
+  {
+    "id": "mobileclaw_once",
+    "name": "移动云 MobileClaw（新人实名）",
+    "sortNames": ["YIDONGYUN MOBILECLAW XINREN", "MOBILECLAW ONCE"],
+    "provider": "mobileclaw",
+    "category": ["big_quota"],
+    "badge": "新人实名领 2,500 万 Token（≈¥37.50 · 30 天有效 · 至 12-31）",
+    "badgeType": "purple",
+    "tags": ["移动云", "新人实名", "2500万Token", "仅电脑端", "活动至12-31"],
+    "description": "中国移动云（ecloud.10086.cn）MobileClaw 双 11 活动新人权益（至 2026-12-31，2026-12-05 核对）：**新人完成实名认证后登录电脑客户端领 2,500 万 Token**（按输入牌价保守下限 ¥1.50/M 折算 ≈¥37.50；领取后 30 天有效、过期清零，限产品内使用）。每日 100 万 Token 与每月 1,000 万 Token 见「移动云 MobileClaw」卡。",
+    "tips": "活动页 https://ecloud.10086.cn/mobilecloud/act/2026-double11；需实名认证、仅电脑客户端、呼和浩特资源池。",
+    "officialUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11",
+    "hasInvite": false,
+    "endsAt": "2026-12-31T23:59:59+08:00",
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://ecloud.10086.cn/mobilecloud/act/2026-double11"
   },
   {
@@ -2489,63 +2303,34 @@ export const PERK_PROVIDERS = [
     "sortNames": ["MONKEYCODE"],
     "provider": "monkeycode",
     "category": ["client", "daily_claim"],
-    "offers": [
-      {
-        "offerId": "monkeycode-new-user",
-        "providerId": "monkeycode",
-        "title": "新用户 5,000 积分",
-        "titleEn": "5,000 new-user points",
-        "kind": "new_user",
-        "claimCycle": "once",
-        "eligibility": "new_user",
-        "amount": 5000,
-        "unit": "积分",
-        "estimateYuan": 20,
-        "status": "active",
-        "sourceUrl": "https://monkeycode.docs.baizhi.cloud/node/019d963c-425a-7c49-8126-d5308fd61cdc",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "monkeycode-daily",
-        "providerId": "monkeycode",
-        "title": "每日签到 100 积分",
-        "titleEn": "100 points on daily check-in",
-        "kind": "free",
-        "claimCycle": "daily",
-        "eligibility": "none",
-        "amount": 100,
-        "unit": "积分",
-        "estimateYuan": 0.4,
-        "status": "active",
-        "sourceUrl": "https://monkeycode.docs.baizhi.cloud/node/019d963c-425a-7c49-8126-d5308fd61cdc",
-        "verifiedAt": "2026-12-05"
-      },
-      {
-        "offerId": "monkeycode-invite",
-        "providerId": "monkeycode",
-        "title": "邀请 5,000 点/人（上限 10 人）",
-        "titleEn": "5,000 points per invited user (max 10)",
-        "kind": "invite",
-        "claimCycle": "none",
-        "eligibility": "invite",
-        "amount": 5000,
-        "unit": "积分",
-        "estimateYuan": null,
-        "status": "active",
-        "sourceUrl": "https://monkeycode.docs.baizhi.cloud/node/019d963c-425a-7c49-8126-d5308fd61cdc",
-        "verifiedAt": "2026-12-05"
-      }
-    ],
-    "badge": "新户送5000积分 + 每日签到100点 + 邀请5000点/人×最多10人",
+    "badge": "每日签到 100 点 + 邀请 5000 点/人×最多 10 人 · 新户 5000 见独立卡",
     "badgeType": "blue",
     "tags": ["长亭科技", "AI办公开发平台", "每日签到", "邀请上限5万分"],
-    "description": "长亭科技（Chaitin）打造的一站式 AI 办公开发平台（在线网页 + 桌面/移动客户端，AGPL 开源版可私有化）。**福利（2026-11-24 官方积分说明文档核实）**：**新用户注册赠送 5,000 初始积分**（2026-11-11 起官方新政）；**每日签到 100 点**（积分长期有效）；**邀请好友注册并激活，5,000 点/人、至多邀请 10 人，奖励上限 5 万积分**，实时到账。积分用于**产品内**兑换顶级模型 API（GLM-5.1、DeepSeek-v4-pro 等）。⚠️ **2026-11-11 起基础用户不再享有每日赠送额度**（专业版/旗舰版不受影响）；基础云服务器与 AI 模型本身永久免费，积分不是必需，仅兑换额外非免费资源。其他途径：问题反馈 2,000–3,000 点、社区活动与作品发布最高 10 万点（见官方文档）。**无开放 API 通路，积分不能反代给第三方客户端。**",
-    "tips": "官网 https://monkeycode-ai.com；签到入口：客户端「今日额度 → 获得积分」；邀请链接已挂本卡（每邀请 1 人双方各得 5,000 积分，单账号上限 10 人）；积分长期有效、不过期；新户 5,000 分为 11-11 起新政，此前注册的老户不受影响。",
+    "description": "长亭科技（Chaitin）打造的一站式 AI 办公开发平台（在线网页 + 桌面/移动客户端，AGPL 开源版可私有化）。**福利（2026-12-05 官方积分说明文档核实）**：**每日签到 100 点**（约 ¥0.40/日，积分长期有效）；**邀请好友注册并激活，5,000 点/人、至多邀请 10 人，奖励上限 5 万积分**，实时到账。新用户注册 5,000 初始积分见「MonkeyCode（新人福利）」独立卡。积分用于**产品内**兑换顶级模型 API（GLM-5.1、DeepSeek-v4-pro 等）。⚠️ **2026-11-11 起基础用户不再享有每日赠送额度**（专业版/旗舰版不受影响）；基础云服务器与 AI 模型本身永久免费，积分不是必需，仅兑换额外非免费资源。其他途径：问题反馈 2,000–3,000 点、社区活动与作品发布最高 10 万点（见官方文档）。**无开放 API 通路，积分不能反代给第三方客户端。**",
+    "tips": "官网 https://monkeycode-ai.com；签到入口：客户端「今日额度 → 获得积分」；邀请链接已挂本卡（每邀请 1 人双方各得 5,000 积分，单账号上限 10 人）；积分长期有效、不过期；新户 5,000 分见独立卡。",
     "officialUrl": "https://monkeycode-ai.com",
     "inviteUrl": "https://monkeycode-ai.com/?ic=01a20976-1b87-78ac-b8f7-9114b8cbdf62",
     "inviteCode": "01a20976-1b87-78ac-b8f7-9114b8cbdf62",
     "hasInvite": true,
-    "checkedAt": "2026-11-24",
+    "checkedAt": "2026-12-05",
+    "sourceUrl": "https://monkeycode.docs.baizhi.cloud/node/019d963c-425a-7c49-8126-d5308fd61cdc"
+  },
+  {
+    "id": "monkeycode_once",
+    "name": "MonkeyCode（新人福利）",
+    "sortNames": ["MONKEYCODE XINREN", "MONKEYCODE ONCE"],
+    "provider": "monkeycode",
+    "category": ["client"],
+    "badge": "新用户注册赠 5,000 积分（≈¥20 · 长期有效）",
+    "badgeType": "blue",
+    "tags": ["长亭科技", "新人福利", "5000积分", "长期有效"],
+    "description": "长亭科技（Chaitin）MonkeyCode 智能开发平台新人福利（2026-12-05 官方积分说明文档核实）：**2026-11-11 起新用户注册即赠送 5,000 初始积分（≈¥20，长期有效、不过期）**，用于产品内兑换模型 API（无开放 API 通路）。每日签到 100 点与邀请活动见「MonkeyCode 智能开发平台」卡。",
+    "tips": "新户 5,000 分为 2026-11-11 起新政，此前注册的老户不受影响；积分长期有效、不过期。",
+    "officialUrl": "https://monkeycode-ai.com",
+    "inviteUrl": "https://monkeycode-ai.com/?ic=01a20976-1b87-78ac-b8f7-9114b8cbdf62",
+    "inviteCode": "01a20976-1b87-78ac-b8f7-9114b8cbdf62",
+    "hasInvite": true,
+    "checkedAt": "2026-12-05",
     "sourceUrl": "https://monkeycode.docs.baizhi.cloud/node/019d963c-425a-7c49-8126-d5308fd61cdc"
   },
   {

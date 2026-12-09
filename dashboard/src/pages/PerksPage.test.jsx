@@ -14,12 +14,12 @@ import { PERKS_CLAIMS_KEY, PERKS_LEGACY_CLAIMS_KEY, PERKS_BACKFILL_KEY, getPerkC
 const ORDERED_IDS = [
   "ace_music", "agent2api", "agentrouter", "agnes", "agnes_web", "qwen", "amd_token_factory", "ant_ling",
   "apigoto", "assemblyai", "autoclaw", "autoclaw_intl", "wenxin", "qianfan", "bigmodel", "catpaw", "cerebras",
-  "cloudflare_workers_ai", "huawei_codearts", "cola", "tuanjie_cowork", "cursor", "deepgram", "deepseek", "devin", "dots", "doubaowork",
+  "cloudflare_workers_ai", "huawei_codearts", "huawei_codearts_new", "huawei_codearts_student", "cola", "tuanjie_cowork", "cursor", "deepgram", "deepseek", "devin", "dots", "doubaowork",
   "drex", "ekhos", "elevenlabs", "google_ai_studio", "groq", "siliconflow", "scnet", "hark", "officeace", "volcengine",
   "astudio", "spark", "intern_inkstone", "joycode", "tokenrhythm", "juflowai", "livekit", "longcat",
-  "loomy", "meoo", "minicpm_ocr", "minimax_code", "minimax", "mobileclaw", "modelscope", "monkeycode", "muse_ai", "nvidia_nim", "opencode",
-  "opencode_go", "openrouter", "qwen_work", "qiniu", "qoder_cn", "qoder", "raccoon", "reducto", "rime",
-  "sensenova", "somark", "stepaudio", "teleagent", "teleai_open", "telnyx", "tencent_adp", "edgeone", "tencent_ima", "tencent_ima_once", "tokenhub", "today_cn",
+  "loomy", "meoo", "minicpm_ocr", "minimax_code", "minimax", "mobileclaw", "mobileclaw_once", "modelscope", "monkeycode", "monkeycode_once", "muse_ai", "nvidia_nim", "opencode",
+  "opencode_go", "openrouter", "qwen_work", "qwen_work_once", "qiniu", "qoder_cn", "qoder_cn_gift", "qoder", "raccoon", "reducto", "rime",
+  "sensenova", "somark", "stepaudio", "teleagent", "teleagent_once", "teleai_open", "telnyx", "tencent_adp", "edgeone", "tencent_ima", "tencent_ima_once", "tokenhub", "today_cn",
   "trae_cn", "trae", "unisound_maas", "vyceai", "wechat_miniprogram", "workbuddy_intl", "workbuddy", "wps_lingxi",
   "zcode", "zcode_intl", "zed",
 ];
@@ -209,7 +209,8 @@ describe("PerksPage", () => {
   it("搜索「千问」命中千问办公，但不再误命中已下架千问模型的 Loomy", () => {
     render(<ToastProvider><PerksPage /></ToastProvider>);
     fireEvent.change(screen.getByPlaceholderText(/搜索服务商/), { target: { value: "千问" } });
-    expect(screen.getByRole("heading", { level: 3, name: /千问办公/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "千问办公 (QwenWork)" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "千问办公（新人福利）" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 3, name: /讯飞 Loomy/ })).not.toBeInTheDocument();
   });
 
@@ -831,14 +832,14 @@ describe("PerksPage", () => {
     );
 
     // 玻璃柜里的绝版卡：面值条显示 retiredDeal.label 而非 AIHOT faceValue。
-    // Qoder CN 仍有一个生效中的新户礼品卡（至 2026-12-21），所以整卡不再绝版；
-    // 用仍绝版的 Qoder 国际版验证玻璃柜。
+    // Qoder CN 新户礼品卡已拆为独立卡 qoder_cn_gift（保持在主卡册、不绝版）；
+    // qoder 与 qoder_cn 保留绝版玻璃柜档。
     const sealedMini = [...document.querySelectorAll('.perk-mini[data-perk-id="qoder"]')]
       .find((card) => card.querySelector(".perk-seal"));
     expect(sealedMini).toBeTruthy();
     expect(sealedMini.textContent).toContain("模型限时免费");
     expect(sealedMini.querySelector(".perk-card-aged")).toBeTruthy();
-    expect(document.querySelector('.perk-mini[data-perk-id="qoder_cn"] .perk-seal')).toBeNull();
+    expect(document.querySelector('.perk-mini[data-perk-id="qoder_cn_gift"] .perk-seal')).toBeNull();
 
     // 初始无弹窗 → 点击绝版卡 → 弹窗出现（标题=卡名 + 详情文案）
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -1087,7 +1088,7 @@ describe("PerksPage", () => {
     expect(document.querySelector('.perk-vitrine .perk-mini[data-perk-id="devin"]')).toBeTruthy();
   });
 
-  it("弹窗内独立权益可领取：MobileClaw 日/月与 CodeArts 两个一次性权益", async () => {
+  it("独立拆卡后各自可领取：MobileClaw 日/月+新人卡与 CodeArts 日/月+新户/学生卡", async () => {
     localStorage.setItem(PERKS_CLAIMS_KEY, JSON.stringify({ schema: 3, providers: {} }));
     render(
       <ToastProvider>
@@ -1097,63 +1098,54 @@ describe("PerksPage", () => {
 
     const search = screen.getByPlaceholderText(/搜索服务商/);
 
+    // MobileClaw 主卡：日签 + 月领 2 个周期独立可领（不再卡内叠层）
     fireEvent.change(search, { target: { value: "MobileClaw" } });
-    await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]')).toBeTruthy());
-    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    await waitFor(() => expect(document.querySelectorAll('.perk-mini[data-perk-id="mobileclaw"]').length).toBe(2));
+    fireEvent.click(document.querySelectorAll('.perk-mini[data-perk-id="mobileclaw"]')[0]);
     let dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "今日未领取 · 标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     let stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers["mobileclaw-daily"].daily.count).toBe(1);
+    expect(stored.providers.mobileclaw.daily.count).toBe(1);
 
-    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    fireEvent.click(document.querySelectorAll('.perk-mini[data-perk-id="mobileclaw"]')[1]);
     dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "本月未领取 · 标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers["mobileclaw-daily"].daily.count).toBe(1);
-    expect(stored.providers["mobileclaw-monthly"].monthly.count).toBe(1);
+    expect(stored.providers.mobileclaw.daily.count).toBe(1);
+    expect(stored.providers.mobileclaw.monthly.count).toBe(1);
 
-    // The album mini for the claimed daily cycle flips (offerId claim must still
-    // map back to the provider+cycle mini).
-    await waitFor(() => {
-      const minis = [...document.querySelectorAll('.perk-mini[data-perk-id="mobileclaw"]')];
-      expect(minis.some((mini) => mini.getAttribute("data-flip-key") === "1")).toBe(true);
-    }, { timeout: 2500 });
+    // 主卡日+月均已领后，在「已领取」出现、在「待领取」移出（新人实名另在 mobileclaw_once 卡）。
+    fireEvent.click(screen.getByText("已领取").closest("button"));
+    expect(screen.getAllByRole("heading", { name: "移动云 MobileClaw" }).length).toBe(1);
+    expect(screen.queryByRole("heading", { name: "移动云 MobileClaw（新人实名）" })).toBeNull();
+    fireEvent.click(screen.getByText("待领取").closest("button"));
+    expect(screen.queryByRole("heading", { name: "移动云 MobileClaw" })).toBeNull();
+    expect(screen.getAllByRole("heading", { name: "移动云 MobileClaw（新人实名）" }).length).toBe(1);
+    fireEvent.click(screen.getByText("全部").closest("button"));
 
-    // Claim the new-user once offer too; only then is the whole card "claimed".
-    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw"]'));
+    // 独立一次性卡：移动云 MobileClaw（新人实名）
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="mobileclaw_once"]'));
     dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers["mobileclaw-new-user"].once.count).toBe(1);
+    expect(stored.providers.mobileclaw_once.once.count).toBe(1);
 
-    fireEvent.click(screen.getByText("已领取").closest("button"));
-    expect(screen.getAllByRole("heading", { name: "移动云 MobileClaw" }).length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(screen.getByText("待领取").closest("button"));
-    expect(screen.queryAllByRole("heading", { name: "移动云 MobileClaw" }).length).toBe(0);
-    fireEvent.click(screen.getByText("全部").closest("button"));
-
+    // CodeArts 主卡（恢复 monthly_claim）+ 两张独立一次性卡（新户 / 学生认证）
     fireEvent.change(search, { target: { value: "CodeArts" } });
-    await waitFor(() => expect(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]')).toBeTruthy());
-    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]'));
+    await waitFor(() => expect(document.querySelectorAll('.perk-mini[data-perk-id="huawei_codearts"]').length).toBe(2));
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts_new"]'));
     dialog = screen.getByRole("dialog");
-    let onceButtons = within(dialog).getAllByRole("button", { name: "标记已领取" });
-    fireEvent.click(onceButtons[0]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "标记已领取" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts_student"]'));
+    dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "标记已领取" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers["codearts-new-user"].once.count).toBe(1);
-
-    fireEvent.click(document.querySelector('.perk-mini[data-perk-id="huawei_codearts"]'));
-    dialog = screen.getByRole("dialog");
-    onceButtons = within(dialog).getAllByRole("button", { name: "标记已领取" });
-    // The newly claimed offer now reads "已领取（…）", so index 0 is the next
-    // unclaimed once offer (student), not the already-claimed new-user one.
-    fireEvent.click(onceButtons[0]);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    stored = JSON.parse(localStorage.getItem(PERKS_CLAIMS_KEY));
-    expect(stored.providers["codearts-new-user"].once.count).toBe(1);
-    expect(stored.providers["codearts-student"].once.count).toBe(1);
+    expect(stored.providers.huawei_codearts_new.once.count).toBe(1);
+    expect(stored.providers.huawei_codearts_student.once.count).toBe(1);
   });
 });

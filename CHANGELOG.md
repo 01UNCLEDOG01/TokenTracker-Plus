@@ -6,6 +6,10 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [Unreleased] - 2026-12-09
+
+- **福利指南撤回卡内权益叠层并恢复独立拆卡（共 95 家条目）**：移除 `huawei_codearts`、`qwen_work`、`qoder_cn`、`qoder`、`teleagent`、`mobileclaw`、`monkeycode` 的卡内 `offers` 叠层，按 `tencent_ima` / `tencent_ima_once` 先例拆出 7 张独立卡片（`huawei_codearts_new`、`huawei_codearts_student`、`mobileclaw_once`、`monkeycode_once`、`qoder_cn_gift`、`qwen_work_once`、`teleagent_once`），并恢复 `huawei_codearts` 的 `monthly_claim` 与 `zcode` / `zcode_intl` 的 `once` 周期（保留 27 亿/周算术修正与 MobileClaw/CodeArts/TeleAgent 审计单价修正）；`v1.50.0`–`v1.51.1` 期间的 16 个 `offerId` 领取键通过 `OFFER_CARD_ALIASES` 无损折回对应卡片与周期，历史计数不丢失。
+
 ## [1.51.1] - 2026-12-08
 
 - **桌面宠物 hover 卡只显示你在限额页勾选的行**；macOS 菜单栏 Antigravity 从 1 个窗口扩到 4 个窗口（Claude 7d / Claude 5h / Gemini 7d / Gemini 5h）。把勾选行全部取消后，宠物卡按「一行都不要」处理，不再回落默认行。

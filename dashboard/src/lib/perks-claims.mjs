@@ -131,8 +131,9 @@ function mergeLegacyEntry(offer, legacy) {
   if (!offer) return { ...legacy };
   if (!legacy) return { ...offer };
   let newest = offer;
-  if (offer.updatedAt && legacy.updatedAt
-    && Date.parse(legacy.updatedAt) > Date.parse(offer.updatedAt)) {
+  if (legacy.updatedAt && (!offer.updatedAt || Date.parse(legacy.updatedAt) > Date.parse(offer.updatedAt))) {
+    newest = legacy;
+  } else if (!offer.updatedAt && !legacy.updatedAt && legacy.last && (!offer.last || legacy.last > offer.last)) {
     newest = legacy;
   }
   const last = [offer.last, legacy.last].filter(Boolean).sort().pop();
@@ -159,10 +160,38 @@ function mergeLegacyEntry(offer, legacy) {
   return entry;
 }
 
+// 2026-12-09 站主拍板：撤回 2026-12-05 的卡内 offers 叠层、改回独立卡 + 周期按钮，
+// 并将 v1.50.0~v1.51.1 期间落盘的 offerId 领取记录无损折回对应卡片与周期。
+export const OFFER_CARD_ALIASES = {
+  "codearts-daily": { cardId: "huawei_codearts", cycle: "daily" },
+  "codearts-new-user": { cardId: "huawei_codearts_new", cycle: "once" },
+  "codearts-student": { cardId: "huawei_codearts_student", cycle: "once" },
+  "mobileclaw-daily": { cardId: "mobileclaw", cycle: "daily" },
+  "mobileclaw-monthly": { cardId: "mobileclaw", cycle: "monthly" },
+  "mobileclaw-new-user": { cardId: "mobileclaw_once", cycle: "once" },
+  "monkeycode-daily": { cardId: "monkeycode", cycle: "daily" },
+  "monkeycode-new-user": { cardId: "monkeycode_once", cycle: "once" },
+  "qoder-cn-daily-credits": { cardId: "qoder_cn", cycle: "daily" },
+  "qoder-cn-new-gift": { cardId: "qoder_cn_gift", cycle: "once" },
+  "qoder-intl-daily-credits": { cardId: "qoder", cycle: "daily" },
+  "qwenwork-daily": { cardId: "qwen_work", cycle: "daily" },
+  "qwenwork-new-user": { cardId: "qwen_work_once", cycle: "once" },
+  "teleagent-daily": { cardId: "teleagent", cycle: "daily" },
+  "teleagent-monthly": { cardId: "teleagent", cycle: "monthly" },
+  "teleagent-first-login": { cardId: "teleagent_once", cycle: "once" },
+};
+
+const CARD_TO_OFFER_ALIASES = Object.entries(OFFER_CARD_ALIASES).reduce((acc, [offerId, target]) => {
+  if (!acc[target.cardId]) acc[target.cardId] = [];
+  acc[target.cardId].push({ offerId, cycle: target.cycle });
+  return acc;
+}, {});
+
 /**
- * An offer is its own claim target: claims[offerId] = { [claimCycle]: entry }.
- * The provider id remains a fallback for pre-offer history; legacy cycles are
- * folded into the first matching offer so counts survive the split.
+ * An offer is its own claim target when offers are explicitly configured on `item`.
+ * When `item` uses independent cards (no offers array), fold both legacy
+ * `providerClaims[item.id]` and any migrated `offerId` aliases back onto `item.id`
+ * so zero historical claims are ever lost across versions or cloud sync.
  */
 export function normalizeItemClaims(providerClaims, item) {
   if (!isRecord(providerClaims) || !item) return [];
@@ -170,7 +199,16 @@ export function normalizeItemClaims(providerClaims, item) {
     ? item.offers.filter((offer) => offer && typeof offer.offerId === "string")
     : [];
   const legacy = normalizeStoredRow(providerClaims[item.id]);
-  if (!offers.length) return legacy ? [[item.id, legacy]] : [];
+  if (!offers.length) {
+    const combined = legacy ? { ...legacy } : {};
+    for (const { offerId, cycle } of CARD_TO_OFFER_ALIASES[item.id] || []) {
+      const offerRow = normalizeStoredRow(providerClaims[offerId]);
+      const entry = offerRow?.[cycle];
+      if (!entry) continue;
+      combined[cycle] = mergeLegacyEntry(entry, combined[cycle]);
+    }
+    return Object.keys(combined).length ? [[item.id, combined]] : [];
+  }
   const rows = new Map();
   for (const offer of offers) {
     const row = normalizeStoredRow(providerClaims[offer.offerId]);
@@ -211,7 +249,10 @@ export function migrateLegacyPerkClaims(value, providers) {
   const rows = [];
   for (const item of providers) {
     const stored = providersRecord[item.id];
-    if (!isRecord(stored)) {
+    const hasAlias = !Array.isArray(item.offers) || !item.offers.length
+      ? (CARD_TO_OFFER_ALIASES[item.id] || []).some(({ offerId }) => isRecord(providersRecord[offerId]))
+      : false;
+    if (!isRecord(stored) && !hasAlias) {
       if (!(v1 && validDate(stored))) continue;
       const offers = Array.isArray(item.offers) ? item.offers : [];
       const entries = getPerkClaimCycles(item).map((cycle) => {

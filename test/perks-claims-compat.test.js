@@ -212,3 +212,54 @@ test("cancel from the offer survives a full download + legacy fold, and same-day
   }, [mobileclaw]);
   assert.equal(afterReclaim["mobileclaw-daily"].daily.cleared, undefined, "same-day re-claim survives re-download");
 });
+
+test("reverted offerId claims fold losslessly into standalone card ids and cycles", async () => {
+  const { normalizePerkClaims } = await import(CLAIMS);
+  const providers = [
+    { id: "huawei_codearts", category: ["daily_claim", "monthly_claim"] },
+    { id: "huawei_codearts_new", category: ["client"] },
+    { id: "huawei_codearts_student", category: ["client"] },
+    { id: "mobileclaw", category: ["daily_claim", "monthly_claim"] },
+    { id: "mobileclaw_once", category: ["big_quota"] },
+    { id: "monkeycode", category: ["client", "daily_claim"] },
+    { id: "monkeycode_once", category: ["client"] },
+    { id: "qoder_cn", category: ["client", "daily_claim"] },
+    { id: "qoder_cn_gift", category: ["client"] },
+    { id: "qoder", category: ["client", "daily_claim"] },
+    { id: "qwen_work", category: ["client", "daily_claim"] },
+    { id: "qwen_work_once", category: ["client"] },
+    { id: "teleagent", category: ["client", "daily_claim", "monthly_claim"] },
+    { id: "teleagent_once", category: ["client"] },
+    { id: "zcode", category: ["client"] },
+  ];
+  const blob = {
+    schema: 3,
+    providers: {
+      huawei_codearts: {
+        daily: { last: "2026-12-04", count: 30, monthKey: "2026-12", monthCount: 2 },
+        monthly: { last: "2026-12-01", count: 3, monthKey: "2026-12", monthCount: 1 },
+      },
+      "codearts-daily": {
+        daily: { last: "2026-12-08", count: 32, monthKey: "2026-12", monthCount: 4, updatedAt: "2026-12-08T15:54:00.000Z" },
+      },
+      "codearts-new-user": { once: { last: "2026-12-06", count: 1 } },
+      "qoder-cn-daily-credits": { daily: { last: "2026-12-08", count: 76 } },
+      "qoder-cn-new-gift": { once: { last: "2026-12-06", count: 1 } },
+      "teleagent-daily": { daily: { last: "2026-12-08", count: 34 } },
+      "teleagent-monthly": { monthly: { last: "2026-12-01", count: 2 } },
+      "teleagent-first-login": { once: { last: "2026-12-06", count: 1 } },
+      zcode: { once: { last: "2026-11-13", count: 48 }, daily: { last: "2026-12-08", count: 1 } },
+    },
+  };
+  const out = normalizePerkClaims(blob, providers);
+  assert.equal(out.huawei_codearts.daily.count, 32, "offer daily folds into card and takes higher count");
+  assert.equal(out.huawei_codearts.monthly.count, 3, "restored monthly_claim keeps old monthly count");
+  assert.equal(out.huawei_codearts_new.once.count, 1);
+  assert.equal(out.qoder_cn.daily.count, 76);
+  assert.equal(out.qoder_cn_gift.once.count, 1);
+  assert.equal(out.teleagent.daily.count, 34);
+  assert.equal(out.teleagent.monthly.count, 2);
+  assert.equal(out.teleagent_once.once.count, 1);
+  assert.equal(out.zcode.once.count, 48, "restored once count returns");
+  assert.equal(out.zcode.daily.count, 1, "daily record is preserved alongside restored once");
+});

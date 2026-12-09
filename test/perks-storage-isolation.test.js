@@ -26,10 +26,11 @@ test("claims and backfill are namespaced per account; legacy data stays anonymou
   const album = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "pages", "perks", "album-data.js")).href);
   const { PERKS_CLAIMS_KEY, PERKS_BACKFILL_KEY } = await import(pathToFileURL(path.join(ROOT, "dashboard", "src", "lib", "perks-claims.mjs")).href);
 
-  album.writePerksClaims({ mobileclaw: { daily: { last: "2026-12-05", count: 1 } } }, "user-a");
+  album.writePerksClaims({ mobileclaw: { daily: { last: "2026-12-05", count: 1 } }, "qoder-cn-new-gift": { once: { last: "2026-12-05", count: 1 } } }, "user-a");
   album.writePerksClaims({ qwen_work: { daily: { last: "2026-12-05", count: 2 } } }, "user-b");
-  assert.equal(album.readPerksClaims("user-a")["mobileclaw-daily"].daily.count, 1);
-  assert.equal(album.readPerksClaims("user-b")["qwenwork-daily"].daily.count, 2);
+  assert.equal(album.readPerksClaims("user-a").mobileclaw.daily.count, 1);
+  assert.equal(album.readPerksClaims("user-a").qoder_cn_gift.once.count, 1);
+  assert.equal(album.readPerksClaims("user-b").qwen_work.daily.count, 2);
   assert.equal(album.readPerksClaims("user-c"), null, "an unknown account must not inherit A or B");
   assert.equal(album.readPerksClaims(null), null, "no anonymous record yet");
 

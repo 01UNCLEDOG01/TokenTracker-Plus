@@ -114,8 +114,16 @@ if (!rows.length) fail("PERK_PROVIDERS 为空");
 const seenIds = new Map();
 const seenOfferIds = new Map();
 const seenHosts = new Map();
-// 允许多张条目共用 officialUrl 主机的白名单（产品族拆周期卡时用）。
-const SHARED_OFFICIAL_HOSTS = new Set(["ima.qq.com"]);
+// 允许多张条目共用 officialUrl 主机的白名单（产品族/多周期权益拆独立卡时用，按站主规则）。
+const SHARED_OFFICIAL_HOSTS = new Set([
+  "ima.qq.com",
+  "www.huaweicloud.com",
+  "qwenwork.cn",
+  "qoder.cn",
+  "www.teleai.com.cn",
+  "ecloud.10086.cn",
+  "monkeycode-ai.com",
+]);
 
 for (const [index, row] of rows.entries()) {
   const id = row.id || `#${index}`;

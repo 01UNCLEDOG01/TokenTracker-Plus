@@ -67,7 +67,8 @@ test("2026-11-30 福利口径修订不回退", async () => {
   assert.doesNotMatch(loomy.description, /千问/);
 
   const codearts = byId.get("huawei_codearts");
-  assert.match(codearts.badge, /新户 300/);
+  const codeartsNew = byId.get("huawei_codearts_new");
+  assert.match(codeartsNew.badge, /新用户注册送 300 积分/);
   assert.match(codearts.badge, /每日签到 50/);
   assert.match(codearts.description, /站主当前账号截图显示每日签到 100 积分/);
   assert.doesNotMatch(codearts.description, /1,100\/日/);
@@ -141,13 +142,16 @@ test("绝版卡都带绝版活动计数，玻璃柜不再用领取次数代替",
     workbuddy: 2,
     stepaudio: 1,
   };
-  // Qoder CN keeps an active new-user gift card until 2026-12-21, so the
-  // provider card must stay visible while the ended HungerG offer is archived
-  // inside it. The old whole-card seal hid an active benefit.
+  // Qoder CN's active ¥28 new-user gift card (until 2026-12-21) lives on its
+  // own standalone card (`qoder_cn_gift`), matching the `tencent_ima` /
+  // `tencent_ima_once` pattern; `qoder_cn` itself restores `retired: true`
+  // symmetrically with `qoder`.
   const qoderCn = PERK_PROVIDERS.find((row) => row.id === "qoder_cn");
-  assert.equal(qoderCn?.retired, false);
+  const qoderCnGift = PERK_PROVIDERS.find((row) => row.id === "qoder_cn_gift");
+  assert.equal(qoderCn?.retired, true);
   assert.equal(qoderCn?.retiredActivityCount, 2);
-  assert.ok(qoderCn?.offers?.some((offer) => offer.status === "active" && offer.claimCycle === "once"));
+  assert.equal(qoderCnGift?.retired, false);
+  assert.equal(qoderCnGift?.endsAt, "2026-12-21T23:59:59+08:00");
 
   for (const [id, count] of Object.entries(counts)) {
     const card = PERK_PROVIDERS.find((row) => row.id === id);
@@ -224,7 +228,8 @@ test("2026-11-30 六张福利卡实测修订不回退", async () => {
   assert.equal(qwenWork.hasInvite, true);
   assert.equal(qwenWork.inviteCode, "503156");
   assert.equal(PERKS_CLAIM_YUAN.qwen_work.daily, 1);
-  assert.equal(PERKS_CLAIM_YUAN.qwen_work.once, 10);
+  assert.equal(PERKS_CLAIM_YUAN.qwen_work.once, undefined);
+  assert.equal(PERKS_CLAIM_YUAN.qwen_work_once.once, 10);
 });
 
 
@@ -244,28 +249,32 @@ test("2026-12-05 金额修正：MobileClaw 百倍、ZCode 算术、CodeArts 付�
   assert.equal(yuanForTokens(25_000_000, 1.5), 37.5);
   assert.equal(yuanForTokens(Number.NaN, 1.5), null);
 
-  // MobileClaw: 100 万 Token = ¥1.50，旧表 150 是百倍错误。
+  // MobileClaw: 100 万 Token = ¥1.50，旧表 150 是百倍错误；新人 2,500 万已拆成独立卡。
   assert.equal(PERKS_CLAIM_YUAN.mobileclaw.daily, 1.5);
   assert.equal(PERKS_CLAIM_YUAN.mobileclaw.monthly, 15);
-  assert.equal(PERKS_CLAIM_YUAN.mobileclaw.once, 37.5);
+  assert.equal(PERKS_CLAIM_YUAN.mobileclaw.once, undefined);
+  assert.equal(PERKS_CLAIM_YUAN.mobileclaw_once.once, 37.5);
   assert.equal(byId.get("mobileclaw").badgeType, "purple");
 
-  // ZCode: 3×4 + 5×3 = 27 亿/周；每晚可领，不是一次性。
+  // ZCode: 3×4 + 5×3 = 27 亿/周算术修正保留，但按站主原设计恢复 once 周期（不擅改每日周期）。
   for (const id of ["zcode", "zcode_intl"]) {
     const card = byId.get(id);
     assert.match(card.description, /27 亿\/周/);
     assert.doesNotMatch(card.description, /17 亿\/周/);
-    assert.deepEqual(card.claimCycles, ["daily"]);
-    assert.equal(PERKS_CLAIM_YUAN[id].daily, 38.96);
-    assert.equal(PERKS_CLAIM_YUAN[id].once, undefined);
+    assert.equal(card.claimCycles, undefined);
+    assert.equal(PERKS_CLAIM_YUAN[id].once, 38.96);
+    assert.equal(PERKS_CLAIM_YUAN[id].daily, undefined);
   }
 
-  // CodeArts: 免费档 50 分/日；¥98 是付费套餐月费，不得当免费月估。
+  // CodeArts: 免费档 50 分/日；¥98 是付费套餐月费不入免费估值；恢复站主原有 monthly_claim 开关，不再用卡内 offers 叠层。
   const codearts = byId.get("huawei_codearts");
   assert.equal(PERKS_CLAIM_YUAN.huawei_codearts.daily, 2.45);
   assert.equal(PERKS_CLAIM_YUAN.huawei_codearts.monthly, undefined);
-  assert.ok(!codearts.category.includes("monthly_claim"));
+  assert.ok(codearts.category.includes("monthly_claim"));
   assert.match(codearts.description, /免费档按 50 分\/日核算/);
+  for (const row of PERK_PROVIDERS) {
+    assert.equal(Array.isArray(row.offers), false, `${row.id} must use standalone cards rather than stacked offers`);
+  }
 
   // DeepSeek: 无官方出处的 ¥6 赠额暂停估值。
   assert.equal(PERKS_CLAIM_YUAN.deepseek.once, undefined);
