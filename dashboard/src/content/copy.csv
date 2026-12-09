@@ -225,7 +225,7 @@ heatmap.title,ui,ActivityHeatmap,ActivityHeatmap,title,Activity Heatmap,,active
 heatmap.empty,ui,ActivityHeatmap,ActivityHeatmap,empty_state,No activity data yet.,,active
 heatmap.legend.less,ui,ActivityHeatmap,ActivityHeatmap,legend_less,Less,,active
 heatmap.snapshot.at,ui,ActivityHeatmap,ActivityHeatmap,snapshot_at,Data snapshot {{time}},,active
-heatmap.snapshot.cached,ui,ActivityHeatmap,ActivityHeatmap,snapshot_cached,"(local cache)",,active
+heatmap.snapshot.cached,ui,ActivityHeatmap,ActivityHeatmap,snapshot_cached,(local cache),,active
 heatmap.legend.more,ui,ActivityHeatmap,ActivityHeatmap,legend_more,More,,active
 heatmap.legend.utc,ui,ActivityHeatmap,ActivityHeatmap,legend_utc,UTC,,active
 heatmap.unit.tokens,ui,ActivityHeatmap,ActivityHeatmap,unit_tokens,tokens,,active
@@ -289,7 +289,7 @@ leaderboard.range.total,dashboard,LeaderboardPage,LeaderboardPage,range_total,Al
 leaderboard.generated_at,dashboard,LeaderboardPage,LeaderboardPage,generated_at,Updated {{ts}},,active
 leaderboard.generated_stale,dashboard,LeaderboardPage,LeaderboardPage,generated_stale,Snapshot may be stale,,active
 leaderboard.counts,dashboard,LeaderboardPage,LeaderboardPage,counts,{{users}} users · {{entries}} entries · {{devices}} devices,,active
-leaderboard.scope_note,dashboard,LeaderboardPage,LeaderboardPage,scope_note,The global board uses UTC; the personal Dashboard "All" covers the last 24 months.,,active
+leaderboard.scope_note,dashboard,LeaderboardPage,LeaderboardPage,scope_note,The global board uses UTC; the personal Dashboard All covers the last 24 months.,,active
 leaderboard.community.modal.total_tokens_lower,dashboard,CommunityStatsModal,CommunityStatsModal,total_tokens_lower,Total tokens (lower bound),,active
 leaderboard.community.source.community,dashboard,CommunityStatsModal,CommunityStatsModal,source_community,authoritative community aggregate,,active
 leaderboard.community.source.cache,dashboard,CommunityStatsModal,CommunityStatsModal,source_cache,cached community aggregate,,active
@@ -755,7 +755,7 @@ achievements.resonance.toast_tier_up,ui,AchievementsPage,SteamAchievementToast,r
 achievements.resonance.toast_unlocked,ui,AchievementsPage,SteamAchievementToast,resonance_toast_unlocked,Resonance reached · {{tier}},,active
 usage.overview.week_cross_month_hint,ui,DashboardPage,UsageOverview,week_cross_month_hint,"This week spans two calendar months, so its total is not directly comparable with a single month's usage",,active
 limits.panel.title,ui,LimitsPage,UsageLimitsPanel,title,Usage Limits,,active
-limits.panel.mode_separator,ui,LimitsPage,UsageLimitsPanel,title_separator," · ",,active
+limits.panel.mode_separator,ui,LimitsPage,UsageLimitsPanel,title_separator, · ,,active
 limits.label.cursor_plan,ui,LimitsPage,UsageLimitsPanel,cursor_plan,Plan,,active
 limits.label.cursor_auto,ui,LimitsPage,UsageLimitsPanel,cursor_auto,Auto,,active
 limits.label.cursor_api,ui,LimitsPage,UsageLimitsPanel,cursor_api,API,,active
@@ -1860,26 +1860,26 @@ cloud.nav,cloud,*,Cloud,text,Cloud,,active
 cloud.action.manage_membership,cloud,*,Cloud,text,Manage membership,,active
 cloud.self_host.cta,cloud,*,Cloud,text,Read deployment guidance,,active
 self_host.back,cloud,*,Cloud,text,Back to Cloud plans,,active
-self_host.status,cloud,*,Cloud,text,Technical preview,,active
-self_host.title,cloud,*,Cloud,text,Run your own backend.,,active
-self_host.subtitle,cloud,*,Cloud,text,TokenTracker is open source. You can build a private instance on your VPS using InsForge and the backend source. The software license is free; hosting and operations are yours.,,active
-self_host.preview_title,cloud,*,Cloud,text,The full deployment flow is still being verified,,active
-self_host.preview_body,cloud,*,Cloud,text,Backend TypeScript functions and SQL migrations are available. A clean TokenTracker schema bootstrap and fresh-VPS verification are still pending. Do not run every historical migration: some contain production-specific repairs.,,active
-self_host.steps_title,cloud,*,Cloud,text,What deployment involves,,active
-self_host.step.backend_title,cloud,*,Cloud,text,Deploy the InsForge stack,,active
-self_host.step.backend_body,cloud,*,Cloud,text,"Use the official Docker Compose configuration, with your own domain, HTTPS, database, and authentication settings. InsForge’s cloud management CLI does not manage self-hosted instances.",,active
-self_host.step.schema_title,cloud,*,Cloud,text,Install TokenTracker’s schema and functions,,active
-self_host.step.schema_body,cloud,*,Cloud,text,"Create the base tables, access policies, and aggregation functions before deploying the backend TypeScript. This bootstrap is still being prepared; historical patches alone are not an installer.",,active
-self_host.step.client_title,cloud,*,Cloud,text,Build clients for your own instance,,active
-self_host.step.client_body,cloud,*,Cloud,text,"Configure the dashboard, authentication callbacks, and sync endpoints for your instance. Released desktop apps currently use the official service by default; a private instance requires a client build and connection checks.",,active
-self_host.responsibility_title,cloud,*,Cloud,text,You operate the service,,active
-self_host.responsibility_body,cloud,*,Cloud,text,"You cover the VPS, domain, email delivery, backups, upgrades, and security. Free software does not include managed hosting or an uptime commitment.",,active
-self_host.community,cloud,*,Cloud,text,Your private instance has its own accounts and data. It does not feed the official public leaderboard.,,active
-self_host.link.insforge,cloud,*,Cloud,text,InsForge deployment reference,,active
-self_host.link.source,cloud,*,Cloud,text,Backend source,,active
-self_host.managed_title,cloud,*,Cloud,text,Want us to handle the servers?,,active
-self_host.managed_body,cloud,*,Cloud,text,"TokenTracker Cloud includes cross-device analysis, hosted history, and synchronization on the official service. Your local app remains complete and free.",,active
-self_host.link.cloud,cloud,*,Cloud,text,View Cloud plans,,active
+self_host.status,cloud,*,Cloud,text,Ready to self-host,,active
+self_host.title,cloud,*,Cloud,text,Deploy your own backend on Supabase.,,active
+self_host.subtitle,cloud,*,Cloud,text,"TokenTracker Plus is open source. You can now host your private cloud backend on Supabase’s free tier with zero server cost, or keep using local-backend / InsForge in your LAN. All data stays under your own account.",,active
+self_host.preview_title,cloud,*,Cloud,text,Supabase free tier is plenty for daily use,,active
+self_host.preview_body,cloud,*,Cloud,text,"One free Supabase project includes Postgres, Auth, and Edge Functions (500 MB DB, 500k calls/mo, 5 GB egress)—enough for multiple devices and a few friends sharing a private instance. Sync, profiles, perks claims, and your private leaderboard work end to end.",,active
+self_host.steps_title,cloud,*,Cloud,text,Deploy in three steps,,active
+self_host.step.backend_title,cloud,*,Cloud,text,1. Create a Supabase project,,active
+self_host.step.backend_body,cloud,*,Cloud,text,"Create a free project at supabase.com (pick a nearby region such as Tokyo or Singapore) and enable GitHub, Google, or Email login under Authentication.",,active
+self_host.step.schema_title,cloud,*,Cloud,text,2. Push SQL migrations and Edge Functions,,active
+self_host.step.schema_body,cloud,*,Cloud,text,"Run npm run supabase:build, then apply supabase db push and deploy the 25 Edge Functions in supabase/ via Supabase CLI (copy-paste guide and leaderboard refresh setup are in docs/SUPABASE-DEPLOY.md).",,active
+self_host.step.client_title,cloud,*,Cloud,text,3. Connect CLI and desktop clients,,active
+self_host.step.client_body,cloud,*,Cloud,text,"Run tokentracker init --base-url https://<ref>.supabase.co --anon-key-file <key-file> on each Windows or Mac machine (or switch instance in Desktop), then sign in with the same account to sync.",,active
+self_host.responsibility_title,cloud,*,Cloud,text,"No VPS to maintain, full data ownership",,active
+self_host.responsibility_body,cloud,*,Cloud,text,"Supabase handles database availability, TLS, and Auth, while your OAuth apps, history, and leaderboard stay isolated in your own project. Offline-only LAN hosts can still use local-backend or InsForge.",,active
+self_host.community,cloud,*,Cloud,text,"Your private Supabase instance keeps its own isolated accounts, badges, and leaderboard snapshots.",,active
+self_host.link.insforge,cloud,*,Cloud,text,Supabase deploy guide,,active
+self_host.link.source,cloud,*,Cloud,text,Supabase functions & SQL,,active
+self_host.managed_title,cloud,*,Cloud,text,Prefer 100% local offline mode?,,active
+self_host.managed_body,cloud,*,Cloud,text,TokenTracker Plus stays completely free and works offline with zero cloud setup. Add a free Supabase project whenever you want multi-device sync from anywhere.,,active
+self_host.link.cloud,cloud,*,Cloud,text,Back to Cloud status,,active
 cloud.action.view_bills,cloud,*,Cloud,text,View payment bills,,active
 cloud.prompt.history,cloud,*,Cloud,text,Personal Cloud provides access to 90 days of hourly detail and 24 months of daily summaries across your devices. Your retained local history stays available without membership.,,active
 cloud.prompt.devices,cloud,CloudPage,CloudPage,text,Free community uploads use one selected device. Cloud supports multi-device sync; you can also pause a device and keep using free community uploads.,,active
@@ -1996,7 +1996,7 @@ usage.overview.workbuddy_credits,ui,DashboardPage,LedgerNotices,workbuddy_credit
 usage.overview.workbuddy_none,ui,DashboardPage,LedgerNotices,workbuddy_none,No WorkBuddy credit entries in this period,,active
 usage.overview.workbuddy_note,ui,DashboardPage,LedgerNotices,workbuddy_note,"WorkBuddy bills in credits, not tokens; priced per 1,000 credits at the plan rate that grants them (domestic ¥50, international $10). Read from local ledger files only - nothing is uploaded.",,active
 usage.overview.qoder_cn_spend_snapshot,ui,DashboardPage,LedgerNotices,qoder_cn_spend_snapshot,"Official cloud totals are a snapshot from {{date}} - the live refresh failed, so today is not included.",,active
-usage.overview.qoder_cn_daily_through,ui,DashboardPage,LedgerNotices,qoder_cn_daily_through,"Official closed-day totals run through {{date}}; realtime records are shown separately.",,active
+usage.overview.qoder_cn_daily_through,ui,DashboardPage,LedgerNotices,qoder_cn_daily_through,Official closed-day totals run through {{date}}; realtime records are shown separately.,,active
 usage.overview.qoder_cn_spend_unavailable,ui,DashboardPage,LedgerNotices,qoder_cn_spend_unavailable,"Official cloud totals could not be fetched. This is a fetch failure, not zero usage.",,active
 usage.overview.qoder_cn_session_expired_title,ui,DashboardPage,LedgerNotices,qoder_cn_session_expired_title,The Qoder website credential has expired.,,active
 usage.overview.qoder_cn_session_expired_body,ui,DashboardPage,LedgerNotices,qoder_cn_session_expired_body,Spend figures stop at {{date}} and the live refresh failed - update the credential to see today's usage again.,,active
@@ -2039,10 +2039,10 @@ perks.album.jump,ui,PerksPage,PerksPage,album_jump,Jump to the card below,,activ
 perks.album.preview,ui,PerksPage,PerksPage,album_preview,View details,,active
 perks.scroll.top,ui,PerksPage,PerksPage,scroll_top,Back to top,,active
 perks.scroll.bottom,ui,PerksPage,PerksPage,scroll_bottom,Jump to bottom,,active
-perks.deal.left_days,ui,PerksPage,PerksPage,deal_left_days,"{{days}} days left",,active
+perks.deal.left_days,ui,PerksPage,PerksPage,deal_left_days,{{days}} days left,,active
 perks.deal.ended,ui,PerksPage,PerksPage,deal_ended,Ended,,active
 perks.album.sealed,ui,PerksPage,PerksPage,album_sealed,Retired,,active
-perks.album.sealed_count,ui,PerksPage,PerksPage,album_sealed_count,"{{count}} retired",,active
+perks.album.sealed_count,ui,PerksPage,PerksPage,album_sealed_count,{{count}} retired,,active
 perks.album.sealed_summary,ui,PerksPage,PerksPage,album_sealed_summary,Retired {{total}} · collected {{collected}},,active
 perks.album.vitrine,ui,PerksPage,PerksPage,vitrine,Retired cards,,active
 perks.cycle.once,ui,PerksPage,PerksPage,once,1×,,active
@@ -2051,14 +2051,14 @@ perks.cycle.daily,ui,PerksPage,PerksPage,daily,D,,active
 perks.album.retired_until,ui,PerksPage,PerksPage,retired_until,This deal ended on {{date}},,active
 perks.album.vitrine_close,ui,PerksPage,PerksPage,vitrine_close,Close,,active
 perks.album.vitrine_detail,ui,PerksPage,PerksPage,vitrine_detail,View retired deal details,,active
-perks.album.vitrine_claims,ui,PerksPage,PerksPage,vitrine_claims,"{{count}} retired offers",,active
-perks.album.vitrine_uncollected,ui,PerksPage,AlbumVitrine,vitrine_uncollected,"Uncollected {{count}}",,active
+perks.album.vitrine_claims,ui,PerksPage,PerksPage,vitrine_claims,{{count}} retired offers,,active
+perks.album.vitrine_uncollected,ui,PerksPage,AlbumVitrine,vitrine_uncollected,Uncollected {{count}},,active
 perks.album.vitrine_uncollected_chip,ui,PerksPage,AlbumVitrine,vitrine_uncollected_chip,Uncollected,,active
 perks.album.vitrine_backfill,ui,PerksPage,PerksPage,vitrine_backfill,Backfilled,,active
-perks.album.backfill_mark,ui,PerksPage,PerksPage,backfill_mark,"Claimed before installing TT-plus? Backfill",,active
+perks.album.backfill_mark,ui,PerksPage,PerksPage,backfill_mark,Claimed before installing TT-plus? Backfill,,active
 perks.album.backfill_undo,ui,PerksPage,PerksPage,backfill_undo,Undo backfill,,active
 perks.album.backfill_note,ui,PerksPage,PerksPage,backfill_note,Backfill only marks the card as collected; it does not affect streaks, monthly or lifetime amounts (amounts come from claims actually made via TT-plus). The mark syncs with your account.,,active
-cloud.page.subtitle,ui,CloudPage,CloudPage,subtitle,Connect your own backend: self-hosted sync, the private leaderboard and multi-device data all run on your server.,active
+cloud.page.subtitle,ui,CloudPage,CloudPage,subtitle,"Connect your own Supabase or LAN backend: multi-device sync, profile data, perks history, and your private leaderboard stay under your control.", the private leaderboard and multi-device data all run on your server.,active
 cloud.status.connected,ui,CloudPage,CloudPage,connected,Connected to your self-hosted backend,active
 cloud.status.checking,ui,CloudPage,CloudPage,checking,Checking connection…,active
 cloud.status.unreachable,ui,CloudPage,CloudPage,unreachable,Backend unreachable right now,active
@@ -2068,10 +2068,10 @@ cloud.status.account,ui,CloudPage,CloudPage,account,Signed in as,active
 cloud.status.not_signed_in,ui,CloudPage,CloudPage,not_signed_in,Not signed in,active
 cloud.status.unreachable_hint,ui,CloudPage,CloudPage,unreachable_hint,Check that the backend service is running, the URL and port are right, and the self-signed certificate is trusted.,active
 cloud.deploy.title,ui,CloudPage,CloudPage,title,Self-hosting walkthrough,active
-cloud.deploy.body,ui,CloudPage,CloudPage,body,Run the sync backend at home or on your own server with the bundled local-backend (Node + embedded DB): one command to deploy, and data never leaves your machines.,active
+cloud.deploy.body,ui,CloudPage,CloudPage,body,Recommended: self-host for free on Supabase (Postgres + Auth + Edge Functions with zero VPS cost). Bundled local-backend and InsForge LAN options remain supported too., and data never leaves your machines.,active
 cloud.deploy.cta,ui,CloudPage,CloudPage,cta,View deployment steps,active
 cloud.lan.title,ui,CloudPage,CloudPage,title,Multi-device over LAN,active
-cloud.lan.body,ui,CloudPage,CloudPage,body,Bring a second PC or Mac onto the same backend: trust the self-signed CA, sign in with the same account, and usage syncs onto the private leaderboard.,active
+cloud.lan.body,ui,CloudPage,CloudPage,body,"Connect a second Windows or Mac device: configure the same Supabase URL & anon key (or trust the self-signed CA for LAN hosts), then sign in with the same account to sync usage and join your private leaderboard.", sign in with the same account, and usage syncs onto the private leaderboard.,active
 cloud.lan.cta,ui,CloudPage,CloudPage,cta,Open the onboarding guide,active
 usage.overview.vyceai_model,ui,UsageOverview,UsageOverview,vyceai_model,{{model}}: {{input}} in / {{output}} out · ${{cost}},,active
 limits.label.agentrouter_balance,ui,LimitsPage,UsageLimitsPanel,agentrouter_balance,"${{balance}} left, ${{used}} used in total",,active
@@ -2246,22 +2246,22 @@ limits.label.minimax_code_video,ui,LimitsPage,UsageLimitsPanel,minimax_code_vide
 limits.provider.hark,ui,LimitsPage,UsageLimitsPanel,provider_hark,Hark,,active
 limits.label.hark_daily,ui,LimitsPage,UsageLimitsPanel,hark_daily,Daily,,active
 limits.label.hark_monthly,ui,LimitsPage,UsageLimitsPanel,hark_monthly,Monthly,,active
-limits.label.hark_topup,ui,LimitsPage,UsageLimitsPanel,hark_topup,"Top-up this period: {{currency}}{{amount}}",,active
+limits.label.hark_topup,ui,LimitsPage,UsageLimitsPanel,hark_topup,Top-up this period: {{currency}}{{amount}},,active
 limits.harkCookie.placeholder,ui,LimitsPage,UsageLimitsPanel,hark_cookie_placeholder,Paste the Hark session token (bare token or whole Cookie: line),,active
 limits.harkCookie.clear,ui,LimitsPage,UsageLimitsPanel,hark_cookie_clear,Clear saved token,,active
-limits.harkCookie.note,ui,LimitsPage,UsageLimitsPanel,hark_cookie_note,"Hark.app on macOS is discovered automatically while signed in; paste a token here to override it or to connect on other platforms. Copy the whole Cookie line containing __Secure-hark.session_token from hark.com in your browser's developer tools.",,active
+limits.harkCookie.note,ui,LimitsPage,UsageLimitsPanel,hark_cookie_note,Hark.app on macOS is discovered automatically while signed in; paste a token here to override it or to connect on other platforms. Copy the whole Cookie line containing __Secure-hark.session_token from hark.com in your browser's developer tools.,,active
 limits.provider.today_cn,ui,LimitsPage,UsageLimitsPanel,provider_today_cn,Today,,active
 limits.label.today_monthly,ui,LimitsPage,UsageLimitsPanel,today_monthly,Total usage (%),,active
-limits.label.today_resets,ui,LimitsPage,UsageLimitsPanel,today_resets,"Quota resets left: {{count}}",,active
-limits.card.refresh_aria,ui,LimitsPage,UsageLimitsPanel,card_refresh_aria,"Refresh {{provider}} quota",,active
-limits.label.deepseek_search,ui,LimitsPage,UsageLimitsPanel,deepseek_search,"Console Search this month: {{currency}}{{amount}}",,active
-limits.label.deepseek_fetch,ui,LimitsPage,UsageLimitsPanel,deepseek_fetch,"Console Fetch this month: {{currency}}{{amount}}",,active
+limits.label.today_resets,ui,LimitsPage,UsageLimitsPanel,today_resets,Quota resets left: {{count}},,active
+limits.card.refresh_aria,ui,LimitsPage,UsageLimitsPanel,card_refresh_aria,Refresh {{provider}} quota,,active
+limits.label.deepseek_search,ui,LimitsPage,UsageLimitsPanel,deepseek_search,Console Search this month: {{currency}}{{amount}},,active
+limits.label.deepseek_fetch,ui,LimitsPage,UsageLimitsPanel,deepseek_fetch,Console Fetch this month: {{currency}}{{amount}},,active
 limits.deepseekKey.api_placeholder,ui,LimitsPage,UsageLimitsPanel,deepseek_api_placeholder,Paste the DeepSeek API key (platform.deepseek.com),,active
-limits.deepseekKey.web_placeholder,ui,LimitsPage,UsageLimitsPanel,deepseek_web_placeholder,"Optional: console web token — adds this month's Search / Fetch fees",,active
+limits.deepseekKey.web_placeholder,ui,LimitsPage,UsageLimitsPanel,deepseek_web_placeholder,Optional: console web token — adds this month's Search / Fetch fees,,active
 limits.deepseekKey.note,ui,LimitsPage,UsageLimitsPanel,deepseek_note,"API key drives the balance card; the optional console token (from platform.deepseek.com in your browser devtools, Authorization header) adds this month's Search / Fetch fee line. Sent only to the local API, never echoed.",,active
 limits.todayCookie.placeholder,ui,LimitsPage,UsageLimitsPanel,today_cookie_placeholder,Paste the Today session token (bare token or whole Cookie: line),,active
 limits.todayCookie.clear,ui,LimitsPage,UsageLimitsPanel,today_cookie_clear,Clear saved token,,active
-limits.todayCookie.note,ui,LimitsPage,UsageLimitsPanel,today_cookie_note,"Today's desktop app keeps its session in an encrypted store — paste the whole Cookie line containing __Secure-better-auth.session_token (from todayai.cn in your browser's or the app's developer tools). The session lasts about two months; re-paste when it expires.",,active
+limits.todayCookie.note,ui,LimitsPage,UsageLimitsPanel,today_cookie_note,Today's desktop app keeps its session in an encrypted store — paste the whole Cookie line containing __Secure-better-auth.session_token (from todayai.cn in your browser's or the app's developer tools). The session lasts about two months; re-paste when it expires.,,active
 dashboard.speed.fetch_failed,ui,DashboardPage,DataDetails,speed_fetch_failed,Speed data failed to load this time.,,active
 dashboard.speed.retry,ui,DashboardPage,DataDetails,speed_retry,Retry,,active
 limits.label.qoder_team_credits,ui,LimitsPage,UsageLimitsPanel,qoder_team_credits,Team Credits,,active
@@ -2310,14 +2310,14 @@ perks.desc.collapse,dashboard,PerksPage,PerkCard,desc_collapse,收起,,active
 settings.labs.ipcheck.label,ui,SettingsPage,LabsSection,ipcheck_label,Show Claude IP Check,,active
 settings.labs.ipcheck.hint,ui,SettingsPage,LabsSection,ipcheck_hint,Pin the Claude IP Check entry to the sidebar (hidden by default; the page stays reachable via its direct link),,active
 settings.labs.ipcheck.aria,ui,SettingsPage,LabsSection,ipcheck_aria,Toggle the Claude IP Check sidebar entry,,active
-usage.account_fallback_note,ui,DashboardPage,UsageOverview,account_fallback_note,"Cloud summary is temporarily unreachable — showing this machine's data until it recovers.",,active
-usage.account_stale_note,ui,DashboardPage,UsageOverview,account_stale_note,"Cloud summary is temporarily unreachable — showing the last cloud data that was fetched successfully.",,active
+usage.account_fallback_note,ui,DashboardPage,UsageOverview,account_fallback_note,Cloud summary is temporarily unreachable — showing this machine's data until it recovers.,,active
+usage.account_stale_note,ui,DashboardPage,UsageOverview,account_stale_note,Cloud summary is temporarily unreachable — showing the last cloud data that was fetched successfully.,,active
 limits.provider.teleagent,ui,LimitsPage,UsageLimitsPanel,provider_teleagent,TeleAgent,,active
 limits.label.teleagent_points,ui,LimitsPage,UsageLimitsPanel,teleagent_points,Points,,active
 limits.provider.astudio,ui,LimitsPage,UsageLimitsPanel,provider_astudio,AStudio,,active
-limits.label.astudio_balance,ui,LimitsPage,UsageLimitsPanel,astudio_balance,"Points balance: {{balance}}",,active
-limits.label.astudio_balance_sources,ui,LimitsPage,UsageLimitsPanel,astudio_balance_sources,"Points balance: {{balance}} · {{sources}}",,active
-limits.label.astudio_consumed,ui,LimitsPage,UsageLimitsPanel,astudio_consumed,"Local usage: {{points}} points · {{turns}} turns",,active
+limits.label.astudio_balance,ui,LimitsPage,UsageLimitsPanel,astudio_balance,Points balance: {{balance}},,active
+limits.label.astudio_balance_sources,ui,LimitsPage,UsageLimitsPanel,astudio_balance_sources,Points balance: {{balance}} · {{sources}},,active
+limits.label.astudio_consumed,ui,LimitsPage,UsageLimitsPanel,astudio_consumed,Local usage: {{points}} points · {{turns}} turns,,active
 limits.label.astudio_session_expired,ui,LimitsPage,UsageLimitsPanel,astudio_session_expired,Online balance needs an AStudio re-login to refresh,,active
 limits.label.astudio_member,ui,LimitsPage,UsageLimitsPanel,astudio_member,Member,,active
 limits.label.astudio_buy,ui,LimitsPage,UsageLimitsPanel,astudio_buy,Purchased,,active
@@ -2334,6 +2334,6 @@ settings.routedModel.save,ui,SettingsPage,SettingsPage,routed_model,Save,,active
 settings.routedModel.saved_with,ui,SettingsPage,SettingsPage,routed_model,Priced as {model},,active
 settings.routedModel.saved_empty,ui,SettingsPage,SettingsPage,routed_model,Unpriced (honest state),,active
 settings.routedModel.load_failed,ui,SettingsPage,SettingsPage,routed_model,Could not load the current mapping,,active
-settings.account.publicProfileSessionError,ui,SettingsPage,AccountSection,public_profile_session_error,"Cloud session expired or could not be refreshed. Please sign in again.",,active
-settings.account.publicProfileSaveError,ui,SettingsPage,AccountSection,public_profile_save_error,"Could not save public profile settings. Please try again.",,active
-usage.account_load_error,ui,DashboardPage,UsageOverview,account_load_error,"Could not load cloud usage (session expired or unreachable). Sign in again or retry.",,active
+settings.account.publicProfileSessionError,ui,SettingsPage,AccountSection,public_profile_session_error,Cloud session expired or could not be refreshed. Please sign in again.,,active
+settings.account.publicProfileSaveError,ui,SettingsPage,AccountSection,public_profile_save_error,Could not save public profile settings. Please try again.,,active
+usage.account_load_error,ui,DashboardPage,UsageOverview,account_load_error,Could not load cloud usage (session expired or unreachable). Sign in again or retry.,,active

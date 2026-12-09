@@ -287,6 +287,13 @@ function adaptEdgeSource(slug, rawSource) {
   );
   code = callerVerifier.source;
 
+  const claimsVerifier = replaceAsyncFunctionBody(
+    code,
+    /async function verifiedClaimsFromJwt\s*\([^)]*\)\s*(?::\s*Promise<[^>]+>)?\s*\{/,
+    `async function verifiedClaimsFromJwt(authHeader: string | null): Promise<{ sub: string; role: string } | null> {\n  const sub = await verifySupabaseUserId(authHeader);\n  return sub ? { sub, role: "authenticated" } : null;\n}`,
+  );
+  code = claimsVerifier.source;
+
   if (slug === "tokentracker-device-flow-authorize") {
     const anchor = "  const client = createClient({";
     const uri = 'verification_uri: "https://www.example-dashboard.com/device",';

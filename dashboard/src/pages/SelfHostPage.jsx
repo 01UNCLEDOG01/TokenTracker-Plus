@@ -58,11 +58,11 @@ export function SelfHostPage() {
             {copy("self_host.community")}
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
-            <Button as="a" href="https://github.com/InsForge/InsForge#self-hosted-docker-compose" target="_blank" rel="noopener noreferrer" variant="secondary" className="no-underline">
+            <Button as="a" href="https://github.com/01UNCLEDOG01/TokenTracker-Plus/blob/main/docs/SUPABASE-DEPLOY.md" target="_blank" rel="noopener noreferrer" variant="secondary" className="no-underline">
               {copy("self_host.link.insforge")}
               <ExternalLink size={14} className="ml-2" aria-hidden />
             </Button>
-            <Button as="a" href="https://github.com/01UNCLEDOG01/TokenTracker-plus/tree/main/dashboard/edge-patches" target="_blank" rel="noopener noreferrer" variant="secondary" className="no-underline">
+            <Button as="a" href="https://github.com/01UNCLEDOG01/TokenTracker-Plus/tree/main/supabase" target="_blank" rel="noopener noreferrer" variant="secondary" className="no-underline">
               {copy("self_host.link.source")}
               <ExternalLink size={14} className="ml-2" aria-hidden />
             </Button>

@@ -18,6 +18,7 @@ const ROOT = path.resolve(__dirname, "../..");
 const MIGRATIONS_DIR = path.join(ROOT, "supabase", "migrations");
 const DEFAULT_OUT = path.join(MIGRATIONS_DIR, "20261209000000_tokentracker_init.sql");
 const SUPPLEMENTAL_OUT = path.join(MIGRATIONS_DIR, "20261209000100_tokentracker_skills_and_community_tables.sql");
+const LEADERBOARD_OUT = path.join(MIGRATIONS_DIR, "20261209000700_tokentracker_leaderboard_refresh_rpcs.sql");
 
 function digest(sql) {
   return createHash("sha256").update(sql).digest("hex");
@@ -120,6 +121,224 @@ function buildSupabaseSupplementalSql() {
   ].filter(Boolean).join("\n\n") + "\n";
 }
 
+function sliceSql(fileRel, startMarker, endMarker) {
+  const src = manifest.read(fileRel);
+  const start = src.indexOf(startMarker);
+  if (start < 0) throw new Error(`Missing start marker in ${fileRel}: ${startMarker}`);
+  if (!endMarker) return src.slice(start);
+  const end = src.indexOf(endMarker, start);
+  if (end < 0) throw new Error(`Missing end marker in ${fileRel}: ${endMarker}`);
+  return src.slice(start, end + endMarker.length);
+}
+
+function buildSupabaseLeaderboardSql() {
+  const claimAndAnomalySql = [
+    "-- Leaderboard refresh lock, anomaly flags, rollups, and compact RPCs for tokentracker-leaderboard-refresh",
+    "CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_refresh_state (",
+    "  period text PRIMARY KEY,",
+    "  last_attempt_at timestamptz NOT NULL DEFAULT now()",
+    ");",
+    "ALTER TABLE public.tokentracker_leaderboard_refresh_state ENABLE ROW LEVEL SECURITY;",
+    "REVOKE ALL ON public.tokentracker_leaderboard_refresh_state FROM PUBLIC, anon, authenticated;",
+    "GRANT ALL ON public.tokentracker_leaderboard_refresh_state TO service_role;",
+    "",
+    "CREATE OR REPLACE FUNCTION public.leaderboard_refresh_try_claim(",
+    "  p_period text,",
+    "  p_min_interval_s integer",
+    ") RETURNS boolean",
+    "LANGUAGE plpgsql",
+    "SET search_path TO public, pg_temp",
+    "AS $func$",
+    "DECLARE v_claimed boolean := false;",
+    "BEGIN",
+    "  INSERT INTO public.tokentracker_leaderboard_refresh_state (period, last_attempt_at)",
+    "  VALUES (p_period, clock_timestamp())",
+    "  ON CONFLICT (period) DO UPDATE",
+    "    SET last_attempt_at = clock_timestamp()",
+    "    WHERE p_min_interval_s <= 0",
+    "       OR tokentracker_leaderboard_refresh_state.last_attempt_at <= clock_timestamp() - make_interval(secs => p_min_interval_s)",
+    "  RETURNING true INTO v_claimed;",
+    "  RETURN COALESCE(v_claimed, false);",
+    "END;",
+    "$func$;",
+    "REVOKE ALL ON FUNCTION public.leaderboard_refresh_try_claim(text, integer) FROM PUBLIC, anon, authenticated;",
+    "GRANT EXECUTE ON FUNCTION public.leaderboard_refresh_try_claim(text, integer) TO service_role;",
+    "",
+    "CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_anomaly_flags (",
+    "  id bigserial PRIMARY KEY,",
+    "  user_id uuid NOT NULL,",
+    "  day date,",
+    "  status text NOT NULL DEFAULT 'review',",
+    "  reason text,",
+    "  created_at timestamptz NOT NULL DEFAULT now()",
+    ");",
+    "ALTER TABLE public.tokentracker_leaderboard_anomaly_flags ENABLE ROW LEVEL SECURITY;",
+    "REVOKE ALL ON public.tokentracker_leaderboard_anomaly_flags FROM PUBLIC, anon, authenticated;",
+    "GRANT ALL ON public.tokentracker_leaderboard_anomaly_flags TO service_role;",
+  ].join("\n");
+
+  const rollupTablesAndTierSql = [
+    "CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_daily_v2 (",
+    "  user_id uuid NOT NULL,",
+    "  source text NOT NULL,",
+    "  model text NOT NULL,",
+    "  pricing_tier text NOT NULL DEFAULT 'peak',",
+    "  day date NOT NULL,",
+    "  total_tokens bigint NOT NULL DEFAULT 0,",
+    "  input_tokens bigint NOT NULL DEFAULT 0,",
+    "  output_tokens bigint NOT NULL DEFAULT 0,",
+    "  cached_input_tokens bigint NOT NULL DEFAULT 0,",
+    "  cache_creation_input_tokens bigint NOT NULL DEFAULT 0,",
+    "  reasoning_output_tokens bigint NOT NULL DEFAULT 0,",
+    "  PRIMARY KEY (user_id, source, model, pricing_tier, day)",
+    ");",
+    "CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_meta_v2 (",
+    "  id int PRIMARY KEY CHECK (id = 1),",
+    "  through timestamptz NOT NULL,",
+    "  repair_from date NOT NULL,",
+    "  rebuilt_at timestamptz NOT NULL DEFAULT now()",
+    ");",
+    "ALTER TABLE public.tokentracker_leaderboard_rollup_daily_v2 ENABLE ROW LEVEL SECURITY;",
+    "ALTER TABLE public.tokentracker_leaderboard_rollup_meta_v2 ENABLE ROW LEVEL SECURITY;",
+    "REVOKE ALL ON public.tokentracker_leaderboard_rollup_daily_v2 FROM PUBLIC, anon, authenticated;",
+    "REVOKE ALL ON public.tokentracker_leaderboard_rollup_meta_v2 FROM PUBLIC, anon, authenticated;",
+    "GRANT ALL ON public.tokentracker_leaderboard_rollup_daily_v2 TO service_role;",
+    "GRANT ALL ON public.tokentracker_leaderboard_rollup_meta_v2 TO service_role;",
+    "",
+    "CREATE OR REPLACE FUNCTION public.leaderboard_pricing_tier(p_model text, p_hour_start timestamptz)",
+    "RETURNS text",
+    "LANGUAGE sql IMMUTABLE",
+    "SET search_path TO public, pg_temp",
+    "AS $func$",
+    "  SELECT CASE",
+    "    WHEN lower(p_model) LIKE '%deepseek-v4-flash%'",
+    "      OR lower(p_model) LIKE '%deepseek-v4.1-flash%'",
+    "      OR lower(p_model) LIKE '%deepseek-flash%'",
+    "      OR lower(p_model) LIKE '%deepseek-v4-pro%' THEN",
+    "      CASE",
+    "        WHEN p_hour_start >= timestamptz '2026-08-22T16:00:00Z'",
+    "          AND extract(dow FROM ((p_hour_start AT TIME ZONE 'UTC') + interval '8 hours')) IN (0, 6) THEN 'off_peak'",
+    "        WHEN (extract(hour FROM p_hour_start AT TIME ZONE 'UTC') >= 1",
+    "              AND extract(hour FROM p_hour_start AT TIME ZONE 'UTC') < 4)",
+    "          OR (extract(hour FROM p_hour_start AT TIME ZONE 'UTC') >= 6",
+    "              AND extract(hour FROM p_hour_start AT TIME ZONE 'UTC') < 10) THEN 'peak'",
+    "        ELSE 'off_peak'",
+    "      END",
+    "    ELSE 'peak'",
+    "  END",
+    "$func$;",
+    "REVOKE ALL ON FUNCTION public.leaderboard_pricing_tier(text, timestamptz) FROM PUBLIC, anon, authenticated;",
+    "GRANT EXECUTE ON FUNCTION public.leaderboard_pricing_tier(text, timestamptz) TO service_role;",
+  ].join("\n");
+
+  const hourlyDedupSql = [
+    adaptSqlForSupabase(
+      sliceSql(
+        "migrations/20260817120000_account-session-states.sql",
+        "CREATE OR REPLACE FUNCTION public.leaderboard_hourly_dedup_v2(",
+        "GROUP BY s.user_id, s.source, s.model, s.bucket_start\n$func$;",
+      ),
+    ),
+    "REVOKE ALL ON FUNCTION public.leaderboard_hourly_dedup_v2(timestamptz, timestamptz) FROM PUBLIC, anon, authenticated;",
+    "GRANT EXECUTE ON FUNCTION public.leaderboard_hourly_dedup_v2(timestamptz, timestamptz) TO service_role;",
+  ].join("\n");
+
+  const rollupReplaceSql = [
+    "CREATE OR REPLACE FUNCTION public.leaderboard_rollup_daily_replace_v2(",
+    "  p_from timestamptz,",
+    "  p_to timestamptz",
+    ")",
+    "RETURNS void",
+    "LANGUAGE plpgsql",
+    "SET search_path TO public, pg_temp",
+    "SET work_mem TO '16MB'",
+    "SET hash_mem_multiplier TO '2'",
+    "SET statement_timeout TO '25s'",
+    "AS $func$",
+    "DECLARE v_day timestamptz;",
+    "BEGIN",
+    "  v_day := date_trunc('day', p_from AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';",
+    "  WHILE v_day < p_to LOOP",
+    "    DELETE FROM public.tokentracker_leaderboard_rollup_daily_v2",
+    "    WHERE day = (v_day AT TIME ZONE 'UTC')::date;",
+    "",
+    "    INSERT INTO public.tokentracker_leaderboard_rollup_daily_v2 (",
+    "      user_id, source, model, pricing_tier, day,",
+    "      total_tokens, input_tokens, output_tokens,",
+    "      cached_input_tokens, cache_creation_input_tokens, reasoning_output_tokens",
+    "    )",
+    "    SELECT",
+    "      d.user_id, d.source, d.model,",
+    "      public.leaderboard_pricing_tier(d.model, d.hour_start),",
+    "      (d.hour_start AT TIME ZONE 'UTC')::date AS day,",
+    "      SUM(d.total_tokens), SUM(d.input_tokens), SUM(d.output_tokens),",
+    "      SUM(d.cached_input_tokens), SUM(d.cache_creation_input_tokens), SUM(d.reasoning_output_tokens)",
+    "    FROM public.leaderboard_hourly_dedup_v2(v_day, v_day + interval '1 day') d",
+    "    GROUP BY d.user_id, d.source, d.model,",
+    "      public.leaderboard_pricing_tier(d.model, d.hour_start),",
+    "      (d.hour_start AT TIME ZONE 'UTC')::date;",
+    "",
+    "    v_day := v_day + interval '1 day';",
+    "  END LOOP;",
+    "END",
+    "$func$;",
+    "REVOKE ALL ON FUNCTION public.leaderboard_rollup_daily_replace_v2(timestamptz, timestamptz) FROM PUBLIC, anon, authenticated;",
+    "GRANT EXECUTE ON FUNCTION public.leaderboard_rollup_daily_replace_v2(timestamptz, timestamptz) TO service_role;",
+  ].join("\n");
+
+  const rollupAdvanceSql = adaptSqlForSupabase(
+    sliceSql(
+      "migrations/20260817120000_account-session-states.sql",
+      "CREATE OR REPLACE FUNCTION public.leaderboard_rollup_daily_advance_v2()",
+      "GRANT EXECUTE ON FUNCTION public.leaderboard_rollup_daily_advance_v2()\n  TO project_admin;",
+    ),
+  );
+
+  const totalRollupTableSql = adaptSqlForSupabase(
+    sliceSql(
+      "migrations/20260904064000_cache-leaderboard-total-rollup.sql",
+      "CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_total_v2 (",
+      "GRANT ALL ON public.tokentracker_leaderboard_rollup_total_v2 TO project_admin;",
+    ),
+  );
+
+  const totalRollupFnsAndGroupedSql = adaptSqlForSupabase(
+    sliceSql(
+      "migrations/20260904064000_cache-leaderboard-total-rollup.sql",
+      "CREATE OR REPLACE FUNCTION public.leaderboard_rollup_total_v2_after_insert()",
+      "GRANT EXECUTE ON FUNCTION public.leaderboard_usage_grouped(timestamptz, timestamptz)\n  TO project_admin;",
+    ),
+  );
+
+  const shardedTotalSql = adaptSqlForSupabase(
+    manifest.read("migrations/20260904064500_shard-leaderboard-total-read.sql"),
+  );
+  const compactWireSql = adaptSqlForSupabase(
+    manifest.read("migrations/20261002082317_compact-leaderboard-usage-wire.sql"),
+  );
+  const metadataSql = adaptSqlForSupabase(
+    sliceSql(
+      "migrations/20260717013000_harden-backend-hot-paths.sql",
+      "CREATE OR REPLACE FUNCTION public.leaderboard_user_metadata(",
+      "GRANT EXECUTE ON FUNCTION public.leaderboard_user_metadata(uuid[])\n  TO project_admin;",
+    ),
+  );
+
+  return [
+    claimAndAnomalySql,
+    rollupTablesAndTierSql,
+    hourlyDedupSql,
+    rollupReplaceSql,
+    rollupAdvanceSql,
+    totalRollupTableSql,
+    totalRollupFnsAndGroupedSql,
+    shardedTotalSql.trim(),
+    compactWireSql.trim(),
+    metadataSql,
+    "NOTIFY pgrst, 'reload schema';",
+  ].join("\n\n") + "\n";
+}
+
 if (require.main === module) {
   const outArg = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT;
   fs.mkdirSync(path.dirname(outArg), { recursive: true });
@@ -130,7 +349,10 @@ if (require.main === module) {
     const supSql = buildSupabaseSupplementalSql();
     fs.writeFileSync(SUPPLEMENTAL_OUT, supSql, "utf8");
     console.log(`Wrote supplemental Supabase migration (${supSql.length} bytes) to ${SUPPLEMENTAL_OUT}`);
+    const lbSql = buildSupabaseLeaderboardSql();
+    fs.writeFileSync(LEADERBOARD_OUT, lbSql, "utf8");
+    console.log(`Wrote leaderboard Supabase migration (${lbSql.length} bytes) to ${LEADERBOARD_OUT}`);
   }
 }
 
-module.exports = { buildSupabaseMigrationSql, buildSupabaseSupplementalSql, adaptSqlForSupabase };
+module.exports = { buildSupabaseMigrationSql, buildSupabaseSupplementalSql, buildSupabaseLeaderboardSql, adaptSqlForSupabase };
