@@ -6,7 +6,7 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
-## [Unreleased] - 2026-12-09
+## [1.52.0] - 2026-12-10 - 2026-12-09
 
 - **新增 Supabase 免费云端一键自部署支持（与既有 InsForge 自托管完全双兼容）**：
   - 数据库与边缘函数生成器：`npm run supabase:build`（[build-migrations.cjs](file:///d:/TokenTrackerPlus/repo/scripts/supabase/build-migrations.cjs)、[build-functions.cjs](file:///d:/TokenTrackerPlus/repo/scripts/supabase/build-functions.cjs)）自动从既有自部署 SQL 与 `dashboard/edge-patches/*.ts` 生成标准 Supabase 迁移（`supabase/migrations/20261209000000_tokentracker_init.sql`，角色映射 `service_role`）、25 个开箱即用的 Deno Edge Functions（`supabase/functions/*/index.ts` + `_shared/insforge-compat.ts`）与 `supabase/config.toml`（关闭网关旧版 HS256 拦截，同时兼容 ES256/RS256/HS256 用户 JWT 与设备 SHA-256 令牌）。
@@ -801,3 +801,4 @@
 ## 更早（1.0.x – 1.7.x）
 
 本 fork 源自上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT），此区间的演进历史随上游，此处不再重复。
+
