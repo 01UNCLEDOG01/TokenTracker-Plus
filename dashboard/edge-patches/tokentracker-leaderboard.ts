@@ -287,7 +287,9 @@ export default async function (req: Request): Promise<Response> {
   ];
   if (badgeUserIds.length > 0) {
     try {
-      const { data: badgeData, error: badgeErr } = await client.database.rpc("user_badges_compact", {
+      // 2026-12-10: badges come from the account ledger (tokentracker_account_badges)
+      // that badge-sync actually writes, not the legacy tokentracker_user_badges.
+      const { data: badgeData, error: badgeErr } = await client.database.rpc("leaderboard_account_badges_compact", {
         p_user_ids: badgeUserIds,
       });
       if (!badgeErr && badgeData && typeof badgeData === "object") {

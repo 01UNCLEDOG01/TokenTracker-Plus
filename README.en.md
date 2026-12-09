@@ -331,6 +331,8 @@ If you have multiple devices and want an aggregated view, deploy `scripts/self-h
 
 ---
 
+> **Self-hosting with Supabase**: besides InsForge you can deploy the generated `supabase/migrations/*` and Edge Functions (`npm run supabase:build`) to your own Supabase project. Ops SQL for leaderboard refresh cron and badge ledger lives in `scripts/ops/`. See [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md). No official cloud instance is operated by this project.
+
 ## 📄 License & Acknowledgements
 
 - **License**: Released under the [MIT License](./LICENSE).

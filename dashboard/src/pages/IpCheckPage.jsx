@@ -168,7 +168,7 @@ const TAG_CLASSES = {
 
 export default function IpCheckPage() {
   const containerRef = useRef(null);
-  const [maskOn, setMaskOn] = useState(false);
+  const [maskOn, setMaskOn] = useState(true);
 
   useEffect(() => {
     const root = containerRef.current;
@@ -391,7 +391,7 @@ export default function IpCheckPage() {
     // ─── Mask handling ────────────────────────────────────────────────────
     // Closure-scoped flag — no window globals, no third-party script
     // tampering, no StrictMode double-mount interference.
-    let maskOn = false;
+    let maskOn = true;
     function applyMaskTo(el) {
       if (!el) return;
       if (!el.dataset.realText) el.dataset.realText = (el.textContent || "").trim();

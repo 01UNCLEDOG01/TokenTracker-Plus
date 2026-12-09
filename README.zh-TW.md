@@ -331,6 +331,8 @@ cp .env.example .env.local
 
 ---
 
+> **自託管後端（Supabase）**：除 InsForge 外，也可把 `supabase/migrations/*` 與 `npm run supabase:build` 產生的函數部署到自己的 Supabase 專案；公開榜單定時重新整理與徽章帳本的維運 SQL 見 `scripts/ops/`。詳見 [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md)。本專案不經營任何官方雲端實例。
+
 ## 📄 License 與致謝
 
 - **License**：本專案遵循 [MIT 許可證](./LICENSE)。

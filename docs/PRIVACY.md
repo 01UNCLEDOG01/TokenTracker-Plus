@@ -168,3 +168,7 @@ Material changes to this policy will be noted in the release notes and in the `L
 ## 9. Contact
 
 Questions or corrections: [this fork's issues](https://github.com/01UNCLEDOG01/TokenTracker-Plus/issues). Cloud data requests belong with your own instance's operator.
+
+## Supabase self-hosting
+
+If you point TT-plus at your own Supabase-compatible instance, hourly usage buckets, leaderboard snapshots and account badges are stored in that Supabase project (Postgres + Edge Functions) under your control. Provider credentials and service-role keys stay server-side and are never bundled with or sent from the desktop app. Leaderboard refresh cron reads its secret from Supabase Vault; see `scripts/ops/leaderboard-refresh-cron.sql` and [SUPABASE-DEPLOY.md](./SUPABASE-DEPLOY.md).

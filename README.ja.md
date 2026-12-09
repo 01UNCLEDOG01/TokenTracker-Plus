@@ -128,6 +128,8 @@ node bin/tracker.js doctor   # 診断
 
 数値（トークン数・タイムスタンプ・モデル名・推定金額）のみをローカルの `~/.tokentracker/` に記録。プロンプト・応答・コード本文は保存も送信もされません。Cookie やキーが必要なのは一部のクォータカードだけで、コア機能には不要です。WorkBuddy のクォータカード（2 版それぞれ）はデスクトップアプリの実行中にのみ読めます（プラン + 毎日の報酬クレジット）。
 
+> **Supabase によるセルフホスト**：InsForge のほか、`npm run supabase:build` で生成した `supabase/migrations/*` と Edge Functions を自分の Supabase プロジェクトへデプロイできます。公開ランキングの定期更新とバッジ台帳の運用 SQL は `scripts/ops/` にあります。詳細は [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md)。公式クラウドインスタンスは運用していません。
+
 ## 📄 ライセンス
 
 MIT。上流 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker) に感謝。AIHOT（aihot.news、Kazik／数字生命卡兹克 氏）のデータ提供にも感謝します。開発は AI コーディングエージェント（OpenAI Codex / ChatGPT など）とのペアプログラミングで進行しています。詳細は [中文版](./README.md) を参照してください。

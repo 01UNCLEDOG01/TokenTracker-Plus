@@ -93,3 +93,7 @@ CLI 支持 `TOKENTRACKER_INSFORGE_BASE_URL`、`TOKENTRACKER_INSFORGE_ANON_KEY`�
 升级前记录应用 commit、InsForge 版本和镜像 digest、schema 版本与函数源码。先备份，按明确的升级清单变更，验证客户端和 API 契约，保留兼容的回滚方式。升级 InsForge 时也要检查认证、存储和函数运行时变化。
 
 自部署可以让你控制数据和运行费用，服务可用性、升级和恢复也由你负责。只有剩余工程门槛通过后，才会把完整部署包标为可用。
+
+## Supabase 选项
+
+除 InsForge 外，本仓库可用 `npm run supabase:build` 生成 Supabase 部署：`supabase/migrations/*`（结构与榜单 RPC）与 `supabase/functions/*` 下的 25 个 Edge Functions。用 `supabase db push --linked` 与 `supabase functions deploy` 部署，再在有 `pg_cron` / `pg_net` 权限的 SQL 会话里执行 `scripts/ops/leaderboard-refresh-cron.sql`（刷新密钥来自 Vault，不入库）。详见 [SUPABASE-DEPLOY.md](./SUPABASE-DEPLOY.md)。

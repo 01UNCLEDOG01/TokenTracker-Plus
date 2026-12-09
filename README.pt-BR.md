@@ -128,6 +128,8 @@ A coleta local dispensa conta e nuvem. Cartões de cota e saldo consultam seus p
 
 Só números (tokens, horários, nome do modelo, custo estimado) em `~/.tokentracker/`. Prompts, respostas e código nunca são salvos ou enviados. Cookies/chaves são necessários apenas em alguns cartões de cota — o núcleo funciona sem nada disso. Os cartões de cota do WorkBuddy (ambas as edições) só leem com o app desktop em execução (plano + créditos de recompensa diária).
 
+> **Self-hosting com Supabase**: além do InsForge, você pode implantar `supabase/migrations/*` e as Edge Functions geradas por `npm run supabase:build` no seu próprio projeto Supabase. Os SQL operacionais para atualização do ranking público e o ledger de badges ficam em `scripts/ops/`. Veja [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md). Este projeto não opera uma instância oficial na nuvem.
+
 ## 📄 Licença
 
 MIT. Agradecimento ao upstream [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker). Também agradecemos os dados do AIHOT (aihot.news, por Kazik/数字生命卡兹克). O desenvolvimento segue programação em par com agentes de IA (OpenAI Codex / ChatGPT etc.). Veja o [README em chinês](./README.md) para todos os detalhes.

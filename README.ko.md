@@ -128,6 +128,8 @@ node bin/tracker.js doctor   # 진단
 
 토큰 수·시각·모델명·추정 금액 같은 수치만 로컬 `~/.tokentracker/`에 기록합니다. 프롬프트·응답·코드 본문은 저장·전송하지 않습니다. 쿠키/키가 필요한 것은 일부 쿼터 카드뿐이며 핵심 기능에는 불필요합니다. WorkBuddy 쿼터 카드(두 에디션 모두)는 데스크톱 앱이 실행 중일 때만 읽힙니다(플랜 + 일일 보너스 크레딧).
 
+> **Supabase 자체 호스팅**: InsForge 외에도 `npm run supabase:build`로 생성한 `supabase/migrations/*`와 Edge Functions를 자신의 Supabase 프로젝트에 배포할 수 있습니다. 공개 리더보드 주기 갱신과 배지 원장 운영 SQL은 `scripts/ops/`에 있습니다. 자세 내용은 [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md) 참조. 공식 클라우드 인스턴스는 운영하지 않습니다.
+
 ## 📄 라이선스
 
 MIT. 업스트림 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)에 감사드립니다. AIHOT(aihot.news, Kazik/数字生命卡兹克 님)의 데이터 제공에도 감사드립니다. 개발은 AI 코딩 에이전트(OpenAI Codex / ChatGPT 등)와의 페어 프로그래밍으로 진행되고 있습니다. 자세한 내용은 [중국어 버전](./README.md)을 참고하세요.

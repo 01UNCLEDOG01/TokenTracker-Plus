@@ -15,6 +15,7 @@ const { resolveDumateDbPaths, parseDumateIncremental } = require("../lib/dumate"
 const { resolveRaccoonOfficeSessionFiles, parseRaccoonIncremental } = require("../lib/raccoon-office-usage");
 const { streamQueueRewrite, streamQueueRead, streamQueueReadLines, streamQueueScan, streamQueueSome } = require("../lib/queue-stream-rewrite");
 const { resolveLoomyDbPaths } = require("../lib/loomy-paths");
+const { resolveLoomySqlitePaths, readLoomySqliteMessagesIncremental } = require("../lib/loomy-sqlite");
 const { resolveTeleagentDbPaths } = require("../lib/teleagent-paths");
 const wsl = require("../lib/wsl-probe");
 const {
@@ -1699,6 +1700,37 @@ async function cmdSync(argv, context = {}) {
           loomyResult = loomyTotals;
         } catch (err) {
           warnProviderParseFailure("Loomy", err, opts);
+        }
+      }
+    }
+
+    // 2026-12-10: Loomy 新版把新会话写进自己的 SQLite（messages.usage_json），
+    // 老 opencode.db 已停写。用独立游标命名空间 loomySqlite 复用同一套分桶/
+    // 指纹去重管线，source 仍是 "loomy"，所以用量卡与会话来源不变。
+    if (sourceAllowed("loomy")) {
+      const sqlitePaths = resolveLoomySqlitePaths({ env: process.env, home, platform: process.platform });
+      if (sqlitePaths.length > 0) {
+        try {
+          for (const sqlitePath of sqlitePaths) {
+            const dbRead = readLoomySqliteMessagesIncremental(sqlitePath, cursors?.loomySqlite?.dbCursor);
+            if (dbRead.messages.length === 0 && !dbRead.cursor) continue;
+            const parsed = await parseOpencodeDbIncremental({
+              dbMessages: dbRead.messages,
+              dbCursor: dbRead.cursor,
+              dbPath: sqlitePath,
+              cursors,
+              queuePath,
+              projectQueuePath,
+              source: "loomy",
+              cursorKey: "loomySqlite",
+              opencodeCursorStore: cursorStore,
+            });
+            loomyResult.filesProcessed += parsed.messagesProcessed || 0;
+            loomyResult.eventsAggregated += parsed.eventsAggregated || 0;
+            loomyResult.bucketsQueued += parsed.bucketsQueued || 0;
+          }
+        } catch (err) {
+          warnProviderParseFailure("Loomy sqlite", err, opts);
         }
       }
     }

@@ -333,6 +333,8 @@ cp .env.example .env.local
 
 ---
 
+> **自托管后端（Supabase）**：除 InsForge 外，也可把 `supabase/migrations/*` + `npm run supabase:build` 生成的函数部署到自己的 Supabase 项目；公开榜单定时刷新与徽章账本的运维 SQL 见 `scripts/ops/`。详见 [docs/SUPABASE-DEPLOY.md](./docs/SUPABASE-DEPLOY.md)。本项目不运营任何官方云端实例。
+
 ## 📄 License 与致谢
 
 - **License**：本项目遵循 [MIT 许可证](./LICENSE)。

@@ -74,6 +74,30 @@ describe("IpCheckPage IP history storage resilience", () => {
     });
   });
 
+  it("masks IP addresses by default on mount and reveals them when toggled off", async () => {
+    stubProbes({ claudeIp: "203.0.113.7" });
+    const { container } = render(<IpCheckPage />);
+    const checkbox = container.querySelector('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.checked).toBe(true);
+
+    await vi.waitFor(() => {
+      const heroText = container.querySelector("#ipHeroClaude")?.textContent || "";
+      const histText = historyContainer()?.textContent || "";
+      expect(histText).toContain("203.0.");
+      expect(heroText).not.toContain("203.0.113.7");
+      expect(histText).not.toContain("203.0.113.7");
+      expect(heroText).toContain("*");
+    });
+
+    checkbox.click();
+    await vi.waitFor(() => {
+      expect(checkbox.checked).toBe(false);
+      expect(container.querySelector("#ipHeroClaude")?.textContent || "").toContain("203.0.113.7");
+      expect(historyContainer()?.textContent || "").toContain("203.0.113.7");
+    });
+  });
+
   it("persists history when storage is healthy", async () => {
     stubProbes({ claudeIp: "203.0.113.7" });
     render(<IpCheckPage />);

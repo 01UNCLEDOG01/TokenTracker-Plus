@@ -854,7 +854,11 @@ export function LeaderboardPage({
     // Per-device rows arrive as "Account · Device". The account-level name
     // below is right for the single account row, but applying it here made
     // every device row of one account read identically.
-    const isDeviceRow = rawName.includes(" · ");
+    // Prefer the structured device id: relying on the " · " separator made a
+    // device row silently turn into an account row whenever the name was
+    // normalized/anonymous. Empty device_id (anonymous rows) stays account-level.
+    const hasDeviceId = typeof entry?.device_id === "string" && entry.device_id.trim().length > 0;
+    const isDeviceRow = entry?.is_device === true || (hasDeviceId && rawName.includes(" · "));
     if (!isMe) {
       return { name: entryName, avatarUrl: entry?.avatar_url, isMe: false, badgeLabel: null };
     }

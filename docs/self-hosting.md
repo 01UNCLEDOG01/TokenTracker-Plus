@@ -93,3 +93,7 @@ Install only reviewed schedules, with bounded work and observable failures. Usag
 Before upgrades, record the application commit, InsForge version/image digests, schema version and function sources. Back up first, apply the explicit upgrade manifest, verify the client/API contract, and keep a compatible rollback path. Review authentication, storage and function-runtime changes when upgrading InsForge.
 
 Self-hosting offers control over data and operating costs. It also makes uptime, upgrades and recovery your responsibility. The supported deployment package will be marked ready only after the remaining implementation gates pass.
+
+## Supabase option
+
+Besides InsForge, this repository can generate a Supabase deployment with `npm run supabase:build`: `supabase/migrations/*` (schema + leaderboard RPCs) and 25 Edge Functions under `supabase/functions/*`. Deploy with `supabase db push --linked` and `supabase functions deploy`, then apply `scripts/ops/leaderboard-refresh-cron.sql` in a SQL Editor session that has `pg_cron` and `pg_net` (the refresh secret comes from Vault, never from the repo). See [SUPABASE-DEPLOY.md](./SUPABASE-DEPLOY.md).
