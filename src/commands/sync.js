@@ -13,6 +13,7 @@ const { resolveInstallPaths, resolveZcodeNativeDbPath, resolveMimoNativeDbPath, 
 const { multiInstallParse, mergeBothFileSources } = require("../lib/multi-install-parser");
 const { resolveDumateDbPaths, parseDumateIncremental } = require("../lib/dumate");
 const { resolveRaccoonOfficeSessionFiles, parseRaccoonIncremental } = require("../lib/raccoon-office-usage");
+const { streamQueueRewrite, streamQueueRead, streamQueueReadLines, streamQueueScan, streamQueueSome } = require("../lib/queue-stream-rewrite");
 const { resolveLoomyDbPaths } = require("../lib/loomy-paths");
 const { resolveTeleagentDbPaths } = require("../lib/teleagent-paths");
 const wsl = require("../lib/wsl-probe");
@@ -4651,31 +4652,42 @@ async function migrateLegacyDeepseekHarnessSource({ cursors, queuePath, queueSta
   const migrations = (cursors.migrations ||= {});
   if (migrations[DSH_LEGACY_SOURCE_MIGRATION_KEY]) return false;
 
-  let raw = "";
+  const isLegacyRow = (row) =>
+    row?.source === "deepseek" &&
+    typeof row.model === "string" &&
+    typeof row.hour_start === "string";
+
+  // A missing or empty queue has nothing to migrate. Check with a streaming
+  // scan before creating a temp file so a fresh install stays a no-op.
+  let hasLegacyRows = false;
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    hasLegacyRows = await streamQueueSome(queuePath, isLegacyRow);
   } catch (error) {
     if (error?.code !== "ENOENT") throw error;
   }
+  if (!hasLegacyRows) {
+    migrations[DSH_LEGACY_SOURCE_MIGRATION_KEY] = {
+      status: "noop",
+      appliedAt: new Date().toISOString(),
+      reason: "no-legacy-deepseek-rows",
+    };
+    return false;
+  }
 
-  const output = [];
   const legacyKeys = new Map();
   const latestMigratedRows = new Map();
   const latestExplicitCanonicalRows = new Map();
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
+
+  const rewrite = await streamQueueRewrite(queuePath, (line) => {
+    if (!line.trim()) return null;
     let row;
     try {
       row = JSON.parse(line);
     } catch (_error) {
-      output.push(line);
-      continue;
+      return line;
     }
 
-    const isLegacy =
-      row?.source === "deepseek" &&
-      typeof row.model === "string" &&
-      typeof row.hour_start === "string";
+    const isLegacy = isLegacyRow(row);
     if (isLegacy) {
       const key = `${row.model}|${row.hour_start}`;
       legacyKeys.set(key, { model: row.model, hour_start: row.hour_start });
@@ -4686,50 +4698,52 @@ async function migrateLegacyDeepseekHarnessSource({ cursors, queuePath, queueSta
       };
     }
     const serialized = JSON.stringify(row);
-    output.push(serialized);
     if (row?.source === "dsh" && typeof row.model === "string" && typeof row.hour_start === "string") {
       const key = `${row.model}|${row.hour_start}`;
       if (isLegacy) latestMigratedRows.set(key, serialized);
       else latestExplicitCanonicalRows.set(key, serialized);
     }
-  }
+    return serialized;
+  }, {
+    // Re-append the last canonical row for each affected key so local readers'
+    // last-row-wins contract remains correct even when an old alias line was
+    // physically later than an already-emitted dsh row.
+    appendLines: () => {
+      if (legacyKeys.size === 0) return [];
+      const lines = [];
+      for (const key of legacyKeys.keys()) {
+        const canonical = latestExplicitCanonicalRows.get(key) || latestMigratedRows.get(key);
+        if (canonical) lines.push(canonical);
+      }
+      for (const { model, hour_start } of legacyKeys.values()) {
+        lines.push(JSON.stringify({
+          source: "deepseek",
+          model,
+          hour_start,
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          output_tokens: 0,
+          reasoning_output_tokens: 0,
+          total_tokens: 0,
+          billable_total_tokens: 0,
+          conversation_count: 0,
+        }));
+      }
+      return lines;
+    },
+    commitWhen: () => legacyKeys.size > 0,
+    missingOk: true,
+  });
 
-  if (legacyKeys.size === 0) {
+  if (rewrite.missing || !rewrite.committed) {
     migrations[DSH_LEGACY_SOURCE_MIGRATION_KEY] = {
       status: "noop",
       appliedAt: new Date().toISOString(),
-      reason: "no-legacy-deepseek-rows",
+      reason: rewrite.missing ? "queue-missing" : "no-legacy-deepseek-rows",
     };
     return false;
   }
-
-  // Re-append the last canonical row for each affected key so local readers'
-  // last-row-wins contract remains correct even when an old alias line was
-  // physically later than an already-emitted dsh row.
-  for (const key of legacyKeys.keys()) {
-    const canonical = latestExplicitCanonicalRows.get(key) || latestMigratedRows.get(key);
-    if (canonical) output.push(canonical);
-  }
-  for (const { model, hour_start } of legacyKeys.values()) {
-    output.push(JSON.stringify({
-      source: "deepseek",
-      model,
-      hour_start,
-      input_tokens: 0,
-      cached_input_tokens: 0,
-      cache_creation_input_tokens: 0,
-      output_tokens: 0,
-      reasoning_output_tokens: 0,
-      total_tokens: 0,
-      billable_total_tokens: 0,
-      conversation_count: 0,
-    }));
-  }
-
-  await ensureDir(path.dirname(queuePath));
-  const tmpPath = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(tmpPath, `${output.join("\n")}\n`, "utf8");
-  await fs.rename(tmpPath, queuePath);
 
   if (typeof queueStatePath === "string" && queueStatePath) {
     let state = {};
@@ -5617,36 +5631,32 @@ async function resetUploadOffsetForMimoRepair(queueStatePath) {
 // Remove every source=mimo row from a queue file (atomic rewrite, backed up
 // first). Returns the number of rows removed. Non-JSON lines are preserved.
 async function dropMimoQueueRows(filePath) {
-  let raw;
+  let removed = 0;
   try {
-    raw = await fs.readFile(filePath, "utf8");
+    if (!(await streamQueueSome(filePath, (row) => row?.source === "mimo"))) return 0;
+    const rewrite = await streamQueueRewrite(filePath, (line) => {
+      if (!line.trim()) return null;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch (_e) {
+        return line;
+      }
+      if (row && row.source === "mimo") {
+        removed += 1;
+        return null;
+      }
+      return line;
+    }, {
+      commitWhen: () => removed > 0,
+      beforeCommit: () => backupExistingFile(filePath),
+      missingOk: true,
+    });
+    return rewrite.missing || !rewrite.committed ? 0 : removed;
   } catch (e) {
     if (e?.code === "ENOENT") return 0;
     throw e;
   }
-  const kept = [];
-  let removed = 0;
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      kept.push(line);
-      continue;
-    }
-    if (row && row.source === "mimo") {
-      removed += 1;
-      continue;
-    }
-    kept.push(line);
-  }
-  if (removed === 0) return 0;
-  await backupExistingFile(filePath);
-  const tmp = `${filePath}.mimorepair.${process.pid}.${Date.now()}`;
-  await fs.writeFile(tmp, kept.length ? kept.join("\n") + "\n" : "", "utf8");
-  await fs.rename(tmp, filePath);
-  return removed;
 }
 
 // One-time repair for the 0.57.0 mimo mislabel bug. Purges all source=mimo data
@@ -5672,22 +5682,7 @@ async function repairMimoClaudeMislabel({
       : false;
 
   // Nothing mimo-related anywhere → mark done so we don't re-scan every sync.
-  let mainRaw = null;
-  try {
-    mainRaw = await fs.readFile(queuePath, "utf8");
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-  }
-  const hasMimoRow =
-    typeof mainRaw === "string" &&
-    mainRaw.split("\n").some((l) => {
-      if (!l.trim()) return false;
-      try {
-        return JSON.parse(l).source === "mimo";
-      } catch (_e) {
-        return false;
-      }
-    });
+  const hasMimoRow = await streamQueueSome(queuePath, (row) => row.source === "mimo");
 
   if (!hasMimoBucket && !hasMimoRow && !cursors.mimo) {
     migrations[MIMO_PROVIDER_REPAIR_KEY] = new Date().toISOString();
@@ -5906,23 +5901,7 @@ function pruneZcodeMessageCursorForRebuild(cursors, preserveBeforeMs) {
 
 async function queueFileHasZcodeRows(filePath) {
   if (typeof filePath !== "string" || !filePath) return false;
-  let raw;
-  try {
-    raw = await fs.readFile(filePath, "utf8");
-  } catch (error) {
-    if (error?.code === "ENOENT") return false;
-    throw error;
-  }
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const row = JSON.parse(line);
-      if (row?.source === "zcode") return true;
-    } catch (_error) {
-      // keep scanning
-    }
-  }
-  return false;
+  return streamQueueSome(filePath, (row) => row?.source === "zcode");
 }
 
 function isCompletedZcodeMigration(entry) {
@@ -5933,25 +5912,19 @@ async function dropZcodeQueueRows(filePath, {
   retainRetractions = false,
   preserveBeforeMs = null,
 } = {}) {
-  let raw;
-  try {
-    raw = await fs.readFile(filePath, "utf8");
-  } catch (error) {
-    if (error?.code === "ENOENT") return { removed: 0, retractions: 0, preserved: 0 };
-    throw error;
-  }
-  const kept = [];
   const retractions = new Map();
   let removed = 0;
   let preserved = 0;
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
+  if (!(await queueFileHasZcodeRows(filePath))) {
+    return { removed: 0, retractions: 0, preserved: 0 };
+  }
+  const rewrite = await streamQueueRewrite(filePath, (line) => {
+    if (!line.trim()) return null;
     let row;
     try {
       row = JSON.parse(line);
     } catch (_error) {
-      kept.push(line);
-      continue;
+      return line;
     }
     if (row?.source === "zcode") {
       const model = typeof row.model === "string" && row.model.trim()
@@ -5960,9 +5933,8 @@ async function dropZcodeQueueRows(filePath, {
       const hourStart = typeof row.hour_start === "string" ? row.hour_start : "";
       // #828: keep pre-window rows intact — the live DB cannot rebuild them.
       if (zcodeHourIsPreWindow(hourStart, preserveBeforeMs)) {
-        kept.push(line);
         preserved += 1;
-        continue;
+        return line;
       }
       removed += 1;
       if (retainRetractions && hourStart) {
@@ -5979,19 +5951,18 @@ async function dropZcodeQueueRows(filePath, {
           conversation_count: 0,
         });
       }
-      continue;
+      return null;
     }
-    kept.push(line);
+    return line;
+  }, {
+    appendLines: () => [...retractions.values()].map((row) => JSON.stringify(row)),
+    commitWhen: () => removed > 0,
+    beforeCommit: () => backupExistingFile(filePath),
+    missingOk: true,
+  });
+  if (rewrite.missing || !rewrite.committed) {
+    return { removed: 0, retractions: 0, preserved };
   }
-  if (removed === 0) return { removed: 0, retractions: 0, preserved };
-  await backupExistingFile(filePath);
-  const tmp = `${filePath}.zcoderepair.${process.pid}.${Date.now()}`;
-  const rewritten = [
-    ...kept,
-    ...[...retractions.values()].map((row) => JSON.stringify(row)),
-  ];
-  await fs.writeFile(tmp, rewritten.length ? rewritten.join("\n") + "\n" : "", "utf8");
-  await fs.rename(tmp, filePath);
   return { removed, retractions: retractions.size, preserved };
 }
 
@@ -6104,34 +6075,26 @@ function zcodeTotalsDominate(candidate, baseline) {
 
 async function collectZcodeQueuePeaks(filePath, { beforeMs = null } = {}) {
   const peaks = new Map();
-  let raw;
   try {
-    raw = await fs.readFile(filePath, "utf8");
+    await streamQueueScan(filePath, (row) => {
+      if (row?.source !== "zcode") return true;
+      const model = typeof row.model === "string" && row.model.trim()
+        ? row.model.trim()
+        : "unknown";
+      const hourStart = typeof row.hour_start === "string" ? row.hour_start : "";
+      if (!hourStart) return true;
+      if (beforeMs != null && !zcodeHourIsPreWindow(hourStart, beforeMs)) return true;
+      const key = `${model}|${hourStart}`;
+      const totals = zcodeRowTotals(row);
+      const prev = peaks.get(key);
+      if (!prev || zcodeTotalsDominate(totals, prev.totals)) {
+        peaks.set(key, { model, hour_start: hourStart, totals });
+      }
+      return true;
+    });
   } catch (error) {
     if (error?.code === "ENOENT") return peaks;
     throw error;
-  }
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_error) {
-      continue;
-    }
-    if (row?.source !== "zcode") continue;
-    const model = typeof row.model === "string" && row.model.trim()
-      ? row.model.trim()
-      : "unknown";
-    const hourStart = typeof row.hour_start === "string" ? row.hour_start : "";
-    if (!hourStart) continue;
-    if (beforeMs != null && !zcodeHourIsPreWindow(hourStart, beforeMs)) continue;
-    const key = `${model}|${hourStart}`;
-    const totals = zcodeRowTotals(row);
-    const prev = peaks.get(key);
-    if (!prev || zcodeTotalsDominate(totals, prev.totals)) {
-      peaks.set(key, { model, hour_start: hourStart, totals });
-    }
   }
   return peaks;
 }
@@ -6140,33 +6103,25 @@ async function collectZcodeQueuePeaks(filePath, { beforeMs = null } = {}) {
 // by a repair retraction of 0 must report 0 so restore still re-appends.
 async function collectZcodeQueueLatest(filePath, { beforeMs = null } = {}) {
   const latest = new Map();
-  let raw;
   try {
-    raw = await fs.readFile(filePath, "utf8");
+    await streamQueueScan(filePath, (row) => {
+      if (row?.source !== "zcode") return true;
+      const model = typeof row.model === "string" && row.model.trim()
+        ? row.model.trim()
+        : "unknown";
+      const hourStart = typeof row.hour_start === "string" ? row.hour_start : "";
+      if (!hourStart) return true;
+      if (beforeMs != null && !zcodeHourIsPreWindow(hourStart, beforeMs)) return true;
+      latest.set(`${model}|${hourStart}`, {
+        model,
+        hour_start: hourStart,
+        totals: zcodeRowTotals(row),
+      });
+      return true;
+    });
   } catch (error) {
     if (error?.code === "ENOENT") return latest;
     throw error;
-  }
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_error) {
-      continue;
-    }
-    if (row?.source !== "zcode") continue;
-    const model = typeof row.model === "string" && row.model.trim()
-      ? row.model.trim()
-      : "unknown";
-    const hourStart = typeof row.hour_start === "string" ? row.hour_start : "";
-    if (!hourStart) continue;
-    if (beforeMs != null && !zcodeHourIsPreWindow(hourStart, beforeMs)) continue;
-    latest.set(`${model}|${hourStart}`, {
-      model,
-      hour_start: hourStart,
-      totals: zcodeRowTotals(row),
-    });
   }
   return latest;
 }
@@ -6341,25 +6296,11 @@ async function repairGrokQueueFromSessionSnapshots({ cursors, queuePath, queueSt
     return false;
   }
 
-  let raw = "";
-  try {
-    raw = await fs.readFile(queuePath, "utf8");
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-  }
-
   const latestGrokRows = new Map();
   let existingGrokRows = 0;
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      continue;
-    }
-
-    if (normalizeGrokRepairSource(row?.source) === "grok") {
+  try {
+    const grokRows = await streamQueueRead(queuePath, (row) => normalizeGrokRepairSource(row?.source) === "grok");
+    for (const row of grokRows) {
       const model = normalizeGrokRepairModel(row.model);
       const hourStart = typeof row.hour_start === "string" ? row.hour_start : null;
       if (!hourStart) continue;
@@ -6371,6 +6312,8 @@ async function repairGrokQueueFromSessionSnapshots({ cursors, queuePath, queueSt
         hour_start: hourStart,
       });
     }
+  } catch (e) {
+    if (e?.code !== "ENOENT") throw e;
   }
 
   if (existingGrokRows === 0) {
@@ -6839,30 +6782,40 @@ async function repairCodebuddyLogJsonlOverlap({
   const liveHourlyKeys = new Set(
     Object.keys(hourly.buckets || {}).filter((key) => key.startsWith("codebuddy|")),
   );
-  let queueRaw = "";
+  const queueCodebuddyKeys = new Set();
+  const keptTmpPath = `${queuePath}.kept.${process.pid}.${Date.now()}`;
+  const keptFh = fssync.createWriteStream(keptTmpPath, { encoding: "utf8" });
   try {
-    queueRaw = await fs.readFile(queuePath, "utf8");
+    if (fssync.existsSync(queuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch (_e) {
+          keptFh.write(line + "\n");
+          continue;
+        }
+        const key = codebuddyUsageRowKey(row);
+        if (!key) {
+          keptFh.write(line + "\n");
+          continue;
+        }
+        queueCodebuddyKeys.add(key);
+      }
+    }
   } catch (e) {
+    await fs.rm(keptTmpPath, { force: true });
     if (e?.code !== "ENOENT") throw e;
   }
-  const queueCodebuddyKeys = new Set();
-  const keptQueueLines = [];
-  for (const line of queueRaw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      keptQueueLines.push(line);
-      continue;
-    }
-    const key = codebuddyUsageRowKey(row);
-    if (!key) {
-      keptQueueLines.push(line);
-      continue;
-    }
-    queueCodebuddyKeys.add(key);
-  }
+  await new Promise((resolve, reject) => {
+    keptFh.end(() => resolve());
+    keptFh.on("error", reject);
+  });
   const liveKeys = new Set([...liveHourlyKeys, ...queueCodebuddyKeys]);
   if (liveKeys.size === 0) {
     migrations[CODEBUDDY_LOG_JSONL_REPAIR_KEY] = {
@@ -6921,13 +6874,11 @@ async function repairCodebuddyLogJsonlOverlap({
       queuePath: tmpQueue,
       env,
     });
-    let rebuiltRaw = "";
     try {
-      rebuiltRaw = await fs.readFile(tmpQueue, "utf8");
+      rebuiltRows = await streamQueueReadLines(tmpQueue);
     } catch (e) {
       if (e?.code !== "ENOENT") throw e;
     }
-    rebuiltRows = rebuiltRaw.split("\n").filter((line) => line.trim());
   } catch (e) {
     console.error("[sync] CodeBuddy log/JSONL repair: rebuild failed, leaving history untouched:", e?.message || e);
     return false;
@@ -6961,11 +6912,19 @@ async function repairCodebuddyLogJsonlOverlap({
     staleRetractions.push(JSON.stringify(codebuddyZeroUsageRow(model, hourParts.join("|"))));
   }
 
-  const nextQueueLines = keptQueueLines.concat(staleRetractions, validRebuiltRows);
+  // Append stale retractions + rebuilt rows to the kept-lines temp file, then rename.
+  if (staleRetractions.length > 0 || validRebuiltRows.length > 0) {
+    const appendFh = fssync.createWriteStream(keptTmpPath, { flags: "a", encoding: "utf8" });
+    for (const line of staleRetractions) appendFh.write(line + "\n");
+    for (const line of validRebuiltRows) appendFh.write(line + "\n");
+    await new Promise((resolve, reject) => {
+      appendFh.end(() => resolve());
+      appendFh.on("error", reject);
+    });
+  }
+
   await ensureDir(path.dirname(queuePath));
-  const queueTmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(queueTmp, nextQueueLines.length ? `${nextQueueLines.join("\n")}\n` : "", "utf8");
-  await fs.rename(queueTmp, queuePath);
+  await fs.rename(keptTmpPath, queuePath);
 
   const nextHourly = (cursors.hourly ||= { buckets: {}, groupQueued: {} });
   nextHourly.buckets ||= {};
@@ -7038,27 +6997,37 @@ async function repairWorkbuddyContextUsage({
   const liveHourlyKeys = new Set(
     Object.keys(hourly.buckets || {}).filter(isWorkbuddyFamilyBucketKey),
   );
-  let queueRaw = "";
+  const queueWorkbuddyKeys = new Set();
+  const keptTmpPath = `${queuePath}.kept.${process.pid}.${Date.now()}`;
+  const keptFh = fssync.createWriteStream(keptTmpPath, { encoding: "utf8" });
   try {
-    queueRaw = await fs.readFile(queuePath, "utf8");
+    if (fssync.existsSync(queuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try { row = JSON.parse(line); } catch (_e) {
+          keptFh.write(line + "\n");
+          continue;
+        }
+        if (row && isWorkbuddyFamilySource(row.source) && typeof row.model === "string" && typeof row.hour_start === "string") {
+          queueWorkbuddyKeys.add(bucketKey(row.source, row.model || "unknown", row.hour_start));
+        } else {
+          keptFh.write(line + "\n");
+        }
+      }
+    }
   } catch (e) {
+    await fs.rm(keptTmpPath, { force: true });
     if (e?.code !== "ENOENT") throw e;
   }
-  const queueWorkbuddyKeys = new Set();
-  const keptQueueLines = [];
-  for (const line of queueRaw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try { row = JSON.parse(line); } catch (_e) {
-      keptQueueLines.push(line);
-      continue;
-    }
-    if (row && isWorkbuddyFamilySource(row.source) && typeof row.model === "string" && typeof row.hour_start === "string") {
-      queueWorkbuddyKeys.add(bucketKey(row.source, row.model || "unknown", row.hour_start));
-    } else {
-      keptQueueLines.push(line);
-    }
-  }
+  await new Promise((resolve, reject) => {
+    keptFh.end(() => resolve());
+    keptFh.on("error", reject);
+  });
   const liveKeys = new Set([...liveHourlyKeys, ...queueWorkbuddyKeys]);
   if (liveKeys.size === 0) {
     migrations[WORKBUDDY_CONTEXT_USAGE_REPAIR_KEY] = {
@@ -7099,11 +7068,9 @@ async function repairWorkbuddyContextUsage({
       queuePath: tmpQueue,
       env,
     });
-    let rebuiltRaw = "";
-    try { rebuiltRaw = await fs.readFile(tmpQueue, "utf8"); } catch (e) {
+    try { rebuiltRows = await streamQueueReadLines(tmpQueue); } catch (e) {
       if (e?.code !== "ENOENT") throw e;
     }
-    rebuiltRows = rebuiltRaw.split("\n").filter((line) => line.trim());
   } catch (e) {
     console.error("[sync] WorkBuddy context-usage repair: rebuild failed, leaving history untouched:", e?.message || e);
     return false;
@@ -7140,11 +7107,19 @@ async function repairWorkbuddyContextUsage({
     }));
   }
 
-  const nextQueueLines = keptQueueLines.concat(staleRetractions, validRebuiltRows);
+  // Append stale retractions + rebuilt rows to the kept-lines temp file, then rename.
+  if (staleRetractions.length > 0 || validRebuiltRows.length > 0) {
+    const appendFh = fssync.createWriteStream(keptTmpPath, { flags: "a", encoding: "utf8" });
+    for (const line of staleRetractions) appendFh.write(line + "\n");
+    for (const line of validRebuiltRows) appendFh.write(line + "\n");
+    await new Promise((resolve, reject) => {
+      appendFh.end(() => resolve());
+      appendFh.on("error", reject);
+    });
+  }
+
   await ensureDir(path.dirname(queuePath));
-  const queueTmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(queueTmp, nextQueueLines.length ? `${nextQueueLines.join("\n")}\n` : "", "utf8");
-  await fs.rename(queueTmp, queuePath);
+  await fs.rename(keptTmpPath, queuePath);
 
   const nextHourly = (cursors.hourly ||= { buckets: {}, groupQueued: {} });
   nextHourly.buckets ||= {};
@@ -7306,16 +7281,16 @@ async function repairCodexRescanInflation({
       projectQueuePath: tmpProjectQueue,
       invalidRecordPolicy: "throw",
     });
-    let tmpRaw = "";
+    let queueRows = [];
     try {
-      tmpRaw = await fs.readFile(tmpQueue, "utf8");
+      queueRows = await streamQueueReadLines(tmpQueue);
     } catch (e) {
       if (e?.code !== "ENOENT") throw e;
     }
-    let tmpProjectRaw = "";
+    let projectQueueRows = [];
     if (tmpProjectQueue) {
       try {
-        tmpProjectRaw = await fs.readFile(tmpProjectQueue, "utf8");
+        projectQueueRows = await streamQueueReadLines(tmpProjectQueue);
       } catch (e) {
         if (e?.code !== "ENOENT") throw e;
       }
@@ -7330,9 +7305,9 @@ async function repairCodexRescanInflation({
         ? tmpCursors.codexCompactionResponseIds
         : [],
       files: tmpCursors.files || {},
-      queueRows: tmpRaw.split("\n").filter((l) => l.trim()),
+      queueRows,
       projectHourly: tmpCursors.projectHourly || null,
-      projectQueueRows: tmpProjectRaw.split("\n").filter((l) => l.trim()),
+      projectQueueRows,
     };
   } catch (e) {
     console.error(
@@ -7432,28 +7407,46 @@ async function repairCodexRescanInflation({
   //    within-batch MAX keeps nothing larger and its overwrite-upsert replaces
   //    the inflated cloud rows on the next upload.
   if (typeof queuePath === "string" && queuePath) {
-    let raw = "";
-    try {
-      raw = await fs.readFile(queuePath, "utf8");
-    } catch (e) {
-      if (e?.code !== "ENOENT") throw e;
-    }
-    const kept = [];
-    for (const line of raw.split("\n")) {
-      if (!line.trim()) continue;
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch (_e) {
-        kept.push(line);
-        continue;
-      }
-      if (row?.source === "codex") continue;
-      kept.push(line);
-    }
     await ensureDir(path.dirname(queuePath));
     const tmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-    await fs.writeFile(tmp, kept.concat(rebuilt.queueRows).join("\n") + "\n", "utf8");
+    const writeFh = fssync.createWriteStream(tmp, { encoding: "utf8" });
+
+    if (fssync.existsSync(queuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch (_e) {
+          writeFh.write(line + "\n");
+          continue;
+        }
+        if (row?.source === "codex") continue;
+        writeFh.write(line + "\n");
+      }
+    }
+
+    await new Promise((resolve, reject) => {
+      writeFh.end(() => resolve());
+      writeFh.on("error", reject);
+    });
+
+    // Append rebuilt rows
+    if (rebuilt.queueRows && rebuilt.queueRows.length > 0) {
+      const appendFh = fssync.createWriteStream(tmp, { flags: "a", encoding: "utf8" });
+      for (const line of rebuilt.queueRows) {
+        appendFh.write(line + "\n");
+      }
+      await new Promise((resolve, reject) => {
+        appendFh.end(() => resolve());
+        appendFh.on("error", reject);
+      });
+    }
+
     await fs.rename(tmp, queuePath);
   }
 
@@ -7498,32 +7491,45 @@ async function repairCodexRescanInflation({
   //    rows, append the rebuilt rows, and swap only Codex project buckets. Project
   //    metadata is merged so visibility/purge state from non-Codex sources stays.
   if (projectRepairEnabled) {
-    let projectRaw = "";
-    try {
-      projectRaw = await fs.readFile(projectQueuePath, "utf8");
-    } catch (e) {
-      if (e?.code !== "ENOENT") throw e;
-    }
-    const keptProjectRows = [];
-    for (const line of projectRaw.split("\n")) {
-      if (!line.trim()) continue;
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch (_e) {
-        keptProjectRows.push(line);
-        continue;
-      }
-      if (row?.source === "codex") continue;
-      keptProjectRows.push(line);
-    }
     await ensureDir(path.dirname(projectQueuePath));
     const tmp = `${projectQueuePath}.tmp.${process.pid}.${Date.now()}`;
-    await fs.writeFile(
-      tmp,
-      keptProjectRows.concat(rebuilt.projectQueueRows).join("\n") + "\n",
-      "utf8",
-    );
+    const writeFh = fssync.createWriteStream(tmp, { encoding: "utf8" });
+
+    if (fssync.existsSync(projectQueuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(projectQueuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch (_e) {
+          writeFh.write(line + "\n");
+          continue;
+        }
+        if (row?.source === "codex") continue;
+        writeFh.write(line + "\n");
+      }
+    }
+
+    await new Promise((resolve, reject) => {
+      writeFh.end(() => resolve());
+      writeFh.on("error", reject);
+    });
+
+    if (rebuilt.projectQueueRows && rebuilt.projectQueueRows.length > 0) {
+      const appendFh = fssync.createWriteStream(tmp, { flags: "a", encoding: "utf8" });
+      for (const line of rebuilt.projectQueueRows) {
+        appendFh.write(line + "\n");
+      }
+      await new Promise((resolve, reject) => {
+        appendFh.end(() => resolve());
+        appendFh.on("error", reject);
+      });
+    }
+
     await fs.rename(tmp, projectQueuePath);
 
     const projectHourly = (cursors.projectHourly ||= { version: 2, buckets: {}, projects: {} });
@@ -7961,14 +7967,22 @@ async function scanForForkedCodexRollout(rolloutFiles) {
 
 async function projectUsageKeysFromQueuePath(queuePath, source) {
   if (typeof queuePath !== "string" || !queuePath) return [];
-  let raw = "";
+  const keys = [];
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    await streamQueueScan(queuePath, (row) => {
+      const key = projectUsageKeyFromFields({
+        projectKey: row?.project_key,
+        source: row?.source,
+        hourStart: row?.hour_start,
+      });
+      if (key && row?.source === source) keys.push(key);
+      return true;
+    });
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
     return [];
   }
-  return projectUsageKeysFromQueueRows(raw.split("\n").filter((line) => line.trim()), source);
+  return keys;
 }
 
 function projectUsageKeysFromQueueRows(rows, source) {
@@ -8026,43 +8040,46 @@ function projectUsageKeyFromFields({ projectKey, source, hourStart }) {
 
 async function countMalformedCodexProjectQueueRows(queuePath) {
   if (typeof queuePath !== "string" || !queuePath) return 0;
-  let raw = "";
+  let count = 0;
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    await streamQueueScan(queuePath, (row) => {
+      if (row?.source !== "codex") return true;
+      const key = projectUsageKeyFromFields({
+        projectKey: row?.project_key,
+        source: row?.source,
+        hourStart: row?.hour_start,
+      });
+      if (!key) count += 1;
+      return true;
+    });
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
     return 0;
-  }
-  let count = 0;
-  for (const line of raw.split("\n")) {
-    if (!line.trim()) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      continue;
-    }
-    if (row?.source !== "codex") continue;
-    const key = projectUsageKeyFromFields({
-      projectKey: row?.project_key,
-      source: row?.source,
-      hourStart: row?.hour_start,
-    });
-    if (!key) count += 1;
   }
   return count;
 }
 
 async function projectUsageTotalsFromQueuePath(queuePath, source) {
   if (typeof queuePath !== "string" || !queuePath) return new Map();
-  let raw = "";
+  const totals = new Map();
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    await streamQueueScan(queuePath, (row) => {
+      if (row?.source !== source) return true;
+      const key = projectUsageKeyFromFields({
+        projectKey: row?.project_key,
+        source: row?.source,
+        hourStart: row?.hour_start,
+      });
+      if (key && row?.source === source) {
+        setMaxTotal(totals, key, Number(row.total_tokens || 0));
+      }
+      return true;
+    });
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
     return new Map();
   }
-  return projectUsageTotalsFromQueueRows(raw.split("\n").filter((line) => line.trim()), source);
+  return totals;
 }
 
 function projectUsageTotalsFromQueueRows(rows, source) {
@@ -8107,14 +8124,19 @@ function projectUsageTotalsFromState(projectState, source) {
 
 async function mainUsageHourTotalsFromQueuePath(queuePath, source) {
   if (typeof queuePath !== "string" || !queuePath) return new Map();
-  let raw = "";
+  const modelTotals = new Map();
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    await streamQueueScan(queuePath, (row) => {
+      if (row?.source !== source || typeof row?.hour_start !== "string") return true;
+      const model = typeof row?.model === "string" && row.model ? row.model : "unknown";
+      setMaxTotal(modelTotals, `${row.source}|${model}|${row.hour_start}`, Number(row.total_tokens || 0));
+      return true;
+    });
   } catch (e) {
     if (e?.code !== "ENOENT") throw e;
     return new Map();
   }
-  return mainUsageHourTotalsFromQueueRows(raw.split("\n").filter((line) => line.trim()), source);
+  return modelTotals;
 }
 
 function mainUsageHourTotalsFromQueueRows(rows, source) {
@@ -8293,16 +8315,16 @@ async function repairDroidDuplicateSessionInflation({ cursors, queuePath, queueS
       env: process.env,
       prune: true,
     });
-    let tmpRaw = "";
+    let queueRows = [];
     try {
-      tmpRaw = await fs.readFile(tmpQueue, "utf8");
+      queueRows = await streamQueueReadLines(tmpQueue);
     } catch (e) {
       if (e?.code !== "ENOENT") throw e;
     }
     rebuilt = {
       buckets: tmpCursors.hourly.buckets || {},
       sessionTotals: (tmpCursors.droid && tmpCursors.droid.sessionTotals) || {},
-      queueRows: tmpRaw.split("\n").filter((l) => l.trim()),
+      queueRows,
     };
   } catch (e) {
     console.error(
@@ -8336,37 +8358,60 @@ async function repairDroidDuplicateSessionInflation({ cursors, queuePath, queueS
   // 1. queue.jsonl: keep every non-droid line verbatim (incl. unparseable) and
   //    every droid row whose bucket key is NOT in repairKeys (clean + shared +
   //    deleted-session history). Drop droid rows in repairKeys; append rebuilt rows.
-  let raw = "";
-  try {
-    raw = await fs.readFile(queuePath, "utf8");
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-  }
   // A queue line is in scope if it's a droid row whose bucket is in repairKeys.
   // Unparseable / non-droid / clean / shared droid rows are kept verbatim.
-  const isRepairDroidRow = (line) => {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      return false;
+  const isRepairDroidRow = (row) =>
+    row?.source === "droid" &&
+    repairKeys.has(bucketKey("droid", row.model, row.hour_start));
+
+  {
+    const tmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
+    const writeFh = fssync.createWriteStream(tmp, { encoding: "utf8" });
+
+    if (fssync.existsSync(queuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch {
+          writeFh.write(line + "\n");
+          continue;
+        }
+        if (isRepairDroidRow(row)) continue;
+        writeFh.write(line + "\n");
+      }
     }
-    return (
-      row?.source === "droid" &&
-      repairKeys.has(bucketKey("droid", row.model, row.hour_start))
-    );
-  };
-  const kept = raw
-    .split("\n")
-    .filter((line) => line.trim() && !isRepairDroidRow(line));
-  const rebuiltRepairRows = rebuilt.queueRows.filter(isRepairDroidRow);
-  const tmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-  await fs.writeFile(
-    tmp,
-    kept.concat(rebuiltRepairRows).join("\n") + "\n",
-    "utf8",
-  );
-  await fs.rename(tmp, queuePath);
+
+    await new Promise((resolve, reject) => {
+      writeFh.end(() => resolve());
+      writeFh.on("error", reject);
+    });
+
+    const rebuiltRepairRows = rebuilt.queueRows.filter((line) => {
+      try {
+        return isRepairDroidRow(JSON.parse(line));
+      } catch {
+        return false;
+      }
+    });
+    if (rebuiltRepairRows.length > 0) {
+      const appendFh = fssync.createWriteStream(tmp, { flags: "a", encoding: "utf8" });
+      for (const line of rebuiltRepairRows) {
+        appendFh.write(line + "\n");
+      }
+      await new Promise((resolve, reject) => {
+        appendFh.end(() => resolve());
+        appendFh.on("error", reject);
+      });
+    }
+
+    await fs.rename(tmp, queuePath);
+  }
 
   // 2. live hourly buckets: delete repair-scoped droid keys, install the rebuilt
   //    buckets for those keys. Other droid buckets untouched.
@@ -8463,30 +8508,38 @@ async function repairClaudeQueueFromGroundTruth({
   //    claude/claude-mem rows, append truth rows. Atomic via tmp + rename.
   let claudeRowsRemoved = 0;
   if (typeof queuePath === "string" && queuePath) {
-    let raw = "";
-    try {
-      raw = await fs.readFile(queuePath, "utf8");
-    } catch (e) {
-      if (e?.code !== "ENOENT") throw e;
-    }
-    const keptLines = [];
-    for (const line of raw.split("\n")) {
-      if (!line.trim()) continue;
-      let row;
-      try {
-        row = JSON.parse(line);
-      } catch (_e) {
-        // Preserve unparseable lines verbatim — operator may want to
-        // recover them later.
-        keptLines.push(line);
-        continue;
+    await ensureDir(path.dirname(queuePath));
+    const tmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
+    const writeFh = fssync.createWriteStream(tmp, { encoding: "utf8" });
+
+    if (fssync.existsSync(queuePath)) {
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        let row;
+        try {
+          row = JSON.parse(line);
+        } catch (_e) {
+          // Preserve unparseable lines verbatim — operator may want to
+          // recover them later.
+          writeFh.write(line + "\n");
+          continue;
+        }
+        if (row?.source === "claude" || row?.source === "claude-mem") {
+          claudeRowsRemoved += 1;
+          continue;
+        }
+        writeFh.write(line + "\n");
       }
-      if (row?.source === "claude" || row?.source === "claude-mem") {
-        claudeRowsRemoved += 1;
-        continue;
-      }
-      keptLines.push(line);
     }
+
+    await new Promise((resolve, reject) => {
+      writeFh.end(() => resolve());
+      writeFh.on("error", reject);
+    });
 
     const truthLines = rows.map((r) =>
       JSON.stringify({
@@ -8504,10 +8557,17 @@ async function repairClaudeQueueFromGroundTruth({
       }),
     );
 
-    await ensureDir(path.dirname(queuePath));
-    const out = keptLines.concat(truthLines).join("\n") + "\n";
-    const tmp = `${queuePath}.tmp.${process.pid}.${Date.now()}`;
-    await fs.writeFile(tmp, out, "utf8");
+    if (truthLines.length > 0) {
+      const appendFh = fssync.createWriteStream(tmp, { flags: "a", encoding: "utf8" });
+      for (const tl of truthLines) {
+        appendFh.write(tl + "\n");
+      }
+      await new Promise((resolve, reject) => {
+        appendFh.end(() => resolve());
+        appendFh.on("error", reject);
+      });
+    }
+
     await fs.rename(tmp, queuePath);
   }
 
@@ -8614,32 +8674,36 @@ async function repairClaudeQueueFromGroundTruth({
   let projectRowsRemoved = 0;
   let projectBucketsCleared = 0;
   if (typeof projectQueuePath === "string" && projectQueuePath) {
-    let projRaw = "";
-    try {
-      projRaw = await fs.readFile(projectQueuePath, "utf8");
-    } catch (e) {
-      if (e?.code !== "ENOENT") throw e;
-    }
-    if (projRaw) {
-      const projKept = [];
-      for (const line of projRaw.split("\n")) {
+    if (fssync.existsSync(projectQueuePath)) {
+      await ensureDir(path.dirname(projectQueuePath));
+      const tmp = `${projectQueuePath}.tmp.${process.pid}.${Date.now()}`;
+      const writeFh = fssync.createWriteStream(tmp, { encoding: "utf8" });
+
+      const rl = require("node:readline").createInterface({
+        input: fssync.createReadStream(projectQueuePath, { encoding: "utf8" }),
+        crlfDelay: Infinity,
+      });
+      for await (const line of rl) {
         if (!line.trim()) continue;
         let row;
         try {
           row = JSON.parse(line);
         } catch (_e) {
-          projKept.push(line);
+          writeFh.write(line + "\n");
           continue;
         }
         if (row?.source === "claude" || row?.source === "claude-mem") {
           projectRowsRemoved += 1;
           continue;
         }
-        projKept.push(line);
+        writeFh.write(line + "\n");
       }
-      await ensureDir(path.dirname(projectQueuePath));
-      const tmp = `${projectQueuePath}.tmp.${process.pid}.${Date.now()}`;
-      await fs.writeFile(tmp, projKept.join("\n") + "\n", "utf8");
+
+      await new Promise((resolve, reject) => {
+        writeFh.end(() => resolve());
+        writeFh.on("error", reject);
+      });
+
       await fs.rename(tmp, projectQueuePath);
     }
 
@@ -8736,13 +8800,15 @@ async function reincludeClaudeMemObserverFiles({ cursors, claudeFiles, queuePath
 }
 
 async function relabelClaudeMemQueueRows(queuePath, queueStatePath = null) {
-  let raw;
+  // Pre-scan: check if any claude-mem rows exist (avoids full rewrite on no-op)
+  let hasClaudeMem = false;
   try {
-    raw = await fs.readFile(queuePath, "utf8");
+    const cmRows = await streamQueueRead(queuePath, (row) => row.source === "claude-mem");
+    hasClaudeMem = cmRows.length > 0;
   } catch (_e) {
     return 0;
   }
-  if (!raw || !raw.includes('"claude-mem"')) return 0;
+  if (!hasClaudeMem) return 0;
 
   // The cloud-upload cursor (queue.state.json `offset`) is a byte position in
   // the pre-rewrite file. Relabeling shrinks rewritten lines ("claude-mem" →
@@ -8761,15 +8827,21 @@ async function relabelClaudeMemQueueRows(queuePath, queueStatePath = null) {
     }
   }
 
-  const lines = raw.split("\n");
-  const out = [];
+  const tmpPath = `${queuePath}.tmp`;
+  const writeFh = fssync.createWriteStream(tmpPath, { encoding: "utf8" });
   let relabeled = 0;
   let inputOffset = 0;
   let outputOffset = 0;
   let nextOffset = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const isLast = i === lines.length - 1;
+  let isFirst = true;
+
+  const rl = require("node:readline").createInterface({
+    input: fssync.createReadStream(queuePath, { encoding: "utf8" }),
+    crlfDelay: Infinity,
+  });
+
+  for await (const line of rl) {
+    const isLast = false; // readline doesn't expose this; track via byte counting
     let outLine = line;
     if (line) {
       try {
@@ -8783,20 +8855,25 @@ async function relabelClaudeMemQueueRows(queuePath, queueStatePath = null) {
         // keep malformed lines verbatim
       }
     }
-    out.push(outLine);
-    inputOffset += Buffer.byteLength(line, "utf8") + (isLast ? 0 : 1);
-    outputOffset += Buffer.byteLength(outLine, "utf8") + (isLast ? 0 : 1);
-    // Upload offsets always sit at line boundaries; a mid-line offset
-    // (corruption) rounds down to the previous boundary so no row is skipped
-    // — worst case a row is re-uploaded, and cloud ingest upserts by key.
+    writeFh.write(outLine + "\n");
+    inputOffset += Buffer.byteLength(line, "utf8") + 1;
+    outputOffset += Buffer.byteLength(outLine, "utf8") + 1;
     if (inputOffset <= previousOffset) nextOffset = outputOffset;
+    isFirst = false;
   }
-  if (relabeled === 0) return 0;
+
+  if (relabeled === 0) {
+    await fs.rm(tmpPath, { force: true });
+    return 0;
+  }
+
+  await new Promise((resolve, reject) => {
+    writeFh.end(() => resolve());
+    writeFh.on("error", reject);
+  });
 
   // Atomic rewrite: temp file in the same directory + rename, so a crash
   // mid-write can never leave queue.jsonl truncated.
-  const tmpPath = `${queuePath}.tmp`;
-  await fs.writeFile(tmpPath, out.join("\n"), "utf8");
   await fs.rename(tmpPath, queuePath);
 
   if (typeof queueStatePath === "string" && queueStatePath && previousOffset > 0) {

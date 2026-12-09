@@ -55,3 +55,19 @@ test("legacy DeepSeek Harness rows migrate to dsh and retract the old cloud keys
   assert.equal(await fs.readFile(queuePath, "utf8"), snapshot, "migration is idempotent");
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test("a missing queue is a no-op instead of a readline crash", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-dsh-missing-"));
+  const queuePath = path.join(dir, "queue.jsonl");
+  const queueStatePath = path.join(dir, "queue.state.json");
+  const cursors = {};
+
+  assert.equal(
+    await migrateLegacyDeepseekHarnessSource({ cursors, queuePath, queueStatePath }),
+    false,
+  );
+  assert.equal(cursors.migrations[DSH_LEGACY_SOURCE_MIGRATION_KEY].status, "noop");
+  assert.equal(cursors.migrations[DSH_LEGACY_SOURCE_MIGRATION_KEY].reason, "no-legacy-deepseek-rows");
+  assert.deepEqual(await fs.readdir(dir), [], "no temp queue is created for a missing queue");
+  await fs.rm(dir, { recursive: true, force: true });
+});
