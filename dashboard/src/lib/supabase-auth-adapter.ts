@@ -66,13 +66,58 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
     ...(config.fetch ? { global: { fetch: config.fetch } } : {}),
   });
 
+  const fetcher = config.fetch ?? fetch;
+  const isLocalProxy = /\/api\/cloud\/supabase\/?$/i.test(root);
   let cachedSession: Session | null = null;
   let pendingCodeExchange: Promise<void> | null = null;
+  let pendingRelayRecovery: Promise<Session | null> | null = null;
   let consumedCode: string | null = null;
+  let signedOutLocally = false;
 
   sb.auth.onAuthStateChange((_event, session) => {
     cachedSession = session ?? null;
   });
+
+  async function tryRelayRecovery(): Promise<Session | null> {
+    if (!isLocalProxy || signedOutLocally) return null;
+    if (pendingRelayRecovery) return pendingRelayRecovery;
+    pendingRelayRecovery = (async () => {
+      try {
+        const res = await fetcher(`${root}/auth/v1/token?grant_type=refresh_token`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            apikey: config.anonKey,
+          },
+          body: JSON.stringify({ use_relay: true }),
+          cache: "no-store",
+        });
+        if (!res.ok) return null;
+        const payload = (await res.json().catch(() => null)) as {
+          access_token?: string;
+          refresh_token?: string;
+        } | null;
+        const accessToken = typeof payload?.access_token === "string" ? payload.access_token.trim() : "";
+        const refreshToken = typeof payload?.refresh_token === "string" ? payload.refresh_token.trim() : "";
+        if (!accessToken || !refreshToken) return null;
+        const { data, error } = await sb.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (!error && data?.session) {
+          cachedSession = data.session;
+          return cachedSession;
+        }
+      } catch {
+        /* best-effort relay recovery */
+      }
+      return null;
+    })().finally(() => {
+      pendingRelayRecovery = null;
+    });
+    return pendingRelayRecovery;
+  }
 
   async function ensureSessionHydrated(): Promise<Session | null> {
     if (pendingCodeExchange) {
@@ -80,10 +125,18 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
     }
     const { data } = await sb.auth.getSession();
     cachedSession = data?.session ?? null;
+    if (!cachedSession?.access_token) {
+      const recovered = await tryRelayRecovery();
+      if (recovered) return recovered;
+      return cachedSession;
+    }
     if (cachedSession?.access_token && isLikelyExpiredAccessToken(cachedSession.access_token, 30_000)) {
       const refreshed = await sb.auth.refreshSession();
       if (!refreshed.error && refreshed.data?.session) {
         cachedSession = refreshed.data.session;
+      } else {
+        const recovered = await tryRelayRecovery();
+        if (recovered) return recovered;
       }
     }
     return cachedSession;
@@ -123,6 +176,12 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
   return {
     provider: "supabase" as const,
     __supabase: sb,
+    subscribeAuthChange(listener: (event: string, session: { user: ReturnType<typeof normalizeUser> } | null) => void) {
+      const { data } = sb.auth.onAuthStateChange((event, session) => {
+        listener(event, session ? { ...session, user: normalizeUser(session.user) } : null);
+      });
+      return () => data?.subscription?.unsubscribe?.();
+    },
     tokenManager: {
       getSession() {
         if (!cachedSession?.access_token) return null;
@@ -156,18 +215,28 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         if (pendingCodeExchange) await pendingCodeExchange;
         const { data, error } = await sb.auth.refreshSession();
         if (data?.session) cachedSession = data.session;
+        let session = data?.session ?? null;
+        let outError = error;
+        if (!session) {
+          const recovered = await tryRelayRecovery();
+          if (recovered) {
+            session = recovered;
+            outError = null;
+          }
+        }
         return {
           data: {
-            accessToken: data?.session?.access_token ?? null,
-            access_token: data?.session?.access_token ?? null,
-            refreshToken: data?.session?.refresh_token ?? null,
-            session: data?.session ?? null,
-            user: normalizeUser(data?.user ?? data?.session?.user),
+            accessToken: session?.access_token ?? null,
+            access_token: session?.access_token ?? null,
+            refreshToken: session?.refresh_token ?? null,
+            session,
+            user: normalizeUser(data?.user ?? session?.user),
           },
-          error,
+          error: outError,
         };
       },
       async signInWithPassword(credentials: { email: string; password: string }) {
+        signedOutLocally = false;
         const { data, error } = await sb.auth.signInWithPassword({
           email: credentials.email,
           password: credentials.password,
@@ -183,6 +252,7 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         };
       },
       async signUp(credentials: { email: string; password: string }) {
+        signedOutLocally = false;
         const emailRedirectTo = typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : undefined;
         const { data, error } = await sb.auth.signUp({
           email: credentials.email,
@@ -245,7 +315,7 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         // build-time default: the login card must not offer a provider the
         // project has disabled (e.g. Google while only GitHub is configured).
         try {
-          const res = await fetch(`${root}/auth/v1/settings`, {
+          const res = await fetcher(`${root}/auth/v1/settings`, {
             headers: { apikey: config.anonKey, Accept: "application/json" },
             cache: "no-store",
           });
@@ -268,6 +338,7 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         };
       },
       async signOut() {
+        signedOutLocally = true;
         cachedSession = null;
         return sb.auth.signOut();
       },

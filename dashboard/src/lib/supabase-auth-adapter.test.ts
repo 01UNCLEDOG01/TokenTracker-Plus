@@ -4,7 +4,7 @@ import { functionUrlFor } from "./function-url";
 
 const sbMock = vi.hoisted(() => {
   const auth = {
-    onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+    onAuthStateChange: vi.fn((_cb?: (event: string, session: any) => void) => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
     getSession: vi.fn(),
     refreshSession: vi.fn(),
     getUser: vi.fn(),
@@ -159,5 +159,60 @@ describe("Supabase frontend adapter and provider detection", () => {
     expect(replacement).not.toBe(client);
     expect(cfg.isCurrentInsforgeClient(client)).toBe(false);
     expect(cfg.isCurrentInsforgeClient(replacement)).toBe(true);
+  });
+
+  it("recovers lost/stale local session via loopback relay proxy and notifies auth subscribers", async () => {
+    window.__TOKENTRACKER_RUNTIME_CONFIG__ = {
+      baseUrl: "https://myproj.supabase.co",
+      anonKey: "sb_publishable_abc123_XYZ",
+      cloudProvider: "supabase",
+    } as any;
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const recoveredJwt = `eyJhbGciOiJFUzI1NiJ9.${btoa(JSON.stringify({ sub: "user-1", exp: futureExp }))}.sig`;
+    let authCallback: ((event: string, session: any) => void) | null = null;
+    sbMock.auth.onAuthStateChange.mockImplementation((cb: any) => {
+      authCallback = cb;
+      return { data: { subscription: { unsubscribe: vi.fn() } } };
+    });
+    sbMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    sbMock.auth.refreshSession.mockResolvedValue({ data: { session: null }, error: new Error("AuthSessionMissingError") });
+    sbMock.auth.setSession.mockResolvedValue({
+      data: {
+        session: {
+          access_token: recoveredJwt,
+          refresh_token: "rt_recovered",
+          user: { id: "user-1", email: "dev@example.com" },
+        },
+      },
+      error: null,
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        access_token: recoveredJwt,
+        refresh_token: "rt_recovered",
+        user: { id: "user-1", email: "dev@example.com" },
+      }), { status: 200, headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const cfg = await import("./insforge-config");
+    const client: any = await cfg.ensureInsforgeClient();
+    const events: string[] = [];
+    const unsub = client.subscribeAuthChange((event: string) => events.push(event));
+
+    const refreshed = await client.auth.refreshSession();
+    expect(refreshed.error).toBeNull();
+    expect(refreshed.data.accessToken).toBe(recoveredJwt);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${window.location.origin}/api/cloud/supabase/auth/v1/token?grant_type=refresh_token`);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ use_relay: true });
+    expect(sbMock.auth.setSession).toHaveBeenCalledWith({
+      access_token: recoveredJwt,
+      refresh_token: "rt_recovered",
+    });
+
+    (authCallback as ((event: string, session: any) => void) | null)?.("SIGNED_OUT", null);
+    expect(events).toContain("SIGNED_OUT");
+    unsub();
   });
 });

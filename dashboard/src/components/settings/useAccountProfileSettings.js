@@ -103,6 +103,7 @@ function useProfileState(user) {
   const [anonymousOn, setAnonymousOn] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState(null);
   const [customDisplayName, setCustomDisplayName] = useState(null);
   const [customAvatarUrl, setCustomAvatarUrl] = useState(null);
   const [editingAvatar, setEditingAvatar] = useState(false);
@@ -126,6 +127,7 @@ function useProfileState(user) {
     setAvatarError,
     setAvatarInput,
     setGithubUrl,
+    setProfileError,
     setProfileLoading,
     setPublicProfileOn,
     setShowGithubOn,
@@ -147,6 +149,7 @@ function useProfileState(user) {
     githubUrl,
     loadSetters,
     nameInput,
+    profileError,
     profileLoading,
     profileSaving,
     publicProfileOn,
@@ -162,6 +165,7 @@ function useProfileState(user) {
     setGithubInput,
     setGithubUrl,
     setNameInput,
+    setProfileError,
     setProfileLoading,
     setProfileSaving,
     setPublicProfileOn,
@@ -176,12 +180,18 @@ function useProfileLoad(getAccessToken, signedIn, state) {
     if (!signedIn) return undefined;
     let active = true;
     state.setProfileLoading(true);
+    state.setProfileError?.(null);
     (async () => {
       try {
         const token = await resolveAuthAccessTokenWithRetry({ getAccessToken });
-        if (!active || !token) return;
+        if (!active) return;
+        if (!token) {
+          state.setProfileError?.(copy("settings.account.publicProfileSessionError"));
+          return;
+        }
         const data = await getPublicVisibility({ accessToken: token });
         if (!active) return;
+        state.setProfileError?.(null);
         state.setPublicProfileOn(Boolean(data?.enabled));
         state.setAnonymousOn(Boolean(data?.anonymous));
         if (data?.display_name) state.setCustomDisplayName(data.display_name);
@@ -189,6 +199,7 @@ function useProfileLoad(getAccessToken, signedIn, state) {
         state.setShowGithubOn(Boolean(data?.show_github_url));
         state.setGithubUrl(data?.github_url || "");
       } catch (error) {
+        if (active) state.setProfileError?.(copy("settings.account.publicProfileSaveError"));
         warnSettingsAction("load public profile", error);
       } finally {
         if (active) state.setProfileLoading(false);
@@ -204,15 +215,24 @@ function useProfileMutation(getAccessToken, state, available) {
   return useCallback(async (payload, { label, onError, onSuccess } = {}) => {
     if (!available || state.profileSaving) return false;
     state.setProfileSaving(true);
+    state.setProfileError?.(null);
     try {
       const token = await resolveAuthAccessTokenWithRetry({ getAccessToken });
-      if (!token) return false;
+      if (!token) {
+        const sessionErr = new Error(copy("settings.account.publicProfileSessionError"));
+        state.setProfileError?.(copy("settings.account.publicProfileSessionError"));
+        if (onError) onError(sessionErr);
+        return false;
+      }
       const response = await setPublicVisibility({ accessToken: token, ...payload });
       onSuccess?.(response);
       return true;
     } catch (error) {
       if (onError) onError(error);
-      else warnSettingsAction(label || "mutate profile", error);
+      else {
+        state.setProfileError?.(copy("settings.account.publicProfileSaveError"));
+        warnSettingsAction(label || "mutate profile", error);
+      }
       return false;
     } finally {
       state.setProfileSaving(false);
@@ -486,6 +506,7 @@ export function useAccountProfileSettings() {
     name: buildNameProps(state, { ...visibilityActions, ...nameActions }),
     github: buildGithubProps(state, githubActions),
     avatar: buildAvatarProps(state, avatarActions),
+    profileError: state.profileError,
     profileLoading: state.profileLoading,
     profileSaving: state.profileSaving,
     publicProfileOn: publicProfileAvailable && state.publicProfileOn,

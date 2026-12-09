@@ -15,7 +15,7 @@ const {
   listExcludedSources,
   normalizeUsageScope,
 } = require("./source-metadata");
-const { accountSlugFor, fetchAccountUsage, fetchAccountFunction, mintAccessToken, invalidateCloudAccountPayloadCache, getCloudAccountSessionGeneration, accountViewUpstreamTimeoutMs } = require("./cloud-account");
+const { accountSlugFor, fetchAccountUsage, fetchAccountFunction, mintAccessToken, seedAccessTokenCache, decodeJwtExpMs, invalidateCloudAccountPayloadCache, getCloudAccountSessionGeneration, accountViewUpstreamTimeoutMs } = require("./cloud-account");
 const { resetCloudDeviceUsage, readCloudUsageReset } = require("./cloud-usage-reset");
 const { isTerminalSource } = require("./terminal-sources");
 const { isLoopbackHostname } = require("./loopback-host");
@@ -3205,6 +3205,77 @@ function createLocalApiHandler({
   const accountViewFailures = new Map();
   const accountViewInFlight = new Map();
   let accountUploadState = readAccountUploadState();
+  let supabaseRefreshChain = Promise.resolve();
+  let latestSupabaseSession = null;
+  function withSupabaseRefreshLock(task) {
+    const run = supabaseRefreshChain.then(() => task(), () => task());
+    supabaseRefreshChain = run.catch(() => {});
+    return run;
+  }
+  function clearSupabaseSessionState() {
+    latestSupabaseSession = null;
+  }
+  function recordSupabaseSessionPayload(parsed, runtime, { isNewSignIn = false } = {}) {
+    if (!parsed || typeof parsed !== "object") return;
+    const rt = typeof parsed.refresh_token === "string" ? parsed.refresh_token.trim() : "";
+    if (!rt) return;
+    if (isNewSignIn) {
+      clearLocalSyncDeviceTokenCache();
+      invalidateCloudAccountPayloadCache({ sessionChanged: true });
+      clearSupabaseSessionState();
+    }
+    setRelayRefreshToken(rt);
+    const tok = typeof parsed.access_token === "string" ? parsed.access_token.trim() : "";
+    if (tok && runtime?.baseUrl) {
+      issuedAccessTokenInstances.set(
+        crypto.createHash("sha256").update(tok).digest("hex"),
+        fingerprintFor(runtime),
+      );
+      seedAccessTokenCache({ baseUrl: runtime.baseUrl, refreshToken: rt, accessToken: tok });
+      const decodedExp = decodeJwtExpMs(tok);
+      const expiresIn = Number(parsed.expires_in);
+      const expiresAtMs = decodedExp || (Number.isFinite(expiresIn) && expiresIn > 0 ? Date.now() + expiresIn * 1000 : Date.now() + 300_000);
+      latestSupabaseSession = {
+        fingerprint: fingerprintFor(runtime),
+        refreshToken: rt,
+        accessToken: tok,
+        expiresAtMs,
+        payload: parsed,
+      };
+    }
+  }
+  function mintAccessTokenCoordinated(options = {}) {
+    const runtime = getRuntime();
+    if (runtime?.cloudProvider !== "supabase") {
+      return mintAccessToken(options);
+    }
+    return withSupabaseRefreshLock(() => {
+      const currentRt = getRefreshTokenForCloud() || options.refreshToken;
+      if (!currentRt) return mintAccessToken(options);
+      const activeRuntime = getRuntime();
+      if (
+        latestSupabaseSession &&
+        latestSupabaseSession.fingerprint === fingerprintFor(activeRuntime) &&
+        latestSupabaseSession.refreshToken === currentRt &&
+        latestSupabaseSession.accessToken &&
+        latestSupabaseSession.expiresAtMs - 60_000 > Date.now()
+      ) {
+        seedAccessTokenCache({
+          baseUrl: options.baseUrl || activeRuntime.baseUrl,
+          refreshToken: currentRt,
+          accessToken: latestSupabaseSession.accessToken,
+        });
+      }
+      return mintAccessToken({
+        ...options,
+        refreshToken: currentRt,
+        onAuthPayload: async (data) => {
+          recordSupabaseSessionPayload(data, getRuntime(), { isNewSignIn: false });
+          if (typeof options.onAuthPayload === "function") await options.onAuthPayload(data);
+        },
+      });
+    });
+  }
   const runtimeConfigPath = path.join(path.dirname(qp), "config.json");
   const instancePath = path.join(trackerDataDir, "runtime-instance.json");
   const issuedAccessTokenInstances = new Map();
@@ -3369,6 +3440,7 @@ function createLocalApiHandler({
   function clearRelayCookies(reason) {
     clearLocalSyncDeviceTokenCache();
     invalidateCloudAccountPayloadCache({ sessionChanged: true });
+    clearSupabaseSessionState();
     if (relayCookies.size === 0) return;
     relayCookies.clear();
     try {
@@ -3544,7 +3616,7 @@ function createLocalApiHandler({
     const sessionAtStart = getCloudAccountSessionGeneration();
     const cloudPrefAtStart = cloudSyncPrefGeneration;
     const generationAtStart = localCloudGeneration;
-    const minted = options.accessToken ? { accessToken: options.accessToken } : await mintAccessToken({
+    const minted = options.accessToken ? { accessToken: options.accessToken } : await mintAccessTokenCoordinated({
       baseUrl, anonKey: runtime.anonKey, refreshToken, fetchImpl: instanceFetchFor(baseUrl), timeoutMs: runtime.httpTimeoutMs, throwOnFailure: true,
     }).catch((error) => {
       if (error.code === "auth_session_expired" && sessionAtStart === getCloudAccountSessionGeneration()) {
@@ -3764,6 +3836,7 @@ function createLocalApiHandler({
           baseUrl: runtime.baseUrl,
           anonKey: runtime.anonKey,
           refreshToken,
+          mintAccessTokenImpl: mintAccessTokenCoordinated,
           // Account reads must boot the private-instance CA just like the auth
           // proxy. Desktop shortcuts normally inherit NODE_EXTRA_CA_CERTS, but
           // script-launched/hot-updated apps do not; global fetch then fails
@@ -4321,52 +4394,107 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       try {
         const bodyChunks = [];
         for await (const chunk of req) bodyChunks.push(chunk);
-        const proxyBody = bodyChunks.length > 0 ? Buffer.concat(bodyChunks) : undefined;
-        const upstream = await instanceFetch(targetUrl, {
-          method: req.method || "GET",
-          headers,
-          body: proxyBody,
-          redirect: "manual",
-        }, { baseUrl: runtime.baseUrl });
-        const resBody = Buffer.from(await upstream.arrayBuffer());
-        if (upstreamPath.startsWith("/auth/v1/")) {
-          if (upstreamPath.startsWith("/auth/v1/logout")) {
-            clearLocalSyncDeviceTokenCache();
-            invalidateCloudAccountPayloadCache({ sessionChanged: true });
-            relayCookies.delete("insforge_refresh_token");
-            persistRelayCookies();
-          } else if (upstream.ok) {
+        const rawProxyBody = bodyChunks.length > 0 ? Buffer.concat(bodyChunks) : undefined;
+        const isSupabaseTokenRefresh =
+          String(req.method || "GET").toUpperCase() === "POST" &&
+          upstreamPath === "/auth/v1/token" &&
+          url.searchParams.get("grant_type") === "refresh_token";
+        const forwardSupabaseProxy = async () => {
+          let effectiveBody = rawProxyBody;
+          if (isSupabaseTokenRefresh) {
+            let parsedReq = null;
             try {
-              const parsed = JSON.parse(resBody.toString("utf8"));
-              const rt = typeof parsed?.refresh_token === "string" ? parsed.refresh_token.trim() : "";
-              if (rt) {
-                const isNewSignIn = !upstreamPath.includes("grant_type=refresh_token") && !url.search?.includes("grant_type=refresh_token");
-                if (isNewSignIn) {
-                  clearLocalSyncDeviceTokenCache();
-                  invalidateCloudAccountPayloadCache({ sessionChanged: true });
-                }
-                setRelayRefreshToken(rt);
-                const tok = typeof parsed?.access_token === "string" ? parsed.access_token : "";
-                if (tok) {
-                  issuedAccessTokenInstances.set(
-                    crypto.createHash("sha256").update(tok).digest("hex"),
-                    fingerprintFor(runtime),
-                  );
-                }
-              }
-            } catch { /* non-JSON auth response */ }
+              parsedReq = rawProxyBody ? JSON.parse(rawProxyBody.toString("utf8")) : {};
+            } catch {
+              parsedReq = null;
+            }
+            const relayRt = getRefreshTokenForCloud();
+            const reqRt = typeof parsedReq?.refresh_token === "string" ? parsedReq.refresh_token.trim() : "";
+            const wantsRelay = Boolean(parsedReq?.use_relay);
+            const activeRuntime = getRuntime();
+            const activeFp = fingerprintFor(activeRuntime);
+            if (wantsRelay && !relayRt) {
+              return {
+                status: 401,
+                contentType: "application/json",
+                body: Buffer.from(JSON.stringify({ code: 401, error_code: "session_not_found", msg: "No active relay session" })),
+                location: null,
+              };
+            }
+            // Prefer the relayed refresh token when the browser holds an older rotated one
+            // so single-use refresh token reuse never revokes the active session family.
+            const effectiveRt = relayRt || reqRt;
+            if (
+              effectiveRt &&
+              latestSupabaseSession &&
+              latestSupabaseSession.fingerprint === activeFp &&
+              latestSupabaseSession.refreshToken === effectiveRt &&
+              latestSupabaseSession.expiresAtMs - 120_000 > Date.now()
+            ) {
+              return {
+                status: 200,
+                contentType: "application/json",
+                body: Buffer.from(JSON.stringify(latestSupabaseSession.payload), "utf8"),
+                location: null,
+              };
+            }
+            if (parsedReq && typeof parsedReq === "object" && (wantsRelay || (effectiveRt && effectiveRt !== reqRt))) {
+              const nextReq = { ...parsedReq, refresh_token: effectiveRt };
+              delete nextReq.use_relay;
+              effectiveBody = Buffer.from(JSON.stringify(nextReq), "utf8");
+              headers["content-type"] = "application/json";
+              delete headers["content-length"];
+            }
           }
-        }
-        res.writeHead(upstream.status, {
-          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          const upstream = await instanceFetch(targetUrl, {
+            method: req.method || "GET",
+            headers,
+            body: effectiveBody,
+            redirect: "manual",
+          }, { baseUrl: runtime.baseUrl });
+          const resBody = Buffer.from(await upstream.arrayBuffer());
+          const activeRuntime = getRuntime();
+          if (upstreamPath.startsWith("/auth/v1/")) {
+            if (upstreamPath.startsWith("/auth/v1/logout")) {
+              clearLocalSyncDeviceTokenCache();
+              invalidateCloudAccountPayloadCache({ sessionChanged: true });
+              clearSupabaseSessionState();
+              relayCookies.delete("insforge_refresh_token");
+              persistRelayCookies();
+            } else if (upstream.ok) {
+              try {
+                const parsed = JSON.parse(resBody.toString("utf8"));
+                const isNewSignIn = !isSupabaseTokenRefresh;
+                recordSupabaseSessionPayload(parsed, activeRuntime, { isNewSignIn });
+              } catch { /* non-JSON auth response */ }
+            } else if (isSupabaseTokenRefresh && (upstream.status === 400 || upstream.status === 401)) {
+              try {
+                const errPayload = JSON.parse(resBody.toString("utf8"));
+                const msg = `${errPayload?.msg || errPayload?.error || errPayload?.message || ""} ${errPayload?.error_code || ""}`;
+                if (/invalid_refresh_token|refresh_token_already_used|refresh_token_not_found|session_expired|refresh token is not valid|refresh token.*(?:invalid|expired|already used)/i.test(msg)) {
+                  clearRelayCookies("supabase refresh token rejected");
+                }
+              } catch { /* non-JSON error */ }
+            }
+          }
+          return {
+            status: upstream.status,
+            contentType: upstream.headers.get("content-type") || "application/json",
+            body: resBody,
+            location: upstream.headers.get("location"),
+          };
+        };
+        const out = isSupabaseTokenRefresh ? await withSupabaseRefreshLock(forwardSupabaseProxy) : await forwardSupabaseProxy();
+        res.writeHead(out.status, {
+          "Content-Type": out.contentType,
           "Cache-Control": "no-store",
           "X-TT-Cloud-Proxy": "1",
           // OAuth authorize answers 302 to the provider. Without Location the
           // browser stays on the proxy URL and renders the bare redirect body
           // ("<a href=...>Found</a>.") instead of continuing the login.
-          ...(upstream.headers.get("location") ? { Location: upstream.headers.get("location") } : {}),
+          ...(out.location ? { Location: out.location } : {}),
         });
-        res.end(resBody);
+        res.end(out.body);
       } catch (error) {
         json(res, { code: "cloud_proxy_failed", error: error?.message || "instance request failed" }, 502);
       }
@@ -6417,7 +6545,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           try {
             const { runtime, refreshToken } = context;
             const cloudFetch = instanceFetchFor(runtime.baseUrl);
-            const minted = await mintAccessToken({
+            const minted = await mintAccessTokenCoordinated({
               baseUrl: runtime.baseUrl, anonKey: runtime.anonKey, refreshToken,
               fetchImpl: cloudFetch,
               timeoutMs: runtime.httpTimeoutMs,

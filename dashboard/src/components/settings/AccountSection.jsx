@@ -33,6 +33,11 @@ function AccountProfileSection({ settings }) {
         onChange={settings.handlePublicProfileToggle}
         unavailable={settings.publicProfileAvailable === false}
       />
+      {settings.profileError ? (
+        <p role="alert" className="pb-2 text-xs text-red-600 dark:text-red-400">
+          {settings.profileError}
+        </p>
+      ) : null}
       <PublicProfileDetails visible={settings.publicProfileOn} name={settings.name} github={settings.github} avatar={settings.avatar} />
       <CloudSyncRow settings={settings} />
     </SectionCard>

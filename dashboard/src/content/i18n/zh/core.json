@@ -1159,5 +1159,8 @@
   "settings.routedModel.save": "保存",
   "settings.routedModel.saved_with": "已按 {model} 计价",
   "settings.routedModel.saved_empty": "未设置计价（诚实状态）",
-  "settings.routedModel.load_failed": "读取当前映射失败"
+  "settings.routedModel.load_failed": "读取当前映射失败",
+  "settings.account.publicProfileSessionError": "登录凭证已失效或未能自动续期，请退出后重新登录。",
+  "settings.account.publicProfileSaveError": "公开主页设置读取或保存失败，请重试；如持续失败请重新登录。",
+  "usage.account_load_error": "云端用量加载失败（登录已过期或网络不可达），请点击刷新或重新登录。"
 }

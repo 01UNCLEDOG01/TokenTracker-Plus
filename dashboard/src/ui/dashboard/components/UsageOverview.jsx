@@ -294,6 +294,7 @@ export function UsageOverview({
   fleetData = [],
   accountDataFallback = false,
   accountDataStale = false,
+  usageError = null,
   onRefresh,
   loading,
   announceLoading = false,
@@ -351,6 +352,11 @@ export function UsageOverview({
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+  const accountNoticeKey = accountDataFallback
+    ? "usage.account_fallback_note"
+    : accountDataStale
+      ? "usage.account_stale_note"
+      : (usageError && !hasSummary && !summaryLoading ? "usage.account_load_error" : null);
   const showAnimatedSummary = summaryCounterValue != null && !isCompactSummary;
   // Keep the selected period chip in view when the tab strip scrolls
   // horizontally on narrow screens.
@@ -556,17 +562,13 @@ export function UsageOverview({
           </div>
         </div>
 
-        {(accountDataFallback || accountDataStale) && (
+        {accountNoticeKey && (
           <div
             role="alert"
             className="mb-4 flex items-start gap-2 rounded-xl border border-amber-400/70 bg-amber-500/15 px-4 py-3 text-[13px] font-medium leading-snug text-amber-700 dark:border-amber-400/50 dark:bg-amber-400/10 dark:text-amber-300"
           >
             <span aria-hidden="true">⚠️</span>
-            {accountDataFallback ? (
-              <span>{copy("usage.account_fallback_note")}</span>
-            ) : (
-              <span>{copy("usage.account_stale_note")}</span>
-            )}
+            <span>{copy(accountNoticeKey)}</span>
           </div>
         )}
 

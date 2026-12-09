@@ -2334,3 +2334,6 @@ settings.routedModel.save,ui,SettingsPage,SettingsPage,routed_model,Save,,active
 settings.routedModel.saved_with,ui,SettingsPage,SettingsPage,routed_model,Priced as {model},,active
 settings.routedModel.saved_empty,ui,SettingsPage,SettingsPage,routed_model,Unpriced (honest state),,active
 settings.routedModel.load_failed,ui,SettingsPage,SettingsPage,routed_model,Could not load the current mapping,,active
+settings.account.publicProfileSessionError,ui,SettingsPage,AccountSection,public_profile_session_error,"Cloud session expired or could not be refreshed. Please sign in again.",,active
+settings.account.publicProfileSaveError,ui,SettingsPage,AccountSection,public_profile_save_error,"Could not save public profile settings. Please try again.",,active
+usage.account_load_error,ui,DashboardPage,UsageOverview,account_load_error,"Could not load cloud usage (session expired or unreachable). Sign in again or retry.",,active

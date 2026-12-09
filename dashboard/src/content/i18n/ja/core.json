@@ -784,5 +784,8 @@
   "settings.routedModel.save": "保存",
   "settings.routedModel.saved_with": "{model} で計価中",
   "settings.routedModel.saved_empty": "未計価（正直な状態）",
-  "settings.routedModel.load_failed": "現在のマッピングを読み込めませんでした"
+  "settings.routedModel.load_failed": "現在のマッピングを読み込めませんでした",
+  "settings.account.publicProfileSessionError": "ログインセッションが期限切れか更新できませんでした。再度サインインしてください。",
+  "settings.account.publicProfileSaveError": "公開プロフィール設定の読み込みまたは保存に失敗しました。再試行してください。",
+  "usage.account_load_error": "クラウド使用量を読み込めませんでした（セッション期限切れまたは接続不可）。再試行または再サインインしてください。"
 }

@@ -71,3 +71,19 @@ it("头像上传：选图即压缩成 data URL 直接保存，不再要求贴链
     HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
   }
 });
+
+it("surfaces an inline profileError when token retrieval returns null on toggle", async () => {
+  const prevImpl = authValue.getAccessToken.getMockImplementation();
+  profile.get.mockClear();
+  profile.set.mockClear();
+  authValue.getAccessToken.mockResolvedValue(null);
+  try {
+    const { result } = renderHook(useAccountProfileSettings);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await result.current.handlePublicProfileToggle(); });
+    expect(profile.set).not.toHaveBeenCalled();
+    expect(result.current.profileError).toBeTruthy();
+  } finally {
+    authValue.getAccessToken.mockImplementation(prevImpl);
+  }
+});

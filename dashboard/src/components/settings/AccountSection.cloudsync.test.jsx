@@ -73,6 +73,12 @@ describe("AccountSection 云同步开关（站主 2026-11-16：两端都找不�
     expect(screen.getByRole("button", { name: copy("settings.account.cloudSyncRetry") })).toBeInTheDocument();
   });
 
+  it("公开主页保存或鉴权失败时显示内联错误提示", () => {
+    hookState.settings = cloudSettings({ profileError: "save failed" });
+    render(<AccountSection />);
+    expect(screen.getByRole("alert")).toHaveTextContent("save failed");
+  });
+
   it("未登录时账号区整体退到登录入口，开关不渲染", () => {
     hookState.settings = { ...cloudSettings(), signedIn: false };
     render(<AccountSection />);

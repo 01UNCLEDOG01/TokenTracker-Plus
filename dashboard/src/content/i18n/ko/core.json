@@ -784,5 +784,8 @@
   "settings.routedModel.save": "저장",
   "settings.routedModel.saved_with": "{model}(으)로 가격 지정됨",
   "settings.routedModel.saved_empty": "가격 미지정(정직한 상태)",
-  "settings.routedModel.load_failed": "현재 매핑을 읽어올 수 없습니다"
+  "settings.routedModel.load_failed": "현재 매핑을 읽어올 수 없습니다",
+  "settings.account.publicProfileSessionError": "로그인 세션이 만료되었거나 갱신할 수 없습니다. 다시 로그인해 주세요.",
+  "settings.account.publicProfileSaveError": "공개 프로필 설정을 불러오거나 저장하지 못했습니다. 다시 시도해 주세요.",
+  "usage.account_load_error": "클라우드 사용량을 불러오지 못했습니다(세션 만료 또는 연결 불가). 새로 고치거나 다시 로그인해 주세요."
 }

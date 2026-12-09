@@ -64,6 +64,10 @@ export async function resolveInsforgeClientAccessToken(client, options = {}) {
     // mask the fresh token returned in the refresh payload.
     const refreshedPayloadToken = accessTokenFromRefreshPayload(data);
     token = firstUsableToken(readToken(), refreshedPayloadToken);
+    if (!token) {
+      const fallbackToken = readToken();
+      if (fallbackToken && !isLikelyExpiredAccessToken(fallbackToken, 2_000)) token = fallbackToken;
+    }
     if (!token && typeof client.auth.getCurrentUser === "function") {
       try {
         await client.auth.getCurrentUser();
@@ -119,6 +123,20 @@ export function InsforgeAuthProvider({ children }) {
       .catch(() => { if (alive) { setClient(null); setLoading(false); } });
     return () => { alive = false; };
   }, []);
+
+  useEffect(() => {
+    if (!client || typeof client.subscribeAuthChange !== "function") return undefined;
+    return client.subscribeAuthChange((event, session) => {
+      if (!isCurrentInsforgeClient(client)) return;
+      if (event === "SIGNED_OUT") {
+        setUser(null);
+        return;
+      }
+      if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session?.user && !explicitlySignedOutRef.current) {
+        setUser((prev) => (prev?.id === session.user.id ? prev : session.user));
+      }
+    });
+  }, [client]);
 
   useEffect(() => {
     if (!client) return;

@@ -131,6 +131,14 @@ function decodeJwtSub(token) {
 // The popover polls frequently, so caching avoids hammering /api/auth/refresh.
 let tokenCache = { cacheKey: null, accessToken: null, expMs: 0 };
 
+function seedAccessTokenCache({ baseUrl, refreshToken, accessToken, now = Date.now } = {}) {
+  const root = String(baseUrl || "").replace(/\/+$/, "");
+  if (!root || !refreshToken || !accessToken) return false;
+  const expMs = decodeJwtExpMs(accessToken) || now() + 10 * 60_000;
+  tokenCache = { cacheKey: `${root}\0${refreshToken}`, accessToken, expMs };
+  return true;
+}
+
 // In-flight refresh de-duplication ("single flight"), keyed the same way as
 // `tokenCache`. A full popover refresh fires six account reads concurrently; on
 // a cold cache every one of them used to POST /api/auth/refresh with the SAME
@@ -320,7 +328,7 @@ function csrfTokenFromRefreshPayload(data) {
  * every failure so callers can distinguish a transient outage (timeout,
  * offline, rotated-token rejection) from an intentionally local view.
  */
-async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs }) {
+async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs, onAuthPayload }) {
   const mintSessionGeneration = sessionGeneration;
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
   if (anonKey) headers.apikey = anonKey;
@@ -367,13 +375,20 @@ async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeou
     }
     const reason = typeof failure?.error === "string"
       ? failure.error
-      : typeof failure?.code === "string"
-        ? failure.code
-        : typeof failure?.message === "string"
-          ? failure.message
-          : "";
-    const expired = res?.status === 401 &&
-      /invalid_refresh_token|refresh token.*(?:invalid|expired)/i.test(reason);
+      : typeof failure?.msg === "string"
+        ? failure.msg
+        : typeof failure?.error_description === "string"
+          ? failure.error_description
+          : typeof failure?.code === "string"
+            ? failure.code
+            : typeof failure?.message === "string"
+              ? failure.message
+              : "";
+    const errorCode = typeof failure?.error_code === "string" ? failure.error_code : "";
+    const expired = (res?.status === 400 || res?.status === 401) &&
+      /invalid_refresh_token|refresh_token_already_used|refresh_token_not_found|session_expired|refresh token is not valid|refresh token.*(?:invalid|expired|already used)/i.test(
+        `${reason} ${errorCode}`,
+      );
     const err = new AccountAuthError(
       expired ? "auth_session_expired" : "auth_rejected",
       `token refresh failed with HTTP ${res ? res.status : "?"}${reason ? ` (${reason.slice(0, 120)})` : ""}`,
@@ -402,6 +417,9 @@ async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeou
   // The caller persists a rotation before its next account read. Key the
   // still-valid access token by that current refresh token, not the consumed one.
   tokenCache = { cacheKey: `${root}\0${rotated || refreshToken}`, accessToken, expMs };
+  if (typeof onAuthPayload === "function") {
+    try { await onAuthPayload(data); } catch { /* payload observer is best-effort */ }
+  }
   return {
     accessToken,
     refreshToken: rotated && rotated !== refreshToken ? rotated : null,
@@ -433,6 +451,7 @@ async function mintAccessToken({
   skewMs = 60_000,
   timeoutMs,
   throwOnFailure = false,
+  onAuthPayload,
 } = {}) {
   if (!refreshToken) {
     if (throwOnFailure) throw new AccountAuthError("auth_missing_refresh_token", "not signed in");
@@ -455,7 +474,7 @@ async function mintAccessToken({
 
   let inflight = mintInflight.get(cacheKey);
   if (!inflight) {
-    inflight = performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs })
+    inflight = performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs, onAuthPayload })
       .finally(() => {
         // Only clear our own entry: a later caller may already have started a
         // fresh mint after this one settled.
@@ -552,6 +571,8 @@ async function fetchAccountUsage({
   now = Date.now,
   timeoutMs,
   onSessionRefreshed,
+  mintAccessTokenImpl = mintAccessToken,
+  onAuthPayload,
 } = {}) {
   const slug = accountSlugFor(usageSlug);
   if (!slug) return null;
@@ -577,7 +598,7 @@ async function fetchAccountUsage({
   // silently downgrade an account view into a this-machine view.
   let minted;
   try {
-    minted = await mintAccessToken({
+    minted = await mintAccessTokenImpl({
       baseUrl,
       anonKey,
       refreshToken,
@@ -585,6 +606,7 @@ async function fetchAccountUsage({
       now,
       timeoutMs: getRemainingTimeout(),
       throwOnFailure: true,
+      onAuthPayload,
     });
   } catch (error) {
     // The instance was unreachable or too slow to mint a token. That is a
@@ -726,6 +748,7 @@ module.exports = {
   refreshTokenFromRefreshPayload,
   decodeJwtExpMs,
   decodeJwtSub,
+  seedAccessTokenCache,
   mintAccessToken,
   fetchAccountFunction,
   fetchAccountUsage,

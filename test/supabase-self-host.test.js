@@ -597,3 +597,125 @@ test("Supabase PGlite end-to-end: ES256 auth, device flow, Raccoon ingest, summa
   assert.equal(authorizeRes.status, 302);
   assert.equal(authorizeRes.headers.get("location"), "https://github.com/login/oauth/authorize?client_id=sandbox");
 });
+
+test("Supabase single-use refresh coordination prevents WebView/cloud-account collision and supports relay recovery", async (t) => {
+  __resetCloudAccountCacheForTests();
+  const seenRefreshTokens = [];
+  let activeRt = "rt_gen_1";
+  let seq = 1;
+  let upstreamRefreshCount = 0;
+
+  const expNear = Math.floor(Date.now() / 1000) + 10; // inside 60s skew so account read triggers refresh
+  const makeJwt = (expSec) =>
+    `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${Buffer.from(JSON.stringify({ sub: "u-coop", exp: expSec })).toString("base64url")}.sig`;
+
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const bodyStr = Buffer.concat(chunks).toString("utf8");
+    const u = new URL(req.url, "http://127.0.0.1");
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "pkce") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        access_token: makeJwt(expNear),
+        refresh_token: activeRt,
+        expires_in: 10,
+        user: { id: "u-coop", email: "coop@example.test" },
+      }));
+      return;
+    }
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "refresh_token") {
+      const parsed = JSON.parse(bodyStr || "{}");
+      seenRefreshTokens.push(parsed.refresh_token);
+      if (parsed.refresh_token !== activeRt) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ code: 400, error_code: "refresh_token_already_used", msg: "Invalid Refresh Token: Already Used" }));
+        return;
+      }
+      upstreamRefreshCount += 1;
+      seq += 1;
+      activeRt = `rt_gen_${seq}`;
+      const freshExp = Math.floor(Date.now() / 1000) + 3600;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        access_token: makeJwt(freshExp),
+        refresh_token: activeRt,
+        expires_in: 3600,
+        user: { id: "u-coop", email: "coop@example.test" },
+      }));
+      return;
+    }
+    if (u.pathname === "/functions/v1/tokentracker-account-summary") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ totals: { total_tokens: 42 }, rolling: {} }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => upstream.close(r)));
+  const upstreamPort = upstream.address().port;
+
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "tt-sb-coop-"));
+  t.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
+  const trackerDir = path.join(tmpHome, ".tokentracker", "tracker");
+  fs.mkdirSync(trackerDir, { recursive: true });
+  const queuePath = path.join(trackerDir, "queue.jsonl");
+  fs.writeFileSync(queuePath, "", "utf8");
+  fs.writeFileSync(path.join(trackerDir, "cloud-sync-pref.json"), JSON.stringify({ enabled: true, changedAtMs: Date.now() }));
+  fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({
+    baseUrl: `http://127.0.0.1:${upstreamPort}`,
+    anonKey: "sb_publishable_testkey_123",
+    cloudProvider: "supabase",
+    dashboardUrl: "https://private.example.test",
+  }));
+
+  const handler = createLocalApiHandler({ queuePath, trackerDataDir: trackerDir });
+  const proxyServer = http.createServer((req, res) => {
+    Promise.resolve(handler(req, res, new URL(req.url, "http://127.0.0.1"))).catch((e) => {
+      res.statusCode = 500;
+      res.end(e.message);
+    });
+  });
+  await new Promise((r) => proxyServer.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => proxyServer.close(r)));
+  const proxyBase = `http://127.0.0.1:${proxyServer.address().port}`;
+
+  // 1. Browser completes PKCE login through proxy; proxy records rt_gen_1.
+  const pkceRes = await fetch(`${proxyBase}/api/cloud/supabase/auth/v1/token?grant_type=pkce`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: proxyBase },
+    body: JSON.stringify({ auth_code: "code-1" }),
+  });
+  assert.equal(pkceRes.status, 200);
+
+  // 2. Native account-view fetch triggers mint inside local-api, rotating rt_gen_1 -> rt_gen_2.
+  const summaryRes = await fetch(`${proxyBase}/functions/tokentracker-usage-summary?from=2026-12-09&to=2026-12-09&tz=UTC&account=1`);
+  assert.equal(summaryRes.status, 200);
+  assert.equal(summaryRes.headers.get("x-tokentracker-account-view"), "1");
+  assert.equal(upstreamRefreshCount, 1);
+  assert.deepEqual(seenRefreshTokens, ["rt_gen_1"]);
+
+  // 3. WebView still holds OLD stale rt_gen_1 and sends it to proxy: proxy MUST NOT send rt_gen_1 upstream!
+  const staleBrowserRefresh = await fetch(`${proxyBase}/api/cloud/supabase/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: proxyBase },
+    body: JSON.stringify({ refresh_token: "rt_gen_1" }),
+  });
+  assert.equal(staleBrowserRefresh.status, 200);
+  const staleRecoveredJson = await staleBrowserRefresh.json();
+  assert.equal(staleRecoveredJson.refresh_token, "rt_gen_2");
+  assert.equal(upstreamRefreshCount, 1, "should serve cached session without burning another refresh");
+
+  // 4. WebView with cleared localStorage sends { use_relay: true } to recover from relay session.
+  const relayRecoveryRes = await fetch(`${proxyBase}/api/cloud/supabase/auth/v1/token?grant_type=refresh_token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: proxyBase },
+    body: JSON.stringify({ use_relay: true }),
+  });
+  assert.equal(relayRecoveryRes.status, 200);
+  const relayRecoveredJson = await relayRecoveryRes.json();
+  assert.equal(relayRecoveredJson.refresh_token, "rt_gen_2");
+  assert.deepEqual(seenRefreshTokens, ["rt_gen_1"], "stale rt_gen_1 was never replayed upstream");
+});

@@ -781,5 +781,8 @@
   "settings.routedModel.save": "Speichern",
   "settings.routedModel.saved_with": "Gerechnet als {model}",
   "settings.routedModel.saved_empty": "Nicht preisbar (ehrlicher Zustand)",
-  "settings.routedModel.load_failed": "Aktuelle Zuordnung konnte nicht geladen werden"
+  "settings.routedModel.load_failed": "Aktuelle Zuordnung konnte nicht geladen werden",
+  "settings.account.publicProfileSessionError": "Die Cloud-Sitzung ist abgelaufen oder konnte nicht aktualisiert werden. Bitte erneut anmelden.",
+  "settings.account.publicProfileSaveError": "Öffentliche Profileinstellungen konnten nicht geladen oder gespeichert werden. Bitte erneut versuchen.",
+  "usage.account_load_error": "Cloud-Nutzung konnte nicht geladen werden (Sitzung abgelaufen oder nicht erreichbar). Bitte aktualisieren oder erneut anmelden."
 }
