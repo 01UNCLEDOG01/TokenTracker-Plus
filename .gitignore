@@ -197,3 +197,6 @@ pending/*-session.txt
 
 # 2026-11-20 起：发版流水账单列一页（自 GATE_REGISTRY 尾部迁出）
 RELEASE_LEDGER.md
+
+# Supabase CLI temporary state
+supabase/.temp/

@@ -35,8 +35,8 @@ async function writeMarker(trackerDir, marker) {
   await writeFileAtomic(path.join(trackerDir, MARKER), JSON.stringify(marker) + "\n", { mode: 0o600 });
 }
 
-async function requestReset({ baseUrl, anonKey, authorization, body, fetchImpl = fetchFunctionResponse }) {
-  const response = await fetchImpl(functionUrlFor(baseUrl, "tokentracker-device-usage-reset"), {
+async function requestReset({ baseUrl, anonKey, cloudProvider, authorization, body, fetchImpl = fetchFunctionResponse }) {
+  const response = await fetchImpl(functionUrlFor(baseUrl, "tokentracker-device-usage-reset", { anonKey, cloudProvider }), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${authorization}`,
       ...(anonKey ? { apikey: anonKey } : {}) },

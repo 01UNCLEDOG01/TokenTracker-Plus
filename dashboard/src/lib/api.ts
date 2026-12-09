@@ -276,7 +276,8 @@ async function fetchLocalJson(slug: string, params?: AnyRecord, options?: AnyRec
   // same account. The local host is reachable and knows more, so it wins.
   if (!isLocalhostHost() && accessToken && accountSlug) {
     const base = getInsforgeRemoteUrl().replace(/\/$/, "");
-    const url = new URL(functionUrlFor(base, accountSlug));
+    const anonKey = getInsforgeAnonKey();
+    const url = new URL(functionUrlFor(base, accountSlug, { anonKey }));
     if (params) {
       for (const [key, value] of Object.entries(params)) {
         if (value != null && value !== "") url.searchParams.set(key, String(value));
@@ -284,7 +285,6 @@ async function fetchLocalJson(slug: string, params?: AnyRecord, options?: AnyRec
     }
     if (accountSlug === "tokentracker-account-heatmap") url.searchParams.set("format", "compact");
     const headers: Record<string, string> = { Accept: "application/json" };
-    const anonKey = getInsforgeAnonKey();
     if (anonKey) headers.apikey = anonKey;
     if (isValidJwtShape(accessToken)) headers.Authorization = `Bearer ${accessToken}`;
     return cachedAccountJsonGet(url, accessToken, async () => {
@@ -492,7 +492,8 @@ async function fetchInsforgeFunction(slug: string, options: {
   const baseUrl = getInsforgeRemoteUrl();
   if (!baseUrl) throw new Error("InsForge base URL not configured");
   const root = baseUrl.replace(/\/$/, "");
-  const url = new URL(functionUrlFor(root, slug));
+  const anonKey = getInsforgeAnonKey();
+  const url = new URL(functionUrlFor(root, slug, { anonKey }));
   if (options.params) {
     for (const [key, value] of Object.entries(options.params)) {
       if (value != null && value !== "") url.searchParams.set(key, String(value));
@@ -502,7 +503,6 @@ async function fetchInsforgeFunction(slug: string, options: {
     Accept: "application/json",
     "Content-Type": "application/json",
   };
-  const anonKey = getInsforgeAnonKey();
   if (anonKey) headers.apikey = anonKey;
   // Only attach Authorization if the token is a well-formed JWT. InsForge's
   // platform gateway validates the JWT before user code runs and returns
@@ -1085,7 +1085,7 @@ async function fetchAccountFunction(
     throw err;
   }
   const root = baseUrl.replace(/\/$/, "");
-  const url = new URL(functionUrlFor(root, slug));
+  const url = new URL(functionUrlFor(root, slug, { anonKey }));
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value != null && value !== "") url.searchParams.set(key, String(value));

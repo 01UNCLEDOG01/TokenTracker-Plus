@@ -139,7 +139,12 @@ async function maybeSendHeartbeat({
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let response;
     try {
-      response = await fetchFunctionResponse(functionUrlFor(runtime.baseUrl, HEARTBEAT_FUNCTION_SLUG), {
+      response = await fetchFunctionResponse(
+        functionUrlFor(runtime.baseUrl, HEARTBEAT_FUNCTION_SLUG, {
+          anonKey: runtime.anonKey,
+          cloudProvider: runtime.cloudProvider,
+        }),
+        {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -15,3 +15,4 @@ export function resolveAuthAccessTokenWithRetry(
 ): Promise<string | null>;
 export function isAccessTokenReady(token: AuthTokenProvider | unknown): boolean;
 export function isValidJwtShape(token: unknown): boolean;
+export function isLikelyExpiredAccessToken(token: unknown, skewMs?: number): boolean;

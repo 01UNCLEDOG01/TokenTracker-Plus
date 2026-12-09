@@ -3624,7 +3624,9 @@ function createLocalApiHandler({
             process.platform === "linux" ? "Linux x86_64" :
               "web";
 
-      const res = await fetchFunctionResponse(functionUrlFor(root, "tokentracker-device-token-issue"), {
+      const res = await fetchFunctionResponse(
+        functionUrlFor(root, "tokentracker-device-token-issue", { anonKey: runtime.anonKey, cloudProvider: runtime.cloudProvider }),
+        {
         method: "POST",
         headers,
         signal: controller ? controller.signal : undefined,
@@ -4050,6 +4052,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       if (String(req.method).toUpperCase() !== "GET") { json(res, { error: "Method Not Allowed" }, 405); return true; }
       const descriptor = { baseUrl: normalizeInstanceBaseUrl(selectedRuntime.baseUrl) || "",
         anonKey: selectedRuntime.configurationError ? null : selectedRuntime.anonKey,
+        ...(selectedRuntime.cloudProvider ? { cloudProvider: selectedRuntime.cloudProvider } : {}),
         dashboardUrl: normalizeInstanceBaseUrl(selectedRuntime.dashboardUrl) || "", configurationError: selectedRuntime.configurationError,
         // Capability flags follow the configuration. Unconfigured = the
         // 2026-11-01 local-first flip: social surfaces read local history and
@@ -4245,7 +4248,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         json(res, { error: "invalid_function_slug" }, 400);
         return true;
       }
-      const targetUrl = `${runtime.baseUrl.replace(/\/$/, "")}/functions/${slug}${url.search || ""}`;
+      const targetUrl = `${functionUrlFor(runtime.baseUrl, slug, { anonKey: runtime.anonKey, cloudProvider: runtime.cloudProvider })}${url.search || ""}`;
       const headers = buildProxyHeaders(req.headers);
       // The browser's cookies belong to the loopback server; never forward them.
       delete headers.cookie;
@@ -4261,6 +4264,86 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           redirect: "manual",
         }, { baseUrl: runtime.baseUrl });
         const resBody = Buffer.from(await upstream.arrayBuffer());
+        res.writeHead(upstream.status, {
+          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          "Cache-Control": "no-store",
+          "X-TT-Cloud-Proxy": "1",
+        });
+        res.end(resBody);
+      } catch (error) {
+        json(res, { code: "cloud_proxy_failed", error: error?.message || "instance request failed" }, 502);
+      }
+      return true;
+    }
+
+    // --- Supabase proxy: /api/cloud/supabase/auth/v1/* -> instance /auth/v1/* ---
+    if (p.startsWith("/api/cloud/supabase/")) {
+      if (!hasAllowedLoopbackOrigin(req.headers || {}) || req.headers?.["sec-fetch-site"] === "cross-site") {
+        json(res, { code: "untrusted_cloud_origin", error: "Cloud proxy requests must come from the local dashboard." }, 403);
+        return true;
+      }
+      if (String(req.method || "GET").toUpperCase() === "OPTIONS") {
+        res.writeHead(204, {
+          "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info, x-tokentracker-instance",
+        });
+        res.end();
+        return true;
+      }
+      const runtime = getRuntime();
+      try { assertInsforgeRuntime(runtime); } catch (error) { json(res, { code: error.code, error: error.message }, 503); return true; }
+      if (!runtime.baseUrl) {
+        json(res, { code: "cloud_not_configured", error: "No cloud instance configured." }, 409);
+        return true;
+      }
+      const upstreamPath = p.slice("/api/cloud/supabase".length);
+      if (!upstreamPath.startsWith("/auth/v1/") && !upstreamPath.startsWith("/functions/v1/")) {
+        json(res, { error: "unsupported_supabase_proxy_path" }, 404);
+        return true;
+      }
+      const targetUrl = `${runtime.baseUrl.replace(/\/$/, "")}${upstreamPath}${url.search || ""}`;
+      const headers = buildProxyHeaders(req.headers);
+      delete headers.cookie;
+      headers.apikey = runtime.anonKey;
+      try {
+        const bodyChunks = [];
+        for await (const chunk of req) bodyChunks.push(chunk);
+        const proxyBody = bodyChunks.length > 0 ? Buffer.concat(bodyChunks) : undefined;
+        const upstream = await instanceFetch(targetUrl, {
+          method: req.method || "GET",
+          headers,
+          body: proxyBody,
+          redirect: "manual",
+        }, { baseUrl: runtime.baseUrl });
+        const resBody = Buffer.from(await upstream.arrayBuffer());
+        if (upstreamPath.startsWith("/auth/v1/")) {
+          if (upstreamPath.startsWith("/auth/v1/logout")) {
+            clearLocalSyncDeviceTokenCache();
+            invalidateCloudAccountPayloadCache({ sessionChanged: true });
+            relayCookies.delete("insforge_refresh_token");
+            persistRelayCookies();
+          } else if (upstream.ok) {
+            try {
+              const parsed = JSON.parse(resBody.toString("utf8"));
+              const rt = typeof parsed?.refresh_token === "string" ? parsed.refresh_token.trim() : "";
+              if (rt) {
+                const isNewSignIn = !upstreamPath.includes("grant_type=refresh_token") && !url.search?.includes("grant_type=refresh_token");
+                if (isNewSignIn) {
+                  clearLocalSyncDeviceTokenCache();
+                  invalidateCloudAccountPayloadCache({ sessionChanged: true });
+                }
+                setRelayRefreshToken(rt);
+                const tok = typeof parsed?.access_token === "string" ? parsed.access_token : "";
+                if (tok) {
+                  issuedAccessTokenInstances.set(
+                    crypto.createHash("sha256").update(tok).digest("hex"),
+                    fingerprintFor(runtime),
+                  );
+                }
+              }
+            } catch { /* non-JSON auth response */ }
+          }
+        }
         res.writeHead(upstream.status, {
           "Content-Type": upstream.headers.get("content-type") || "application/json",
           "Cache-Control": "no-store",

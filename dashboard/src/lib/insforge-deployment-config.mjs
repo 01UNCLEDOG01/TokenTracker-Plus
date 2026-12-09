@@ -4,17 +4,43 @@
 // dialing the upstream project's InsForge backend.
 export const OFFICIAL_INSFORGE_URL = "";
 
+function decodeJwtPayload(token) {
+  try {
+    const parts = String(token || "").trim().split(".");
+    if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+    return JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+  } catch {
+    return null;
+  }
+}
+
+export function detectCloudProvider({ baseUrl, anonKey, cloudProvider } = {}) {
+  const explicit = String(cloudProvider || "").trim().toLowerCase();
+  if (explicit === "supabase" || explicit === "insforge") return explicit;
+  const key = String(anonKey || "").trim();
+  if (/^sb_publishable_[A-Za-z0-9._-]+$/i.test(key)) return "supabase";
+  try {
+    const host = new URL(String(baseUrl || "").trim()).hostname.toLowerCase();
+    if (host.endsWith(".supabase.co") || host.endsWith(".supabase.in") || host.endsWith(".supabase.net")) {
+      return "supabase";
+    }
+  } catch { /* ignore invalid URL */ }
+  const payload = decodeJwtPayload(key);
+  const iss = String(payload?.iss || "").toLowerCase();
+  if (iss === "supabase" || iss.includes("/auth/v1") || (String(payload?.ref || "").length > 0 && iss.includes("supabase"))) {
+    return "supabase";
+  }
+  return "insforge";
+}
+
 export function isPublicAnonKey(value) {
   if (typeof value !== "string" || !value.trim()) return false;
   const key = value.trim();
-  if (key.startsWith("ik_")) return false;
+  if (key.startsWith("ik_") || key.startsWith("sb_secret_")) return false;
+  if (/^sb_publishable_[A-Za-z0-9._-]+$/i.test(key)) return true;
   if (/^anon_(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(key)) return true;
-  try {
-    const parts = key.split(".");
-    if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return false;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
-    return payload.role === "anon";
-  } catch { return false; }
+  const payload = decodeJwtPayload(key);
+  return Boolean(payload && payload.role === "anon");
 }
 
 export function validateInsforgeDeployment({ baseUrl, anonKey, strictPair = false,
@@ -44,7 +70,7 @@ export function validateInsforgeDeployment({ baseUrl, anonKey, strictPair = fals
 
 export function validateInsforgeBuildEnv(env) {
   return validateInsforgeDeployment({
-    baseUrl: env?.VITE_INSFORGE_BASE_URL || env?.VITE_TOKENTRACKER_BACKEND_BASE_URL,
-    anonKey: env?.VITE_INSFORGE_ANON_KEY || env?.VITE_TOKENTRACKER_BACKEND_ANON_KEY,
+    baseUrl: env?.VITE_INSFORGE_BASE_URL || env?.VITE_TOKENTRACKER_BACKEND_BASE_URL || env?.VITE_SUPABASE_URL,
+    anonKey: env?.VITE_INSFORGE_ANON_KEY || env?.VITE_TOKENTRACKER_BACKEND_ANON_KEY || env?.VITE_SUPABASE_ANON_KEY,
   });
 }

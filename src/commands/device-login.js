@@ -12,8 +12,8 @@ const { functionUrlFor, fetchFunctionResponse } = require("../lib/function-url")
 const POLL_INTERVAL_MS = 5_000;
 const ABSOLUTE_TIMEOUT_MS = 16 * 60 * 1000; // matches the 15-min server window with a small buffer
 
-async function authorize({ baseUrl, clientInfo, machineId, anonKey, timeoutMs = 20_000 }) {
-  const res = await fetchFunctionResponse(functionUrlFor(baseUrl, "tokentracker-device-flow-authorize"), {
+async function authorize({ baseUrl, clientInfo, machineId, anonKey, cloudProvider, timeoutMs = 20_000 }) {
+  const res = await fetchFunctionResponse(functionUrlFor(baseUrl, "tokentracker-device-flow-authorize", { anonKey, cloudProvider }), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(anonKey ? { apikey: anonKey } : {}) },
     ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
@@ -33,8 +33,8 @@ async function authorize({ baseUrl, clientInfo, machineId, anonKey, timeoutMs = 
   return res.json();
 }
 
-async function pollOnce({ baseUrl, deviceCode, anonKey, timeoutMs = 20_000 }) {
-  const res = await fetchFunctionResponse(functionUrlFor(baseUrl, "tokentracker-device-flow-poll"), {
+async function pollOnce({ baseUrl, deviceCode, anonKey, cloudProvider, timeoutMs = 20_000 }) {
+  const res = await fetchFunctionResponse(functionUrlFor(baseUrl, "tokentracker-device-flow-poll", { anonKey, cloudProvider }), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(anonKey ? { apikey: anonKey } : {}) },
     ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
@@ -89,7 +89,14 @@ async function cmdDeviceLogin(argv = [], options = {}) {
   const { getOrCreateMachineId } = require("../lib/local-api");
   const machineId = getOrCreateMachineId(path.join(trackerDir, "queue.jsonl"));
   process.stdout.write(`Requesting device code from ${baseUrl}...\n`);
-  const authResp = await authorize({ baseUrl, clientInfo, machineId, anonKey: runtime.anonKey, timeoutMs: runtime.httpTimeoutMs });
+  const authResp = await authorize({
+    baseUrl,
+    clientInfo,
+    machineId,
+    anonKey: runtime.anonKey,
+    cloudProvider: runtime.cloudProvider,
+    timeoutMs: runtime.httpTimeoutMs,
+  });
   if (typeof authResp.verification_uri !== "string" || !authResp.verification_uri || !authResp.device_code) {
     throw new Error("Device authorization returned an incomplete response");
   }
@@ -153,7 +160,13 @@ async function cmdDeviceLogin(argv = [], options = {}) {
     await sleepFn(wait);
     let result;
     try {
-      result = await pollOnce({ baseUrl, deviceCode: authResp.device_code, anonKey: runtime.anonKey, timeoutMs: runtime.httpTimeoutMs });
+      result = await pollOnce({
+        baseUrl,
+        deviceCode: authResp.device_code,
+        anonKey: runtime.anonKey,
+        cloudProvider: runtime.cloudProvider,
+        timeoutMs: runtime.httpTimeoutMs,
+      });
       consecutiveErrors = 0;
     } catch (e) {
       consecutiveErrors++;

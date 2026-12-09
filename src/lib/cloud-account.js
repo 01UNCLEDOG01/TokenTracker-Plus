@@ -11,7 +11,7 @@
 // schema exactly, so the popover renders the cloud payload unchanged.
 
 const { expandHeatmapCompact } = require("./heatmap-compact");
-const { functionUrlFor, fetchFunctionResponse } = require("./function-url");
+const { detectCloudProvider, functionUrlFor, fetchFunctionResponse } = require("./function-url");
 const { instanceFetch } = require("./instance-ca");
 
 const defaultFetchImpl = (url, init) => instanceFetch(url, init);
@@ -337,7 +337,9 @@ async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeou
 
   let res;
   try {
-    res = await fetchImpl(`${root}/api/auth/refresh?client_type=mobile`, {
+    const isSupabase = detectCloudProvider({ baseUrl: root, anonKey }) === "supabase";
+    const refreshUrl = isSupabase ? `${root}/auth/v1/token?grant_type=refresh_token` : `${root}/api/auth/refresh?client_type=mobile`;
+    res = await fetchImpl(refreshUrl, {
       method: "POST",
       headers,
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -493,7 +495,7 @@ async function fetchAccountFunction({
     // Local-first: no configured cloud instance means nothing to fetch.
     throw Object.assign(new Error("no InsForge instance configured"), { code: "cloud_not_configured" });
   }
-  const url = new URL(functionUrlFor(root, slug));
+  const url = new URL(functionUrlFor(root, slug, { anonKey }));
   url.search = accountFunctionParams(slug, searchParams).toString();
   const headers = { Accept: "application/json", Authorization: `Bearer ${accessToken}` };
   if (anonKey) headers.apikey = anonKey;

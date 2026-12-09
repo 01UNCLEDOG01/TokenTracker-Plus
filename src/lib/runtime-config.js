@@ -26,16 +26,20 @@ const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 // project's InsForge instance and was removed with the local-first flip.
 const DEFAULT_ANON_KEY = null;
 
+const { detectCloudProvider } = require("./function-url");
+
 function resolveRuntimeConfig({ cli = {}, config = {}, env = process.env, defaults = {} } = {}) {
   // Older Windows test runs could leak their fixture HOME and persist
   // https://example.invalid into the user's real config.json. The test
   // isolation bug is fixed, but existing installs must recover instead of
   // backing off cloud uploads forever against the reserved placeholder host.
   const persistedBaseUrl = normalizePersistedBaseUrl(config.baseUrl);
+  const envBaseRaw = env?.TOKENTRACKER_INSFORGE_BASE_URL || env?.TOKENTRACKER_SUPABASE_URL;
+  const envAnonRaw = env?.TOKENTRACKER_INSFORGE_ANON_KEY || env?.TOKENTRACKER_SUPABASE_ANON_KEY;
   const baseUrl = pickString(
     cli.baseUrl,
     persistedBaseUrl,
-    env?.TOKENTRACKER_INSFORGE_BASE_URL,
+    envBaseRaw,
     defaults.baseUrl,
     DEFAULT_BASE_URL,
   );
@@ -45,7 +49,7 @@ function resolveRuntimeConfig({ cli = {}, config = {}, env = process.env, defaul
   // exists) is a configuration error.
   const localOnly = !baseUrl.value;
   const configBase = normalizeInstanceBaseUrl(persistedBaseUrl);
-  const envBase = normalizeInstanceBaseUrl(env?.TOKENTRACKER_INSFORGE_BASE_URL);
+  const envBase = normalizeInstanceBaseUrl(envBaseRaw);
   const defaultBase = normalizeInstanceBaseUrl(defaults.baseUrl);
   // Any resolved instance is "custom" from this fork's perspective: there is
   // no bundled default cloud, so a self-configured instance must always bring
@@ -54,7 +58,7 @@ function resolveRuntimeConfig({ cli = {}, config = {}, env = process.env, defaul
   const anonKey = pickString(
     cli.anonKey,
     configBase === selectedBase ? config.anonKey : undefined,
-    envBase === selectedBase ? env?.TOKENTRACKER_INSFORGE_ANON_KEY : undefined,
+    envBase === selectedBase ? envAnonRaw : undefined,
     defaultBase === selectedBase ? defaults.anonKey : undefined,
     custom ? null : DEFAULT_ANON_KEY,
   );
@@ -95,9 +99,25 @@ function resolveRuntimeConfig({ cli = {}, config = {}, env = process.env, defaul
     : (!localOnly && !normalizeInstanceBaseUrl(dashboardUrl.value)) ? "invalid_dashboard_url"
     : unsafeKey ? "invalid_insforge_anon_key"
     : custom && !anonKey.value ? "custom_insforge_anon_key_required" : null;
+  const resolvedAnonKey = unsafeKey ? null : anonKey.value;
+  const cloudProviderHint = pickString(
+    cli.cloudProvider,
+    configBase === selectedBase ? config.cloudProvider : undefined,
+    envBase === selectedBase ? env?.TOKENTRACKER_CLOUD_PROVIDER : undefined,
+    defaultBase === selectedBase ? defaults.cloudProvider : undefined,
+    null,
+  );
+  const cloudProvider = selectedBase
+    ? detectCloudProvider({
+        baseUrl: selectedBase,
+        anonKey: resolvedAnonKey,
+        cloudProvider: cloudProviderHint.value,
+      })
+    : null;
   return {
     baseUrl: selectedBase || (localOnly ? null : baseUrl.value),
-    anonKey: unsafeKey ? null : anonKey.value,
+    anonKey: resolvedAnonKey,
+    cloudProvider,
     dashboardUrl: dashboardUrl.value,
     deviceToken: configurationError ? null : deviceToken.value,
     httpTimeoutMs: httpTimeoutMs.value,
@@ -130,7 +150,8 @@ function isPublicAnonKey(value) {
   try {
     if (typeof value !== "string") return false;
     const key = value.trim();
-    if (key.startsWith("ik_")) return false;
+    if (key.startsWith("ik_") || key.startsWith("sb_secret_")) return false;
+    if (/^sb_publishable_[A-Za-z0-9._-]+$/i.test(key)) return true;
     if (/^anon_(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(key)) return true;
     const parts = key.split(".");
     if (parts.length !== 3 || !parts.every(part => /^[A-Za-z0-9_-]+$/.test(part))) return false;

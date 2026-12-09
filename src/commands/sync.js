@@ -5218,7 +5218,9 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
           evidenceRows = [];
         }
       }
-      const res = await fetchFunctionResponse(functionUrlFor(root, INGEST_SLUG), {
+      const res = await fetchFunctionResponse(
+        functionUrlFor(root, INGEST_SLUG, { anonKey }),
+        {
         method: "POST",
         headers,
         signal: requestSignal,

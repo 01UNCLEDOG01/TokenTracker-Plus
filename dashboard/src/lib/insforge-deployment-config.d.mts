@@ -1,5 +1,8 @@
 export const OFFICIAL_INSFORGE_URL: string;
 export type DeploymentConfiguration = { baseUrl: string; anonKey: string; errorCode: string | null };
+export function detectCloudProvider(options?: {
+  baseUrl?: unknown; anonKey?: unknown; cloudProvider?: unknown;
+}): "insforge" | "supabase";
 export function isPublicAnonKey(value: unknown): boolean;
 export function validateInsforgeDeployment(options?: {
   baseUrl?: unknown; anonKey?: unknown; strictPair?: boolean; defaultBaseUrl?: string; defaultAnonKey?: string;

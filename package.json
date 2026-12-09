@@ -32,6 +32,7 @@
     "graph:auto-index": "node scripts/graph/auto-index.cjs",
     "graph:scip": "node scripts/graph/generate-scip.cjs",
     "pricing:build-seed": "node scripts/build-pricing-seed.cjs",
+    "supabase:build": "node scripts/supabase/build-migrations.cjs && node scripts/supabase/build-functions.cjs",
     "prepublishOnly": "node scripts/build-pricing-seed.cjs",
     "test": "node --test test/*.test.js",
     "test:fast": "node scripts/run-fast-tests.cjs",

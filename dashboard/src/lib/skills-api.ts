@@ -137,7 +137,7 @@ async function fetchCloudSkillsJson({
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), CLOUD_REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetchFunctionResponse(functionUrlFor(baseUrl, CLOUD_SLUG), {
+    const response = await fetchFunctionResponse(functionUrlFor(baseUrl, CLOUD_SLUG, { anonKey }), {
       method,
       headers,
       cache: "no-store",

@@ -1,10 +1,38 @@
 // Local-first fork: no instance receives privileged routing. Every configured
-// cloud instance serves its functions through its own `/functions/` proxy
-// route; an unconfigured (local-only) runtime yields an empty URL that
-// callers must gate on before fetching.
-function runtimeDescriptor(): { baseUrl?: string; localOnly?: boolean } | undefined {
+// cloud instance serves its functions through its own `/functions/` (InsForge)
+// or `/functions/v1/` (Supabase) proxy route; an unconfigured (local-only)
+// runtime yields an empty URL that callers must gate on before fetching.
+
+function isSupabaseProvider(
+  baseUrl: string,
+  options: { anonKey?: string; cloudProvider?: string; provider?: string } = {},
+  runtime?: { anonKey?: string; cloudProvider?: string },
+): boolean {
+  const explicit = String(options.cloudProvider ?? options.provider ?? runtime?.cloudProvider ?? "").trim().toLowerCase();
+  if (explicit === "supabase") return true;
+  if (explicit === "insforge") return false;
+  const key = String(options.anonKey ?? runtime?.anonKey ?? "").trim();
+  if (/^sb_publishable_[A-Za-z0-9._-]+$/i.test(key)) return true;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (host.endsWith(".supabase.co") || host.endsWith(".supabase.in") || host.endsWith(".supabase.net")) return true;
+  } catch { /* ignore invalid URL */ }
+  try {
+    const parts = key.split(".");
+    if (parts.length === 3) {
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+      const iss = String(payload?.iss || "").toLowerCase();
+      if (iss === "supabase" || iss.includes("/auth/v1") || (String(payload?.ref || "").length > 0 && iss.includes("supabase"))) {
+        return true;
+      }
+    }
+  } catch { /* ignore non-JWT keys */ }
+  return false;
+}
+
+function runtimeDescriptor(): { baseUrl?: string; anonKey?: string; cloudProvider?: string; localOnly?: boolean } | undefined {
   if (typeof window === "undefined") return undefined;
-  return (window as { __TOKENTRACKER_RUNTIME_CONFIG__?: { baseUrl?: string; localOnly?: boolean } })
+  return (window as { __TOKENTRACKER_RUNTIME_CONFIG__?: { baseUrl?: string; anonKey?: string; cloudProvider?: string; localOnly?: boolean } })
     .__TOKENTRACKER_RUNTIME_CONFIG__;
 }
 
@@ -13,7 +41,11 @@ function isLocalHostPage() {
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 }
 
-export function functionUrlFor(baseUrl: string, slug: string) {
+export function functionUrlFor(
+  baseUrl: string,
+  slug: string,
+  options: { anonKey?: string; cloudProvider?: string; provider?: string } = {},
+) {
   const root = String(baseUrl || "").trim().replace(/\/$/, "");
   if (!root) return "";
   // Desktop app on localhost: the WebView's TLS store does not trust a
@@ -27,7 +59,9 @@ export function functionUrlFor(baseUrl: string, slug: string) {
   if (isLocalHostPage() && runtime && runtime.localOnly !== true) {
     return slug ? `${window.location.origin}/api/cloud/functions/${slug}` : `${window.location.origin}/api/cloud/functions`;
   }
-  return `${root}/functions/${slug}`;
+  return isSupabaseProvider(root, options, runtime)
+    ? (slug ? `${root}/functions/v1/${slug}` : `${root}/functions/v1`)
+    : `${root}/functions/${slug}`;
 }
 
 export async function fetchFunctionResponse(url: string, init: RequestInit = {}, fetchImpl = fetch) {

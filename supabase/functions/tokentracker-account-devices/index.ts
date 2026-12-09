@@ -1,0 +1,246 @@
+/**
+ * InsForge Edge: list the signed-in user's active devices with per-device
+ * usage totals for [from, to]. Powers the dashboard device filter dropdown
+ * and the per-device usage card. Reuses account_usage_grouped (no DB change):
+ * one RPC per device with p_device_ids=[id] gives that device's isolated sum.
+ *
+ * Auth: HS256 JWT_SECRET signature verification (same template as
+ * tokentracker-account-summary). InsForge does NOT validate JWTs at the
+ * gateway, so we verify the signature ourselves before returning per-user data.
+ */
+import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
+import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
+};
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
+function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = (4 - (b64.length % 4)) % 4;
+  const raw = atob(b64 + "=".repeat(pad));
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function verifiedUserIdFromJwt(authOrToken: string | null): Promise<string | null> {
+  return verifySupabaseUserId(authOrToken);
+}
+
+interface DeviceRow {
+  id: string;
+  device_name: string | null;
+  platform: string | null;
+  created_at: string | null;
+}
+
+interface GroupedRow {
+  bucket: string | null;
+  source: string | null;
+  total_tokens: number | null;
+}
+
+// The account-level sources, kept in sync with src/lib/source-metadata.js
+// (parity asserted by test/account-source-parity.test.js). Since 2026-11-15
+// neither lands here anymore: trae-cn rides the machine arm under its real
+// device_id, and the RPC's cursor arm attaches the deduped account set to the
+// oldest active device that has cursor rows (owner ruling 2026-11-15: trae and
+// cursor are used on the PC — show them there). This list survives for any
+// future source the RPC's account branch picks up.
+const ACCOUNT_LEVEL_SOURCES = new Set<string>(["cursor", "trae-cn"]);
+
+async function sumDeviceTokens(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  deviceId: string,
+  fromIso: string,
+  toIso: string,
+  fromDay: string,
+  toDay: string,
+  tz: string | null,
+  tzOffsetMinutes: number | null,
+): Promise<number> {
+  // The cached variant serves repeat device-card loads from the shared 30s
+  // Postgres cache instead of re-running the full scan per device.
+  const { data, error } = await client.database.rpc("account_usage_grouped_cached", {
+    p_user_id: userId,
+    p_device_id: deviceId,
+    p_from: fromIso,
+    p_to: toIso,
+    p_trunc: "day",
+    p_tz: tz,
+    p_offset_min: tzOffsetMinutes,
+  });
+  if (error) {
+    console.error(`account-devices: usage sum failed for device ${deviceId}: ${error.message}`);
+    return 0;
+  }
+  const rows = (Array.isArray(data) ? data : []) as GroupedRow[];
+  let sum = 0;
+  for (const r of rows) {
+    // The UTC query window is widened ±1 day for TZ shifts; the RPC buckets to
+    // tz-local days, so trim back to the requested [from, to] here (mirrors
+    // account-summary's `daily.filter(d.day >= from && d.day <= to)`).
+    const day = String(r.bucket || "");
+    if (day < fromDay || day > toDay) continue;
+    sum += Number(r.total_tokens) || 0;
+  }
+  return sum;
+}
+
+// Sources the RPC's account branch still owns (the cursor arm now attaches to
+// its owning device, so today this yields nothing — kept for any future
+// account-level source). An empty p_device_ids returns ONLY the RPC's account
+// branch (the machine branch matches no device), giving each source's deduped
+// account-wide total in one call.
+async function sumAccountSources(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  fromIso: string,
+  toIso: string,
+  fromDay: string,
+  toDay: string,
+  tz: string | null,
+  tzOffsetMinutes: number | null,
+): Promise<Array<{ source: string; total_tokens: number }>> {
+  const { data, error } = await client.database.rpc("account_usage_grouped", {
+    p_user_id: userId,
+    p_device_ids: [],
+    p_from: fromIso,
+    p_to: toIso,
+    p_trunc: "day",
+    p_tz: tz,
+    p_offset_min: tzOffsetMinutes,
+  });
+  if (error) {
+    console.error(`account-devices: account-source sum failed: ${error.message}`);
+    return [];
+  }
+  const rows = (Array.isArray(data) ? data : []) as GroupedRow[];
+  const bySource = new Map<string, number>();
+  for (const r of rows) {
+    const day = String(r.bucket || "");
+    if (day < fromDay || day > toDay) continue;
+    const source = String(r.source || "");
+    if (!ACCOUNT_LEVEL_SOURCES.has(source)) continue;
+    bySource.set(source, (bySource.get(source) || 0) + (Number(r.total_tokens) || 0));
+  }
+  return [...bySource.entries()]
+    .map(([source, total_tokens]) => ({ source, total_tokens }))
+    .filter((s) => s.total_tokens > 0)
+    .sort((a, b) => b.total_tokens - a.total_tokens);
+}
+
+async function __supabaseHandler(req: Request): Promise<Response> {
+  if (req.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: corsHeaders });
+  if (req.method !== "GET") return json({ error: "Method not allowed" }, 405);
+
+  const url = new URL(req.url);
+  let from = url.searchParams.get("from") || "";
+  const to = url.searchParams.get("to") || "";
+  if (!from || !to) return json({ error: "Missing from/to" }, 400);
+  // Same span bound as the other account-* endpoints: every distinct range is
+  // a cold fill for the shared PG cache, so arbitrary from/to is not accepted
+  // verbatim (3 years covers every real view).
+  const MAX_RANGE_DAYS = 1095;
+  const fromMs = Date.parse(`${from}T00:00:00Z`);
+  const toMs = Date.parse(`${to}T00:00:00Z`);
+  if (Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs > fromMs) {
+    const maxFromMs = toMs - MAX_RANGE_DAYS * 86_400_000;
+    if (fromMs < maxFromMs) from = new Date(maxFromMs).toISOString().slice(0, 10);
+  }
+  const tz = url.searchParams.get("tz") || null;
+  const tzOffsetRaw = url.searchParams.get("tz_offset_minutes");
+  const tzOffsetMinutes = tzOffsetRaw != null && tzOffsetRaw !== "" ? Number(tzOffsetRaw) : null;
+
+  const baseUrl = supabaseEnvGet("INSFORGE_BASE_URL");
+  if (!baseUrl) return json({ error: "server misconfigured" }, 500);
+  const incomingApiKey =
+    req.headers.get("apikey") ?? req.headers.get("Apikey") ?? req.headers.get("x-api-key") ?? undefined;
+  const anonKey =
+    supabaseEnvGet("INSFORGE_ANON_KEY") ?? supabaseEnvGet("ANON_KEY") ?? incomingApiKey ?? undefined;
+  const serviceRoleKey = supabaseEnvGet("INSFORGE_SERVICE_ROLE_KEY");
+  if (!serviceRoleKey) return json({ error: "server misconfigured" }, 500);
+
+  const client = createClient({
+    baseUrl,
+    edgeFunctionToken: serviceRoleKey,
+    anonKey,
+    ...(anonKey ? { headers: { apikey: anonKey } } : {}),
+  });
+
+  const userId = await verifiedUserIdFromJwt(req.headers.get("Authorization"));
+  if (!userId) return json({ error: "Unauthorized" }, 401);
+
+  let cloudAccess;
+  try { cloudAccess = await cloudReadAccess(client, userId, "daily"); }
+  catch { return json({ error: "Cloud access unavailable", code: "cloud_access_unavailable" }, 503); }
+  if (!cloudAccess.ok) return cloudFailure(cloudAccess, corsHeaders);
+  const historyFailure = cloudHistoryFailure(cloudAccess, to);
+  if (historyFailure) return cloudFailure(historyFailure, corsHeaders);
+  if (cloudAccess.available_from && from < cloudAccess.available_from) from = cloudAccess.available_from;
+
+  let devices: DeviceRow[];
+  try {
+    const { data, error } = await client.database
+      .from("tokentracker_devices")
+      .select("id, device_name, platform, created_at")
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (error) throw new Error(error.message);
+    devices = (data ?? []) as DeviceRow[];
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+
+  // Widen the UTC window ±1 day so TZ-shifted edge hours are captured (mirrors
+  // account-summary); sumDeviceTokens trims the tz-local day buckets back to
+  // [from, to]. The RPC handles per-device isolation + source-class dedup for
+  // machine-level sources; the cursor arm attaches to the owning device, and
+  // trae-cn rides its real device_id, so per-device rows now sum to the
+  // account-wide total (owner ruling 2026-11-15).
+  const startDate = new Date(`${from}T00:00:00Z`);
+  startDate.setUTCDate(startDate.getUTCDate() - 1);
+  const endDate = new Date(`${to}T00:00:00Z`);
+  endDate.setUTCDate(endDate.getUTCDate() + 2);
+  const rangeStart = startDate.toISOString();
+  const rangeEnd = endDate.toISOString();
+
+  // Per-device RPC errors are already degraded to 0 inside sumDeviceTokens;
+  // this catch is a last-resort guard for unexpected (synchronous) failures.
+  let withTotals: Array<DeviceRow & { total_tokens: number }>;
+  // Since 2026-11-15 the RPC's account branch owns no source (cursor attaches
+  // to its owning device, trae-cn rides its real device_id), so the
+  // account-arm scan below would always return [] — skip the call until a
+  // future account-level source exists (sumAccountSources keeps the wiring).
+  const accountSources: Array<{ source: string; total_tokens: number }> = [];
+  try {
+    withTotals = await Promise.all(
+      devices.map(async (d) => ({
+        ...d,
+        total_tokens: await sumDeviceTokens(client, userId, d.id, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes),
+      })),
+    );
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+
+  withTotals.sort((a, b) => b.total_tokens - a.total_tokens);
+  return json({ from, to, devices: withTotals, account_sources: accountSources });
+}
+
+export default __supabaseHandler;
+if (typeof (globalThis as any).Deno?.serve === "function") {
+  (globalThis as any).Deno.serve(__supabaseHandler);
+}
