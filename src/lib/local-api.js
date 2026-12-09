@@ -1303,9 +1303,14 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
     // JoyCode keeps provider-reported task totals outside the queue; derive them
     // at read time so usage, sessions and the 京东 badge share one source.
     const joycodeRows = includeJoycode ? joycodeTaskRows() : [];
-    // 商汤小浣熊's own agent trace (not gateway traffic): derived at read time so
-    // its card and the queue-backed cards share one aggregation path.
-    const raccoonRows = includeJoycode ? raccoonOfficeUsageRows() : [];
+    // 商汤小浣熊's own agent trace (not gateway traffic): once `tracker sync`
+    // incrementally queues `raccoon` into queue.jsonl, read from queue rows
+    // cleanly without double-counting or re-scanning multi-hundred-MB logs;
+    // keep the read-time scanner as fallback before the first sync runs.
+    const hasQueuedRaccoon = allRows.some(
+      (row) => String(row?.source || "").toLowerCase() === "raccoon",
+    );
+    const raccoonRows = includeJoycode && !hasQueuedRaccoon ? raccoonOfficeUsageRows() : [];
     // AStudio's conversation sessions live in the sidecar, not the queue —
     // derived at read time so its card shares the same aggregation path.
     const astudioRows = await astudioSidecarUsageRows(

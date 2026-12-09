@@ -8,6 +8,7 @@
 
 ## [Unreleased] - 2026-12-09
 
+- **商汤小浣熊 (Office Raccoon) 增量入队并纳入云同步**：`tracker sync`（含自动同步与后台同步）现按 `0x0a` 原始字节偏移增量扫描 `~/.office-raccoon/agent/log/sessions/*.jsonl`（`parseRaccoonIncremental`），将 `llm.response` 用量以 30 分钟桶写入 `queue.jsonl`（source=`raccoon`）并上传云端；本机接口在队列已有 `raccoon` 行时自动改读队列、无队列行时保留会话目录回退读取，避免重复计费或重扫数百 MB 日志；定价口径保持不变（`sn-deepseek-v4-1-flash*` 按 DeepSeek 官方牌价 `$0.30/$1.20/$0.006` 计费，官方未挂牌的 `sn-sensenova-6-8-flash` 与 `sensenova-6.8-flash-lite` 保持诚实 `$0`）。
 - **福利指南撤回卡内权益叠层并恢复独立拆卡（共 95 家条目）**：移除 `huawei_codearts`、`qwen_work`、`qoder_cn`、`qoder`、`teleagent`、`mobileclaw`、`monkeycode` 的卡内 `offers` 叠层，按 `tencent_ima` / `tencent_ima_once` 先例拆出 7 张独立卡片（`huawei_codearts_new`、`huawei_codearts_student`、`mobileclaw_once`、`monkeycode_once`、`qoder_cn_gift`、`qwen_work_once`、`teleagent_once`），并恢复 `huawei_codearts` 的 `monthly_claim` 与 `zcode` / `zcode_intl` 的 `once` 周期（保留 27 亿/周算术修正与 MobileClaw/CodeArts/TeleAgent 审计单价修正）；`v1.50.0`–`v1.51.1` 期间的 16 个 `offerId` 领取键通过 `OFFER_CARD_ALIASES` 无损折回对应卡片与周期，历史计数不丢失。
 
 ## [1.51.1] - 2026-12-08

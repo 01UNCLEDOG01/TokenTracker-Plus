@@ -12,6 +12,7 @@ const { readSqliteJsonRows } = require("../lib/sqlite-reader");
 const { resolveInstallPaths, resolveZcodeNativeDbPath, resolveMimoNativeDbPath, ensureFlatCursor } = require("../lib/install-resolver");
 const { multiInstallParse, mergeBothFileSources } = require("../lib/multi-install-parser");
 const { resolveDumateDbPaths, parseDumateIncremental } = require("../lib/dumate");
+const { resolveRaccoonOfficeSessionFiles, parseRaccoonIncremental } = require("../lib/raccoon-office-usage");
 const { resolveLoomyDbPaths } = require("../lib/loomy-paths");
 const { resolveTeleagentDbPaths } = require("../lib/teleagent-paths");
 const wsl = require("../lib/wsl-probe");
@@ -434,6 +435,7 @@ const AUTO_SYNC_SOURCES = new Set([
   "prime-agent",
   "qoder",
   "qoder-cn",
+  "raccoon",
   "reasonix",
   "roocode",
   "trae-cn",
@@ -457,6 +459,7 @@ const BACKGROUND_AUTO_SYNC_SOURCES = new Set([
   "minimax-code",
   "muse",
   "prime-agent",
+  "raccoon",
   "reasonix",
   "trae-cn",
 ]);
@@ -3418,6 +3421,38 @@ async function cmdSync(argv, context = {}) {
       }
     }
 
+    // ── Office Raccoon (商汤小浣熊 ~/.office-raccoon/agent/log/sessions/*.jsonl) ──
+    let raccoonResult = { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
+    const raccoonFiles = sourceAllowed("raccoon")
+      ? mergeBothFileSources({
+          resolveFiles: (resolveEnv) => resolveRaccoonOfficeSessionFiles({ env: resolveEnv, home }),
+          env: process.env,
+        })
+      : [];
+    if (raccoonFiles.length > 0) {
+      if (progress?.enabled) {
+        progress.start(`Parsing Raccoon ${renderBar(0)} | buckets 0`);
+      }
+      try {
+        raccoonResult = await parseRaccoonIncremental({
+          sessionFiles: raccoonFiles,
+          cursors,
+          queuePath,
+          home,
+          env: process.env,
+          onProgress: (p) => {
+            if (!progress?.enabled) return;
+            const pct = p.total > 0 ? p.index / p.total : 1;
+            progress.update(
+              `Parsing Raccoon ${renderBar(pct)} ${formatNumber(p.index)}/${formatNumber(p.total)} files | buckets ${formatNumber(p.bucketsQueued)}`,
+            );
+          },
+        });
+      } catch (err) {
+        warnProviderParseFailure("Raccoon", err, opts);
+      }
+    }
+
     // ── DeepAI Code — passive ~/.deepai-code/userdata/deepai/pi reader
     // (upstream TT #1133). The embedded-pi sessions reuse the pi family parser
     // under an isolated "deepai" state key; a separate root, so unlike
@@ -4045,6 +4080,7 @@ async function cmdSync(argv, context = {}) {
       omoResult.recordsProcessed +
       piResult.recordsProcessed +
       primeAgentResult.recordsProcessed +
+      raccoonResult.recordsProcessed +
       vibeResult.recordsProcessed +
       jcodeResult.recordsProcessed +
       copilotSessionStateResult.recordsProcessed +
@@ -4099,6 +4135,7 @@ async function cmdSync(argv, context = {}) {
       omoResult.bucketsQueued +
       piResult.bucketsQueued +
       primeAgentResult.bucketsQueued +
+      raccoonResult.bucketsQueued +
       deepaiResult.bucketsQueued +
       ampResult.bucketsQueued +
       agentJsonlResult.junie?.bucketsQueued +

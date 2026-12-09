@@ -20,47 +20,102 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { StringDecoder } = require("node:string_decoder");
+const {
+  bucketKey,
+  toUtcHalfHourStart,
+  normalizeHourlyState,
+  getHourlyBucket,
+  addTotals,
+  enqueueTouchedBuckets,
+  normalizeModelInput,
+  toNonNegativeInt,
+} = require("./rollout");
 
-function raccoonOfficeSessionsDir({ home = os.homedir() } = {}) {
-  return path.join(home, ".office-raccoon", "agent", "log", "sessions");
+function raccoonOfficeSessionsDir({ home = os.homedir(), env = process.env } = {}) {
+  if (env?.TOKENTRACKER_RACCOON_HOME) {
+    return path.resolve(String(env.TOKENTRACKER_RACCOON_HOME));
+  }
+  const rootHome = home || env?.HOME || env?.USERPROFILE || os.homedir();
+  return path.join(String(rootHome), ".office-raccoon", "agent", "log", "sessions");
+}
+
+function resolveRaccoonOfficeSessionFiles({ home = os.homedir(), env = process.env } = {}) {
+  const dir = raccoonOfficeSessionsDir({ home, env });
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+      .map((entry) => path.join(dir, entry.name))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 let cache = null;
 
-// Hand the file over line by line from fixed-size chunks. A single session
-// trace passes Node's ~512 MB maximum string length within days of normal use
-// (measured 579 MB on 2026-10-27), and `readFileSync(..., "utf8")` then throws
-// — which used to be swallowed, so the whole card silently disappeared.
-function forEachJsonLine(filePath, onLine) {
+// Stream JSONL chunks by raw 0x0a byte offsets so multi-hundred-MB logs never
+// hit Node's string length limit and EOF half-flushed JSON lines wait for completion.
+function forEachJsonEventIncremental(filePath, { startOffset = 0, onEvent } = {}) {
   let fd;
+  let parsedOffset = Math.max(0, Number(startOffset) || 0);
   try {
     fd = fs.openSync(filePath, "r");
   } catch {
-    return false;
+    return { ok: false, parsedOffset };
   }
-  const decoder = new StringDecoder("utf8");
   const buffer = Buffer.alloc(1 << 20);
-  let pending = "";
+  let pending = Buffer.alloc(0);
+  let position = parsedOffset;
+  let pendingStartOffset = parsedOffset;
   try {
     for (;;) {
-      const read = fs.readSync(fd, buffer, 0, buffer.length, null);
+      const read = fs.readSync(fd, buffer, 0, buffer.length, position);
       if (read <= 0) break;
-      pending += decoder.write(buffer.subarray(0, read));
-      const cut = pending.lastIndexOf("\n");
-      if (cut === -1) continue;
-      const completed = pending.slice(0, cut);
-      pending = pending.slice(cut + 1);
-      for (const line of completed.split(/\r?\n/)) {
-        if (line) onLine(line);
+      const chunk = buffer.subarray(0, read);
+      let cursor = 0;
+      for (;;) {
+        const nl = chunk.indexOf(0x0a, cursor);
+        if (nl === -1) break;
+        const slice = chunk.subarray(cursor, nl);
+        const lineBytes = pending.length ? Buffer.concat([pending, slice]) : slice;
+        pending = Buffer.alloc(0);
+        const lineText = lineBytes.toString("utf8").replace(/\r$/, "");
+        parsedOffset = position + nl + 1;
+        pendingStartOffset = parsedOffset;
+        cursor = nl + 1;
+        if (!lineText.trim()) continue;
+        try {
+          const event = JSON.parse(lineText);
+          if (event && typeof event === "object") onEvent?.(event);
+        } catch {
+          // Malformed terminated log line: skip without stalling future syncs.
+        }
+      }
+      if (cursor < chunk.length) {
+        const tail = chunk.subarray(cursor);
+        pending = pending.length ? Buffer.concat([pending, Buffer.from(tail)]) : Buffer.from(tail);
+      }
+      position += read;
+    }
+    if (pending.length > 0) {
+      const tailText = pending.toString("utf8").replace(/\r$/, "");
+      if (!tailText.trim()) {
+        parsedOffset = pendingStartOffset + pending.length;
+      } else {
+        try {
+          const event = JSON.parse(tailText);
+          parsedOffset = pendingStartOffset + pending.length;
+          if (event && typeof event === "object") onEvent?.(event);
+        } catch {
+          // Incomplete trailing JSON object (no trailing newline yet): leave
+          // parsedOffset before it so the next incremental sync completes it.
+          parsedOffset = pendingStartOffset;
+        }
       }
     }
-    pending += decoder.end();
-    for (const line of pending.split(/\r?\n/)) {
-      if (line) onLine(line);
-    }
   } catch {
-    return false;
+    return { ok: false, parsedOffset: Math.max(0, Number(startOffset) || 0) };
   } finally {
     try {
       fs.closeSync(fd);
@@ -68,7 +123,30 @@ function forEachJsonLine(filePath, onLine) {
       // already closed by the runtime; nothing left to release
     }
   }
-  return true;
+  return { ok: true, parsedOffset };
+}
+
+function parseRaccoonUsageEvent(event) {
+  if (event?.event !== "llm.response") return null;
+  const usage = event.data?.usage;
+  if (!usage || typeof usage !== "object") return null;
+  const ms = Date.parse(event.timestamp);
+  if (!Number.isFinite(ms)) return null;
+  const prompt = toNonNegativeInt(usage.prompt_tokens);
+  const output = toNonNegativeInt(usage.completion_tokens);
+  const cached = Math.min(prompt, toNonNegativeInt(usage.cached_tokens));
+  const input = prompt - cached;
+  const total = prompt + output;
+  if (total <= 0) return null;
+  return {
+    ms,
+    iso: new Date(ms).toISOString(),
+    model: normalizeModelInput(event.data?.model) || "unknown",
+    input,
+    cached,
+    output,
+    total,
+  };
 }
 
 function hourStartFor(iso) {
@@ -79,8 +157,8 @@ function hourStartFor(iso) {
   return d.toISOString();
 }
 
-function raccoonOfficeUsageRows({ home = os.homedir() } = {}) {
-  const dir = raccoonOfficeSessionsDir({ home });
+function raccoonOfficeUsageRows({ home = os.homedir(), env = process.env } = {}) {
+  const dir = raccoonOfficeSessionsDir({ home, env });
   let names = [];
   try {
     names = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"));
@@ -112,44 +190,32 @@ function raccoonOfficeUsageRows({ home = os.homedir() } = {}) {
   const buckets = new Map();
   let readFailed = false;
   for (const name of names) {
-    if (!forEachJsonLine(path.join(dir, name), (line) => {
-      let event;
-      try {
-        event = JSON.parse(line);
-      } catch {
-        return;
-      }
-      if (event?.event !== "llm.response") return;
-      const usage = event.data?.usage;
-      if (!usage) return;
-      const hourStart = hourStartFor(event.timestamp);
-      if (!hourStart) return;
-      const model = String(event.data?.model || "").trim() || "unknown";
-      const prompt = Math.max(0, Number(usage.prompt_tokens) || 0);
-      const output = Math.max(0, Number(usage.completion_tokens) || 0);
-      const cached = Math.min(prompt, Math.max(0, Number(usage.cached_tokens) || 0));
-      const input = prompt - cached;
-      const total = prompt + output;
-      if (total <= 0) return;
-      const key = `${model}|${hourStart}`;
-      const bucket = buckets.get(key) || {
-        model,
-        hour_start: hourStart,
-        input_tokens: 0,
-        cached_input_tokens: 0,
-        output_tokens: 0,
-        total_tokens: 0,
-        sessions: new Set(),
-      };
-      bucket.input_tokens += input;
-      bucket.cached_input_tokens += cached;
-      bucket.output_tokens += output;
-      bucket.total_tokens += total;
-      bucket.sessions.add(name);
-      buckets.set(key, bucket);
-    })) {
-      readFailed = true;
-    }
+    const scan = forEachJsonEventIncremental(path.join(dir, name), {
+      startOffset: 0,
+      onEvent: (event) => {
+        const parsed = parseRaccoonUsageEvent(event);
+        if (!parsed) return;
+        const hourStart = hourStartFor(parsed.iso);
+        if (!hourStart) return;
+        const key = `${parsed.model}|${hourStart}`;
+        const bucket = buckets.get(key) || {
+          model: parsed.model,
+          hour_start: hourStart,
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          output_tokens: 0,
+          total_tokens: 0,
+          sessions: new Set(),
+        };
+        bucket.input_tokens += parsed.input;
+        bucket.cached_input_tokens += parsed.cached;
+        bucket.output_tokens += parsed.output;
+        bucket.total_tokens += parsed.total;
+        bucket.sessions.add(name);
+        buckets.set(key, bucket);
+      },
+    });
+    if (!scan.ok) readFailed = true;
   }
 
   const rows = [...buckets.values()]
@@ -184,4 +250,134 @@ function raccoonOfficeUsageRows({ home = os.homedir() } = {}) {
   return rows;
 }
 
-module.exports = { raccoonOfficeUsageRows, raccoonOfficeSessionsDir };
+async function parseRaccoonIncremental({
+  sessionFiles,
+  cursors,
+  queuePath,
+  home = os.homedir(),
+  env = process.env,
+  onProgress,
+} = {}) {
+  const files = Array.isArray(sessionFiles)
+    ? sessionFiles
+    : resolveRaccoonOfficeSessionFiles({ home, env });
+  const providerState = cursors?.raccoon && typeof cursors.raccoon === "object"
+    ? cursors.raccoon
+    : {};
+  const fileOffsets = { ...(providerState.fileOffsets || {}) };
+
+  if (files.length === 0) {
+    cursors.raccoon = {
+      ...providerState,
+      fileOffsets,
+      updatedAt: new Date().toISOString(),
+    };
+    return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
+  }
+
+  const hourlyState = normalizeHourlyState(cursors?.hourly);
+  const touchedBuckets = new Set();
+  hourlyState.groupQueued = { ...(hourlyState.groupQueued || {}) };
+  for (const [key, bucket] of Object.entries(hourlyState.buckets)) {
+    if (key.startsWith("raccoon|") || key.startsWith("raccoon\x1f")) {
+      hourlyState.buckets[key] = { ...bucket, totals: { ...bucket.totals } };
+    }
+  }
+
+  const cb = typeof onProgress === "function" ? onProgress : null;
+  let recordsProcessed = 0;
+  let eventsAggregated = 0;
+
+  for (let fileIdx = 0; fileIdx < files.length; fileIdx += 1) {
+    const filePath = files[fileIdx];
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      continue;
+    }
+    const prevEntry = fileOffsets[filePath] || {};
+    const prevSize = Number(prevEntry.size) || 0;
+    const prevIno = prevEntry.ino;
+    const resetFile = stat.size < prevSize || (typeof prevIno === "number" && prevIno !== stat.ino);
+    const startOffset = resetFile ? 0 : prevSize;
+    if (stat.size <= startOffset) continue;
+
+    const seenBuckets = new Set(resetFile ? [] : (Array.isArray(prevEntry.buckets) ? prevEntry.buckets : []));
+    const scan = forEachJsonEventIncremental(filePath, {
+      startOffset,
+      onEvent: (event) => {
+        const parsed = parseRaccoonUsageEvent(event);
+        if (!parsed) return;
+        recordsProcessed += 1;
+        const bucketStart = toUtcHalfHourStart(parsed.iso);
+        if (!bucketStart) return;
+        const fileBucketId = `${parsed.model}|${bucketStart}`;
+        const convDelta = seenBuckets.has(fileBucketId) ? 0 : 1;
+        seenBuckets.add(fileBucketId);
+        const bucket = getHourlyBucket(hourlyState, "raccoon", parsed.model, bucketStart);
+        addTotals(bucket.totals, {
+          input_tokens: parsed.input,
+          cached_input_tokens: parsed.cached,
+          cache_creation_input_tokens: 0,
+          output_tokens: parsed.output,
+          reasoning_output_tokens: 0,
+          total_tokens: parsed.total,
+          billable_total_tokens: parsed.total,
+          total_cost_usd: 0,
+          conversation_count: convDelta,
+        });
+        bucket.usage_precision = "reported";
+        touchedBuckets.add(bucketKey("raccoon", parsed.model, bucketStart));
+        eventsAggregated += 1;
+      },
+    });
+    if (!scan.ok) continue;
+
+    let postStat = stat;
+    try {
+      postStat = fs.statSync(filePath);
+    } catch {}
+    fileOffsets[filePath] = {
+      size: Math.min(scan.parsedOffset, postStat.size),
+      mtimeMs: postStat.mtimeMs,
+      ino: postStat.ino,
+      buckets: Array.from(seenBuckets),
+    };
+    if (cb) {
+      cb({
+        index: fileIdx + 1,
+        total: files.length,
+        recordsProcessed,
+        eventsAggregated,
+        bucketsQueued: touchedBuckets.size,
+      });
+    }
+  }
+
+  if (touchedBuckets.size > 0 && queuePath) {
+    fs.mkdirSync(path.dirname(queuePath), { recursive: true });
+  }
+  const bucketsQueued = await enqueueTouchedBuckets({
+    queuePath,
+    hourlyState,
+    touchedBuckets,
+  });
+  const updatedAt = new Date().toISOString();
+  hourlyState.updatedAt = updatedAt;
+  cursors.hourly = hourlyState;
+  cursors.raccoon = {
+    ...providerState,
+    fileOffsets,
+    updatedAt,
+  };
+
+  return { recordsProcessed, eventsAggregated, bucketsQueued };
+}
+
+module.exports = {
+  raccoonOfficeUsageRows,
+  raccoonOfficeSessionsDir,
+  resolveRaccoonOfficeSessionFiles,
+  parseRaccoonIncremental,
+};
