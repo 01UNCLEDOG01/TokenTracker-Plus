@@ -319,6 +319,36 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
         applyPageNavigation(route)
     }
 
+    /// Completes the system-browser OAuth round trip. The provider redirects to
+    /// tokentracker://auth/callback?code=…, and this host re-enters the local
+    /// callback so the WebView — the only place holding the PKCE verifier —
+    /// exchanges the code. Mirrors TokenTrackerWin's NativeReturnUri contract.
+    func handleNativeAuthCallback(insforgeCode: String) {
+        let code = insforgeCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else { return }
+        DashboardPresentationCoordinator.shared.showDashboard()
+        loadNativeAuthCallback(code: code, attempt: 0)
+    }
+
+    private func loadNativeAuthCallback(code: String, attempt: Int) {
+        if let webView,
+           var components = URLComponents(string: Constants.serverBaseURL + "/auth/callback") {
+            components.queryItems = [
+                URLQueryItem(name: "insforge_code", value: code),
+                URLQueryItem(name: "app", value: "1"),
+            ]
+            if let url = components.url {
+                webView.load(URLRequest(url: url))
+            }
+            return
+        }
+        guard attempt < 20 else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            self?.loadNativeAuthCallback(code: code, attempt: attempt + 1)
+        }
+    }
+
     /// Normalizes `limits` / `/limits` / `/limits?app=1` into a route and rejects
     /// anything that could leave the local SPA.
     static func sanitizedPagePath(_ rawPath: String) -> String? {
@@ -761,9 +791,21 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
         if let profile = NativeQAProfile.current {
             Task { @MainActor in
                 guard await profile.approveExternalURL(url) else { fatalError("Native QA external URL rejected") }
-                NSWorkspace.shared.open(url)
+                Self.openInPreferredBrowser(url)
             }
-        } else { NSWorkspace.shared.open(url) }
+        } else { Self.openInPreferredBrowser(url) }
+    }
+
+    private static func openInPreferredBrowser(_ url: URL) {
+        let opener = Process()
+        opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        // Edge/Safari can swallow a cold-start URL on this macOS build; Chrome
+        // reliably lands it and supports passkeys.
+        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        opener.arguments = FileManager.default.fileExists(atPath: chrome.path)
+            ? ["-a", "Google Chrome", url.absoluteString]
+            : [url.absoluteString]
+        try? opener.run()
     }
 
     // MARK: - WKUIDelegate
@@ -845,6 +887,16 @@ final class DashboardWindowController: NSObject, NSWindowDelegate, WKNavigationD
         }
 
         let isMainFrameNavigation = navigationAction.targetFrame?.isMainFrame ?? true
+        // OAuth hand-off: provider pages (GitHub, the Supabase auth host) must
+        // run in the real browser so passkeys and 2FA work. The provider then
+        // redirects to tokentracker://auth/callback and the host loads the local
+        // callback with the code (same contract as TokenTrackerWin).
+        if url.scheme == "https", let host = url.host, isMainFrameNavigation,
+           host == "github.com" || host == "www.github.com" || host.hasSuffix(".supabase.co") {
+            openExternalURL(url)
+            decisionHandler(.cancel)
+            return
+        }
         // Only promote top-level user clicks to the system browser. Subframe
         // clicks (e.g. the Cloud IP Check iframe) should stay inside the
         // iframe so embedded tools can navigate normally.

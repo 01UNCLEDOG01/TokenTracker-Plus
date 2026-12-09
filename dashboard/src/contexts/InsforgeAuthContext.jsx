@@ -254,10 +254,9 @@ export function InsforgeAuthProvider({ children }) {
       explicitlySignedOutRef.current = false;
       allowInsforgeSessionRestore();
       const nativeBridge = getNativeOAuthBridge();
-      if (typeof nativeBridge?.postMessage !== "function"
-        && (isNativeApp() || isNativeEmbed() || isNativeWindowsApp())) {
-        return { error: new Error(copy("login.oauth.desktop_start_failed")) };
-      }
+      // No WKScriptMessage bridge on macOS/WebView2: let the web branch below
+      // navigate to the provider. The host intercepts that navigation and opens
+      // the real browser; the provider redirects back via tokentracker://.
       if (nativeBridge) {
         // The native receiver returns the code to this WebView's current local
         // origin. PKCE stays here; self-hosted codes never visit a hosted relay.

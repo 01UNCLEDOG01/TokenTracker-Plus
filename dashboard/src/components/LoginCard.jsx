@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Mail, ArrowLeft } from "lucide-react";
 import { useInsforgeAuth } from "../contexts/InsforgeAuthContext.jsx";
 import { getInsforgeInstanceFingerprint } from "../lib/insforge-config";
-import { getNativeOAuthBridge } from "../lib/native-bridge.js";
+import { getNativeOAuthBridge, isNativeApp, isNativeEmbed, isNativeWindowsApp } from "../lib/native-bridge.js";
 import { useLocale } from "../hooks/useLocale.js";
 import { copy } from "../lib/copy";
 import { cn } from "../lib/cn";
@@ -191,9 +191,12 @@ export function LoginCard({
   // browser then lands on the dashboard root with a code nobody exchanges.
   const oauthRedirectUrl = useCallback(() => {
     if (typeof window === "undefined") return "";
-    return getNativeOAuthBridge()
-      ? "tokentracker://auth/callback"
-      : `${window.location.origin}/`;
+    // Native shells (macOS WKWebView included) complete OAuth in the system
+    // browser, then come back through the app scheme. Windows has no WK bridge
+    // either, so the scheme cannot depend on getNativeOAuthBridge().
+    const native = Boolean(getNativeOAuthBridge())
+      || isNativeApp() || isNativeEmbed() || isNativeWindowsApp();
+    return native ? "tokentracker://auth/callback" : `${window.location.origin}/`;
   }, []);
 
   const redirectTo = useMemo(() => {

@@ -283,6 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Only the DashboardPage catalog is routable, so the URL scheme can never
         // drive the webview off the local SPA.
         for url in urls where url.scheme == "tokentracker" {
+            if url.host == "auth" {
+                // Supabase sends ?code=… (standard); InsForge-era links used
+                // ?insforge_code=…. Accept both, like NativeReturnUri on Windows.
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                let code = items?.first(where: { $0.name == "insforge_code" })?.value
+                    ?? items?.first(where: { $0.name == "code" })?.value
+                if let code, !code.isEmpty {
+                    DashboardWindowController.shared.handleNativeAuthCallback(insforgeCode: code)
+                }
+                continue
+            }
             guard url.host == "open" || url.host == "dashboard" else { continue }
             let requestedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?
