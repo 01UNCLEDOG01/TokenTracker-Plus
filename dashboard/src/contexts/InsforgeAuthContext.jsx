@@ -251,6 +251,8 @@ export function InsforgeAuthProvider({ children }) {
   const signInWithOAuth = useCallback(
     async (provider, redirectToOverride) => {
       if (!client || !isCurrentInsforgeClient(client)) return { error: new Error(copy("instance.configuration.changed")) };
+      explicitlySignedOutRef.current = false;
+      allowInsforgeSessionRestore();
       const nativeBridge = getNativeOAuthBridge();
       if (typeof nativeBridge?.postMessage !== "function"
         && (isNativeApp() || isNativeEmbed() || isNativeWindowsApp())) {

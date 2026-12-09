@@ -3,7 +3,7 @@ namespace TokenTrackerWin;
 internal static class NativeReturnUri
 {
     private const string AuthPrefix = "tokentracker://auth/callback?";
-    private const string AuthQueryKey = "insforge_code=";
+    private static readonly string[] AuthQueryKeys = ["insforge_code=", "code="];
 
     internal static string? FindArgument(string[] args) =>
         args.FirstOrDefault(value => value.StartsWith("tokentracker://", StringComparison.OrdinalIgnoreCase));
@@ -18,8 +18,9 @@ internal static class NativeReturnUri
             || value != value.Trim()) return false;
 
         var query = value[AuthPrefix.Length..];
-        if (!query.StartsWith(AuthQueryKey, StringComparison.Ordinal)) return false;
-        var rawCode = query[AuthQueryKey.Length..];
+        var matchedKey = AuthQueryKeys.FirstOrDefault(key => query.StartsWith(key, StringComparison.Ordinal));
+        if (matchedKey is null) return false;
+        var rawCode = query[matchedKey.Length..];
         if (rawCode.Length == 0) return false;
         code = Uri.UnescapeDataString(rawCode);
         return code.Length > 0;

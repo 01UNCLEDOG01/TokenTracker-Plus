@@ -270,6 +270,7 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
         };
       },
       async signInWithOAuth(options: { provider: string; redirectTo?: string; skipBrowserRedirect?: boolean }) {
+        signedOutLocally = false;
         const { data, error } = await sb.auth.signInWithOAuth({
           provider: options.provider as any,
           options: {

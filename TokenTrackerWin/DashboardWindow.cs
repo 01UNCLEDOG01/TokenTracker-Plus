@@ -1149,11 +1149,17 @@ internal sealed class DashboardWindow : Window
         // like the working restart. Mirrors macOS handleAuthDone()'s reload.
         _ = Dispatcher.BeginInvoke(async () =>
         {
-            await Task.Delay(2000);
+            // Wait up to 12s for authCompleted (CompleteNativeOAuth clears _oauthInFlight)
+            // so cross-border PKCE code exchanges are not cut off mid-flight at 2s.
+            for (var i = 0; i < 48; i++)
+            {
+                await Task.Delay(250);
+                if (!_oauthInFlight) break;
+            }
             try
             {
                 var path = await _webView.CoreWebView2.ExecuteScriptAsync("location.pathname");
-                Log($"post-callback pathPresent={!string.IsNullOrEmpty(path)} pathLen={path?.Length ?? 0}; reloading dashboard");
+                Log($"post-callback pathPresent={!string.IsNullOrEmpty(path)} pathLen={path?.Length ?? 0} oauthInFlight={_oauthInFlight}; reloading dashboard");
             }
             catch { /* window closed / page navigating */ }
             NavigateWhenServerReady("/?app=1");
