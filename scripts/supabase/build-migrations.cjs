@@ -15,7 +15,9 @@ const { createHash } = require("node:crypto");
 const manifest = require("../self-host/manifest.cjs");
 
 const ROOT = path.resolve(__dirname, "../..");
-const DEFAULT_OUT = path.join(ROOT, "supabase", "migrations", "20261209000000_tokentracker_init.sql");
+const MIGRATIONS_DIR = path.join(ROOT, "supabase", "migrations");
+const DEFAULT_OUT = path.join(MIGRATIONS_DIR, "20261209000000_tokentracker_init.sql");
+const SUPPLEMENTAL_OUT = path.join(MIGRATIONS_DIR, "20261209000100_tokentracker_skills_and_community_tables.sql");
 
 function digest(sql) {
   return createHash("sha256").update(sql).digest("hex");
@@ -94,12 +96,35 @@ function buildSupabaseMigrationSql() {
   return [header, ...blocks, footer].join("\n\n") + "\n";
 }
 
+function buildSupabaseSupplementalSql() {
+  const skillsSql = adaptSqlForSupabase(manifest.read("migrations/20260721113000_add-device-skill-inventories.sql"));
+  const communityBaseSql = adaptSqlForSupabase(manifest.read("migrations/20260716110044_add-community-stats-cache.sql"));
+  const communityExpand = adaptSqlForSupabase(manifest.read("migrations/20260718075000_expand-community-insights.sql"));
+  const alterEnd = communityExpand.indexOf("CREATE OR REPLACE FUNCTION public.refresh_tokentracker_community_stats");
+  const communityColumnsSql = alterEnd > 0 ? communityExpand.slice(0, alterEnd).trim() : "";
+
+  return [
+    "-- Supplemental tables required by tokentracker-account-skills and tokentracker-community-models",
+    skillsSql.trim(),
+    "GRANT ALL ON TABLE public.tokentracker_device_skill_inventories TO service_role;",
+    communityBaseSql.trim(),
+    communityColumnsSql,
+    "GRANT ALL ON TABLE public.tokentracker_community_stats TO service_role;",
+    "NOTIFY pgrst, 'reload schema';",
+  ].filter(Boolean).join("\n\n") + "\n";
+}
+
 if (require.main === module) {
   const outArg = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT;
   fs.mkdirSync(path.dirname(outArg), { recursive: true });
   const sql = buildSupabaseMigrationSql();
   fs.writeFileSync(outArg, sql, "utf8");
   console.log(`Wrote Supabase migration (${sql.length} bytes) to ${outArg}`);
+  if (!process.argv[2]) {
+    const supSql = buildSupabaseSupplementalSql();
+    fs.writeFileSync(SUPPLEMENTAL_OUT, supSql, "utf8");
+    console.log(`Wrote supplemental Supabase migration (${supSql.length} bytes) to ${SUPPLEMENTAL_OUT}`);
+  }
 }
 
-module.exports = { buildSupabaseMigrationSql, adaptSqlForSupabase };
+module.exports = { buildSupabaseMigrationSql, buildSupabaseSupplementalSql, adaptSqlForSupabase };

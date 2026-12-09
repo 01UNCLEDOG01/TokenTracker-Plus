@@ -24,18 +24,17 @@
 # 如改动过 migrations/ 或 dashboard/edge-patches/，先重新生成 Supabase 产物
 npm run supabase:build
 
-# 登录并关联你的 Supabase 项目
-npx supabase login
-npx supabase link --project-ref <your-ref>
+# 登录你的 Supabase 账号（需在交互式终端中按回车打开浏览器完成一次授权）
+npx --yes supabase login
 
-# 推送数据库表结构、RLS 安全策略、聚合与排行榜 RPC
-npx supabase db push
+# 推送数据库表结构、RLS 安全策略、聚合与排行榜 RPC（无需本机 Docker）
+npx --yes supabase db push --remote=<your-ref> --yes
 
-# 设置浏览器端设备授权跳转地址（改为你的前端看板地址）
-npx supabase secrets set TOKENTRACKER_DASHBOARD_URL=https://<your-dashboard-domain>
+# 设置浏览器端设备授权跳转地址（纯桌面端用户填 http://localhost:7680，有网页端则改为线上域名）
+npx --yes supabase secrets set --remote=<your-ref> --yes TOKENTRACKER_DASHBOARD_URL=http://localhost:7680
 
-# 批量部署全部 25 个 Edge Functions（config.toml 已自动关闭网关仅限 HS256 的限制）
-npx supabase functions deploy
+# 批量云端打包并部署全部 25 个 Edge Functions（无需本地 Docker，自动关闭网关 HS256 限制）
+npx --yes supabase functions deploy --remote=<your-ref> --use-api --no-verify-jwt --jobs=4 --yes
 ```
 
 > **提示**：如果你只是跑在桌面端本地面板（无外部托管网页），不部署前端网页也能直接通过登录/设备授权流同步数据。

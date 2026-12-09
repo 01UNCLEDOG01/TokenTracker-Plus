@@ -11,7 +11,7 @@ const { test } = require("node:test");
 const { build } = require("esbuild");
 const { PGlite } = require("@electric-sql/pglite");
 
-const { buildSupabaseMigrationSql } = require("../scripts/supabase/build-migrations.cjs");
+const { buildSupabaseMigrationSql, buildSupabaseSupplementalSql } = require("../scripts/supabase/build-migrations.cjs");
 const { generateSupabaseFunctions } = require("../scripts/supabase/build-functions.cjs");
 const { detectCloudProvider, functionUrlFor } = require("../src/lib/function-url");
 const { resolveRuntimeConfig, isPublicAnonKey } = require("../src/lib/runtime-config");
@@ -43,6 +43,7 @@ async function startSupabaseSandbox(slugsToLoad) {
   `);
   const migrationSql = buildSupabaseMigrationSql();
   await db.exec(migrationSql);
+  await db.exec(buildSupabaseSupplementalSql());
 
   const supabaseSdkEntry = require.resolve("@supabase/supabase-js", {
     paths: [path.join(ROOT, "dashboard")],
