@@ -94,12 +94,13 @@ const NON_TERMINAL_SOURCES = new Map([
   ["kilo-code", "VS Code 扩展（注意与 kilo-cli 区分：后者是 CLI）"],
   ["vibe", "Mistral Vibe CLI：~/.vibe/logs/session/**/meta.json（累计会话统计按基线差分；1.x 遗留为根级 <agent>_*.json）"],
   ["jcode", "Jcode CLI：~/.jcode/sessions/session_*.json 快照 + .journal.jsonl 边车（journal 增量）"],
+  ["joycode", "JoyCode IDE（京东 JoyCoder 编辑器）：%APPDATA%/JoyCode/User/workspaceStorage/<hash>/JoyCode.joycoder-editor/task_history/*.json，Electron 桌面 IDE，不是终端程序"],
 ]);
 
 // ── 待核实：形态像终端程序，但本机没装、拿不到证据 ─────────────────────────
 // 这一层不是"排除"，是**待办**：不计入指标（不猜），但也不许静默消失 ——
 // 它们会出现在 listUnresolvedSources() 里，审计时逐个定性后再挪进上面两张表。
-// 2026-10-29 实测：这 18 个 key 都能被采集器产出，本机除 joycode 外都没安装。
+// 2026-10-29 实测：这些 key 都能被采集器产出，本机除已定性者外都没安装。
 const CANDIDATE_SOURCES = new Map([
   ["command-code", "Command Code —— 产品名是 CLI agent，本机未安装、无日志形态证据"],
   ["grok", "Grok Build —— 走 ~/.grok 的 CLI，本机未安装"],
@@ -114,7 +115,6 @@ const CANDIDATE_SOURCES = new Map([
   ["droid", "Factory Droid —— CLI agent，本机未安装"],
   ["goose", "Goose —— 同时有 CLI 与桌面版，本机未安装，形态未定"],
   ["qwen-code", "Qwen Code —— CLI agent，本机未安装"],
-  ["joycode", "JoyCode —— ~/.joycode 有 agent.json，但同目录还有 remote_binary_ide，IDE 还是 CLI 未定"],
   ["claudescience", "Claude Science —— 产品形态未知，本机未安装"],
   ["dots", "Dots —— 桌面端还是 CLI 未定，本机未安装"],
   ["muse", "Muse Code —— 桌面端还是 CLI 未定，本机未安装"],
