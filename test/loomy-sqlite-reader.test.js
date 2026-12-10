@@ -13,6 +13,7 @@ try {
   // Node 20 及更早版本没有 node:sqlite；这些用例在无该模块时跳过。
 }
 const suite = DatabaseSync ? test : test.skip;
+// 套件内必须 await 父回调的 t.test()；Node 22 会把未等待的子测试判为 cancelledByParent。
 
 const {
   CURSOR_VERSION,
@@ -58,8 +59,8 @@ test("合并老 loomy 去重索引，同名新键以新库为准，老游标不�
   assert.equal(JSON.stringify(cursors.loomy), legacySnapshot);
 });
 
-suite("Loomy 新版 SQLite 路径解析与老库分开", () => {
-  test("LOOMY_SQLITE 显式文件优先，目录则补 loomy.sqlite", () => {
+suite("Loomy 新版 SQLite 路径解析与老库分开", async (t) => {
+  await t.test("LOOMY_SQLITE 显式文件优先，目录则补 loomy.sqlite", () => {
     const { dir, dbPath, db } = fixture();
     try {
       assert.deepEqual(resolveLoomySqlitePaths({ env: { LOOMY_SQLITE: dbPath }, home: path.join(dir, "none") }), [dbPath]);
@@ -70,8 +71,8 @@ suite("Loomy 新版 SQLite 路径解析与老库分开", () => {
   });
 });
 
-suite("Loomy usage_json 归一与增量游标", () => {
-  test("inputTokens 含 cacheRead 时不双计，reasoning 不臆造", () => {
+suite("Loomy usage_json 归一与增量游标", async (t) => {
+  await t.test("inputTokens 含 cacheRead 时不双计，reasoning 不臆造", () => {
     const { dir, dbPath, db } = fixture();
     try {
       addMessage(db, "m1", { inputTokens: 100, outputTokens: 20, cacheReadTokens: 80, cacheWriteTokens: 0, totalTokens: 120 });
@@ -89,7 +90,7 @@ suite("Loomy usage_json 归一与增量游标", () => {
     }
   });
 
-  test("usage_json 为 null / 损坏的行跳过；旧行 UPDATE 后仍能在增量里读到", () => {
+  await t.test("usage_json 为 null / 损坏的行跳过；旧行 UPDATE 后仍能在增量里读到", () => {
     const { dir, dbPath, db } = fixture();
     try {
       addMessage(db, "m1", null);
@@ -109,7 +110,7 @@ suite("Loomy usage_json 归一与增量游标", () => {
     }
   });
 
-  test("identity 不匹配（库被重建）时全量重放，靠下游指纹去重", () => {
+  await t.test("identity 不匹配（库被重建）时全量重放，靠下游指纹去重", () => {
     const { dir, dbPath, db } = fixture();
     try {
       addMessage(db, "m1", { inputTokens: 10, outputTokens: 1 });
