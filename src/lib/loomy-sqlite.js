@@ -163,9 +163,24 @@ function readLoomySqliteMessagesIncremental(dbPath, previousCursor = null) {
   };
 }
 
+// 老库与新库共用 source="loomy" 但游标命名空间不同。迁移时同一条消息可能
+// 同时出现在两个库里；把老索引并入新命名空间，parseOpencodeDbIncremental
+// 才能用 messageKey/fingerprint 判出「已计过」。老游标本身保持不变。
+function mergeLoomyDedupeIndex(cursors) {
+  if (!cursors || typeof cursors !== "object") return cursors;
+  const legacy = cursors.loomy;
+  if (!legacy || typeof legacy !== "object") return cursors;
+  const current = cursors.loomySqlite && typeof cursors.loomySqlite === "object" ? cursors.loomySqlite : {};
+  const legacyMessages = legacy.messages && typeof legacy.messages === "object" ? legacy.messages : {};
+  const currentMessages = current.messages && typeof current.messages === "object" ? current.messages : {};
+  cursors.loomySqlite = { ...current, messages: { ...legacyMessages, ...currentMessages } };
+  return cursors;
+}
+
 module.exports = {
   CURSOR_VERSION,
   resolveLoomySqlitePaths,
   readLoomySqliteMessagesIncremental,
   loomySqliteIdentity,
+  mergeLoomyDedupeIndex,
 };

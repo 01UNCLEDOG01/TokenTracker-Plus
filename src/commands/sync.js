@@ -15,7 +15,7 @@ const { resolveDumateDbPaths, parseDumateIncremental } = require("../lib/dumate"
 const { resolveRaccoonOfficeSessionFiles, parseRaccoonIncremental } = require("../lib/raccoon-office-usage");
 const { streamQueueRewrite, streamQueueRead, streamQueueReadLines, streamQueueScan, streamQueueSome } = require("../lib/queue-stream-rewrite");
 const { resolveLoomyDbPaths } = require("../lib/loomy-paths");
-const { resolveLoomySqlitePaths, readLoomySqliteMessagesIncremental } = require("../lib/loomy-sqlite");
+const { resolveLoomySqlitePaths, readLoomySqliteMessagesIncremental, mergeLoomyDedupeIndex } = require("../lib/loomy-sqlite");
 const { resolveTeleagentDbPaths } = require("../lib/teleagent-paths");
 const wsl = require("../lib/wsl-probe");
 const {
@@ -1711,6 +1711,8 @@ async function cmdSync(argv, context = {}) {
       const sqlitePaths = resolveLoomySqlitePaths({ env: process.env, home, platform: process.platform });
       if (sqlitePaths.length > 0) {
         try {
+          // 老库与新库的去重索引必须合并，否则迁移期同一条消息会被计两次。
+          mergeLoomyDedupeIndex(cursors);
           for (const sqlitePath of sqlitePaths) {
             const dbRead = readLoomySqliteMessagesIncremental(sqlitePath, cursors?.loomySqlite?.dbCursor);
             if (dbRead.messages.length === 0 && !dbRead.cursor) continue;

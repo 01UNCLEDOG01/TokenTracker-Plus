@@ -18,6 +18,7 @@ const {
   CURSOR_VERSION,
   resolveLoomySqlitePaths,
   readLoomySqliteMessagesIncremental,
+  mergeLoomyDedupeIndex,
 } = require("../src/lib/loomy-sqlite");
 
 // 全部用 db.exec（语句会立即结束），不留下 prepared statement 句柄，
@@ -43,6 +44,19 @@ function cleanup(dir, db) {
   try { db.close(); } catch {}
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
 }
+
+test("合并老 loomy 去重索引，同名新键以新库为准，老游标不被改写", () => {
+  const cursors = {
+    loomy: { messages: { "s1|m1": { lastTotals: { input_tokens: 10 } }, "s1|m2": { lastTotals: { input_tokens: 20 } } }, dbCursor: { old: true } },
+    loomySqlite: { messages: { "s1|m1": { lastTotals: { input_tokens: 99 } } }, dbCursor: { sqlite: true } },
+  };
+  const legacySnapshot = JSON.stringify(cursors.loomy);
+  mergeLoomyDedupeIndex(cursors);
+  assert.deepEqual(Object.keys(cursors.loomySqlite.messages).sort(), ["s1|m1", "s1|m2"]);
+  assert.equal(cursors.loomySqlite.messages["s1|m1"].lastTotals.input_tokens, 99);
+  assert.equal(cursors.loomySqlite.dbCursor.sqlite, true);
+  assert.equal(JSON.stringify(cursors.loomy), legacySnapshot);
+});
 
 suite("Loomy 新版 SQLite 路径解析与老库分开", () => {
   test("LOOMY_SQLITE 显式文件优先，目录则补 loomy.sqlite", () => {
