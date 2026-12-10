@@ -11,7 +11,7 @@ const { performance } = require("node:perf_hooks");
 const { loadReadModel, defaultReadModelPath } = require("../src/lib/usage-read-model");
 const { buildUsageShadowRollups, NUMBER_FIELDS } = require("../src/lib/usage-shadow-rollups");
 const { classifyShadowDiffs } = require("../src/lib/usage-shadow-classify");
-const { computeRowCost, foldTraeRowCost } = require("../src/lib/local-api");
+const { computeRowCost, foldTraeRowCost, primeTraeFoldState } = require("../src/lib/local-api");
 
 // 与线上按日聚合完全同款计价，避免影子报告里 cost 全是假红。
 function priceRow(row) {
@@ -97,6 +97,12 @@ async function main() {
     .sort();
   const lo = options.from || allDays[0] || "";
   const hi = options.to || allDays[allDays.length - 1] || "";
+  // foldTraeRowCost reads an async evidence pool through a sync accessor.
+  // Prime it before the first priceRow call, otherwise this short-lived CLI
+  // reports the unprimed ceiling cost even though it calls the same fold fn.
+  const traePrimeStart = performance.now();
+  await primeTraeFoldState({ force: true });
+  report.traeFold = { primedMs: Math.round(performance.now() - traePrimeStart) };
   const rollStart = performance.now();
   const rollups = buildUsageShadowRollups(
     loaded.rows,
@@ -159,7 +165,11 @@ async function main() {
     }
     const a = Number(shadowSources.get(source)?.total_tokens) || 0;
     const b = Number(liveSources.get(source)?.total_tokens) || 0;
-    if (a !== b) report.sourceDeltas.push({ source, shadow: a, live: b, delta: a - b, fieldDeltas });
+    // Cost-only revisions (same tokens, different pricing/TRAE fold) must be
+    // present for summary cost attribution too.
+    if (Object.keys(fieldDeltas).length) {
+      report.sourceDeltas.push({ source, shadow: a, live: b, delta: a - b, fieldDeltas });
+    }
   }
   report.sourceDeltas.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
   report.sessionIndex = { rows: rollups.sessions.length, noSession: rollups.counts.noSession };

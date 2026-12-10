@@ -4,7 +4,8 @@
 // 其余一律判真差异。这里不做任何主路径读写入口，只有纯函数。
 
 const DERIVED_SOURCES = new Set(["astudio", "trae", "trae-cn", "joycode"]);
-const TOLERANCE = 1; // token 整数；金额也按 1 元阈值，避免浮点噪声
+const TOKEN_TOLERANCE = 1; // token 整数
+const COST_TOLERANCE = 1e-6; // 金额只容忍浮点噪声，不能用 1 美元掩盖真实差额
 
 // 模型别名证据源自 src/lib/pricing/curated-overrides.json 的 DeepSeek 系列别名：
 // 队列里的 dfmodel / dfmodel（估算）在线上会归并到 DeepSeek-* 模型行。
@@ -24,8 +25,16 @@ function deltaFor(report, field, sources = null) {
   }, 0);
 }
 
-function close(a, b) {
-  return Math.abs(Number(a) - Number(b)) <= TOLERANCE;
+function close(a, b, field = "") {
+  const tolerance = field === "total_cost_usd" ? COST_TOLERANCE : TOKEN_TOLERANCE;
+  return Math.abs(Number(a) - Number(b)) <= tolerance;
+}
+
+function hasNonDerivedDelta(entries, field) {
+  const tolerance = field === "total_cost_usd" ? COST_TOLERANCE : TOKEN_TOLERANCE;
+  return (entries || []).some((entry) =>
+    !isDerivedSource(entry.source)
+    && Math.abs(Number(entry?.fieldDeltas?.[field]) || 0) > tolerance);
 }
 
 function markExpected(diff, reason) {
@@ -44,16 +53,10 @@ function classifyShadowDiffs(report) {
     diff.expected = false;
     delete diff.reason;
 
-    // 金额：先扣掉派生来源的 cost 差额，剩余必须为零；不再无条件豁免。
-    if (diff.field === "total_cost_usd") {
-      const explained = deltaFor(report, "total_cost_usd", isDerivedSource);
-      if (close(diff.delta, explained)) markExpected(diff, "derived source cost difference");
-      continue;
-    }
-
     if (diff.label === "summary.totals") {
+      if (hasNonDerivedDelta(report.sourceDeltas, diff.field)) continue;
       const explained = deltaFor(report, diff.field, isDerivedSource);
-      if (close(diff.delta, explained)) markExpected(diff, `derived source field difference: ${diff.field}`);
+      if (close(diff.delta, explained, diff.field)) markExpected(diff, `derived source field difference: ${diff.field}`);
       continue;
     }
 
@@ -61,22 +64,22 @@ function classifyShadowDiffs(report) {
       const day = diff.label.slice(6);
       const dayDeltas = Array.isArray(report.perDaySourceDeltas?.[day]) ? report.perDaySourceDeltas[day] : [];
       // 硬门槛：队列自身来源（codex/claude/gemini…）不允许靠其它来源抵消。
-      const bad = dayDeltas.find((entry) => !isDerivedSource(entry.source) && Math.abs(Number(entry?.fieldDeltas?.[diff.field]) || 0) > TOLERANCE);
-      if (bad) continue; // 保持 real
+      if (hasNonDerivedDelta(dayDeltas, diff.field)) continue; // 保持 real
       const explained = dayDeltas.reduce(
         (sum, entry) => sum + (isDerivedSource(entry.source) ? (Number(entry?.fieldDeltas?.[diff.field]) || 0) : 0),
         0,
       );
-      if (close(diff.delta, explained)) markExpected(diff, `derived sources per day: ${day}`);
+      if (close(diff.delta, explained, diff.field)) markExpected(diff, `derived sources per day: ${day}`);
       continue;
     }
 
     if (diff.label.startsWith("model:")) {
       const model = diff.label.slice(6);
+      if (hasNonDerivedDelta(report.sourceDeltas, diff.field)) continue;
       const matching = Array.isArray(report.sourceDeltas)
         ? report.sourceDeltas.find((entry) =>
             isDerivedSource(entry.source)
-            && close(entry?.fieldDeltas?.[diff.field], diff.delta))
+            && close(entry?.fieldDeltas?.[diff.field], diff.delta, diff.field))
         : null;
       if (matching) {
         markExpected(diff, `derived source correction: ${matching.source}`);

@@ -760,6 +760,20 @@ async function loadTraeFoldState() {
   const state = await readTraeEvidencePools();
   return state;
 }
+
+// CLI shadow/report processes exit before the stale-while-revalidate background
+// load finishes. Await the same evidence reader explicitly so their TRAE cost
+// parity check does not silently fold at the unprimed/ceiling value.
+async function primeTraeFoldState({ force = false, readEvidence = loadTraeFoldState } = {}) {
+  const now = Date.now();
+  if (!force && traeFoldByEdition && now - traeFoldLoadedAt < TRAE_FOLD_REFRESH_MS) {
+    return traeFoldByEdition;
+  }
+  const state = await readEvidence();
+  traeFoldByEdition = state;
+  traeFoldLoadedAt = Date.now();
+  return state;
+}
 function traeFoldMap() {
   const now = Date.now();
   if (traeFoldByEdition && now - traeFoldLoadedAt < TRAE_FOLD_REFRESH_MS) return traeFoldByEdition;
@@ -7461,6 +7475,7 @@ module.exports = {
   queueRowFoldKey,
   __setTraeFoldStateForTest,
   foldTraeRowCost,
+  primeTraeFoldState,
   resolveAllowedInsforgeBaseUrl,
   resolveQueuePath,
   // Exported for cross-consumer tests (pricing + native contract lock).

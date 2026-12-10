@@ -14,7 +14,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { computeRowCost, foldTraeRowCost, __setTraeFoldStateForTest } = require("../src/lib/local-api");
+const { computeRowCost, foldTraeRowCost, primeTraeFoldState, __setTraeFoldStateForTest } = require("../src/lib/local-api");
 const { resetPricingCacheForTest } = require("../src/lib/pricing");
 
 test.beforeEach(() => {
@@ -45,6 +45,18 @@ function row(overrides = {}) {
     ...overrides,
   };
 }
+
+test("primeTraeFoldState awaits the evidence pool before the first fold", async () => {
+  const pending = new Promise((resolve) => {
+    setTimeout(() => resolve({
+      "trae-cn": { byModel: { "deepseek-v4.1-flash": { hits: 952, volume: 1000 } }, recognizedRate: 0.966 },
+      trae: { byModel: {}, recognizedRate: 0 },
+    }), 25);
+  });
+  await primeTraeFoldState({ force: true, readEvidence: () => pending });
+  const r = row();
+  assert.ok(foldTraeRowCost(r, computeRowCost(r)) < computeRowCost(r));
+});
 
 test("a well-covered row keeps its computeRowCost cost untouched", () => {
   // September shape: the bucket's measured coverage is 90% — computeRowCost
