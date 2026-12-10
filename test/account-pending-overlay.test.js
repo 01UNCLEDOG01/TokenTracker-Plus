@@ -106,6 +106,41 @@ test("the summary payload gains the delta and nothing else", () => {
   assert.equal(payload.totals.total_tokens, before.totals.total_tokens + 50);
 });
 
+test("model-breakdown deltas stay under each row's own source", () => {
+  const payload = {
+    from: "2026-10-01",
+    to: "2026-10-31",
+    sources: [
+      {
+        source: "codely",
+        totals: { total_tokens: 1_000, total_cost_usd: "0" },
+        models: [{ model: "codely-basic", totals: { total_tokens: 1_000, total_cost_usd: "0" } }],
+      },
+      {
+        source: "antigravity",
+        totals: { total_tokens: 2_000, total_cost_usd: "0" },
+        models: [{ model: "gemini-4-hydrogen", totals: { total_tokens: 2_000, total_cost_usd: "0" } }],
+      },
+    ],
+  };
+
+  applyAccountViewPendingOverlay("tokentracker-account-model-breakdown", payload, {
+    now: fold([
+      queueRow("codely", "codely-basic", 180_000_000),
+      queueRow("antigravity", "gemini-4-hydrogen", 54_890_000),
+    ]),
+    atUpload: new Map(),
+    searchParams: PARAMS,
+  });
+
+  const bySource = new Map(payload.sources.map((entry) => [entry.source, entry]));
+  assert.equal(bySource.has("qoder-cn"), false, "non-Qoder deltas must not create a Qoder CN card");
+  assert.equal(bySource.get("codely").totals.total_tokens, 180_001_000);
+  assert.equal(bySource.get("antigravity").totals.total_tokens, 54_892_000);
+  assert.equal(bySource.get("codely").models[0].totals.total_tokens, 180_001_000);
+  assert.equal(bySource.get("antigravity").models[0].totals.total_tokens, 54_892_000);
+});
+
 test("an empty delta, a non-payload, and Map-less arguments leave the payload untouched", () => {
   const untouched = { totals: { total_tokens: 1_000 } };
   const snapshot = JSON.stringify(untouched);

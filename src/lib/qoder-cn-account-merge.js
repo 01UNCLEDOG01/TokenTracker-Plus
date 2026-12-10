@@ -74,8 +74,11 @@ function dayKeyOfHourStart(hourStart, offsetMinutes) {
 // tokens per Beijing day, and per model within that day, clipped to the window.
 // `rows` are already row-shaped; buildBuckets adapts the Qoder CN mirror rows
 // into them first. account-pending-overlay.js feeds this the same way.
-function buildBucketsFromRows(rows, { from, to, offsetMinutes }) {
+function buildBucketsFromRows(rows, { from, to, offsetMinutes, forceSource = "", groupBySource = false }) {
   const byDay = new Map();
+  // model-breakdown is the one view that must keep sources separate. Daily,
+  // summary and heatmap deliberately aggregate across sources.
+  const bySource = new Map();
   let grand = 0;
   let grandCost = 0;
   for (const row of rows || []) {
@@ -96,10 +99,21 @@ function buildBucketsFromRows(rows, { from, to, offsetMinutes }) {
     const model = String(row.model || "unknown");
     entry.models.set(model, addShaped(entry.models.get(model), row, cost));
     byDay.set(day, entry);
+
+    if (groupBySource) {
+      const source = String(forceSource || row.source || "unknown").trim().toLowerCase();
+      let sourceModels = bySource.get(source);
+      if (!sourceModels) {
+        sourceModels = new Map();
+        bySource.set(source, sourceModels);
+      }
+      sourceModels.set(model, addShaped(sourceModels.get(model), row, cost));
+    }
+
     grand += tokens;
     grandCost += cost;
   }
-  return { byDay, grand, grandCost };
+  return { byDay, bySource, grand, grandCost };
 }
 
 function buildBuckets(queueRows, options) {
@@ -280,36 +294,32 @@ function mergeHeatmap(payload, buckets) {
 function mergeModelBreakdown(payload, buckets) {
   const sources = Array.isArray(payload?.sources) ? payload.sources : null;
   if (!sources) return;
-  let entry = sources.find((s) => String(s?.source) === QODER_SOURCE);
-  if (!entry) {
-    entry = { source: QODER_SOURCE, source_scope: "local", totals: {}, models: [] };
-    for (const field of TOKEN_FIELDS) entry.totals[field] = 0;
-    entry.totals.total_cost_usd = "0";
-    sources.push(entry);
-  }
-  entry.totals = entry.totals || {};
-  entry.models = Array.isArray(entry.models) ? entry.models : [];
-  const perModel = new Map();
-  for (const dayEntry of buckets.byDay.values()) {
-    for (const [name, shaped] of dayEntry.models) {
-      perModel.set(name, addShaped(perModel.get(name), shaped));
+  for (const [sourceKey, perModel] of buckets.bySource || new Map()) {
+    let entry = sources.find((s) => String(s?.source || "").toLowerCase() === sourceKey);
+    if (!entry) {
+      entry = { source: sourceKey, source_scope: "local", totals: {}, models: [] };
+      for (const field of TOKEN_FIELDS) entry.totals[field] = 0;
+      entry.totals.total_cost_usd = "0";
+      sources.push(entry);
     }
-  }
-  for (const shaped of perModel.values()) {
-    for (const field of TOKEN_FIELDS) entry.totals[field] = num(entry.totals[field]) + num(shaped[field]);
-    entry.totals.total_cost_usd = money6(num(entry.totals.total_cost_usd) + num(shaped.total_cost_usd));
-  }
-  mergeModels(entry, perModel);
-  // mergeModels restates token fields only; add each model's read-time cost
-  // after the rows exist (fresh rows start at "0").
-  for (const [name, shaped] of perModel) {
-    const row = entry.models.find((m) => (m?.model_id || m?.model) === name);
-    if (row) {
-      row.totals = row.totals || {};
-      addCostToContainer(row.totals, num(shaped.total_cost_usd));
+    entry.totals = entry.totals || {};
+    entry.models = Array.isArray(entry.models) ? entry.models : [];
+    for (const shaped of perModel.values()) {
+      for (const field of TOKEN_FIELDS) entry.totals[field] = num(entry.totals[field]) + num(shaped[field]);
+      entry.totals.total_cost_usd = money6(num(entry.totals.total_cost_usd) + num(shaped.total_cost_usd));
     }
+    mergeModels(entry, perModel);
+    // mergeModels restates token fields only; add each model's read-time cost
+    // after the rows exist (fresh rows start at "0").
+    for (const [name, shaped] of perModel) {
+      const row = entry.models.find((m) => (m?.model_id || m?.model) === name);
+      if (row) {
+        row.totals = row.totals || {};
+        addCostToContainer(row.totals, num(shaped.total_cost_usd));
+      }
+    }
+    entry.models.sort((a, b) => num(b?.totals?.total_tokens) - num(a?.totals?.total_tokens));
   }
-  entry.models.sort((a, b) => num(b?.totals?.total_tokens) - num(a?.totals?.total_tokens));
 }
 
 /**
@@ -335,6 +345,7 @@ function applyAccountViewQoderMerge(usageSlug, payload, { queueRows, searchParam
     rows: qoderCnEstimatedRows(Array.isArray(queueRows) ? queueRows : []),
     searchParams,
     offsetMinutes,
+    forceSource: QODER_SOURCE,
   });
 }
 
@@ -345,14 +356,21 @@ function applyAccountViewQoderMerge(usageSlug, payload, { queueRows, searchParam
  * (daily, monthly, hourly, heatmap, summary, model breakdown) stays in step
  * with the shapes it knows how to write into.
  */
-function applyAccountViewRowsMerge(usageSlug, payload, { rows, searchParams, offsetMinutes = 480 } = {}) {
+function applyAccountViewRowsMerge(usageSlug, payload, { rows, searchParams, offsetMinutes = 480, forceSource = "" } = {}) {
   try {
     if (!payload || typeof payload !== "object") return payload;
     const from = String(searchParams?.get("from") || payload.from || "");
     const to = String(searchParams?.get("to") || payload.to || "");
-    const buckets = buildBucketsFromRows(rows, { from, to, offsetMinutes });
+    const view = normalizeUsageSlug(usageSlug);
+    const buckets = buildBucketsFromRows(rows, {
+      from,
+      to,
+      offsetMinutes,
+      forceSource,
+      groupBySource: view === "tokentracker-usage-model-breakdown",
+    });
     if (!buckets.byDay.size) return payload;
-    switch (normalizeUsageSlug(usageSlug)) {
+    switch (view) {
       case "tokentracker-usage-model-breakdown": mergeModelBreakdown(payload, buckets); break;
       case "tokentracker-usage-daily": mergeDaily(payload, buckets); break;
       case "tokentracker-usage-monthly": mergeMonthly(payload, buckets); break;
