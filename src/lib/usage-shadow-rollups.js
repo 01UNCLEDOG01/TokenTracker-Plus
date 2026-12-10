@@ -24,6 +24,9 @@ function emptyTotals() {
 
 function addRow(acc, row, priceRow) {
   for (const field of NUMBER_FIELDS) {
+    // 线上按日聚合对金额只取 foldTraeRowCost(row, computeRowCost(row)) 一次；
+    // 行内 total_cost_usd 再加一次会双计，制造金额假红。
+    if (field === "total_cost_usd" && typeof priceRow === "function") continue;
     const raw = field === "billable_total_tokens" && row[field] == null ? row.total_tokens : row[field];
     acc[field] = (acc[field] || 0) + (Number(raw) || 0);
   }

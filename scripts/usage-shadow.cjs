@@ -10,6 +10,7 @@ const os = require("node:os");
 const { performance } = require("node:perf_hooks");
 const { loadReadModel, defaultReadModelPath } = require("../src/lib/usage-read-model");
 const { buildUsageShadowRollups, NUMBER_FIELDS } = require("../src/lib/usage-shadow-rollups");
+const { classifyShadowDiffs } = require("../src/lib/usage-shadow-classify");
 const { computeRowCost, foldTraeRowCost } = require("../src/lib/local-api");
 
 // 与线上按日聚合完全同款计价，避免影子报告里 cost 全是假红。
@@ -173,63 +174,29 @@ async function main() {
     liveByDaySource.set(day.day, new Map((b.sources || []).map((s) => [s.source, s.totals || {}])));
   }));
 
-  const windowFieldDelta = {};
-  for (const field of NUMBER_FIELDS) {
-    windowFieldDelta[field] = report.sourceDeltas.reduce((sum, d) => sum + (Number(d.fieldDeltas?.[field]) || 0), 0);
-  }
-  for (const diff of report.diffs) {
-    if (diff.field === "total_cost_usd") {
-      diff.expected = true;
-      diff.reason = "pricing revision / derived source cost (shadow uses current price catalog)";
-      continue;
+  // 逐日来源级差额：非派生来源必须自身为零，不能靠全窗口总额抵消。
+  report.perDaySourceDeltas = {};
+  for (const [day, liveSources] of liveByDaySource) {
+    const entries = [];
+    const sources = new Set([...liveSources.keys()]);
+    for (const key of rollups.byDaySource.keys()) {
+      if (key.startsWith(`${day}|`)) sources.add(key.slice(day.length + 1));
     }
-    if (diff.label === "summary.totals" && Math.abs(diff.delta - (windowFieldDelta[diff.field] || 0)) <= 1) {
-      diff.expected = true;
-      diff.reason = "derived sources absent from queue shadow (astudio/trae/joycode)";
-      continue;
-    }
-    if (diff.label.startsWith("daily:")) {
-      const day = diff.label.slice(6);
-      const liveSources = liveByDaySource.get(day);
-      if (liveSources) {
-        let expectedDelta = 0;
-        for (const key of rollups.byDaySource.keys()) {
-          if (!key.startsWith(`${day}|`)) continue;
-          const source = key.slice(day.length + 1);
-          expectedDelta += (Number(rollups.byDaySource.get(key)[diff.field]) || 0) - (Number(liveSources.get(source)?.[diff.field]) || 0);
-        }
-        for (const [source, totals] of liveSources) {
-          if (!rollups.byDaySource.has(`${day}|${source}`)) expectedDelta -= Number(totals?.[diff.field]) || 0;
-        }
-        if (Math.abs(diff.delta - expectedDelta) <= 1) {
-          diff.expected = true;
-          diff.reason = "derived sources absent from queue shadow (per-day attribution)";
-        }
+    for (const source of sources) {
+      const fieldDeltas = {};
+      for (const field of NUMBER_FIELDS) {
+        const a = Number(rollups.byDaySource.get(`${day}|${source}`)?.[field]) || 0;
+        const b = Number(liveSources.get(source)?.[field]) || 0;
+        if (a !== b) fieldDeltas[field] = a - b;
       }
-      continue;
+      if (Object.keys(fieldDeltas).length) entries.push({ source, fieldDeltas });
     }
-    const model = diff.label.startsWith("model:") ? diff.label.slice(6) : "";
-    // 线上对 TRAE 等来源做折算/模型重映射，影子只折原始队列行；
-    // 若某个模型字段的差额正好等于某来源的字段差额，就是这类预期修正。
-    const matchingSource = model && report.sourceDeltas.find(
-      (d) => Math.abs((Number(d.fieldDeltas?.[diff.field]) || 0) - diff.delta) <= 1,
-    );
-    if (matchingSource) {
-      diff.expected = true;
-      diff.reason = `derived source correction: ${matchingSource.source}`;
-      continue;
-    }
-    if (model && (report.modelCoverage.shadowOnly.includes(model) || report.modelCoverage.liveOnly.includes(model))) {
-      diff.expected = true;
-      diff.reason = "model set differs because derived sources are not in the queue shadow";
-    }
+    report.perDaySourceDeltas[day] = entries;
   }
-  report.realDiffs = report.diffs.filter((d) => !d.expected);
-  report.summary = {
-    total: report.diffs.length,
-    expected: report.diffs.length - report.realDiffs.length,
-    real: report.realDiffs.length,
-  };
+  const classified = classifyShadowDiffs(report);
+  report.realDiffs = classified.realDiffs;
+  report.expectedDiffs = classified.expectedDiffs;
+  report.summary = classified.summary;
 
   if (options.report) {
     const fs = require("node:fs");
