@@ -73,6 +73,7 @@ function buildUsageShadowRollups(rows, context = {}, options = {}) {
   const byDay = new Map();
   const byModel = new Map();
   const bySource = new Map();
+  const byDaySource = new Map();
   const bySession = new Map();
   let noHour = 0;
   let noSession = 0;
@@ -104,6 +105,15 @@ function buildUsageShadowRollups(rows, context = {}, options = {}) {
     }
     addRow(bySource.get(source), row, priceRow);
 
+    const daySourceKey = `${day}|${source}`;
+    if (!byDaySource.has(daySourceKey)) {
+      const acc = emptyTotals();
+      acc.day = day;
+      acc.source = source;
+      byDaySource.set(daySourceKey, acc);
+    }
+    addRow(byDaySource.get(daySourceKey), row, priceRow);
+
     const key = sessionKey(row);
     if (!key) {
       noSession += 1;
@@ -128,6 +138,7 @@ function buildUsageShadowRollups(rows, context = {}, options = {}) {
     daily: Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day)),
     models: Array.from(byModel.values()).sort((a, b) => a.model.localeCompare(b.model)),
     sources: Array.from(bySource.values()).sort((a, b) => a.source.localeCompare(b.source)),
+    byDaySource,
     sessions: Array.from(bySession.values()).sort((a, b) => a.key.localeCompare(b.key)),
     counts: { rows: seen, noHour, noSession, days: byDay.size, models: byModel.size, sources: bySource.size, sessions: bySession.size },
   };

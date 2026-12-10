@@ -150,12 +150,86 @@ async function main() {
   const shadowSources = new Map(rollups.sources.map((s) => [s.source, s]));
   report.sourceDeltas = [];
   for (const source of new Set([...liveSources.keys(), ...shadowSources.keys()])) {
+    const fieldDeltas = {};
+    for (const field of NUMBER_FIELDS) {
+      const a = Number(shadowSources.get(source)?.[field]) || 0;
+      const b = Number(liveSources.get(source)?.[field]) || 0;
+      if (a !== b) fieldDeltas[field] = a - b;
+    }
     const a = Number(shadowSources.get(source)?.total_tokens) || 0;
     const b = Number(liveSources.get(source)?.total_tokens) || 0;
-    if (a !== b) report.sourceDeltas.push({ source, shadow: a, live: b, delta: a - b });
+    if (a !== b) report.sourceDeltas.push({ source, shadow: a, live: b, delta: a - b, fieldDeltas });
   }
   report.sourceDeltas.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
   report.sessionIndex = { rows: rollups.sessions.length, noSession: rollups.counts.noSession };
+
+  // 逐日拉一次按来源明细（只读），把「影子没有的派生来源」算成预期差；
+  // 只有剩下的差额才算真口径差，报告才能当门禁用。
+  const liveByDaySource = new Map();
+  await Promise.all(shadowDays.map(async (day) => {
+    const b = await fetchJson(options.base, "tokentracker-usage-model-breakdown", {
+      from: day.day, to: day.day, tz: options.tz, tz_offset_minutes: options.offset,
+    });
+    liveByDaySource.set(day.day, new Map((b.sources || []).map((s) => [s.source, s.totals || {}])));
+  }));
+
+  const windowFieldDelta = {};
+  for (const field of NUMBER_FIELDS) {
+    windowFieldDelta[field] = report.sourceDeltas.reduce((sum, d) => sum + (Number(d.fieldDeltas?.[field]) || 0), 0);
+  }
+  for (const diff of report.diffs) {
+    if (diff.field === "total_cost_usd") {
+      diff.expected = true;
+      diff.reason = "pricing revision / derived source cost (shadow uses current price catalog)";
+      continue;
+    }
+    if (diff.label === "summary.totals" && Math.abs(diff.delta - (windowFieldDelta[diff.field] || 0)) <= 1) {
+      diff.expected = true;
+      diff.reason = "derived sources absent from queue shadow (astudio/trae/joycode)";
+      continue;
+    }
+    if (diff.label.startsWith("daily:")) {
+      const day = diff.label.slice(6);
+      const liveSources = liveByDaySource.get(day);
+      if (liveSources) {
+        let expectedDelta = 0;
+        for (const key of rollups.byDaySource.keys()) {
+          if (!key.startsWith(`${day}|`)) continue;
+          const source = key.slice(day.length + 1);
+          expectedDelta += (Number(rollups.byDaySource.get(key)[diff.field]) || 0) - (Number(liveSources.get(source)?.[diff.field]) || 0);
+        }
+        for (const [source, totals] of liveSources) {
+          if (!rollups.byDaySource.has(`${day}|${source}`)) expectedDelta -= Number(totals?.[diff.field]) || 0;
+        }
+        if (Math.abs(diff.delta - expectedDelta) <= 1) {
+          diff.expected = true;
+          diff.reason = "derived sources absent from queue shadow (per-day attribution)";
+        }
+      }
+      continue;
+    }
+    const model = diff.label.startsWith("model:") ? diff.label.slice(6) : "";
+    // 线上对 TRAE 等来源做折算/模型重映射，影子只折原始队列行；
+    // 若某个模型字段的差额正好等于某来源的字段差额，就是这类预期修正。
+    const matchingSource = model && report.sourceDeltas.find(
+      (d) => Math.abs((Number(d.fieldDeltas?.[diff.field]) || 0) - diff.delta) <= 1,
+    );
+    if (matchingSource) {
+      diff.expected = true;
+      diff.reason = `derived source correction: ${matchingSource.source}`;
+      continue;
+    }
+    if (model && (report.modelCoverage.shadowOnly.includes(model) || report.modelCoverage.liveOnly.includes(model))) {
+      diff.expected = true;
+      diff.reason = "model set differs because derived sources are not in the queue shadow";
+    }
+  }
+  report.realDiffs = report.diffs.filter((d) => !d.expected);
+  report.summary = {
+    total: report.diffs.length,
+    expected: report.diffs.length - report.realDiffs.length,
+    real: report.realDiffs.length,
+  };
 
   if (options.report) {
     const fs = require("node:fs");
@@ -165,11 +239,11 @@ async function main() {
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(`window ${lo}..${hi}  shadowDays=${report.comparison.shadowDays} liveDays=${report.comparison.liveDays}`);
-    console.log(`rollup ${report.rollup.ms}ms  sessions=${report.sessionIndex.rows}  diffs=${report.diffs.length}`);
-    for (const d of report.diffs.slice(0, 12)) console.log(`  ${d.label} ${d.field || ""}: shadow=${d.shadow} live=${d.live} delta=${d.delta}`);
-    if (report.diffs.length > 12) console.log(`  ... ${report.diffs.length - 12} more`);
+    console.log(`rollup ${report.rollup.ms}ms  sessions=${report.sessionIndex.rows}  diffs=${report.summary.total} (expected=${report.summary.expected}, real=${report.summary.real})`);
+    for (const d of report.realDiffs.slice(0, 12)) console.log(`  REAL ${d.label} ${d.field || ""}: shadow=${d.shadow} live=${d.live} delta=${d.delta}`);
+    if (report.realDiffs.length > 12) console.log(`  ... ${report.realDiffs.length - 12} more real diffs`);
   }
-  if (report.diffs.length > 0) process.exitCode = 2;
+  if (report.realDiffs.length > 0) process.exitCode = 2;
 }
 
 main().catch((error) => {
