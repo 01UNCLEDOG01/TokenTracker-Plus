@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, Gift, Globe, RefreshCw } from "lucide-react";
-import { Card } from "../../components";
+import { ChevronDown, Gift, Globe, RefreshCw, RotateCcw } from "lucide-react";
+import { Card, ConfirmModal } from "../../components";
 import { FadeIn } from "../../foundation/FadeIn.jsx";
 import { copy, getCopyLocale } from "../../../lib/copy";
 import { shortUsageDay } from "../../../lib/session-source-labels";
@@ -1420,7 +1420,9 @@ function renderProviderGroup(id, data, mode, expanded, onToggle, now = Date.now(
             <TodayCookieInput onSaved={onKeySaved} />
           </CollapsibleCredentialSection>
         ) : null}
-        {id === "opencodeGo" ? <OpenCodeGoSetupHint onSaved={onKeySaved} /> : null}
+        {id === "opencodeGo" ? (
+          <CollapsibleOpenCodeGoSetupHint key="opencode-go-unlinked" onSaved={onKeySaved} defaultExpanded />
+        ) : null}
         {id === "commandCode" ? <CommandCodeSetupHint /> : null}
         {id === "codingPlan" ? <ArkCodingPlanSetupHint /> : null}
         {id === "agentPlan" ? <ArkAgentPlanSetupHint /> : null}
@@ -1461,7 +1463,9 @@ function renderProviderGroup(id, data, mode, expanded, onToggle, now = Date.now(
         {id === "kiro"
           ? renderProviderExtra(PROVIDER_LIMIT_SPECS.kiro.extra, data)
           : null}
-        {id === "opencodeGo" ? <OpenCodeGoSetupHint onSaved={onKeySaved} /> : null}
+        {id === "opencodeGo" ? (
+          <CollapsibleOpenCodeGoSetupHint key="opencode-go-linked" onSaved={onKeySaved} />
+        ) : null}
         {id === "commandCode" ? <CommandCodeSetupHint /> : null}
         {id === "codingPlan" ? <ArkCodingPlanSetupHint /> : null}
         {id === "agentPlan" ? <ArkAgentPlanSetupHint /> : null}
@@ -2326,6 +2330,17 @@ function EnvCredentialNotice({ providerId, data, onSaved }) {
 // row plus a multi-line hint buried the quota bars the page exists for. The
 // form mounts lazily on expand; an unlinked card expands by default because
 // there the paste box IS the setup action, not decoration.
+// The setup guide is huge (four steps plus two credential forms), so it folds
+// like the other credential boxes. Only an unlinked card keeps it open: there
+// the guide is the setup action, matching qoder/gemini's defaultExpanded rule.
+function CollapsibleOpenCodeGoSetupHint({ onSaved, defaultExpanded = false }) {
+  return (
+    <CollapsibleCredentialSection labelKey="limits.opencodeGo.setupHint.toggle" defaultExpanded={defaultExpanded}>
+      <OpenCodeGoSetupHint onSaved={onSaved} />
+    </CollapsibleCredentialSection>
+  );
+}
+
 function CollapsibleCredentialSection({ labelKey, defaultExpanded = false, children }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   return (
@@ -2973,6 +2988,18 @@ function QoderCookieInput({ namespace = "cn", onSaved }) {
   );
 }
 
+// 明确的鉴权/订阅失效才自动取消勾选。003f85d72 曾把任何 error 都当作断连，
+// 12c8a1647 因「一次超时/429 就吃掉用户全部勾选」把它收窄到 configured=false；
+// 但像 OpenCode Go 403「subscription required」这种硬失效同样不会再回来，
+// 留下来的旧勾选会隐式占满 6 行名额，用户却看不到任何已勾的行。
+// 结构化标记优先，文案兜底只匹配明确的鉴权/额度失效，不含超时、限流、解析失败。
+const HARD_LIMIT_FAILURE_RE = /subscription required|not signed in|not entitled|api key is missing|invalid api key|(?:key|cookie|session|token) (?:is )?expired|unauthori[sz]ed|forbidden|re-?auth|\b401\b|\b403\b/i;
+function hasHardLimitFailure(provider) {
+  if (provider?.configured === false) return true;
+  if (provider?.auth_error === true || provider?.auth_action_required) return true;
+  return typeof provider?.error === "string" && HARD_LIMIT_FAILURE_RE.test(provider.error);
+}
+
 // OpenCode Go limits come from OpenCode's official authenticated usage API
 // (GET /zen/go/v1/usage, Bearer OPENCODE_GO_API_KEY) once the user subscribes.
 // The key is entered here and stored by the backend in a 0600 file — never in
@@ -2985,23 +3012,22 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
   // the six-row cap and would lock the picker. Prune it and persist the
   // pruned list — the pet then shows exactly what the checkboxes show.
   //
-  // Pruning needs POSITIVE evidence. A configured provider whose windows are
-  // momentarily absent (a failed refresh, a cached gap, a daily grant that has
-  // not landed yet) has not proven its row is gone — pruning on absence ate
-  // the user's picks on every partial refresh and silently rewrote the shared
-  // pet-prefs file. Providers without healthy window rows therefore protect
-  // their picked keys instead of surrendering them.
+  // Pruning needs POSITIVE evidence: an explicit hard auth/entitlement failure
+  // (see hasHardLimitFailure) or a healthy provider that no longer renders the
+  // row. A momentarily absent window (failed refresh, cached gap, daily grant
+  // not landed yet) is NOT proof — pruning on absence ate the user's picks on
+  // every partial refresh and silently rewrote the shared pet-prefs file.
   useEffect(() => {
     const known = new Set(WALLET_ROW_KEYS);
     const knownProviders = new Set(Object.keys(dataById));
     const unavailableProviders = new Set();
     const uncertainProviders = new Set();
     for (const [id, provider] of Object.entries(dataById)) {
-      // Only an explicit "not connected" is positive evidence that the row is
-      // gone. A failed refresh, cached gap, 429 or expired session is NOT —
-      // pruning on those silently ate the user's pet picks on every partial
-      // refresh. Keep those picks (see the note above this effect).
-      if (provider?.configured === false) {
+      // A hard auth/entitlement failure is positive evidence: the row cannot
+      // come back without the user fixing credentials, so its stale pick must
+      // not keep occupying a slot. A generic error (timeout, 429, parse) is
+      // NOT — keep those picks (see the note above this effect).
+      if (hasHardLimitFailure(provider)) {
         unavailableProviders.add(id);
         continue;
       }
@@ -3040,6 +3066,10 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
         return known.has(key);
       });
       if (pruned.length === prev.length) return prev;
+      // A prune is a local write too: the mount-time remote read must not be
+      // allowed to restore the very keys we just removed (its GET can return
+      // after our POST was issued but before the server applied it).
+      petLimitLocallyWrittenRef.current = true;
       return writePetLimitSelection(pruned);
     });
   }, [dataById.claude, dataById.codex, dataById.cursor, dataById.gemini, dataById.kimi, dataById.kiro, dataById.grok, dataById.antigravity, dataById.apigoto, dataById.sensenova, dataById.copilot, dataById.zcode, dataById.opencodeGo, dataById.commandCode, dataById.qoder, dataById.qoderCn, dataById.codingPlan, dataById.agentPlan, dataById.devin, dataById.workbuddy, dataById.workbuddyAi, dataById.minimax, dataById.trae, dataById.traeMain, dataById.codearts, dataById.agentRouter, dataById.opendesign, dataById.mistral, dataById.openaiCredits, dataById.minimaxCode, dataById.raccoon, dataById.hark, dataById.todayCn, dataById.teleagent, dataById.astudio]);
@@ -3051,13 +3081,16 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
   const [now, setNow] = useState(() => Date.now());
   // 宠物悬浮窗勾选：默认 null（走前 6 行），一旦勾过就按 localStorage 的列表来。
   const [petLimitRows, setPetLimitRows] = useState(() => readPetLimitSelection() || []);
+  const [petLimitResetOpen, setPetLimitResetOpen] = useState(false);
   // 勾选的权威存储在本地 API（宠物窗口是另一个 WebView2 profile，读不到本窗口
   // localStorage），挂载时对齐一次：远端有值就采纳，远端为空且本窗口存过旧的
   // 勾选就把它迁移上去——升级后第一次打开限额页，悬浮卡即可接上原选择。
+  // 挂载读取若晚于用户操作返回，就不能用旧值盖掉刚刚的勾选/重置。
+  const petLimitLocallyWrittenRef = useRef(false);
   useEffect(() => {
     let alive = true;
     fetchPetLimitSelectionRemote().then((remote) => {
-      if (!alive) return;
+      if (!alive || petLimitLocallyWrittenRef.current) return;
       if (remote !== null) {
         // [] = the user unchecked everything: adopt it, do not resurrect the
         // window's stale localStorage copy.
@@ -3072,10 +3105,18 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
     };
   }, []);
   const togglePetLimitRow = useCallback((providerId, rowKey) => {
+    petLimitLocallyWrittenRef.current = true;
     setPetLimitRows((prev) => {
       const { list } = togglePetLimitSelection(prev, petLimitRowKey(providerId, rowKey));
       return writePetLimitSelection(list);
     });
+  }, []);
+  // 空数组是显式的「一行都不显示」（null 才会回落默认行），清空后调用方
+  // 从零重新勾选；writePetLimitSelection 会同时通知宠物窗口和本地 API。
+  const resetPetLimitRows = useCallback(() => {
+    petLimitLocallyWrittenRef.current = true;
+    setPetLimitRows(writePetLimitSelection([]));
+    setPetLimitResetOpen(false);
   }, []);
   const effectiveOrder = [...new Set((Array.isArray(order) && order.length > 0 ? order : DEFAULT_ORDER)
     .map((id) => id))];
@@ -3136,12 +3177,34 @@ export function UsageLimitsPanel({ claude, codex, cursor, gemini, kimi, kiro, gr
           className="flex flex-col gap-3"
           style={labelWidth > 0 ? { "--tt-limits-label-w": `${labelWidth}px` } : undefined}
         >
-          <h3 className="text-sm font-medium text-oai-gray-500 dark:text-oai-gray-300 uppercase tracking-wide">
-            {copy("limits.panel.title")}{copy("limits.panel.mode_separator")}{modeLabel}
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-medium text-oai-gray-500 dark:text-oai-gray-300 uppercase tracking-wide">
+              {copy("limits.panel.title")}{copy("limits.panel.mode_separator")}{modeLabel}
+            </h3>
+            <button
+              type="button"
+              data-pet-limit-reset=""
+              onClick={() => setPetLimitResetOpen(true)}
+              title={copy("limits.pet.reset_hint")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-oai-gray-500 transition-colors hover:bg-oai-gray-100 hover:text-oai-gray-800 dark:text-oai-gray-400 dark:hover:bg-oai-gray-800 dark:hover:text-oai-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oai-brand-500"
+            >
+              <RotateCcw size={12} aria-hidden />
+              {copy("limits.pet.reset_button")}
+            </button>
+          </div>
           {groups.length > 0 ? groups : <StatusLine>{copy("limits.status.all_hidden")}</StatusLine>}
         </div>
       </Card>
+      <ConfirmModal
+        open={petLimitResetOpen}
+        title={copy("limits.pet.reset_title")}
+        description={copy("limits.pet.reset_desc")}
+        confirmLabel={copy("limits.pet.reset_confirm")}
+        cancelLabel={copy("shared.action.cancel")}
+        destructive
+        onConfirm={resetPetLimitRows}
+        onCancel={() => setPetLimitResetOpen(false)}
+      />
     </FadeIn>
   );
 }

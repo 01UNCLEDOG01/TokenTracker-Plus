@@ -869,6 +869,11 @@ limits.cookieToggle.cookie,ui,LimitsPage,UsageLimitsPanel,cookieToggle_cookie,Co
 limits.cookieToggle.api,ui,LimitsPage,UsageLimitsPanel,cookieToggle_api,API credentials · click to expand,,active
 limits.pet.toggle_aria,ui,LimitsPage,UsageLimitsPanel,pet_toggle_aria,Show {{label}} in the pet hover card,,active
 limits.pet.toggle_hint,ui,LimitsPage,UsageLimitsPanel,pet_toggle_hint,Show in pet hover card (max 6),,active
+limits.pet.reset_button,ui,LimitsPage,UsageLimitsPanel,pet_reset_button,Reset picks,,active
+limits.pet.reset_hint,ui,LimitsPage,UsageLimitsPanel,pet_reset_hint,Clear every checked row on the pet hover card,,active
+limits.pet.reset_title,ui,LimitsPage,UsageLimitsPanel,pet_reset_title,Reset pet picks?,,active
+limits.pet.reset_desc,ui,LimitsPage,UsageLimitsPanel,pet_reset_desc,All checked rows will be cleared and the pet hover card will show no limits until you pick again.,,active
+limits.pet.reset_confirm,ui,LimitsPage,UsageLimitsPanel,pet_reset_confirm,Reset,,active
 limits.label.qoder_pool_plan,ui,LimitsPage,UsageLimitsPanel,qoder_pool_plan,Included,,active
 limits.label.qoder_pool_resource,ui,LimitsPage,UsageLimitsPanel,qoder_pool_resource,Resource pack,,active
 limits.label.qoder_pool_dedicated,ui,LimitsPage,UsageLimitsPanel,qoder_pool_dedicated,SOTA credits,,active
@@ -1333,6 +1338,7 @@ limits.label.qoder_cn_ultimate,ui,LimitsPage,UsageLimitsPanel,qoder_cn_ultimate,
 limits.qoder_calls.detail,ui,LimitsPage,UsageLimitsPanel,qoder_calls_detail,{{used}} / {{limit}} calls used · {{remaining}} left,,active
 limits.hover.expires_at,ui,LimitsPage,UsageLimitsPanel,hover_expires_at,Expires {{time}},,active
 limits.opencodeGo.setupHint.title,ui,LimitsPage,UsageLimitsPanel,opencode_go_hint_title,Connect OpenCode Go,,active
+limits.opencodeGo.setupHint.toggle,ui,LimitsPage,UsageLimitsPanel,opencode_go_hint_toggle,Connect OpenCode Go · click to expand,,active
 limits.opencodeGo.setupHint.subtitle,ui,LimitsPage,UsageLimitsPanel,opencode_go_hint_subtitle,Reads your OpenCode Go usage from the official API (opencode.ai/zen/go/v1/usage).,,active
 limits.opencodeGo.setupHint.step1,ui,LimitsPage,UsageLimitsPanel,opencode_go_hint_step1,Sign in at opencode.ai and subscribe to Go.,,active
 limits.opencodeGo.setupHint.cta,ui,LimitsPage,UsageLimitsPanel,opencode_go_hint_cta,Open opencode.ai,,active

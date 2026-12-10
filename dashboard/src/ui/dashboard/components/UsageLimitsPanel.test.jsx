@@ -1042,6 +1042,35 @@ describe("UsageLimitsPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("collapses the OpenCode Go setup hint until clicked", () => {
+    render(
+      <UsageLimitsPanel
+        order={["opencodeGo"]}
+        opencodeGo={{ configured: true, error: "OpenCode Go subscription required for this API key." }}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: copy("limits.opencodeGo.setupHint.toggle") });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(copy("limits.opencodeGo.setupHint.title"))).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: copy("limits.opencodeGo.setupHint.toggle") }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText(copy("limits.opencodeGo.setupHint.title"))).toBeInTheDocument();
+  });
+
+  it("re-collapses the OpenCode Go hint when an unlinked card becomes an error card", () => {
+    const { rerender } = render(<UsageLimitsPanel order={["opencodeGo"]} opencodeGo={{ configured: false }} />);
+    const initial = screen.getByRole("button", { name: copy("limits.opencodeGo.setupHint.toggle") });
+    expect(initial.getAttribute("aria-expanded")).toBe("true");
+    rerender(
+      <UsageLimitsPanel
+        order={["opencodeGo"]}
+        opencodeGo={{ configured: true, error: "OpenCode Go subscription required for this API key." }}
+      />,
+    );
+    expect(screen.getByRole("button", { name: copy("limits.opencodeGo.setupHint.toggle") }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(copy("limits.opencodeGo.setupHint.title"))).toBeNull();
+  });
+
   it("shows an inactive OpenCode Go status without rendering historical bars", () => {
     render(
       <UsageLimitsPanel
@@ -1916,6 +1945,86 @@ describe("QoderCookieInput", () => {
     window.localStorage.removeItem("tt.pet.limitRows");
   });
 
+  it("auto-unchecks a hard auth failure while protecting a transient error", async () => {
+    // 003f85d72 pruned on any error; 12c8a1647 narrowed it to configured=false,
+    // which left 403/subscription failures silently occupying picker slots.
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const picks = ["opencodeGo::5h", "opencodeGo::monthly", "codex::5h", "antigravity::gemini-5h"];
+    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(picks));
+    render(
+      <UsageLimitsPanel
+        order={["opencodeGo", "codex", "antigravity"]}
+        opencodeGo={{ configured: true, error: "OpenCode Go subscription required for this API key.", auth_error: true }}
+        codex={{ configured: true, primary_window: { used_percent: 10 }, secondary_window: { used_percent: 20 } }}
+        antigravity={{ configured: true, error: "refresh failed", quaternary_window: { used_percent: 30 } }}
+      />,
+    );
+
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(
+        ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+      );
+      expect(posts.length).toBeGreaterThan(0);
+      const rows = JSON.parse(posts[posts.length - 1][1].body).limitRows;
+      expect(rows).not.toContain("opencodeGo::5h");
+      expect(rows).not.toContain("opencodeGo::monthly");
+      expect(rows).toContain("codex::5h");
+      expect(rows).toContain("antigravity::gemini-5h");
+    });
+    // Stale hard-failure picks no longer eat slots, so the picker stays usable.
+    const checked = screen.getAllByRole("checkbox").filter((box) => box.checked);
+    const unchecked = screen.getAllByRole("checkbox").filter((box) => !box.checked);
+    expect(checked).toHaveLength(1);
+    expect(unchecked.length).toBeGreaterThan(0);
+    for (const box of unchecked) expect(box).not.toBeDisabled();
+    window.localStorage.removeItem("tt.pet.limitRows");
+  });
+
+  it("prunes an explicit 403 message even without a structured auth flag", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(["opencodeGo::5h"]));
+    render(
+      <UsageLimitsPanel
+        order={["opencodeGo"]}
+        opencodeGo={{ configured: true, error: "OpenCode Go usage API error 403" }}
+      />,
+    );
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(
+        ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+      );
+      expect(posts.length).toBeGreaterThan(0);
+      expect(JSON.parse(posts[posts.length - 1][1].body).limitRows).toEqual([]);
+    });
+    window.localStorage.removeItem("tt.pet.limitRows");
+  });
+
+  it("keeps picks for a 429 error even when the card renders no rows", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const picks = ["opencodeGo::5h", "codex::5h"];
+    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(picks));
+    render(
+      <UsageLimitsPanel
+        order={["opencodeGo", "codex"]}
+        opencodeGo={{ configured: true, error: "OpenCode Go usage API error 429" }}
+        codex={{ configured: true, primary_window: { used_percent: 10 } }}
+      />,
+    );
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const savePosts = fetchMock.mock.calls.filter(
+      ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+    );
+    expect(savePosts.length).toBeGreaterThan(0);
+    for (const [, options] of savePosts) {
+      expect(JSON.parse(options.body).limitRows).toEqual(picks);
+    }
+    expect(screen.getAllByRole("checkbox").filter((box) => box.checked)).toHaveLength(1);
+    window.localStorage.removeItem("tt.pet.limitRows");
+  });
+
   it("prunes explicitly unconnected providers and frees their six-row slots", async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", fetchMock);
@@ -1964,6 +2073,48 @@ describe("QoderCookieInput", () => {
     const unchecked = screen.getAllByRole("checkbox").filter((box) => !box.checked);
     expect(unchecked.length).toBeGreaterThan(0);
     for (const box of unchecked) expect(box).not.toBeDisabled();
+    window.localStorage.removeItem("tt.pet.limitRows");
+  });
+
+  it("resets every pet pick only after the confirm dialog is accepted", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ limitRows: ["codex::5h", "codex::7d", "antigravity::gemini-5h"] }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const picks = ["codex::5h", "codex::7d", "antigravity::gemini-5h"];
+    window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(picks));
+    render(
+      <UsageLimitsPanel
+        order={["codex", "antigravity"]}
+        codex={{ configured: true, primary_window: { used_percent: 10 }, secondary_window: { used_percent: 20 } }}
+        antigravity={{ configured: true, quaternary_window: { used_percent: 30 } }}
+      />,
+    );
+    const checked = () => screen.getAllByRole("checkbox").filter((box) => box.checked);
+    expect(checked()).toHaveLength(3);
+
+    const resetButton = screen.getByRole("button", { name: copy("limits.pet.reset_button") });
+    fireEvent.click(resetButton);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(copy("limits.pet.reset_title"))).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: copy("shared.action.cancel") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(JSON.parse(window.localStorage.getItem("tt.pet.limitRows"))).toEqual(picks);
+    expect(checked()).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: copy("limits.pet.reset_button") }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: copy("limits.pet.reset_confirm") }));
+    await waitFor(() => {
+      expect(JSON.parse(window.localStorage.getItem("tt.pet.limitRows"))).toEqual([]);
+      expect(checked()).toHaveLength(0);
+    });
+    const clearedPosts = fetchMock.mock.calls.filter(
+      ([url, options]) => url === "/functions/tokentracker-pet-prefs"
+        && options?.method === "POST"
+        && JSON.parse(options.body).limitRows.length === 0,
+    );
+    expect(clearedPosts.length).toBeGreaterThan(0);
     window.localStorage.removeItem("tt.pet.limitRows");
   });
 
