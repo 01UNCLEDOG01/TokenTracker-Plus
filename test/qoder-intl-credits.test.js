@@ -133,6 +133,22 @@ test("a 0-token credit row still carries its money through pricing", () => {
   }
 });
 
+test("persist:false scans credits without replacing the existing mirror", () => {
+  const { home, projects } = sandbox([usageRecord("2026-10-09T06:00:00.000Z", 1)]);
+  const mirrorFile = qoderIntlCreditMirrorFile({ home });
+  fs.mkdirSync(path.dirname(mirrorFile), { recursive: true });
+  fs.writeFileSync(mirrorFile, '{"sentinel":"intl-mirror"}\n', "utf8");
+  try {
+    const rows = qoderIntlCreditRows([], { projectsDir: projects, home, persist: false });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].credits, 1);
+    assert.equal(fs.readFileSync(mirrorFile, "utf8"), '{"sentinel":"intl-mirror"}\n');
+    assert.deepEqual(JSON.parse(fs.readFileSync(mirrorFile, "utf8")), { sentinel: "intl-mirror" });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("the mirror is reused until the transcript tree changes", () => {
   const { home, projects } = sandbox([usageRecord("2026-10-09T06:00:00.000Z", 1)]);
   try {

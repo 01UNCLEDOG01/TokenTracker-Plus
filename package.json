@@ -44,6 +44,7 @@
     "validate:perks": "node scripts/validate-perks-data.cjs",
     "report:perks": "node scripts/report-perks-audit.cjs",
     "read-model:shadow": "node scripts/read-model-shadow.cjs",
+    "session-index:shadow": "node scripts/session-index-shadow.cjs",
     "validate:about": "node scripts/validate-about-gate.cjs",
     "validate:copy": "node scripts/validate-copy-registry.cjs",
     "validate:locale": "node scripts/validate-locale-coverage.cjs",

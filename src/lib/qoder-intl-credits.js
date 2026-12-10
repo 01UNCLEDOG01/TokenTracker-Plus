@@ -371,7 +371,7 @@ function scanCredits(projectsDir, allRows, { home = os.homedir() } = {}) {
   return { rows, requests };
 }
 
-function qoderIntlCreditRows(allRows, { projectsDir, home = os.homedir() } = {}) {
+function qoderIntlCreditRows(allRows, { projectsDir, home = os.homedir(), persist = true } = {}) {
   if (!projectsDir) return [];
   let files;
   try { files = listJsonl(projectsDir); } catch { files = []; }
@@ -381,7 +381,7 @@ function qoderIntlCreditRows(allRows, { projectsDir, home = os.homedir() } = {})
   if (mirror && mirror.signature === signature) return qoderIntlFilterCovered(mirror.rows, allRows, { home });
   const scanned = scanCredits(projectsDir, allRows, { home });
   if (scanned.rows.length === 0) return qoderIntlFilterCovered(mirror?.rows || [], allRows, { home });
-  writeMirror({ version: QODER_INTL_MIRROR_VERSION, synced_at: new Date().toISOString(), signature, rows: scanned.rows }, { home });
+  if (persist) writeMirror({ version: QODER_INTL_MIRROR_VERSION, synced_at: new Date().toISOString(), signature, rows: scanned.rows }, { home });
   return qoderIntlFilterCovered(scanned.rows, allRows, { home });
 }
 

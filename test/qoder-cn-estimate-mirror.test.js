@@ -10,6 +10,7 @@ const {
   qoderCnEstimatedRows,
   qoderCnLimitsCacheFile,
   qoderCnEstimateMirrorFile,
+  qoderCnAnchorFile,
 } = require("../src/lib/qoder-cn-estimate");
 
 function sandbox(cacheBody) {
@@ -32,6 +33,61 @@ const healthy = {
     ],
   },
 };
+
+test("persist:false derives the same rows without writing the anchor or mirror", () => {
+  const home = sandbox({
+    ...healthy,
+    spend: {
+      ...healthy.spend,
+      daily: [
+        { date: "2026-10-01", messages: 120 },
+        { date: "2026-10-02", messages: 80 },
+      ],
+    },
+  });
+  const queueRows = [{
+    source: "qoder-cn",
+    model: "real-model",
+    hour_start: "2026-10-01T04:00:00.000Z",
+    total_tokens: 120 * 100,
+    input_tokens: 120 * 100,
+    cached_input_tokens: 0,
+    output_tokens: 0,
+  }];
+  const anchorFile = qoderCnAnchorFile({ home });
+  const mirrorFile = qoderCnEstimateMirrorFile({ home });
+  fs.writeFileSync(anchorFile, '{"sentinel":"anchor"}\n', "utf8");
+  fs.writeFileSync(mirrorFile, '{"sentinel":"mirror"}\n', "utf8");
+  const before = new Map([anchorFile, mirrorFile].map((file) => {
+    const stat = fs.statSync(file, { bigint: true });
+    return [file, { text: fs.readFileSync(file, "utf8"), mtimeNs: stat.mtimeNs.toString(), size: Number(stat.size) }];
+  }));
+  try {
+    const persisted = qoderCnEstimatedRows(queueRows, { home });
+    assert.ok(persisted.length > 0, "the control run reaches the derivation");
+    const persistedMirror = JSON.parse(fs.readFileSync(mirrorFile, "utf8"));
+    assert.ok(Array.isArray(persistedMirror.rows), "default behavior still writes a real mirror");
+
+    fs.writeFileSync(anchorFile, before.get(anchorFile).text, "utf8");
+    fs.writeFileSync(mirrorFile, before.get(mirrorFile).text, "utf8");
+    const readonlyBefore = new Map([anchorFile, mirrorFile].map((file) => {
+      const stat = fs.statSync(file, { bigint: true });
+      return [file, { mtimeNs: stat.mtimeNs.toString(), size: Number(stat.size) }];
+    }));
+    const rows = qoderCnEstimatedRows(queueRows, { home, persist: false });
+    assert.deepEqual(rows, persisted);
+    for (const file of [anchorFile, mirrorFile]) {
+      const stat = fs.statSync(file, { bigint: true });
+      assert.equal(fs.readFileSync(file, "utf8"), before.get(file).text, `${path.basename(file)} content unchanged`);
+      assert.equal(stat.size, readonlyBefore.get(file).size, `${path.basename(file)} size unchanged`);
+      assert.equal(stat.mtimeNs.toString(), readonlyBefore.get(file).mtimeNs, `${path.basename(file)} mtime unchanged`);
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(anchorFile, "utf8")), { sentinel: "anchor" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(mirrorFile, "utf8")), { sentinel: "mirror" });
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("a warm limits cache writes the mirror", () => {
   const home = sandbox(healthy);

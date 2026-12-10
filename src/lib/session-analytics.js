@@ -6305,16 +6305,20 @@ function hasScopedSessionBrowserUsage(row) {
     isRunningAntigravitySession(row);
 }
 
-function listSessionsForBrowser(sessions, { from = "", to = "", limit = 0, timeZone, offsetMinutes } = {}) {
-  const context = sessionDayContext({ timeZone, offsetMinutes });
-  const filtered = annotateThreadUsage(mergeSessionFragments(sessions)
+function buildMergedSessionIndex(sessions) {
+  return mergeSessionFragments(sessions)
     // Only sessions that actually spent tokens are worth listing. This drops
     // two kinds of noise: non-session logs under ~/.claude/projects
     // (skill-injections.jsonl, journal.jsonl, …), and sessions abandoned before
     // the model replied. Both render as "unknown · 0 tokens · $0.00" rows with
     // no model, no cost and nothing to analyze. Credit-billed sources are
     // exempt: their zero is the honest number, not noise.
-    .filter(hasSessionBrowserUsage)
+    .filter(hasSessionBrowserUsage);
+}
+
+function projectMergedSessionIndex(mergedSessions, { from = "", to = "", limit = 0, timeZone, offsetMinutes } = {}) {
+  const context = sessionDayContext({ timeZone, offsetMinutes });
+  const filtered = annotateThreadUsage((mergedSessions || [])
     .filter((row) => withinDayRange(row, from, to, context))
     .map((row) => scopeSessionUsage(row, from, to, context))
     .filter(hasScopedSessionBrowserUsage));
@@ -6325,8 +6329,18 @@ function listSessionsForBrowser(sessions, { from = "", to = "", limit = 0, timeZ
     available: filtered.length > 0,
     session_count: filtered.length,
     returned_count: limited.length,
-    skipped_files: finite(sessions?.skippedFiles),
     sessions: limited.map(toSessionBrowserRow),
+  };
+}
+
+function listSessionsForBrowser(sessions, options = {}) {
+  const { from = "", to = "", limit = 0, timeZone, offsetMinutes } = options;
+  const projected = projectMergedSessionIndex(buildMergedSessionIndex(sessions), {
+    from, to, limit, timeZone, offsetMinutes,
+  });
+  return {
+    ...projected,
+    skipped_files: finite(sessions?.skippedFiles),
     provenance: {
       source: "local-session-log",
       confidence: "observed",
@@ -6405,6 +6419,8 @@ module.exports = {
   buildSessionAnalytics,
   summarizeSessions,
   listSessionsForBrowser,
+  buildMergedSessionIndex,
+  projectMergedSessionIndex,
   createSessionSpeedProjection,
   resumeCommandFor,
   sessionsToCsv,

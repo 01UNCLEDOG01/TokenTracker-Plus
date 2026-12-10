@@ -295,7 +295,7 @@ function readQoderCnAnchor({ home = os.homedir() } = {}) {
   }
 }
 
-function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
+function qoderCnEstimatedRows(allRows, { home = os.homedir(), persist = true } = {}) {
   const spend = readQoderCnSpend({ home });
   // KI-030 standard 5: the official 10-21/10-22 duplicates must never enter
   // the ledger; dedupe before any day is turned into a queue row.
@@ -368,7 +368,7 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
   }
   // Persist only a genuinely local anchor; a fork-default result must never
   // clobber a local sidecar written by an earlier run with a warm cache.
-  if (anchor.source === "local-queue") {
+  if (persist && anchor.source === "local-queue") {
     try {
       const tmp = qoderCnAnchorFile({ home }) + ".tmp";
       fs.writeFileSync(tmp, JSON.stringify(anchor), "utf8");
@@ -468,7 +468,7 @@ function qoderCnEstimatedRows(allRows, { home = os.homedir() } = {}) {
     rows.sort((a, b) => String(a.hour_start).localeCompare(String(b.hour_start))
       || String(a.model).localeCompare(String(b.model)));
   }
-  writeQoderCnEstimateMirror(rows, { home });
+  if (persist) writeQoderCnEstimateMirror(rows, { home });
   return rows;
 }
 
