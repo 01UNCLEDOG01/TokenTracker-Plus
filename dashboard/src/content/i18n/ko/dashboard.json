@@ -469,7 +469,7 @@
   "achievements.badge.weekend_warrior.name": "주말 전사",
   "achievements.badge.weekend_warrior.desc": "토요일과 일요일에도 계속 개발하세요.",
   "achievements.badge.momentum.name": "모멘텀",
-  "achievements.badge.momentum.desc": "주간 사용량을 전주 대비 크게 늘리세요.",
+  "achievements.badge.momentum.desc": "이번 주 사용량이 지난주 대비 몇 배인지 — 2배면 브론즈(증가율 아님).",
   "achievements.badge.polyglot.name": "모델 폴리글랏",
   "achievements.badge.polyglot.desc": "다양한 모델을 자유자재로 다루세요.",
   "achievements.badge.trendsetter.name": "트렌드세터",

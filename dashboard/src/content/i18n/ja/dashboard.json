@@ -469,7 +469,7 @@
   "achievements.badge.weekend_warrior.name": "週末戦士",
   "achievements.badge.weekend_warrior.desc": "土日も開発を続けよう。",
   "achievements.badge.momentum.name": "モメンタム",
-  "achievements.badge.momentum.desc": "週間使用量を前週から大きく伸ばす。",
+  "achievements.badge.momentum.desc": "今週の使用量が前週の何倍か——2 倍でブロンズ（増加率ではありません）。",
   "achievements.badge.polyglot.name": "モデルポリグロット",
   "achievements.badge.polyglot.desc": "多種多様なモデルを使いこなす。",
   "achievements.badge.trendsetter.name": "トレンドセッター",

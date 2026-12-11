@@ -1476,7 +1476,7 @@ achievements.badge.streak.desc,dashboard,*,BadgeDetailModal,streak_desc,Keep an 
 achievements.badge.weekend_warrior.name,dashboard,*,AchievementsSection,weekend_warrior_name,Weekend Warrior,,active
 achievements.badge.weekend_warrior.desc,dashboard,*,BadgeDetailModal,weekend_warrior_desc,Keep shipping on Saturdays and Sundays.,,active
 achievements.badge.momentum.name,dashboard,*,AchievementsSection,momentum_name,Momentum,,active
-achievements.badge.momentum.desc,dashboard,*,BadgeDetailModal,momentum_desc,Multiply your weekly usage over the previous week.,,active
+achievements.badge.momentum.desc,dashboard,*,BadgeDetailModal,momentum_desc,This week's usage divided by last week's — 2× is bronze (a multiplier, not a growth percentage).,,active
 achievements.badge.polyglot.name,dashboard,*,AchievementsSection,polyglot_name,Model Polyglot,,active
 achievements.badge.polyglot.desc,dashboard,*,BadgeDetailModal,polyglot_desc,Put many different models to work.,,active
 achievements.badge.trendsetter.name,dashboard,*,AchievementsSection,trendsetter_name,Trendsetter,,active

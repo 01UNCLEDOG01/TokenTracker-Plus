@@ -472,7 +472,7 @@
   "achievements.badge.weekend_warrior.name": "週末戰士",
   "achievements.badge.weekend_warrior.desc": "週六週日也堅持產出。",
   "achievements.badge.momentum.name": "勢頭",
-  "achievements.badge.momentum.desc": "週用量較上一週成倍增長。",
+  "achievements.badge.momentum.desc": "本週用量是上一週的多少倍——2 倍即青銅（算倍數，不是增幅）。",
   "achievements.badge.polyglot.name": "模型通",
   "achievements.badge.polyglot.desc": "驅使眾多不同的模型。",
   "achievements.badge.trendsetter.name": "嘗鮮先鋒",

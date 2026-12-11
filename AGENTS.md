@@ -46,6 +46,7 @@
 
 - **要站主拍板的事，必须用大白话写清楚**，否则站主看不懂、无法定夺。规则：①一句话说清「现在什么情况」；②列出可选项（一般 2–3 个），每个只写「对你意味着什么 / 代价 / 风险」；③明确给出我的推荐和理由；④不要用内部代号（B2b、P1、task-7…）当标题，也不要要求站主读代码或台账才能决策。
 - **GitHub 发版 token** 存在本机 `.env.local`（`GH_TOKEN` / `GITHUB_TOKEN`，已 gitignore，禁止提交/入库）。发版收尾用它建草稿 Release 并上传 dmg/zip：直接调 REST API（`api.github.com` + `uploads.github.com`）。token 若在聊天或日志里出现过，发版后提醒站主轮换。
+- **Supabase 运维凭据同理，先读文件再问人**（2026-12-12 站主令）：`SUPABASE_ACCESS_TOKEN`（`sbp_…`，用于 `supabase link` / `functions deploy`）与 `SUPABASE_DB_PASSWORD`（直连 pooler 跑运维 SQL）都放在 `.env.local` 末尾的「AI / CI 运维凭据」区块。接手时先读该文件；只有值确实为空时才请站主补一次，补完由 AI 写回文件，**不要每个会话重新索要**。每次 `supabase login` 会在控制台生成一个新的 `cli_…` LEGACY 令牌，所以优先用已落盘的 `SUPABASE_ACCESS_TOKEN`，不要反复登录制造垃圾令牌。
 ## 接手他人已提交交付的验收（2026-12-12 站主反馈后补充）
 - **验收前先取「已交付基线」**：他人已推的提交就是基线，`git fetch` 后对它单独验收，不要把自己的改动混进同一批测试再归因。
 - **共享 helper 的多条调用路径要分别验**：别人的修复常只覆盖其中一条（例如凭据刷新的 Supabase 路修了、通用路没修）。探针复现原缺陷后再看是否真闭环——**代码「看起来修了」不等于修好**，必须让原症状探针重跑一次。
