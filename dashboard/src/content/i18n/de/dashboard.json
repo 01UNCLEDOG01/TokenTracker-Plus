@@ -1,4 +1,13 @@
 {
+  "achievements.bond.title.shanhe_kaiwu": "Vier Netze vereint",
+  "achievements.badge.jiutian_cloud_catcher.name": "Jiutian-Wolkenfänger",
+  "achievements.badge.jiutian_cloud_catcher.desc": "Sammle Tokens mit Jiutian, JT-Coder, JT-Math und JT-DA von China Mobile.",
+  "achievements.badge.yuanjing_network.name": "Yuanjing-Netzweber",
+  "achievements.badge.yuanjing_network.desc": "Sammle Tokens mit den von China Unicom entwickelten Yuanjing-Modellen.",
+  "achievements.title.shanhe_kaiwu.name": "Gestalter des Landes",
+  "achievements.title.shanhe_kaiwu.tag": "Netze des Landes",
+  "achievements.title.shanhe_kaiwu.desc": "Vom Telekommunikationsnetz zur eigenen KI. Nutze Modelle aller drei Netzbetreiber und Huaweis.",
+  "achievements.title.shanhe_kaiwu.shortName": "Gestalter des Landes",
   "achievements.badge.pangu_dawn.name": "Pangus Anbruch",
   "achievements.badge.pangu_dawn.desc": "Sammle Tokens mit Huaweis Pangu- und openPangu-Modellen.",
   "achievements.badge.tianyi_stargazer.name": "Sternenpatrouille",

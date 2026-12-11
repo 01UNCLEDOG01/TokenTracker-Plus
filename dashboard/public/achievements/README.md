@@ -23,17 +23,22 @@ configured instance; this fork provides no cloud service.
 > threshold lives with the account-scoped Perks ledger in
 > \`dashboard/src/lib/perks-claims.mjs\`.
 
+The Jiutian Cloud Catcher and Yuanjing Network Weaver faces and the Landshaper
+crest use original generated illustrations with the same standard rim.
+
 ### New local badges
 
 | Badge | Condition | Bronze | Silver | Gold | Diamond |
 |---|---|---|---|---|---|
-| **Pangu’s Dawn** | Huawei Pangu and openPangu tokens | 1M | 10M | 100M | 1B |
-| **Star Patrol** | China Telecom Xing and TeleChat tokens | 1M | 10M | 100M | 1B |
-| **Ant Ling Chorus** | Ant Group Ling, Ring and Ming tokens | 1M | 10M | 100M | 1B |
-| **ERNIE in Ink** | Baidu ERNIE tokens | 1M | 10M | 100M | 1B |
+| **Pangu’s Dawn** | Huawei Pangu and openPangu tokens | 1M | 100M | 1B | 10B |
+| **Star Patrol** | China Telecom Xing and TeleChat tokens | 1M | 100M | 1B | 10B |
+| **Ant Ling Chorus** | Ant Group Ling, Ring and Ming tokens | 1M | 100M | 1B | 10B |
+| **ERNIE in Ink** | Baidu ERNIE tokens | 1M | 100M | 1B | 10B |
 | **One Clean Pass** | Days with an observed single-turn edit and no detected repeated request | 3 | 10 | 30 | 90 |
 | **Skill Toolbox** | Distinct Skills invoked twice or more in Claude Code logs | 2 | 5 | 10 | 20 |
 | **Vitrine Collector** | Retired Perks cards marked as collected, once per card | 1 | 3 | 6 | 9 |
+| **Jiutian Cloud Catcher** | China Mobile Jiutian, JT-Coder, JT-Math, and JT-DA tokens | 1M | 100M | 1B | 10B |
+| **Yuanjing Network Weaver** | China Unicom’s own Yuanjing tokens | 1M | 100M | 1B | 10B |
 
 ### Cloud badges
 

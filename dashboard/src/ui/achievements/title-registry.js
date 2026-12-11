@@ -39,6 +39,34 @@ import { badgeCopyKey } from "./badge-catalog";
 
 const TITLES_UNSORTED = [
   {
+    id: "shanhe_kaiwu",
+    difficulty: 2.04,
+    name: "山河开物",
+    en: "Landshaper",
+    desc: "从通信网络到自研模型，集齐三家运营商与华为的用量足迹。",
+    tag: "山河同脉",
+    bondName: "四路汇流",
+    art: "/achievements/titles/title-shanhe-kaiwu.png?v=1",
+    requiredBadges: [
+      { id: "pangu_dawn", name: "盘古开天", tier: 1, art: "/achievements/pangu-dawn.png?v=1" },
+      { id: "tianyi_stargazer", name: "天翼巡星", tier: 1, art: "/achievements/tianyi-stargazer.png?v=1" },
+      { id: "jiutian_cloud_catcher", name: "九天揽云", tier: 1, art: "/achievements/jiutian-cloud-catcher.png?v=1" },
+      { id: "yuanjing_network", name: "元景织网", tier: 1, art: "/achievements/yuanjing-network.png?v=1" },
+    ],
+    check: (badgeMap) => ["pangu_dawn", "tianyi_stargazer", "jiutian_cloud_catcher", "yuanjing_network"]
+      .every((id) => (badgeMap.get(id)?.tier || 0) >= 1),
+    reqText: "盘古开天(青铜) + 天翼巡星(青铜) + 九天揽云(青铜) + 元景织网(青铜)",
+    theme: {
+      text: "text-red-200",
+      bgGradient: "from-red-900/90 via-zinc-950 to-black",
+      border: "border-red-500/60",
+      glow: "shadow-lg shadow-red-600/30",
+      pillClass: "bg-red-900/80 text-red-200 border-red-500/50 shadow-red-600/20",
+      ring: "ring-red-400/50",
+      accentDot: "bg-red-400",
+    },
+  },
+  {
     id: "versatile_artisan",
     difficulty: 7.4,
     name: "百工巧匠",

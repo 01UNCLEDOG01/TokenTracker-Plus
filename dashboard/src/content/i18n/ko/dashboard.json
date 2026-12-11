@@ -1,4 +1,13 @@
 {
+  "achievements.bond.title.shanhe_kaiwu": "네 갈래의 합류",
+  "achievements.badge.jiutian_cloud_catcher.name": "구천의 구름잡이",
+  "achievements.badge.jiutian_cloud_catcher.desc": "차이나모바일의 주톈, JT-Coder, JT-Math, JT-DA 모델에서 사용한 토큰을 누적합니다.",
+  "achievements.badge.yuanjing_network.name": "위안징의 망을 짜는 자",
+  "achievements.badge.yuanjing_network.desc": "차이나유니콤이 자체 개발한 위안징 모델에서 사용한 토큰을 누적합니다.",
+  "achievements.title.shanhe_kaiwu.name": "산하를 여는 자",
+  "achievements.title.shanhe_kaiwu.tag": "산하를 잇는 망",
+  "achievements.title.shanhe_kaiwu.desc": "통신망에서 자체 개발 AI까지. 중국 통신사 3곳과 화웨이의 모델을 사용합니다.",
+  "achievements.title.shanhe_kaiwu.shortName": "산하를 여는 자",
   "achievements.badge.pangu_dawn.name": "반고개천",
   "achievements.badge.pangu_dawn.desc": "화웨이 Pangu 및 openPangu 모델의 누적 토큰을 기록합니다.",
   "achievements.badge.tianyi_stargazer.name": "천익별순찰",

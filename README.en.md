@@ -53,7 +53,7 @@ node bin/tracker.js doctor     # System diagnostics and health check
 - 📊 **Local Dashboard** (Windows / macOS desktop defaults to `http://localhost:17680`; the CLI `node bin/tracker.js serve` defaults to `7680`) — Total spend, daily trends, model breakdown, project attribution, and session trees.
 - ⚡ **Millisecond Token Speed Stream** — Real-time generation speed (`tok/s`) across Antigravity, DeepSeek Harness, ZCode, OpenCode, and Kimi Code.
 - 🔌 **Zero-Config Auto Detection** — Automatically discovers and hooks 59 AI tools on your machine without cloud account lock-in or API key risks. When a local Codex CLI sign-in exists, the Windows desktop also captures web-started Codex Work tasks executed locally without a native session log. (Optional: a few limit cards read local credentials you refresh yourself, e.g. the Qoder quota cards use the repository's `Qoder-*-刷新Cookie` scripts — core usage tracking needs none of that.)
-- 🏆 **72 Offline Achievements** — 100% evaluated locally from usage, sessions, Skill invocations, and perk collection marks without connecting to any public leaderboard. The same browser retains the highest observed tier, including on the first cached render; usage and shares still show current measured values.
+- 🏆 **74 Offline Achievements** — 100% evaluated locally from usage, sessions, Skill invocations, and perk collection marks without connecting to any public leaderboard. The same browser retains the highest observed tier, including on the first cached render; usage and shares still show current measured values.
 
 > **Looking for native desktop apps?**
 > - **Windows** — Run `TokenTrackerWin` (C# .NET 8 + WebView2 system tray app), bundled with desktop pets, quota cards, and an always-on-top usage pill. See [TokenTrackerWin/README.md](./TokenTrackerWin/README.md).
@@ -70,7 +70,7 @@ node bin/tracker.js doctor     # System diagnostics and health check
 - 🏠 **Local-first usage collection** — Parses on-device logs and databases without saving prompt, response or code bodies. Provider credentials are used only for the corresponding optional integrations; no first-party cloud service is bundled.
 - 📊 **Lv0~Lv7 8-Tier Heatmap (Featuring Lv7 Singularity · 3B+ Tokens)** — Beyond previous ceilings! Exclusively unlocking the Lv7 "Singularity" tier for single-day bursts exceeding 3 Billion tokens with towering 3D voxel heights. With at least 8 active sample days, reaching P98.5 while exceeding P95 also qualifies for Lv7.
 - 🌲 **Deep Session Topology & Agent Breakdown** — Drill down into primary sessions, tool calls, and subagent trees to pinpoint expensive operations; Trae CN merges both legacy Trae Work and modern Trae CN session databases, Antigravity shows native turn running/finished state, and Kiro CLI sessions use T3 Code titles with verified delegation links.
-- 🏆 **72 Offline Achievements & 19 3D Synergy Title Crests (Steam Stacked Toasts)** — 100% local offline unlocking; authentic Steam unlock audio, concurrent multi-toast vertical stacking (up to 3 toasts with hover-pause), bespoke 3D relief crest medallions with real-time UI/Leaderboard equip display, and Canvas battle report export.
+- 🏆 **74 Offline Achievements & 20 3D Synergy Title Crests (Steam Stacked Toasts)** — 100% local offline unlocking; authentic Steam unlock audio, concurrent multi-toast vertical stacking (up to 3 toasts with hover-pause), bespoke 3D relief crest medallions with real-time UI/Leaderboard equip display, and Canvas battle report export.
 - 🔄 **Continuous High-Frequency Maintenance** — The maintainer and community actively track new AI coding tools, promptly shipping parsers and quota monitor cards as new tools emerge.
 - 🐱 **Desktop Pet & Widgets** — Floating pixel pets (multiple action cycles, cursor tracking and a 0.70–2.20× free-size slider), 4 desktop widgets, and always-on-top quota cards.
 - 🌍 **Two global model leaderboards** — Switch between Artificial Analysis intelligence rankings and AIHOT overall rankings to compare scores, input/output/cache prices, context and output speed. Each has its own cache and labeled snapshot fallback. Missing metrics show “—”; measured zero values remain zero. The AIHOT board is based on AIHOT (aihot.news), the open-source leaderboard by Kazik (数字生命卡兹克); thanks to its author.
@@ -114,7 +114,7 @@ node bin/tracker.js doctor     # System diagnostics and health check
 </td>
 <td width="50%">
 
-**Offline Achievements** — 72 offline achievements, 19 synergy titles & Steam popups
+**Offline Achievements** — 74 offline achievements, 20 synergy titles & Steam popups
 
 <img src="./docs/screenshots/achievements.png" alt="Achievements" />
 
@@ -157,7 +157,7 @@ node bin/tracker.js doctor     # System diagnostics and health check
 | **Agent Topologies** | **✅ Deep Topology** (Primary/subagent drill-down, tool calls) | ⚠️ Basic flat session listing | ❌ Flat request stream only; no hierarchy |
 | **Activity Heatmap** | **✅ 8 Tiers (Lv0~Lv7)** (Features Lv7 Singularity for 3B+ single-day bursts) | ⚠️ Traditional 4 tiers (Lv0~Lv4, saturated early) | ❌ No heatmap feature |
 | **Cost Valuation Truth** | **✅ Strict List Pricing** (Rejects `-free` zeroing; WorkBuddy points) | ⚠️ Forces `-free` routes to $0; points unrefined | ⚠️ Basic pricing config with limited scope |
-| **Achievements** | **✅ 72 Offline Achievements** (Local queue & debut catalog, 19 synergy titles) | ⚠️ Depends on official cloud server & leaderboard | ❌ No achievement system |
+| **Achievements** | **✅ 74 Offline Achievements** (Local queue & debut catalog, 20 synergy titles) | ⚠️ Depends on official cloud server & leaderboard | ❌ No achievement system |
 | **Desktop Companion** | **✅ Desktop Pet + Quota Pill + Floating Cards** | ✅ macOS menu bar mascot / Basic widgets | ⚠️ Basic floating window |
 | **Provider Perks Guide** | **✅ 95 providers + AIHOT-style claim album** (five rarity tiers, streaks, sealed vitrine) | ❌ none | ❌ none |
 | **Dual global model boards** | **✅ Artificial Analysis + AIHOT boards on one page** (CNY pricing, zero config) | ❌ none | ❌ none |

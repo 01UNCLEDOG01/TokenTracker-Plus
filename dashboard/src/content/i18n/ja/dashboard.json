@@ -1,4 +1,13 @@
 {
+  "achievements.bond.title.shanhe_kaiwu": "四つの流れが合流",
+  "achievements.badge.jiutian_cloud_catcher.name": "九天の雲をつかむ者",
+  "achievements.badge.jiutian_cloud_catcher.desc": "中国移動の九天、JT-Coder、JT-Math、JT-DA モデルで使用したトークンを累計する。",
+  "achievements.badge.yuanjing_network.name": "元景の網を織る者",
+  "achievements.badge.yuanjing_network.desc": "中国聯通が自社開発した元景モデルで使用したトークンを累計する。",
+  "achievements.title.shanhe_kaiwu.name": "山河を拓く者",
+  "achievements.title.shanhe_kaiwu.tag": "山河を結ぶ網",
+  "achievements.title.shanhe_kaiwu.desc": "通信網から自社開発 AI へ。中国の通信事業者3社と Huawei のモデルを使う。",
+  "achievements.title.shanhe_kaiwu.shortName": "山河を拓く者",
   "achievements.badge.pangu_dawn.name": "盤古開天",
   "achievements.badge.pangu_dawn.desc": "Huawei の Pangu / openPangu モデルで使用したトークンを累計する。",
   "achievements.badge.tianyi_stargazer.name": "天翼の星巡り",

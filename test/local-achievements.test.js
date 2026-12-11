@@ -39,7 +39,7 @@ test("empty inputs yield the full locked catalog", () => {
   // Local badges plus the cloud-parity set, now including local
   // trendsetter/podium proxies and the four wave-4 model badges.
   assert.equal(result.length, Object.keys(LOCAL_BADGE_THRESHOLDS).length + Object.keys(CLOUD_PARITY_BADGE_THRESHOLDS).length);
-  assert.equal(result.length, 71); // the browser adds the account-scoped Vitrine Collector
+  assert.equal(result.length, 73); // the browser adds the account-scoped Vitrine Collector
   for (const id of ["trendsetter", "podium"]) {
     const badge = result.find((entry) => entry.id === id);
     assert.ok(badge, `${id} must exist in the local catalog`);
@@ -649,6 +649,38 @@ test("new model badges follow model IDs across routers", () => {
   assert.equal(byId(badges, "dragon_heir").metric_value, 6);
 });
 
+test("Jiutian and Yuanjing badge progress is based on the called model", () => {
+  const hour = "2026-12-12T01:00:00Z";
+  const calls = [
+    ["modelscope", "JiuTian-AI/JIUTIAN-139MoE-Chat", 400_000],
+    ["hf", "JT-LM/JT-Coder-8B-Instruct", 200_000],
+    ["hf", "JT-LM/JT-Math-8B-Thinking", 200_000],
+    ["hf", "JT-LM/JT-DA-8B", 200_000],
+    ["unicom", "yuanjing-70B-Chat", 499_999],
+    ["unicom", "yuanjing-2.0-8b", 250_000],
+    ["unicom", "yuanjing-c1", 200_000],
+    ["unicom", "yuanjing-math-70b", 50_000],
+    ["jiutian", "jiutian-3-platform/qwen3-32b", 50_000_000],
+    ["yuanjing", "yuanjing-70b-router/deepseek-v3", 20_000_000],
+    ["hf", "other/my-jt-coder-8b", 10_000_000],
+  ];
+  const rows = calls.map(([source, model, total_tokens]) => ({ source, model, total_tokens, hour_start: hour }));
+  const badges = computeLocalAchievements(rows, []);
+  const jiutian = byId(badges, "jiutian_cloud_catcher");
+  const yuanjing = byId(badges, "yuanjing_network");
+
+  assert.equal(jiutian.metric_value, 1_000_000);
+  assert.equal(jiutian.tier, 1);
+  assert.equal(yuanjing.metric_value, 999_999);
+  assert.equal(yuanjing.tier, 0);
+  assert.equal(yuanjing.next_threshold, 1_000_000);
+  assert.equal(byId(badges, "qwen_dynasty").metric_value, 50_000_000);
+  assert.equal(byId(badges, "wishing_well").metric_value, 20_000_000);
+  assert.deepEqual(new Set(byId(badges, "dragon_heir").meta.families), new Set([
+    "china_mobile", "china_unicom", "qwen", "deepseek",
+  ]));
+});
+
 test("first-pass days combine edit fragments and deduplicate calendar days", () => {
   const session = (session_hash, ended_at, edit_turns = 1, retry_turns = 0) => ({
     session_hash, ended_at, edit_turns, retry_turns,
@@ -682,4 +714,21 @@ test("Skill Toolbox counts distinct observed Skills and leaves the historical ti
     { skill: "c", invocations: 2, qualifiedAt: "2026-12-01T10:00:00.000Z" },
   ] }), "skill_toolbox");
   assert.equal(dated.achieved.bronze, "2026-12-04T10:00:00.000Z");
+});
+
+test("new vendor badges reserve Diamond for 10B tokens", () => {
+  const models = {
+    pangu_dawn: "openpangu-2.1-pro",
+    tianyi_stargazer: "xing4.1-preview",
+    ant_songbird: "ling-3.2-flash",
+    ernie_ink: "ernie-5.5-flash",
+    jiutian_cloud_catcher: "jt-coder-8b",
+    yuanjing_network: "yuanjing-70b-chat",
+  };
+  for (const [id, model] of Object.entries(models)) {
+    for (const [tokens, tier] of [[1e6, 1], [1e8, 2], [1e9, 3], [1e10 - 1, 3], [1e10, 4]]) {
+      const row = { ...queueRow("2026-12-12T01:00:00Z", tokens), model };
+      assert.equal(byId(computeLocalAchievements([row], []), id).tier, tier, id);
+    }
+  }
 });

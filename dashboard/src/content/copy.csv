@@ -2365,3 +2365,12 @@ achievements.title.compute_archaeologist.name,dashboard,*,AchievementsSection,co
 achievements.title.compute_archaeologist.shortName,dashboard,*,AchievementsSection,compute_archaeologist_shortName,Compute Archaeologist,,active
 achievements.title.compute_archaeologist.tag,dashboard,*,AchievementsSection,compute_archaeologist_tag,Compute Relics,,active
 achievements.title.compute_archaeologist.desc,dashboard,*,AchievementsSection,compute_archaeologist_desc,Archive the platforms you’ve used and the retired perks you’ve collected.,,active
+achievements.badge.jiutian_cloud_catcher.name,dashboard,*,AchievementsSection,jiutian_cloud_catcher_name,Jiutian Cloud Catcher,,active
+achievements.badge.jiutian_cloud_catcher.desc,dashboard,*,AchievementsSection,jiutian_cloud_catcher_desc,"Accumulate tokens with China Mobile’s Jiutian, JT-Coder, JT-Math, and JT-DA models.",,active
+achievements.badge.yuanjing_network.name,dashboard,*,AchievementsSection,yuanjing_network_name,Yuanjing Network Weaver,,active
+achievements.badge.yuanjing_network.desc,dashboard,*,AchievementsSection,yuanjing_network_desc,Accumulate tokens with China Unicom’s own Yuanjing models.,,active
+achievements.title.shanhe_kaiwu.name,dashboard,*,AchievementsSection,shanhe_kaiwu_name,Landshaper,,active
+achievements.title.shanhe_kaiwu.tag,dashboard,*,AchievementsSection,shanhe_kaiwu_tag,National Networks,,active
+achievements.title.shanhe_kaiwu.desc,dashboard,*,AchievementsSection,shanhe_kaiwu_desc,"From telecom networks to homegrown AI, use models developed by all three carriers and Huawei.",,active
+achievements.title.shanhe_kaiwu.shortName,dashboard,*,AchievementsSection,shanhe_kaiwu_shortName,Landshaper,,active
+achievements.bond.title.shanhe_kaiwu,dashboard,*,AchievementsSection,bond_title_shanhe_kaiwu,Four Networks Converge,,active

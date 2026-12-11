@@ -1,4 +1,13 @@
 {
+  "achievements.bond.title.shanhe_kaiwu": "四路匯流",
+  "achievements.badge.jiutian_cloud_catcher.name": "九天攬雲",
+  "achievements.badge.jiutian_cloud_catcher.desc": "累計使用中國移動九天及 JT-Coder、JT-Math、JT-DA 系列模型的 Token。",
+  "achievements.badge.yuanjing_network.name": "元景織網",
+  "achievements.badge.yuanjing_network.desc": "累計使用中國聯通自研元景系列模型的 Token。",
+  "achievements.title.shanhe_kaiwu.name": "山河開物",
+  "achievements.title.shanhe_kaiwu.tag": "山河同脈",
+  "achievements.title.shanhe_kaiwu.desc": "從通訊網路到自研模型，集齊三家電信業者與華為的用量足跡。",
+  "achievements.title.shanhe_kaiwu.shortName": "山河開物",
   "achievements.badge.pangu_dawn.name": "盤古開天",
   "achievements.badge.pangu_dawn.desc": "累計使用華為盤古與 openPangu 模型的 Token。",
   "achievements.badge.tianyi_stargazer.name": "天翼巡星",

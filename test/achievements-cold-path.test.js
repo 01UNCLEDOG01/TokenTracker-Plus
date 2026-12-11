@@ -130,7 +130,7 @@ test("a restarted server paints from the persisted achievements payload", async 
   const cacheFile = path.join(tracker, "achievements-cache.json");
   assert.ok(fs.existsSync(cacheFile), "the payload is persisted next to the queue");
   const persisted = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
-  assert.equal(persisted.schema, 2);
+  assert.equal(persisted.schema, 3);
   assert.ok(Array.isArray(persisted.payload.achievements));
 
   // A new handler = a restarted server with an empty in-memory cache. Touch the
@@ -157,7 +157,7 @@ test("a restarted server paints from the persisted achievements payload", async 
 test("an achievements cache with a foreign timezone is ignored", async (t) => {
   const { tracker, queue } = seedTrackerHome(t);
   fs.writeFileSync(path.join(tracker, "achievements-cache.json"), JSON.stringify({
-    schema: 2,
+    schema: 3,
     tzKey: "Mars/Olympus:0",
     savedAt: Date.now(),
     payload: { generated_at: new Date().toISOString(), sessions_pending: false, achievements: [{ id: "bogus_badge", tier: 9, achieved: {} }] },

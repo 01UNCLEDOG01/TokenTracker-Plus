@@ -9,7 +9,7 @@ import {
   Gem,
   Wrench,
   ScrollText,
-  Bird,
+  Bug,
   Axe,
   Activity,
   Anchor,
@@ -70,6 +70,7 @@ import {
   Cat,
   Dog,
   Orbit,
+  Cloud,
   Milestone,
   Handshake,
   Wind,
@@ -82,8 +83,10 @@ import {
 export const BADGE_CATALOG = [
   { id: "pangu_dawn", scope: "local", icon: Axe, format: "tokens", art: "/achievements/pangu-dawn.png?v=1" },
   { id: "tianyi_stargazer", scope: "local", icon: Orbit, format: "tokens", art: "/achievements/tianyi-stargazer.png?v=1" },
-  { id: "ant_songbird", scope: "local", icon: Bird, format: "tokens", art: "/achievements/ant-songbird.png?v=1" },
+  { id: "ant_songbird", scope: "local", icon: Bug, format: "tokens", art: "/achievements/ant-songbird.png?v=2" },
   { id: "ernie_ink", scope: "local", icon: ScrollText, format: "tokens", art: "/achievements/ernie-ink.png?v=1" },
+  { id: "jiutian_cloud_catcher", scope: "local", icon: Cloud, format: "tokens", art: "/achievements/jiutian-cloud-catcher.png?v=1" },
+  { id: "yuanjing_network", scope: "local", icon: Network, format: "tokens", art: "/achievements/yuanjing-network.png?v=1" },
   { id: "first_pass_days", scope: "local", icon: Feather, format: "days", art: "/achievements/first-pass-days.png?v=1" },
   { id: "skill_toolbox", scope: "local", icon: Wrench, format: "count", art: "/achievements/skill-toolbox.png?v=1" },
   { id: "vitrine_collector", scope: "local", icon: Gem, format: "count", art: "/achievements/vitrine-collector.png?v=1" },
@@ -204,6 +207,7 @@ export const BADGE_CATEGORIES = [
 export const BADGE_CATEGORY_MAP = {
   models: new Set([
     "pangu_dawn", "tianyi_stargazer", "ant_songbird", "ernie_ink",
+    "jiutian_cloud_catcher", "yuanjing_network",
     "qwen_dynasty", "seedance_master", "hunyuan_master", "jd_joy_brother", "meituan_longcat",
     "zhipu_sage", "moonshot_voyager", "minimax_abyss", "gemini_gemma", "hyperspeed_grok",
     "flash_immortal", "closed_source_loyalist", "claude_survivor", "wishing_well", "heart_model", "stepfun_voyager",

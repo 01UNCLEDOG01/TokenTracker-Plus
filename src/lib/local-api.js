@@ -1452,10 +1452,12 @@ const CLOUD_PARITY_BADGE_THRESHOLDS = {
   wishing_well: [10000000, 100000000, 1000000000, 10000000000], // lifetime deepseek-family tokens (hidden badge)
   trendsetter: [2, 5, 10, 20], // models first used within 7 days of the first local record
   podium: [100, 30, 10, 3], // best local rank; lower is better
-  pangu_dawn: [1000000, 10000000, 100000000, 1000000000],
-  tianyi_stargazer: [1000000, 10000000, 100000000, 1000000000],
-  ant_songbird: [1000000, 10000000, 100000000, 1000000000],
-  ernie_ink: [1000000, 10000000, 100000000, 1000000000],
+  pangu_dawn: [1000000, 100000000, 1000000000, 10000000000],
+  tianyi_stargazer: [1000000, 100000000, 1000000000, 10000000000],
+  ant_songbird: [1000000, 100000000, 1000000000, 10000000000],
+  ernie_ink: [1000000, 100000000, 1000000000, 10000000000],
+  jiutian_cloud_catcher: [1000000, 100000000, 1000000000, 10000000000],
+  yuanjing_network: [1000000, 100000000, 1000000000, 10000000000],
   first_pass_days: [3, 10, 30, 90],
   skill_toolbox: [2, 5, 10, 20],
   grand_slam: [5, 12, 25, 40], // diamond-tier badges, grand_slam itself excluded
@@ -1519,6 +1521,10 @@ const OPEN_WEIGHT_LICENSE_PATTERNS = [
 
 // Match the actual model ID, allowing provider namespaces and SKU suffixes.
 const NEW_VENDOR_BADGES = [
+  // Hosted platforms also offer third-party models. Inspect the model slug,
+  // rather than attributing everything under a provider's namespace to it.
+  ["china_mobile", "jiutian_cloud_catcher", /(?:^|[/\s])(?:jiutian[-_.]?(?:v?\d|shanzhi(?=[-_.:\s]|$))|jt[-_](?:coder|math|da)[-_.]\d)(?=[^/\s]*(?:\s|$))/],
+  ["china_unicom", "yuanjing_network", /(?:^|[/\s])yuanjing[-_.](?:v?\d|c\d|math[-_.]\d)(?=[^/\s]*(?:\s|$))/],
   ["huawei", "pangu_dawn", /(?:^|[/\s])(?:open)?pangu(?=[-_.]?\d|[-_](?:coder|pro|ultra|embedded)(?:[-_.:]|$))/],
   ["china_telecom", "tianyi_stargazer", /(?:^|[/\s])(?:xing|telechat)[-_.]?\d/],
   ["ant", "ant_songbird", /(?:^|[/\s])(?:ling|ring|ming)(?:[-_.]?\d|[-_](?:flash|mini|plus|lite|omni)(?:[-_.:]|$))/],
@@ -3074,7 +3080,7 @@ function createLocalApiHandler({
   // 66 张徽章图（同源静态文件）——图片排在计算后面，用户看到的就是一片金色圆片。
   // 两层收敛：①载荷落盘，冷启动直接出数据；②后台重算延后到页面资源加载之后，
   // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
-  const ACHIEVEMENTS_DISK_SCHEMA = 2;
+  const ACHIEVEMENTS_DISK_SCHEMA = 3;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
   const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
