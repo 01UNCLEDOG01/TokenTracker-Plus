@@ -6,6 +6,11 @@
 // threshold literals appear in dashboard code. Array order = display order.
 import { LotusIcon } from "./LotusIcon";
 import {
+  Gem,
+  Wrench,
+  ScrollText,
+  Bird,
+  Axe,
   Activity,
   Anchor,
   Banknote,
@@ -75,6 +80,13 @@ import {
 // for provenance); the lucide `icon` is the render fallback if the art fails
 // to load.
 export const BADGE_CATALOG = [
+  { id: "pangu_dawn", scope: "local", icon: Axe, format: "tokens", art: "/achievements/pangu-dawn.png?v=1" },
+  { id: "tianyi_stargazer", scope: "local", icon: Orbit, format: "tokens", art: "/achievements/tianyi-stargazer.png?v=1" },
+  { id: "ant_songbird", scope: "local", icon: Bird, format: "tokens", art: "/achievements/ant-songbird.png?v=1" },
+  { id: "ernie_ink", scope: "local", icon: ScrollText, format: "tokens", art: "/achievements/ernie-ink.png?v=1" },
+  { id: "first_pass_days", scope: "local", icon: Feather, format: "days", art: "/achievements/first-pass-days.png?v=1" },
+  { id: "skill_toolbox", scope: "local", icon: Wrench, format: "count", art: "/achievements/skill-toolbox.png?v=1" },
+  { id: "vitrine_collector", scope: "local", icon: Gem, format: "count", art: "/achievements/vitrine-collector.png?v=1" },
   { id: "token_titan", scope: "cloud", icon: Crown, format: "tokens", art: "/achievements/token-titan.png?v=8" },
   { id: "big_day", scope: "cloud", icon: CalendarCheck, format: "tokens", art: "/achievements/big-day.png?v=8" },
   { id: "wordsmith", scope: "cloud", icon: Feather, format: "tokens", art: "/achievements/wordsmith.png?v=8" },
@@ -191,6 +203,7 @@ export const BADGE_CATEGORIES = [
 
 export const BADGE_CATEGORY_MAP = {
   models: new Set([
+    "pangu_dawn", "tianyi_stargazer", "ant_songbird", "ernie_ink",
     "qwen_dynasty", "seedance_master", "hunyuan_master", "jd_joy_brother", "meituan_longcat",
     "zhipu_sage", "moonshot_voyager", "minimax_abyss", "gemini_gemma", "hyperspeed_grok",
     "flash_immortal", "closed_source_loyalist", "claude_survivor", "wishing_well", "heart_model", "stepfun_voyager",
@@ -203,6 +216,7 @@ export const BADGE_CATEGORY_MAP = {
     "marathoner", "streak", "weekend_warrior", "session_marathon", "iron_month"
   ]),
   engineering: new Set([
+    "first_pass_days", "skill_toolbox", "vitrine_collector",
     "project_hopper", "project_devotion", "refactor_titan", "terminal_purist",
     "swarm_commander", "multitool", "multitool_day", "token_arbitrageur",
     "cache_alchemist", "cache_miser", "megacontext_voyager", "offgrid_sovereign"

@@ -3,7 +3,8 @@
 // 稀有度/亮度档。只放可独立测试的纯函数与常量；卡片 UI 留在 PerksPage.jsx。
 import {
   PERKS_CLAIMS_KEY, PERKS_LEGACY_CLAIMS_KEY, PERKS_V1_CLAIMS_KEY, PERKS_BACKFILL_KEY,
-  normalizePerkClaims, migrateLegacyPerkClaims,
+  normalizePerkClaims, migrateLegacyPerkClaims, normalizePerkBackfill, getPerkClaimCycles, getPerkClaimStreak,
+  perkClaimsStorageKey, vitrineTierKey, getStoredVitrineTier, VITRINE_THRESHOLDS,
 } from "../../lib/perks-claims.mjs";
 import { PERK_PROVIDERS } from "../../data/perksData.js";
 import { PERKS_AIHOT_PROVIDERS, AIHOT_DROP_SEAL_ALWAYS } from "../../data/perks-aihot-map.js";
@@ -15,10 +16,7 @@ export { perkDaysLeft };
 // merge account A's local ledger into account B. Signed-in writes go only to
 // the scoped key; the legacy global key is treated as anonymous/unassigned and
 // is never adopted by a signed-in account.
-export function perkClaimsStorageKey(owner = null) {
-  const scope = owner ? "user:" + encodeURIComponent(String(owner)) : "anonymous";
-  return PERKS_CLAIMS_KEY + ":" + scope;
-}
+export { perkClaimsStorageKey };
 
 function archiveLegacyClaimsForAnonymous() {
   try {
@@ -250,6 +248,42 @@ export function albumBrightnessTier(streak) {
   if (streak >= 15) return 3;
   if (streak >= 7) return 2;
   return 1;
+}
+
+// The legacy ledger has one identifier per card. A retired card may list
+// several historical offers, but one mark only proves one collection.
+export function countCollectedRetiredCards(claims, backfill, nowMs = Date.now(), items = PERK_PROVIDERS) {
+  const normalized = normalizePerkClaims({ schema: 3, providers: claims }, items);
+  const collected = normalizePerkBackfill(backfill, items).cards;
+  const ids = new Set();
+  for (const item of items) {
+    if (item.retired !== true && !perkDaysLeft(item.endsAt, nowMs)?.ended) continue;
+    if (collected[item.id] || getPerkClaimCycles(item).some((cycle) => getPerkClaimStreak(item, normalized, cycle) > 0)) {
+      ids.add(item.id);
+    }
+  }
+  return ids.size;
+}
+
+export function readVitrineAchievement(owner) {
+  const metricValue = countCollectedRetiredCards(readPerksClaims(owner), readPerkBackfill(owner));
+  const observedTier = VITRINE_THRESHOLDS.filter((threshold) => metricValue >= threshold).length;
+  const stored = getStoredVitrineTier(owner);
+  const tier = Math.max(observedTier, stored);
+  try {
+    if (tier > stored) window.localStorage.setItem(vitrineTierKey(owner), String(tier));
+  } catch {
+    // Browser storage can be unavailable in private windows.
+  }
+  return {
+    id: "vitrine_collector",
+    tier,
+    metric_value: metricValue,
+    thresholds: VITRINE_THRESHOLDS,
+    next_threshold: VITRINE_THRESHOLDS[tier] ?? null,
+    achieved: {},
+    meta: {},
+  };
 }
 
 export function retiredActivityCount(item) {

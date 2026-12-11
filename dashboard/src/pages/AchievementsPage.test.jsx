@@ -60,7 +60,7 @@ describe("AchievementsPage local/cloud scopes (站主 2026-11-14 拍板)", () =>
     expect(screen.getByText(copy("achievements.page.cloud_note"))).toBeInTheDocument();
     expect(screen.queryByText(copy("achievements.page.local_note"))).toBeNull();
     // The union wall: both badges earned (one of them on another device).
-    expect(screen.getByTestId("local-wall")).toHaveAttribute("data-count", "2");
+    expect(screen.getByTestId("local-wall")).toHaveAttribute("data-count", "3");
     expect(screen.getByText(`/${BADGE_CATALOG.length}`)).toBeInTheDocument();
 
     expect(activeTab()).toHaveTextContent(copy("achievements.page.scope_cloud"));
@@ -75,7 +75,7 @@ describe("AchievementsPage local/cloud scopes (站主 2026-11-14 拍板)", () =>
 
     expect(screen.getByText(copy("achievements.page.local_note"))).toBeInTheDocument();
     expect(screen.queryByText(copy("achievements.page.cloud_note"))).toBeNull();
-    expect(screen.getByTestId("local-wall")).toHaveAttribute("data-count", "1");
+    expect(screen.getByTestId("local-wall")).toHaveAttribute("data-count", "2");
     expect(activeTab()).toHaveTextContent(copy("achievements.page.scope_local"));
     expect(inactiveTab()).toHaveTextContent(copy("achievements.page.scope_cloud"));
   });
@@ -99,4 +99,28 @@ describe("AchievementsPage local/cloud scopes (站主 2026-11-14 拍板)", () =>
 
     expect(inactiveTab()).not.toHaveTextContent("1");
   });
+});
+
+it("Vitrine progress uses canonical retired cards and stays scoped to its owner", async () => {
+  const { countCollectedRetiredCards, readVitrineAchievement, writePerkBackfill } = await import("./perks/album-data.js");
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const items = [
+    { id: "qoder_cn_gift", retired: true, billingCycle: "once", retiredActivityCount: 8 },
+    { id: "expired", endsAt: "2026-12-01", claimCycles: ["daily"], retiredActivityCount: 5 },
+    { id: "still_active", endsAt: "2099-01-01", billingCycle: "once" },
+  ];
+  const marks = {
+    qoder_cn_gift: { once: { last: "2026-12-01", count: 1 } },
+    expired: { daily: { last: "2026-12-01", count: 9 } },
+    still_active: { once: { last: "2026-12-01", count: 1 } },
+  };
+  expect(countCollectedRetiredCards(marks, null, now, items)).toBe(2);
+  expect(countCollectedRetiredCards(marks, {
+    schema: 2, cards: { expired: "2020-01-01", unknown: "2020-01-01" },
+  }, now, items)).toBe(2);
+
+  writePerkBackfill({ schema: 2, cards: { qoder_cn: "2020-01-01" } }, "collector-A");
+  expect(readVitrineAchievement("collector-A").tier).toBeGreaterThanOrEqual(1);
+  expect(readVitrineAchievement("collector-B").tier).toBe(0);
+  expect(readVitrineAchievement().tier).toBe(0);
 });

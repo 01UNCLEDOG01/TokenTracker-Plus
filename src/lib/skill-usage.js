@@ -25,6 +25,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const readline = require("node:readline");
 
+const USAGE_CACHE_SCHEMA = 2;
 const USAGE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const SKILL_TOKEN_KEYS = [
   "input_tokens",
@@ -121,6 +122,8 @@ function ensureSkill(map, name) {
       skill: name,
       invocations: 0,
       lastUsedAt: null,
+      firstDatedUse: null,
+      qualifiedAt: null,
       tokens: emptyTokens(),
       models: {}, // model -> token columns (for per-model pricing downstream)
     };
@@ -162,7 +165,8 @@ async function scanFile(filePath, skillMap, seenBlockIds) {
       }
       if (!blocks.length) continue;
 
-      const ts = typeof obj?.timestamp === "string" ? obj.timestamp : null;
+      const timestamp = typeof obj?.timestamp === "string" ? Date.parse(obj.timestamp) : NaN;
+      const ts = Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
       const model = String(message?.model || "").trim() || "unknown";
       const turnTokens = normalizeUsage(message?.usage);
       const share = 1 / blocks.length;
@@ -170,7 +174,17 @@ async function scanFile(filePath, skillMap, seenBlockIds) {
       for (const block of blocks) {
         const entry = ensureSkill(skillMap, block.skillName);
         entry.invocations += 1;
-        if (ts && (!entry.lastUsedAt || ts > entry.lastUsedAt)) entry.lastUsedAt = ts;
+        if (ts) {
+          if (!entry.lastUsedAt || ts > entry.lastUsedAt) entry.lastUsedAt = ts;
+          // Transcript files are not read in chronological order. Keep only
+          // the first two dated uses so the unlock can be replayed precisely.
+          if (!entry.firstDatedUse || ts < entry.firstDatedUse) {
+            entry.qualifiedAt = entry.firstDatedUse;
+            entry.firstDatedUse = ts;
+          } else if (!entry.qualifiedAt || ts < entry.qualifiedAt) {
+            entry.qualifiedAt = ts;
+          }
+        }
         addScaledTokens(entry.tokens, turnTokens, share);
         if (!entry.models[model]) entry.models[model] = emptyTokens();
         addScaledTokens(entry.models[model], turnTokens, share);
@@ -200,6 +214,7 @@ function serialize(skillMap, meta) {
       skill: entry.skill,
       invocations: entry.invocations,
       lastUsedAt: entry.lastUsedAt,
+      qualifiedAt: entry.qualifiedAt,
       tokens: roundTokens(entry.tokens),
       models: Object.fromEntries(
         Object.entries(entry.models).map(([model, tokens]) => [model, roundTokens(tokens)]),
@@ -207,6 +222,15 @@ function serialize(skillMap, meta) {
     }))
     .sort((a, b) => b.invocations - a.invocations);
   return { ...meta, skills };
+}
+
+function readCachedSkillUsage(home) {
+  try {
+    const cached = JSON.parse(fssync.readFileSync(usageCachePath(home), "utf8"));
+    return Array.isArray(cached?.skills) ? cached : null;
+  } catch {
+    return null;
+  }
 }
 
 // Public entry: scan (or return cached) per-skill invocation + token aggregates.
@@ -219,14 +243,9 @@ async function scanSkillUsage({ home, force = false } = {}) {
   const fingerprint = fingerprintFiles(files);
 
   if (!force) {
-    let cached = null;
-    try {
-      cached = JSON.parse(fssync.readFileSync(usageCachePath(home), "utf8"));
-    } catch (_e) {
-      cached = null;
-    }
+    const cached = readCachedSkillUsage(home);
     if (
-      cached &&
+      cached?.schema === USAGE_CACHE_SCHEMA &&
       cached.fingerprint === fingerprint &&
       Number.isFinite(cached.generatedAt) &&
       Date.now() - cached.generatedAt < USAGE_CACHE_TTL_MS &&
@@ -243,6 +262,7 @@ async function scanSkillUsage({ home, force = false } = {}) {
   }
 
   const result = serialize(skillMap, {
+    schema: USAGE_CACHE_SCHEMA,
     fingerprint,
     generatedAt: Date.now(),
     scannedFiles: files.length,
@@ -261,6 +281,7 @@ async function scanSkillUsage({ home, force = false } = {}) {
 
 module.exports = {
   scanSkillUsage,
+  readCachedSkillUsage,
   // exported for tests
   normalizeUsage,
   fingerprintFiles,

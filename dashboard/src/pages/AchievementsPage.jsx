@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useAchievements, useLocalAchievements } from "../hooks/use-achievements.js";
 import { copy } from "../lib/copy";
 import { AchievementsSection } from "../ui/achievements/AchievementsSection.jsx";
@@ -7,6 +7,8 @@ import { BadgeSynergyBanner } from "../ui/achievements/BadgeSynergyBanner.jsx";
 import { TitleDetailModal } from "../ui/achievements/TitleDetailModal.jsx";
 import { AchievementShareModal } from "../ui/achievements/AchievementShareModal.jsx";
 import { Share2 } from "lucide-react";
+import { useInsforgeAuth } from "../contexts/InsforgeAuthContext.jsx";
+import { readVitrineAchievement } from "./perks/album-data.js";
 
 // Lazy: 3D coin + dialog ship only when a badge is clicked.
 const BadgeDetailModal = React.lazy(() => import("../ui/achievements/BadgeDetailModal.jsx"));
@@ -39,6 +41,21 @@ export default function AchievementsPage() {
   // scope and say so in the note.
   const cloud = useAchievements();
   const local = useLocalAchievements();
+  const auth = useInsforgeAuth();
+  const owner = auth?.loading ? undefined : auth?.signedIn ? auth.user?.id ?? undefined : null;
+  const [vitrine, setVitrine] = useState(null);
+  useEffect(() => {
+    if (owner === undefined) return undefined;
+    const refresh = () => setVitrine({ owner, badge: readVitrineAchievement(owner) });
+    refresh();
+    window.addEventListener("storage", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [owner]);
+  const vitrineBadge = vitrine?.owner === owner ? vitrine?.badge : null;
   const [scope, setScope] = useState("cloud");
   const [selectedBadge, setSelectedBadge] = useState(null);
   const [selectedTitleInfo, setSelectedTitleInfo] = useState(null);
@@ -49,18 +66,22 @@ export default function AchievementsPage() {
   const loading = activeView.status === "loading";
   // One merged wall per scope: keeping the `merged` name also keeps the
   // UI-hardcode scanner's existing token.
-  const merged = Array.isArray(activeView.achievements) ? activeView.achievements : [];
+  const merged = useMemo(() => {
+    const badges = Array.isArray(activeView.achievements) ? activeView.achievements : [];
+    return vitrineBadge ? [...badges, vitrineBadge] : badges;
+  }, [activeView.achievements, vitrineBadge]);
   const earnedCount = useMemo(
     () => merged.filter((b) => (b?.tier || 0) >= 1).length,
     [merged],
   );
+  const vitrineEarned = vitrineBadge?.tier >= 1 ? 1 : 0;
   const cloudEarned = useMemo(
-    () => (Array.isArray(cloud.achievements) ? cloud.achievements : []).filter((b) => (b?.tier || 0) >= 1).length,
-    [cloud.achievements],
+    () => (Array.isArray(cloud.achievements) ? cloud.achievements : []).filter((b) => (b?.tier || 0) >= 1).length + vitrineEarned,
+    [cloud.achievements, vitrineEarned],
   );
   const localEarned = useMemo(
-    () => (Array.isArray(local.achievements) ? local.achievements : []).filter((b) => (b?.tier || 0) >= 1).length,
-    [local.achievements],
+    () => (Array.isArray(local.achievements) ? local.achievements : []).filter((b) => (b?.tier || 0) >= 1).length + vitrineEarned,
+    [local.achievements, vitrineEarned],
   );
   const total = BADGE_CATALOG.length;
 

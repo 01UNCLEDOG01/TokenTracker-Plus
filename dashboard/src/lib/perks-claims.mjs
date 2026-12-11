@@ -1,4 +1,25 @@
 export const PERKS_CLAIMS_KEY = "tokentracker.perks.claims.v3";
+
+export function perkClaimsStorageKey(owner = null) {
+  const scope = owner ? "user:" + encodeURIComponent(String(owner)) : "anonymous";
+  return PERKS_CLAIMS_KEY + ":" + scope;
+}
+
+export const VITRINE_THRESHOLDS = [1, 3, 6, 9];
+
+export function vitrineTierKey(owner) {
+  return perkClaimsStorageKey(owner) + ":vitrine-tier";
+}
+
+export function getStoredVitrineTier(owner) {
+  try {
+    const tier = Number(window.localStorage.getItem(vitrineTierKey(owner)));
+    return Number.isInteger(tier) && tier >= 0 && tier <= VITRINE_THRESHOLDS.length ? tier : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export const PERKS_LEGACY_CLAIMS_KEY = "tokentracker.perks.claims.v2";
 export const PERKS_V1_CLAIMS_KEY = "tokentracker.perks.claims.v1";
 const DAY_MS = 86_400_000;

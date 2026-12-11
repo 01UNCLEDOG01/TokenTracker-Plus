@@ -2343,3 +2343,25 @@ settings.routedModel.load_failed,ui,SettingsPage,SettingsPage,routed_model,Could
 settings.account.publicProfileSessionError,ui,SettingsPage,AccountSection,public_profile_session_error,Cloud session expired or could not be refreshed. Please sign in again.,,active
 settings.account.publicProfileSaveError,ui,SettingsPage,AccountSection,public_profile_save_error,Could not save public profile settings. Please try again.,,active
 usage.account_load_error,ui,DashboardPage,UsageOverview,account_load_error,Could not load cloud usage (session expired or unreachable). Sign in again or retry.,,active
+achievements.badge.pangu_dawn.name,dashboard,*,AchievementsSection,pangu_dawn_name,Pangu’s Dawn,,active
+achievements.badge.pangu_dawn.desc,dashboard,*,AchievementsSection,pangu_dawn_desc,Accumulate tokens with Huawei’s Pangu and openPangu models.,,active
+achievements.badge.tianyi_stargazer.name,dashboard,*,AchievementsSection,tianyi_stargazer_name,Star Patrol,,active
+achievements.badge.tianyi_stargazer.desc,dashboard,*,AchievementsSection,tianyi_stargazer_desc,Accumulate tokens with China Telecom’s Xing and TeleChat models.,,active
+achievements.badge.ant_songbird.name,dashboard,*,AchievementsSection,ant_songbird_name,Ant Ling Chorus,,active
+achievements.badge.ant_songbird.desc,dashboard,*,AchievementsSection,ant_songbird_desc,"Accumulate tokens with Ant Group’s Ling, Ring, and Ming models.",,active
+achievements.badge.ernie_ink.name,dashboard,*,AchievementsSection,ernie_ink_name,ERNIE in Ink,,active
+achievements.badge.ernie_ink.desc,dashboard,*,AchievementsSection,ernie_ink_desc,Accumulate tokens with Baidu’s ERNIE models.,,active
+achievements.badge.first_pass_days.name,dashboard,*,AchievementsSection,first_pass_days_name,One Clean Pass,,active
+achievements.badge.first_pass_days.desc,dashboard,*,AchievementsSection,first_pass_days_desc,"Count days with an observed single-turn edit and no detected repeat request, once per day.",,active
+achievements.badge.skill_toolbox.name,dashboard,*,AchievementsSection,skill_toolbox_name,Skill Toolbox,,active
+achievements.badge.skill_toolbox.desc,dashboard,*,AchievementsSection,skill_toolbox_desc,Count distinct Skills invoked at least twice in Claude Code logs.,,active
+achievements.badge.vitrine_collector.name,dashboard,*,AchievementsSection,vitrine_collector_name,Vitrine Collector,,active
+achievements.badge.vitrine_collector.desc,dashboard,*,AchievementsSection,vitrine_collector_desc,"Count retired Perks cards marked as collected, once per card. Uses collection marks available in this browser.",,active
+achievements.title.versatile_artisan.name,dashboard,*,AchievementsSection,versatile_artisan_name,Versatile Artisan,,active
+achievements.title.versatile_artisan.shortName,dashboard,*,AchievementsSection,versatile_artisan_shortName,Versatile Artisan,,active
+achievements.title.versatile_artisan.tag,dashboard,*,AchievementsSection,versatile_artisan_tag,Craftsmanship,,active
+achievements.title.versatile_artisan.desc,dashboard,*,AchievementsSection,versatile_artisan_desc,"Use Skills fluently, edit in one pass, and keep refining your work.",,active
+achievements.title.compute_archaeologist.name,dashboard,*,AchievementsSection,compute_archaeologist_name,Compute Archaeologist,,active
+achievements.title.compute_archaeologist.shortName,dashboard,*,AchievementsSection,compute_archaeologist_shortName,Compute Archaeologist,,active
+achievements.title.compute_archaeologist.tag,dashboard,*,AchievementsSection,compute_archaeologist_tag,Compute Relics,,active
+achievements.title.compute_archaeologist.desc,dashboard,*,AchievementsSection,compute_archaeologist_desc,Archive the platforms you’ve used and the retired perks you’ve collected.,,active

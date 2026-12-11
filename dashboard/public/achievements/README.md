@@ -3,6 +3,10 @@
 Badge faces in this directory are original TokenTracker artwork (256px,
 pngquant-quantized), one PNG per badge id.
 
+The four new model family faces, One Clean Pass, Skill Toolbox, Vitrine
+Collector, and the Versatile Artisan and Compute Archaeologist crests are
+original generated illustrations on the repository's standard medallion rim.
+
 ## Badges: how to earn them
 
 Every badge has four tiers — Bronze / Silver / Gold / Diamond. Local badges
@@ -15,7 +19,21 @@ configured instance; this fork provides no cloud service.
 > Threshold source of truth: the `tokentracker_badge_catalog` seed in
 > `scripts/ops/user-badges.sql` (cloud) and `LOCAL_BADGE_THRESHOLDS` in
 > `src/lib/local-api.js` (local). The table below is documentation — if it
-> ever disagrees with those, they win.
+> ever disagrees with those, they win. The browser-only Vitrine Collector
+> threshold lives with the account-scoped Perks ledger in
+> \`dashboard/src/lib/perks-claims.mjs\`.
+
+### New local badges
+
+| Badge | Condition | Bronze | Silver | Gold | Diamond |
+|---|---|---|---|---|---|
+| **Pangu’s Dawn** | Huawei Pangu and openPangu tokens | 1M | 10M | 100M | 1B |
+| **Star Patrol** | China Telecom Xing and TeleChat tokens | 1M | 10M | 100M | 1B |
+| **Ant Ling Chorus** | Ant Group Ling, Ring and Ming tokens | 1M | 10M | 100M | 1B |
+| **ERNIE in Ink** | Baidu ERNIE tokens | 1M | 10M | 100M | 1B |
+| **One Clean Pass** | Days with an observed single-turn edit and no detected repeated request | 3 | 10 | 30 | 90 |
+| **Skill Toolbox** | Distinct Skills invoked twice or more in Claude Code logs | 2 | 5 | 10 | 20 |
+| **Vitrine Collector** | Retired Perks cards marked as collected, once per card | 1 | 3 | 6 | 9 |
 
 ### Cloud badges
 

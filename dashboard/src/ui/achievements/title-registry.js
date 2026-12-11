@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useInsforgeAuth } from "../../contexts/InsforgeAuthContext.jsx";
+import { getStoredVitrineTier } from "../../lib/perks-claims.mjs";
 import { copy } from "../../lib/copy";
 import { badgeCopyKey } from "./badge-catalog";
 
@@ -36,6 +38,55 @@ import { badgeCopyKey } from "./badge-catalog";
  */
 
 const TITLES_UNSORTED = [
+  {
+    id: "versatile_artisan",
+    difficulty: 7.4,
+    name: "百工巧匠",
+    en: "Versatile Artisan",
+    desc: "熟练调用 Skills，把一轮编辑与持续打磨变成日常。",
+    tag: "百工之艺",
+    art: "/achievements/titles/title-versatile-artisan.png?v=1",
+    requiredBadges: [
+      { id: "skill_toolbox", name: "百宝匣", tier: 2, art: "/achievements/skill-toolbox.png?v=1" },
+      { id: "first_pass_days", name: "一笔成章", tier: 1, art: "/achievements/first-pass-days.png?v=1" },
+      { id: "refactor_titan", name: "重构巨匠", tier: 1, art: "/achievements/refactor-titan.png?v=7" },
+    ],
+    check: (badgeMap) => (badgeMap.get("skill_toolbox")?.tier || 0) >= 2 && (badgeMap.get("first_pass_days")?.tier || 0) >= 1 && (badgeMap.get("refactor_titan")?.tier || 0) >= 1,
+    reqText: "百宝匣(白银) + 一笔成章(青铜) + 重构巨匠(青铜)",
+    theme: {
+      text: "text-emerald-200",
+      bgGradient: "from-emerald-900/90 via-zinc-950 to-black",
+      border: "border-emerald-500/60",
+      glow: "shadow-lg shadow-emerald-600/30",
+      pillClass: "bg-emerald-900/80 text-emerald-200 border-emerald-500/50 shadow-emerald-600/20",
+      ring: "ring-emerald-400/50",
+      accentDot: "bg-emerald-400",
+    },
+  },
+  {
+    id: "compute_archaeologist",
+    difficulty: 7.6,
+    name: "算力考古学家",
+    en: "Compute Archaeologist",
+    desc: "把用过的平台和绝版福利收进自己的算力档案。",
+    tag: "算力遗珍",
+    art: "/achievements/titles/title-compute-archaeologist.png?v=1",
+    requiredBadges: [
+      { id: "vitrine_collector", name: "玻璃柜藏家", tier: 2, art: "/achievements/vitrine-collector.png?v=1" },
+      { id: "token_arbitrageur", name: "淘金客", tier: 1, art: "/achievements/token-arbitrageur.png?v=10" },
+    ],
+    check: (badgeMap) => (badgeMap.get("vitrine_collector")?.tier || 0) >= 2 && (badgeMap.get("token_arbitrageur")?.tier || 0) >= 1,
+    reqText: "玻璃柜藏家(白银) + 淘金客(青铜)",
+    theme: {
+      text: "text-amber-200",
+      bgGradient: "from-amber-900/90 via-zinc-950 to-black",
+      border: "border-amber-500/60",
+      glow: "shadow-lg shadow-amber-600/30",
+      pillClass: "bg-amber-900/80 text-amber-200 border-amber-500/50 shadow-amber-600/20",
+      ring: "ring-amber-400/50",
+      accentDot: "bg-amber-400",
+    },
+  },
   // 零元购 (Rank 1: 质朴古铜 · 初入门径)
   {
     id: "frugal_archmage",
@@ -626,6 +677,7 @@ export function getTitleById(id) {
 
 /** React hook for subscribing to active equipped title changes across components */
 export function useEquippedTitle() {
+  const auth = useInsforgeAuth();
   const [activeId, setActiveId] = useState(getActiveTitleId);
   const [badgeTiers, setBadgeTiers] = useState(() => {
     try {
@@ -662,6 +714,13 @@ export function useEquippedTitle() {
   if (!title) return null;
 
   const badgeMap = new Map(Object.entries(badgeTiers).map(([id, tier]) => [id, { id, tier }]));
+  if (title.id === "compute_archaeologist") {
+    if (auth?.loading || (auth?.signedIn && !auth.user?.id)) return null;
+    const owner = auth?.signedIn ? auth.user.id : null;
+    const tier = getStoredVitrineTier(owner);
+    if (tier < 2) return null;
+    badgeMap.set("vitrine_collector", { id: "vitrine_collector", tier });
+  }
   const resonance = getTitleResonance(title, badgeMap);
   return { ...title, resonance, resonanceTier: resonance?.tier || 1 };
 }

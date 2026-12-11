@@ -1452,6 +1452,12 @@ const CLOUD_PARITY_BADGE_THRESHOLDS = {
   wishing_well: [10000000, 100000000, 1000000000, 10000000000], // lifetime deepseek-family tokens (hidden badge)
   trendsetter: [2, 5, 10, 20], // models first used within 7 days of the first local record
   podium: [100, 30, 10, 3], // best local rank; lower is better
+  pangu_dawn: [1000000, 10000000, 100000000, 1000000000],
+  tianyi_stargazer: [1000000, 10000000, 100000000, 1000000000],
+  ant_songbird: [1000000, 10000000, 100000000, 1000000000],
+  ernie_ink: [1000000, 10000000, 100000000, 1000000000],
+  first_pass_days: [3, 10, 30, 90],
+  skill_toolbox: [2, 5, 10, 20],
   grand_slam: [5, 12, 25, 40], // diamond-tier badges, grand_slam itself excluded
 };
 
@@ -1511,6 +1517,14 @@ const OPEN_WEIGHT_LICENSE_PATTERNS = [
   /nemotron/, /olmo/, /gpt-oss/, /qwq/,
 ];
 
+// Match the actual model ID, allowing provider namespaces and SKU suffixes.
+const NEW_VENDOR_BADGES = [
+  ["huawei", "pangu_dawn", /(?:^|[/\s])(?:open)?pangu(?=[-_.]?\d|[-_](?:coder|pro|ultra|embedded)(?:[-_.:]|$))/],
+  ["china_telecom", "tianyi_stargazer", /(?:^|[/\s])(?:xing|telechat)[-_.]?\d/],
+  ["ant", "ant_songbird", /(?:^|[/\s])(?:ling|ring|ming)(?:[-_.]?\d|[-_](?:flash|mini|plus|lite|omni)(?:[-_.:]|$))/],
+  ["baidu", "ernie_ink", /(?:^|[/\s])(?:ernie|wenxin)(?:[-_.]?(?:\d|x\d)|[-_](?:speed|lite|tiny|turbo)(?:[-_.:]|$))/],
+];
+
 const DOMESTIC_FAMILY_MATCHERS = [
   ["deepseek", (m, s) => m.includes("deepseek") || s.includes("deepseek")],
   ["qwen", (m, s) => m.includes("qwen") || m.includes("tongyi") || m.includes("qianwen")
@@ -1553,7 +1567,7 @@ function domesticFamilyFor(modelLower, sourceKey) {
  * around_the_clock) follows the caller's tz query params like every other
  * usage endpoint.
  */
-function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [] } = {}) {
+function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [] } = {}) {
   const sortByHour = (rows) =>
     rows
       .filter((row) => row && row.hour_start)
@@ -1768,7 +1782,12 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
         deepseekTokens += tokens;
         bump("wishing_well", deepseekTokens, row.hour_start);
       }
-      const domesticFamily = domesticFamilyFor(lowerModel, sourceKey);
+      const vendorBadge = NEW_VENDOR_BADGES.find(([, , pattern]) => pattern.test(lowerModel));
+      if (vendorBadge) {
+        const [, badgeId] = vendorBadge;
+        bump(badgeId, trackers[badgeId].value + tokens, row.hour_start);
+      }
+      const domesticFamily = vendorBadge?.[0] || domesticFamilyFor(lowerModel, sourceKey);
       if (domesticFamily && !domesticFamilies.has(domesticFamily)) {
         domesticFamilies.add(domesticFamily);
         bump("dragon_heir", domesticFamilies.size, row.hour_start, { families: [...domesticFamilies] });
@@ -2268,6 +2287,40 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
       { session_hash: fastestSession.session_hash || null },
     );
   }
+
+  // Apply the sessions page's edit/retry rule after combining fragments.
+  const editCounts = new Map();
+  for (const session of editSessions) {
+    if (!session?.session_hash) continue;
+    const current = editCounts.get(session.session_hash) || { edits: 0, retries: 0, at: "" };
+    current.edits += Number(session.edit_turns) || 0;
+    current.retries += Number(session.retry_turns) || 0;
+    const at = session.ended_at || session.started_at;
+    if (typeof at === "string" && Number.isFinite(Date.parse(at)) && at > current.at) current.at = at;
+    editCounts.set(session.session_hash, current);
+  }
+  const firstPassDates = new Set();
+  const eligible = [...editCounts.values()].filter(({ edits, retries, at }) => edits === 1 && retries === 0 && at);
+  eligible.sort((a, b) => a.at.localeCompare(b.at));
+  for (const { at } of eligible) {
+    firstPassDates.add(rowDayKey({ hour_start: at }, timeZoneContext));
+    bump("first_pass_days", firstPassDates.size, at);
+  }
+
+  const practicedSkills = new Map();
+  for (const row of skills) {
+    if (typeof row?.skill !== "string" || !Number.isInteger(row.invocations) || row.invocations < 2) continue;
+    const name = row.skill.trim();
+    if (!name) continue;
+    const qualifiedAt = typeof row.qualifiedAt === "string" && Number.isFinite(Date.parse(row.qualifiedAt))
+      ? row.qualifiedAt : null;
+    const previous = practicedSkills.get(name);
+    if (!previous || (qualifiedAt && qualifiedAt < previous)) practicedSkills.set(name, qualifiedAt);
+  }
+  const skillDates = [...practicedSkills.values()].filter(Boolean).sort();
+  for (const [index, at] of skillDates.entries()) bump("skill_toolbox", index + 1, at);
+  // Legacy snapshots still prove the count before their logs are replayed.
+  bump("skill_toolbox", practicedSkills.size, null);
 
   // grand_slam reads the other badges' final tiers, so it is computed after
   // every tracker has consumed the queue. The badge excludes itself, exactly
@@ -3020,7 +3073,7 @@ function createLocalApiHandler({
   // 66 张徽章图（同源静态文件）——图片排在计算后面，用户看到的就是一片金色圆片。
   // 两层收敛：①载荷落盘，冷启动直接出数据；②后台重算延后到页面资源加载之后，
   // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
-  const ACHIEVEMENTS_DISK_SCHEMA = 1;
+  const ACHIEVEMENTS_DISK_SCHEMA = 2;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
   const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
@@ -3032,6 +3085,8 @@ function createLocalApiHandler({
   let _achievementsDiskSignature = "";
   let _achievementsRecomputeTimer = null;
   let _achievementsRecomputeInFlight = false;
+  let _achievementSkillScan = null;
+  let _achievementSkillScanAt = 0;
   let _achievementsLastComputeAt = 0;
   let _achievementsRecomputeTzKey = null;
   // usage_gaps（三态用量门禁）的输入是本机 session sidecar，实测 54.5MB：同步读 +
@@ -6629,19 +6684,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // background (stale-while-revalidate). Blocking every 60s poll on a 3s
       // replay is what made the achievements page feel slow to load.
       //
-      // session_marathon and sprinter are the only badges that read the session
-      // sidecar, and building it can mean a full multi-source rescan (30s+ on a
-      // cold or degraded cache — KI-033). A cold first request used to hold its
-      // response open for that whole scan.
-      //
-      // It now answers from the sidecar already on disk (a plain file read, no
-      // CPU-heavy rescan) and kicks the build off in the background. That keeps
-      // the values stable — the stored snapshot is the same data a rebuild would
-      // start from — so no badge flickers down while the refresh runs.
-      //
-      // 成就只消费会话侧车的两个最大值（最长会话 / 最快输出），没必要每次把
-      // 54MB 全量解析成几千个完整对象（本机实测 2.8s + 大量临时对象）。逐行
-      // 解析后只留两条「冠军」，并按侧车 mtime+size 缓存——侧车没重建就直接复用。
+      // Keep the two peak sessions and compact edit fragments for first-pass days.
       const readStoredSessionHighlights = async () => {
         const sidecarPath = path.join(path.dirname(qp), "session.queue.jsonl");
         let stamp;
@@ -6649,15 +6692,20 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           const stat = fs.statSync(sidecarPath);
           stamp = `${Math.round(stat.mtimeMs)}:${stat.size}`;
         } catch {
-          return [];
+          return { sessions: [], editSessions: [] };
         }
-        if (_sessionHighlightsCache.stamp === stamp) return _sessionHighlightsCache.sessions;
+        if (_sessionHighlightsCache.stamp === stamp) return _sessionHighlightsCache;
         let longest = null;
         let longestMs = 0;
         let fastest = null;
         let fastestRate = 0;
+        const editSessions = [];
         try {
           await streamSessionSidecarLines(sidecarPath, (session) => {
+            if (session.session_hash) {
+              const { session_hash, edit_turns, retry_turns, started_at, ended_at } = session;
+              editSessions.push({ session_hash, edit_turns, retry_turns, started_at, ended_at });
+            }
             // 与 computeLocalAchievements 的两个循环同一口径（严格大于先到先得）。
             if (Number(session.total_tokens || 0) > 0) {
               const duration = Number(session.duration_ms || 0);
@@ -6674,22 +6722,38 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           });
         } catch (error) {
           console.warn("[local-api] stored session rows unavailable:", error?.message || error);
-          return [];
+          return { sessions: [], editSessions: [] };
         }
         const sessions = [longest, fastest].filter(Boolean);
-        _sessionHighlightsCache = { stamp, sessions };
-        return sessions;
+        _sessionHighlightsCache = { stamp, sessions, editSessions };
+        return _sessionHighlightsCache;
+      };
+
+      const refreshAchievementSkills = ({ force = false } = {}) => {
+        if (_achievementSkillScan) return _achievementSkillScan;
+        if (!force && Date.now() - _achievementSkillScanAt < 5 * 60_000) return null;
+        const { scanSkillUsage } = require("./skill-usage");
+        _achievementSkillScanAt = Date.now();
+        _achievementSkillScan = scanSkillUsage({ home: achievementsScanHome(), force })
+          .catch((error) => {
+            console.warn("[local-api] achievement Skill refresh failed:", error?.message || error);
+          })
+          .finally(() => { _achievementSkillScan = null; });
+        return _achievementSkillScan;
       };
 
       const recomputeAchievements = async ({ sessionsPending = false } = {}) => {
+        void refreshAchievementSkills();
         const { allRows } = await scopedRowsForUrl(url);
         const queueRows = allRows;
         const { projectRows } = await readProjectUsageContext(qp, url);
         // Always fold in the stored snapshot: it is a file read, so it costs
         // nothing like a rescan, and it keeps session_marathon/sprinter at their
         // real values instead of dropping them to zero while a rebuild runs.
-        const sessions = await readStoredSessionHighlights();
-        const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions });
+        const highlights = await readStoredSessionHighlights();
+        const { readCachedSkillUsage } = require("./skill-usage");
+        const skills = readCachedSkillUsage(achievementsScanHome())?.skills || [];
+        const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ...highlights, skills });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
         const earnedValues = captureBadgeEarnedValues(path.dirname(qp), achievements);
@@ -6733,10 +6797,14 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         _achievementsCache.recomputing = true;
         const cache = _achievementsCache;
         const { buildSessionAnalytics } = require("./session-analytics");
-        buildSessionAnalytics({ force: false, home: achievementsScanHome() })
+        const { readCachedSkillUsage } = require("./skill-usage");
+        const home = achievementsScanHome();
+        buildSessionAnalytics({ force: false, home })
           .then((sessions) => {
             if (_achievementsCache !== cache) return;
-            const achievements = computeLocalAchievements(cache.queueRows, cache.projectRows, { timeZoneContext, sessions });
+            const achievements = computeLocalAchievements(cache.queueRows, cache.projectRows, {
+              timeZoneContext, sessions, skills: readCachedSkillUsage(home)?.skills || [],
+            });
             cache.payload = {
               generated_at: new Date().toISOString(),
               achievements,
@@ -6870,6 +6938,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             console.warn("[local-api] achievements refresh session build failed:", error?.message || error);
           }
         }
+        await refreshAchievementSkills({ force: true });
         const forcedPayload = await recomputeAchievements({ sessionsPending: sessionsWarmupInFlight() });
         _achievementsLastComputeAt = Date.now();
         persistAchievementsDiskCache();

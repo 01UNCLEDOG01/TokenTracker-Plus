@@ -39,7 +39,7 @@ test("empty inputs yield the full locked catalog", () => {
   // Local badges plus the cloud-parity set, now including local
   // trendsetter/podium proxies and the four wave-4 model badges.
   assert.equal(result.length, Object.keys(LOCAL_BADGE_THRESHOLDS).length + Object.keys(CLOUD_PARITY_BADGE_THRESHOLDS).length);
-  assert.equal(result.length, 65);
+  assert.equal(result.length, 71); // the browser adds the account-scoped Vitrine Collector
   for (const id of ["trendsetter", "podium"]) {
     const badge = result.find((entry) => entry.id === id);
     assert.ok(badge, `${id} must exist in the local catalog`);
@@ -622,4 +622,64 @@ test("qoder router ids reach their family before family badges read them", () =>
   assert.equal(byId(stealth, "zhipu_sage").tier, 1);
   assert.equal(byId(stealth, "minimax_abyss").metric_value, 40000000);
   assert.equal(byId(stealth, "minimax_abyss").tier, 1);
+});
+
+test("new model badges follow model IDs across routers", () => {
+  const hour = "2026-12-01T01:00:00Z";
+  const models = [
+    ["codearts", "openpangu-2.1-pro", 1_000_000],
+    ["codearts", "deepseek-v4.1-flash", 100_000_000],
+    ["huawei", "qwen3", 100_000_000],
+    ["teleai", "telechat3-438b-a24b", 700_000],
+    ["opencode", "teleai/xing4.1-preview-2026-11-01", 300_000],
+    ["opencode", "inclusionai/ling-3.2-flash", 400_000],
+    ["opencode", "inclusionai/ring-flash-2.0", 400_000],
+    ["opencode", "inclusionai/ming-flash-omni-2.0", 200_000],
+    ["opencode", "baidu/ernie-5.5-flash-preview:free", 1_000_000],
+    ["opencode", "qwen3-reranking-0.6b", 20_000_000],
+    ["opencode", "string-2-preview", 20_000_000],
+    ["opencode", "xinghaichen-4", 20_000_000],
+  ];
+  const rows = models.map(([source, model, total_tokens]) => ({ source, model, total_tokens, hour_start: hour }));
+  const badges = computeLocalAchievements(rows, []);
+  for (const id of ["pangu_dawn", "tianyi_stargazer", "ant_songbird", "ernie_ink"]) {
+    assert.equal(byId(badges, id).metric_value, 1_000_000, id);
+    assert.equal(byId(badges, id).tier, 1, id);
+  }
+  assert.equal(byId(badges, "dragon_heir").metric_value, 6);
+});
+
+test("first-pass days combine edit fragments and deduplicate calendar days", () => {
+  const session = (session_hash, ended_at, edit_turns = 1, retry_turns = 0) => ({
+    session_hash, ended_at, edit_turns, retry_turns,
+  });
+  const sessions = [
+    session("a", "2026-12-01T17:00:00Z"),
+    session("b", "2026-12-02T00:00:00Z"),
+    session("c", "2026-12-03T01:00:00Z"),
+    session("d", "2026-12-04T01:00:00Z"),
+    session("d", "2026-12-04T03:00:00Z", 0, 1),
+    session("e", "2026-12-05T00:00:00Z"),
+    session("e", "2026-12-05T03:00:00Z", 0),
+    { ...session("old", "2026-12-06T01:00:00Z", 0), first_pass: true },
+    session("empty", "invalid"),
+  ];
+  const badge = byId(computeLocalAchievements([], [], { sessions, timeZoneContext: TZ_SHANGHAI }), "first_pass_days");
+  assert.equal(badge.metric_value, 3);
+  assert.equal(badge.tier, 1);
+  assert.equal(badge.achieved.bronze, "2026-12-05T03:00:00Z");
+});
+
+test("Skill Toolbox counts distinct observed Skills and leaves the historical timestamp unknown", () => {
+  const skills = [null, { skill: "a", invocations: 2 }, { skill: " a ", invocations: 5 },
+    { skill: "b", invocations: 1 }, { skill: "c", invocations: 2 }, { skill: " ", invocations: 10 }];
+  const badge = byId(computeLocalAchievements([], [], { skills }), "skill_toolbox");
+  assert.equal(badge.metric_value, 2);
+  assert.equal(badge.tier, 1);
+  assert.equal(badge.achieved.bronze, null);
+  const dated = byId(computeLocalAchievements([], [], { skills: [
+    { skill: "a", invocations: 4, qualifiedAt: "2026-12-04T10:00:00.000Z" },
+    { skill: "c", invocations: 2, qualifiedAt: "2026-12-01T10:00:00.000Z" },
+  ] }), "skill_toolbox");
+  assert.equal(dated.achieved.bronze, "2026-12-04T10:00:00.000Z");
 });

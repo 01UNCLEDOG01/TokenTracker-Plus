@@ -81,8 +81,15 @@ describe("scanSkillUsage", () => {
       `${assistantLine({ id: "m1", ts: "2026-05-01T00:00:00.000Z", model: "x", skills: ["foo"], usage: { input_tokens: 1, output_tokens: 1 } })}\n`,
     );
 
+    const later = assistantLine({ id: "m2", ts: "2026-05-03T00:00:00.000Z", model: "x", skills: ["foo"] });
+    const middle = assistantLine({ id: "m3", ts: "2026-05-02T00:00:00.000Z", model: "x", skills: ["foo"] });
+    fs.appendFileSync(path.join(projDir, "s.jsonl"), later + "\n" + middle + "\n");
+
     const first = await scanSkillUsage({ home, force: true });
     assert.equal(first.cached, false);
+    assert.equal(first.skills[0].invocations, 3);
+    assert.equal(first.skills[0].qualifiedAt, "2026-05-02T00:00:00.000Z");
+    assert.equal(first.skills[0].lastUsedAt, "2026-05-03T00:00:00.000Z");
     const second = await scanSkillUsage({ home });
     assert.equal(second.cached, true, "unchanged files → cache hit");
     assert.equal(second.totalInvocations, first.totalInvocations);
