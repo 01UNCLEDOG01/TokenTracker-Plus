@@ -96,6 +96,22 @@ function writeStorage(traeHome, value, { authKey = TRAE_CN_AUTH_KEY } = {}) {
   return storagePath;
 }
 
+function syntheticJwt(expSeconds, extra = {}) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encode({ alg: "synthetic" })}.${encode({ exp: expSeconds, ...extra })}.c3ludGhldGlj`;
+}
+
+function writeSyntheticCredentials(root, expSeconds) {
+  writeStorage(root, { token: syntheticJwt(expSeconds), refreshToken: "synthetic" });
+}
+
+function writeRawStorage(root, raw) {
+  const storagePath = path.join(root, "User", "globalStorage", "storage.json");
+  fs.mkdirSync(path.dirname(storagePath), { recursive: true });
+  fs.writeFileSync(storagePath, raw);
+  return storagePath;
+}
+
 function jsonResponse(status, body) {
   return {
     status,
@@ -135,6 +151,215 @@ test("resolveTraeCnHome resolves the macOS and Windows defaults", () => {
   assert.equal(resolveTraeCnHome({ platform: "linux", home: darwinHome, env: {} }), null);
 });
 
+test("resolveTraeCnHome expired explicit override is not replaced with valid Beta or SOLO", () => {
+  const appData = makeTraeCnHome();
+  const expiredOverride = path.join(appData, "explicit-expired");
+  const nowMs = 1_800_000_000_000;
+  writeSyntheticCredentials(expiredOverride, nowMs / 1000 - 60);
+  writeSyntheticCredentials(path.join(appData, "Trae CN"), nowMs / 1000 + 3600);
+  writeSyntheticCredentials(path.join(appData, CN_APP_DIR), nowMs / 1000 + 3600);
+  let scanned = false;
+  const result = resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { [TRAE_CN_HOME_ENV]: expiredOverride, APPDATA: appData },
+    fsModule: { readFileSync() { scanned = true; throw new Error("must not scan"); } },
+    nowMs,
+  });
+  assert.equal(result, expiredOverride);
+  assert.equal(scanned, false);
+});
+
+test("resolveTraeCnHome explicit override wins without probing other directories", () => {
+  const reads = [];
+  const result = resolveTraeCnHome({
+    env: { [TRAE_CN_HOME_ENV]: "/custom/cn-home" },
+    platform: "win32",
+    home: "/home/tester",
+    fsModule: { readFileSync(...args) { reads.push(args); throw new Error("must not scan"); } },
+  });
+  assert.equal(result, path.resolve("/custom/cn-home"));
+  assert.deepEqual(reads, []);
+});
+
+test("resolveTraeCnHome auto-discovers valid Trae CN and short-circuits Beta + SOLO", () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const legacy = path.join(appData, CN_APP_DIR);
+  const nowMs = 1_800_000_000_000;
+  const exp = nowMs / 1000 + 3600;
+  writeSyntheticCredentials(standard, exp);
+  writeSyntheticCredentials(beta, exp);
+  writeSyntheticCredentials(legacy, exp);
+
+  const reads = [];
+  const fsModule = {
+    readFileSync(filePath, encoding) {
+      reads.push(String(filePath));
+      return fs.readFileSync(filePath, encoding);
+    },
+  };
+  const result = resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    fsModule,
+    nowMs,
+  });
+  assert.equal(result, standard);
+  assert.equal(reads.length, 1, "only the first valid directory is read");
+  assert.ok(!reads.some((value) => value.includes("Beta")));
+  assert.ok(!reads.some((value) => value.includes(CN_APP_DIR)));
+});
+
+test("resolveTraeCnHome chooses valid Beta when standard is expired", () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const legacy = path.join(appData, CN_APP_DIR);
+  const nowMs = 1_800_000_000_000;
+  writeSyntheticCredentials(standard, nowMs / 1000 - 60);
+  writeSyntheticCredentials(beta, nowMs / 1000 + 3600);
+  writeSyntheticCredentials(legacy, nowMs / 1000 + 3600); // lower priority
+  const result = resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs,
+  });
+  assert.equal(result, beta);
+});
+
+test("resolveTraeCnHome skips malformed-JWT standard in favor of valid Beta", () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const nowMs = 1_800_000_000_000;
+  writeStorage(standard, { token: `x.x.x` });
+  writeSyntheticCredentials(beta, nowMs / 1000 + 3600);
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs,
+  }), beta);
+});
+
+test("resolveTraeCnHome skips malformed standard in favor of valid Beta", () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const nowMs = 1_800_000_000_000;
+  writeRawStorage(standard, "{broken");
+  writeSyntheticCredentials(beta, nowMs / 1000 + 3600);
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs,
+  }), beta);
+});
+
+test("resolveTraeCnHome skips malformed incomplete and unreadable candidates in favor of valid SOLO", () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const legacy = path.join(appData, CN_APP_DIR);
+  const nowMs = 1_800_000_000_000;
+  writeRawStorage(standard, "{broken");
+  writeStorage(beta, { refreshToken: "without-token" });
+  writeSyntheticCredentials(legacy, nowMs / 1000 + 3600);
+
+  // With legacy valid it wins after invalid active dirs. Separately prove an
+  // unreadable valid Beta would not be skipped incorrectly by injection.
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs,
+  }), legacy);
+
+  const unreadableFs = {
+    readFileSync(filePath, encoding) {
+      const value = String(filePath);
+      if (value.includes(`${path.sep}Trae CN${path.sep}`) || value.includes(`${path.sep}Trae CN - Beta${path.sep}`)) {
+        const error = new Error("synthetic EACCES");
+        error.code = "EACCES";
+        throw error;
+      }
+      return fs.readFileSync(filePath, encoding);
+    },
+  };
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    fsModule: unreadableFs,
+    nowMs,
+  }), legacy, "unreadable active dirs do not block a readable lower-priority valid source");
+});
+
+test("resolveTraeCnHome rejects missing malformed or expired JWT exp in auto-discovery", () => {
+  const nowMs = 1_800_000_000_000;
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: "x" })).toString("base64url");
+  const validPayload = Buffer.from(JSON.stringify({ exp: nowMs / 1000 + 3600 })).toString("base64url");
+  const cases = [
+    `${encodedHeader}.${Buffer.from(JSON.stringify({})).toString("base64url")}.x`, // missing exp
+    `${encodedHeader}.${Buffer.from(JSON.stringify({ exp: "soon" })).toString("base64url")}.x`, // non-number exp
+    `${encodedHeader}.${Buffer.from("{broken").toString("base64url")}.x`, // malformed JWT payload
+    `${Buffer.from("{broken").toString("base64url")}.${validPayload}.x`, // malformed JWT header
+    syntheticJwt(nowMs / 1000), // expires at the current instant
+    syntheticJwt(nowMs / 1000 - 1), // expired
+    "not-a-jwt",
+    `.${validPayload}.x`, // empty header
+    `.${validPayload}.`, // empty header + empty signature
+    `${encodedHeader}.${validPayload}.`, // empty signature
+    `${encodedHeader}$.${validPayload}.x`, // invalid base64url header
+    `${encodedHeader}.${validPayload}$.x`, // invalid base64url payload
+    `${encodedHeader}.${validPayload}.x$`, // invalid base64url signature
+    `x.${validPayload}.x`, // invalid header base64url length
+    `${encodedHeader}.x.x`, // invalid payload base64url / JSON
+    `${Buffer.from("[]").toString("base64url")}.${validPayload}.x`, // header JSON array
+    `${encodedHeader}.${Buffer.from("[]").toString("base64url")}.x`, // payload JSON array
+    `${encodedHeader}.${validPayload}.x.extra`, // wrong segment count
+    `${encodedHeader}.${validPayload}`, // wrong segment count
+  ];
+  for (const [index, token] of cases.entries()) {
+    const appData = makeTraeCnHome();
+    const legacy = path.join(appData, CN_APP_DIR);
+    const standard = path.join(appData, "Trae CN");
+    writeStorage(standard, { token });
+    const result = resolveTraeCnHome({ platform: "win32", home: appData, env: { APPDATA: appData }, nowMs });
+    // No valid source: preserve legacy location for an honest downstream error.
+    assert.equal(result, legacy, `invalid token case ${index}`);
+  }
+});
+
+test("resolveTraeCnHome uses valid legacy SOLO only when no active source is valid", () => {
+  const appData = makeTraeCnHome();
+  const legacy = path.join(appData, CN_APP_DIR);
+  const nowMs = 1_800_000_000_000;
+  writeSyntheticCredentials(legacy, nowMs / 1000 + 60);
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs,
+  }), legacy);
+});
+
+test("resolveTraeCnHome returns legacy location when no valid source exists", () => {
+  const appData = makeTraeCnHome();
+  const legacy = path.join(appData, CN_APP_DIR);
+  assert.equal(resolveTraeCnHome({
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    nowMs: 1_800_000_000_000,
+  }), legacy);
+});
+
 test("resolveTraeCnStoragePath points at User/globalStorage/storage.json", () => {
   const override = "/tmp/cn-install";
   assert.equal(
@@ -163,6 +388,31 @@ test("frozen tc v5 fixture decrypts to the expected auth (broken-KDF detector)",
 test("independent-encryptor round trip decrypts through production", () => {
   const blob = testEncrypt(JSON.stringify({ token: "roundtrip.jwt.abc", refreshToken: "x" }));
   assert.deepEqual(parseTraeCnAuthValue(blob.toString("base64")), { token: "roundtrip.jwt.abc", refreshToken: "x" });
+});
+
+test("readTraeCnAuthFromStorage auto-discovery uses the injected fsModule", () => {
+  const appData = "/appdata";
+  const root = path.join(appData, "Trae CN");
+  const storagePath = path.join(root, "User", "globalStorage", "storage.json");
+  const token = syntheticJwt(9_999_999_999);
+  const reads = [];
+  const auth = readTraeCnAuthFromStorage({
+    platform: "win32",
+    home: "/home/tester",
+    env: { APPDATA: appData },
+    fsModule: {
+      readFileSync(filePath, encoding) {
+        reads.push(String(filePath));
+        if (String(filePath) === storagePath) return JSON.stringify({ [TRAE_CN_AUTH_KEY]: { token } });
+        const error = new Error("not present");
+        error.code = "ENOENT";
+        throw error;
+      },
+    },
+  });
+  assert.deepEqual(auth, { token });
+  assert.ok(reads.includes(storagePath));
+  assert.ok(!reads.some((value) => value.includes("Beta")));
 });
 
 test("readTraeCnAuthFromStorage reads plaintext JSON object auth", () => {
@@ -754,6 +1004,89 @@ test("production inter-page delay constant is 300ms (tests inject delayMs: 0)", 
 // ---------------------------------------------------------------------------
 // Storage-backed fetch with single 401/403 retry
 // ---------------------------------------------------------------------------
+
+test("fetchTraeCnUsageWithAuth pins auth retry to the originally selected source", async () => {
+  const appData = makeTraeCnHome();
+  const standard = path.join(appData, "Trae CN");
+  const beta = path.join(appData, "Trae CN - Beta");
+  const originalStoragePath = path.join(standard, "User", "globalStorage", "storage.json");
+  const nowMs = Date.now();
+  const exp = Math.floor(nowMs / 1000) + 3600;
+  const standardToken1 = syntheticJwt(exp, { attempt: 1 });
+  const standardToken2 = syntheticJwt(exp, { attempt: 2 });
+  const betaToken = syntheticJwt(exp, { attempt: 3 });
+  writeStorage(standard, { token: standardToken1 });
+  writeStorage(beta, { token: betaToken });
+  const reads = [];
+  const fsModule = {
+    readFileSync(filePath, encoding) {
+      reads.push(String(filePath));
+      return fs.readFileSync(filePath, encoding);
+    },
+  };
+
+  for (const failureShape of [{ code: "AUTH_EXPIRED" }, { status: 401 }, { status: 403 }]) {
+    reads.length = 0;
+    let attempts = 0;
+    const seenTokens = [];
+    await assert.rejects(fetchTraeCnUsageWithAuth({
+      start_time: 1,
+      end_time: 2,
+      platform: "win32",
+      home: appData,
+      env: { APPDATA: appData },
+      fsModule,
+      usageFetcher: async ({ jwt }) => {
+        seenTokens.push(jwt);
+        if (attempts++ === 0) {
+          // Case 1 in each shape: original source disappears; Beta is valid.
+          fs.writeFileSync(originalStoragePath, "{broken");
+          fs.writeFileSync(
+            path.join(beta, "User", "globalStorage", "storage.json"),
+            JSON.stringify({ [TRAE_CN_AUTH_KEY]: { token: betaToken } }),
+          );
+          const error = new Error("synthetic auth failure");
+          Object.assign(error, failureShape);
+          throw error;
+        }
+        return {};
+      },
+    }));
+    assert.deepEqual(seenTokens, [standardToken1], JSON.stringify(failureShape));
+    assert.equal(attempts, 1, JSON.stringify(failureShape));
+    assert.ok(!seenTokens.includes(betaToken));
+    assert.ok(!reads.some((value) => value.includes("Beta")), JSON.stringify(failureShape));
+    assert.ok(reads.filter((value) => value === originalStoragePath).length >= 1);
+
+    // Restore original source for the next failure shape.
+    writeStorage(standard, { token: standardToken1 });
+    fs.writeFileSync(path.join(beta, "User", "globalStorage", "storage.json"), "");
+  }
+
+  // Session may rotate at the ORIGINAL source; retry reads it once more.
+  let attempts = 0;
+  const seenTokens = [];
+  const result = await fetchTraeCnUsageWithAuth({
+    start_time: 1,
+    end_time: 2,
+    platform: "win32",
+    home: appData,
+    env: { APPDATA: appData },
+    usageFetcher: async ({ jwt }) => {
+      seenTokens.push(jwt);
+      if (attempts++ === 0) {
+        writeStorage(standard, { token: standardToken2 });
+        const error = new Error("synthetic auth failure");
+        error.code = "AUTH_EXPIRED";
+        throw error;
+      }
+      return { ok: true };
+    },
+  });
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(seenTokens, [standardToken1, standardToken2]);
+  assert.equal(attempts, 2);
+});
 
 test("fetchTraeCnUsageWithAuth retries exactly once on 401 by re-reading storage", async () => {
   const home = makeTraeCnHome();

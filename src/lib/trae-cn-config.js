@@ -77,30 +77,125 @@ const TRAE_CN_KG = Buffer.from([
 // Path resolution
 // ---------------------------------------------------------------------------
 
-function resolveTraeCnHome({ env = process.env, home = os.homedir(), platform = process.platform } = {}) {
+function traeCnStoragePathAtRoot(root) {
+  return path.join(root, "User", "globalStorage", "storage.json");
+}
+
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+
+function decodeBase64Url(value) {
+  if (typeof value !== "string" || !value || !BASE64URL_RE.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const bytes = Buffer.from(padded, "base64");
+    if (bytes.length === 0 || bytes.toString("base64url") !== value) return null;
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64UrlJson(value) {
+  const bytes = decodeBase64Url(value);
+  if (!bytes) return null;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function jwtPayload(token) {
+  const parts = String(token || "").trim().split(".");
+  if (parts.length !== 3 || parts.some((part) => !part)) return null;
+  if (!decodeBase64UrlJson(parts[0])) return null;
+  const payload = decodeBase64UrlJson(parts[1]);
+  if (!payload) return null;
+  const signature = decodeBase64Url(parts[2]);
+  if (!signature || signature.length === 0) return null;
+  return payload;
+}
+
+function hasUnexpiredJwt(token, nowMs) {
+  const payload = jwtPayload(token);
+  return typeof payload?.exp === "number"
+    && Number.isFinite(payload.exp)
+    && payload.exp * 1000 > nowMs;
+}
+
+function hasUsableTraeCnCredentials(root, { fsModule = fs, nowMs = Date.now() } = {}) {
+  try {
+    const raw = fsModule.readFileSync(traeCnStoragePathAtRoot(root), "utf8");
+    const parsed = JSON.parse(raw || "");
+    if (!parsed || typeof parsed !== "object") return false;
+    const value = parsed[TRAE_CN_AUTH_KEY];
+    if (value === undefined || value === null) return false;
+    const auth = parseTraeCnAuthValue(value);
+    const token = typeof auth?.token === "string" ? auth.token.trim() : "";
+    return Boolean(token) && hasUnexpiredJwt(token, nowMs);
+  } catch {
+    // Auto-discovery skips absent, unreadable, malformed, expired, or
+    // incomplete installations. An explicit override never reaches this path;
+    // readTraeCnAuthFromStorage will report the credential-safe failure.
+    return false;
+  }
+}
+
+function resolveTraeCnHome({
+  env = process.env,
+  home = os.homedir(),
+  platform = process.platform,
+  fsModule = fs,
+  nowMs = Date.now(),
+} = {}) {
   const override = env[TRAE_CN_HOME_ENV];
   if (typeof override === "string" && override.trim()) {
+    // An explicit user choice always wins. Never silently switch accounts or
+    // directories when that directory's credentials are invalid or expired.
     return path.resolve(override.trim());
   }
+
+  let legacyRoot = null;
+  let candidates = [];
+
   if (platform === "darwin") {
-    return path.join(home, "Library", "Application Support", TRAE_CN_APP_DIR);
-  }
-  if (platform === "win32") {
-    // Windows keeps the CN Work app under the roaming profile, mirroring the
-    // macOS Application Support layout (APPDATA/TRAE SOLO CN/User/...).
+    legacyRoot = path.join(home, "Library", "Application Support", TRAE_CN_APP_DIR);
+    candidates = [legacyRoot];
+  } else if (platform === "win32") {
+    // Windows keeps app data under the roaming profile, mirroring the macOS
+    // Application Support layout. Prefer active Trae CN, then Beta, then SOLO.
     const appData =
       typeof env.APPDATA === "string" && env.APPDATA.trim()
         ? env.APPDATA.trim()
         : path.join(home, "AppData", "Roaming");
-    return path.join(appData, TRAE_CN_APP_DIR);
+    legacyRoot = path.join(appData, TRAE_CN_APP_DIR);
+    candidates = [
+      path.join(appData, "Trae CN"),
+      path.join(appData, "Trae CN - Beta"),
+      legacyRoot,
+    ];
+  } else {
+    // No verified CN Work app-data layout on other platforms yet.
+    return null;
   }
-  // No verified CN Work app-data layout on other platforms yet.
-  return null;
+
+  for (const root of candidates) {
+    if (hasUsableTraeCnCredentials(root, { fsModule, nowMs })) return root;
+  }
+
+  // Preserve the historical location when no readable, unexpired credential
+  // was found. Direct reads return an honest credential error instead of
+  // inventing success; callers can retain their documented silent-skip
+  // preflight. No additional source is read.
+  return legacyRoot;
 }
 
 function resolveTraeCnStoragePath(options = {}) {
   const home = resolveTraeCnHome(options);
-  return home ? path.join(home, "User", "globalStorage", "storage.json") : null;
+  return home ? traeCnStoragePathAtRoot(home) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -226,8 +321,7 @@ function parseTraeCnAuthValue(value) {
  * real IO failures (permission denied, I/O error) - an unreadable storage
  * file must not be reported as "not signed in".
  */
-function readTraeCnAuthFromStorage({ env, home, platform, fsModule = fs } = {}) {
-  const storagePath = resolveTraeCnStoragePath({ env, home, platform });
+function readTraeCnAuthAtStoragePath(storagePath, fsModule = fs) {
   if (!storagePath) return null;
   let raw;
   try {
@@ -254,6 +348,11 @@ function readTraeCnAuthFromStorage({ env, home, platform, fsModule = fs } = {}) 
   const value = parsed && typeof parsed === "object" ? parsed[TRAE_CN_AUTH_KEY] : undefined;
   if (value === undefined || value === null) return null;
   return parseTraeCnAuthValue(value);
+}
+
+function readTraeCnAuthFromStorage({ env, home, platform, fsModule = fs } = {}) {
+  const storagePath = resolveTraeCnStoragePath({ env, home, platform, fsModule });
+  return readTraeCnAuthAtStoragePath(storagePath, fsModule);
 }
 
 /** Extract a nonempty JWT from a parsed auth object. */
@@ -499,7 +598,23 @@ async function fetchTraeCnUsageWithAuth({
   usageFetcher = fetchTraeCnUsageWindowed,
   ...storageOptions
 } = {}) {
-  let auth = readAuth(storageOptions);
+  let auth;
+  let readRetryAuth;
+  if (readAuth === readTraeCnAuthFromStorage) {
+    // Select the source once. An auth retry re-reads/re-decrypts only this
+    // original storage.json; it never re-runs directory discovery or picks a
+    // lower-priority directory after the original source changes.
+    const storagePath = resolveTraeCnStoragePath(storageOptions);
+    const fsModule = storageOptions.fsModule || fs;
+    auth = readTraeCnAuthAtStoragePath(storagePath, fsModule);
+    readRetryAuth = () => readTraeCnAuthAtStoragePath(storagePath, fsModule);
+  } else {
+    // Preserve injected-reader compatibility. Production source pinning above
+    // applies to the built-in readTraeCnAuthFromStorage reader.
+    auth = readAuth(storageOptions);
+    readRetryAuth = () => readAuth(storageOptions);
+  }
+
   let jwt = auth ? extractTraeCnToken(auth) : null;
   if (!jwt) {
     throw new Error("Trae CN credentials are not configured.");
@@ -512,8 +627,9 @@ async function fetchTraeCnUsageWithAuth({
     const authFailure =
       error?.code === "AUTH_EXPIRED" || error?.status === 401 || error?.status === 403;
     if (!authFailure) throw error;
-    // Session may have rotated since the first read; re-read storage once.
-    auth = readAuth(storageOptions);
+    // Session may have rotated since the first read; re-read the SAME source
+    // once. No directory re-discovery and no second provider source.
+    auth = readRetryAuth();
     jwt = auth ? extractTraeCnToken(auth) : null;
     if (!jwt) throw error;
     return await run();
