@@ -39,8 +39,6 @@ export default function AchievementsPage() {
   //   local = 这台设备自己挣到的墙（scope=local，服务端跳过并集合并）。
   // The two cross-user badges (trendsetter / podium) stay locked on the local
   // scope and say so in the note.
-  const cloud = useAchievements();
-  const local = useLocalAchievements();
   const auth = useInsforgeAuth();
   const owner = auth?.loading ? undefined : auth?.signedIn ? auth.user?.id ?? undefined : null;
   const [vitrine, setVitrine] = useState(null);
@@ -57,13 +55,15 @@ export default function AchievementsPage() {
   }, [owner]);
   const vitrineBadge = vitrine?.owner === owner ? vitrine?.badge : null;
   const [scope, setScope] = useState("cloud");
+  const cloud = useAchievements();
+  const local = useLocalAchievements({ enabled: scope === "local" || cloud.status !== "loading" });
   const [selectedBadge, setSelectedBadge] = useState(null);
   const [selectedTitleInfo, setSelectedTitleInfo] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState("all");
   const [activeSortBy, setActiveSortBy] = useState("earned");
   const activeView = scope === "local" ? local : cloud;
-  const loading = activeView.status === "loading";
+  const loading = activeView.status === "loading" || activeView.status === "disabled";
   // One merged wall per scope: keeping the `merged` name also keeps the
   // UI-hardcode scanner's existing token.
   const merged = useMemo(() => {

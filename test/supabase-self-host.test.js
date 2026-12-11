@@ -600,6 +600,12 @@ test("Supabase PGlite end-to-end: ES256 auth, device flow, Raccoon ingest, summa
 
 test("Supabase single-use refresh coordination prevents WebView/cloud-account collision and supports relay recovery", async (t) => {
   __resetCloudAccountCacheForTests();
+  const previousTimeout = process.env.TOKENTRACKER_HTTP_TIMEOUT_MS;
+  process.env.TOKENTRACKER_HTTP_TIMEOUT_MS = "150";
+  t.after(() => {
+    if (previousTimeout === undefined) delete process.env.TOKENTRACKER_HTTP_TIMEOUT_MS;
+    else process.env.TOKENTRACKER_HTTP_TIMEOUT_MS = previousTimeout;
+  });
   const seenRefreshTokens = [];
   let activeRt = "rt_gen_1";
   let seq = 1;
@@ -635,6 +641,7 @@ test("Supabase single-use refresh coordination prevents WebView/cloud-account co
       upstreamRefreshCount += 1;
       seq += 1;
       activeRt = `rt_gen_${seq}`;
+      await new Promise((resolve) => setTimeout(resolve, 350));
       const freshExp = Math.floor(Date.now() / 1000) + 3600;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
@@ -668,6 +675,7 @@ test("Supabase single-use refresh coordination prevents WebView/cloud-account co
     baseUrl: `http://127.0.0.1:${upstreamPort}`,
     anonKey: "sb_publishable_testkey_123",
     cloudProvider: "supabase",
+    httpTimeoutMs: 2_000,
     dashboardUrl: "https://private.example.test",
   }));
 
@@ -690,10 +698,10 @@ test("Supabase single-use refresh coordination prevents WebView/cloud-account co
   });
   assert.equal(pkceRes.status, 200);
 
-  // 2. Native account-view fetch triggers mint inside local-api, rotating rt_gen_1 -> rt_gen_2.
-  const summaryRes = await fetch(`${proxyBase}/functions/tokentracker-usage-summary?from=2026-12-09&to=2026-12-09&tz=UTC&account=1`);
-  assert.equal(summaryRes.status, 200);
-  assert.equal(summaryRes.headers.get("x-tokentracker-account-view"), "1");
+  // 2. The short account read gives up while the single-use refresh is pending.
+  const summaryUrl = `${proxyBase}/functions/tokentracker-usage-summary?from=2026-12-09&to=2026-12-09&tz=UTC&account=1`;
+  const summaryRes = await fetch(summaryUrl);
+  assert.equal(summaryRes.headers.get("x-tokentracker-account-fallback"), "transient-timeout");
   assert.equal(upstreamRefreshCount, 1);
   assert.deepEqual(seenRefreshTokens, ["rt_gen_1"]);
 
@@ -707,6 +715,8 @@ test("Supabase single-use refresh coordination prevents WebView/cloud-account co
   const staleRecoveredJson = await staleBrowserRefresh.json();
   assert.equal(staleRecoveredJson.refresh_token, "rt_gen_2");
   assert.equal(upstreamRefreshCount, 1, "should serve cached session without burning another refresh");
+  const retriedSummary = await fetch(`${summaryUrl}&refresh=1`);
+  assert.equal(retriedSummary.headers.get("x-tokentracker-account-view"), "1");
 
   // 4. WebView with cleared localStorage sends { use_relay: true } to recover from relay session.
   const relayRecoveryRes = await fetch(`${proxyBase}/api/cloud/supabase/auth/v1/token?grant_type=refresh_token`, {

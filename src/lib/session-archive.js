@@ -2,8 +2,12 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { gzipSync, gunzipSync } = require("node:zlib");
+const { gzip, gunzip, gzipSync, gunzipSync } = require("node:zlib");
+const { promisify } = require("node:util");
+const { setImmediate: yieldToEventLoop } = require("node:timers/promises");
 const { createHash } = require("node:crypto");
+const compress = promisify(gzip);
+const decompress = promisify(gunzip);
 
 const TEXT_FIELDS = [
   "session_hash", "session_id", "parent_session_id", "source", "project_key", "project_ref", "model",
@@ -75,6 +79,12 @@ function sessionArchivePath(home) {
   return path.join(home, ".tokentracker", "tracker", "sessions.archive.jsonl.gz");
 }
 
+function parseArchiveRow(line) {
+  const row = JSON.parse(line);
+  if (row.archive_version !== 1) throw new Error("Unsupported session archive version");
+  return snapshotSession(row);
+}
+
 function readSessionArchive(home) {
   let content;
   try {
@@ -83,11 +93,28 @@ function readSessionArchive(home) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
-  return content.split("\n").filter((line) => line.trim()).map((line) => {
-    const row = JSON.parse(line);
-    if (row.archive_version !== 1) throw new Error("Unsupported session archive version");
-    return snapshotSession(row);
-  }).filter(Boolean);
+  return content.split("\n").filter((line) => line.trim()).map(parseArchiveRow).filter(Boolean);
+}
+
+async function readSessionArchiveAsync(home) {
+  let zipped;
+  try {
+    zipped = await fs.promises.readFile(sessionArchivePath(home));
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  const content = (await decompress(zipped)).toString("utf8");
+  const rows = [];
+  for (const line of content.split("\n")) {
+    if (!line.trim()) continue;
+    const row = parseArchiveRow(line);
+    if (row) {
+      rows.push(row);
+      if (rows.length % 25 === 0) await yieldToEventLoop();
+    }
+  }
+  return rows;
 }
 
 function uncoveredFragment(row, covered) {
@@ -153,4 +180,16 @@ function serializeSessionArchive(rows) {
   return gzipSync(rows.map((row) => JSON.stringify(snapshotSession(row))).join("\n") + (rows.length ? "\n" : ""));
 }
 
-module.exports = { sessionArchivePath, readSessionArchive, snapshotSession, reconcileSessionArchive, serializeSessionArchive };
+async function serializeSessionArchiveAsync(rows) {
+  const lines = [];
+  for (const row of rows) {
+    lines.push(JSON.stringify(snapshotSession(row)));
+    if (lines.length % 25 === 0) await yieldToEventLoop();
+  }
+  return compress(lines.join("\n") + (lines.length ? "\n" : ""));
+}
+
+module.exports = {
+  sessionArchivePath, readSessionArchive, readSessionArchiveAsync,
+  snapshotSession, reconcileSessionArchive, serializeSessionArchive, serializeSessionArchiveAsync,
+};

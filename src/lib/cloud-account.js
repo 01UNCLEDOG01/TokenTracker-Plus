@@ -431,6 +431,21 @@ async function performMint({ root, anonKey, refreshToken, fetchImpl, now, timeou
   };
 }
 
+async function waitForAccountAuth(pending, timeoutMs) {
+  if (!(timeoutMs > 0)) return pending;
+  let timer;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new AccountAuthError("auth_timeout", "token refresh wait timed out")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Mint (or reuse a cached) InsForge access token from a refresh token.
  *
@@ -750,6 +765,7 @@ module.exports = {
   decodeJwtSub,
   seedAccessTokenCache,
   mintAccessToken,
+  waitForAccountAuth,
   fetchAccountFunction,
   fetchAccountUsage,
   __resetCloudAccountCacheForTests,

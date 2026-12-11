@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { gunzipSync } = require("node:zlib");
-const { snapshotSession, reconcileSessionArchive, sessionArchivePath, readSessionArchive, serializeSessionArchive } = require("../src/lib/session-archive");
+const { snapshotSession, reconcileSessionArchive, sessionArchivePath, readSessionArchive, readSessionArchiveAsync, serializeSessionArchive, serializeSessionArchiveAsync } = require("../src/lib/session-archive");
 const { buildSessionAnalytics, listSessionsForBrowser } = require("../src/lib/session-analytics");
 
 function row(total = 12) {
@@ -87,18 +87,22 @@ test("old model-enum-only Antigravity snapshots are corrected without discarding
   assert.equal(measured.retained[0].total_tokens, 1318);
 });
 
-test("archive is compressed and independently versioned, corrupt bytes are not silently overwritten", (t) => {
+test("archive is compressed and independently versioned, corrupt bytes are not silently overwritten", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-session-archive-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   assert.deepEqual(readSessionArchive(home), []);
+  assert.deepEqual(await readSessionArchiveAsync(home), []);
   const file = sessionArchivePath(home);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const zipped = serializeSessionArchive([row()]);
+  assert.deepEqual(gunzipSync(await serializeSessionArchiveAsync([row()])), gunzipSync(zipped));
   fs.writeFileSync(file, zipped);
   assert.equal(readSessionArchive(home)[0].total_tokens, 12);
+  assert.deepEqual(await readSessionArchiveAsync(home), readSessionArchive(home));
   assert.ok(zipped.length < gunzipSync(zipped).length);
   fs.writeFileSync(file, "invalid gzip");
   assert.throws(() => readSessionArchive(home));
+  await assert.rejects(readSessionArchiveAsync(home));
 });
 
 test("deleted source files retain only metadata, cannot resume, and reappearance never duplicates", async (t) => {

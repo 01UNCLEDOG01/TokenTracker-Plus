@@ -17,7 +17,10 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock("../contexts/InsforgeAuthContext.jsx", () => ({ useInsforgeAuth: () => state.auth }));
-vi.mock("../lib/native-bridge.js", () => ({ getNativeOAuthBridge: () => state.bridge }));
+vi.mock("../lib/native-bridge.js", async (importOriginal) => ({
+  ...await importOriginal(),
+  getNativeOAuthBridge: () => state.bridge,
+}));
 vi.mock("../hooks/useLocale.js", () => ({ useLocale: () => ({ resolvedLocale: "en" }) }));
 
 beforeEach(() => {

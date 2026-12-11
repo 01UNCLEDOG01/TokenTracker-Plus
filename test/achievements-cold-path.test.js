@@ -47,15 +47,17 @@ test("a cold achievements request does not block on the session scan", async (t)
   const { port } = server.address();
 
   const startedAt = Date.now();
-  const body = await new Promise((resolve, reject) => {
-    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements`, (res) => {
+  const fetchWall = (query) => new Promise((resolve, reject) => {
+    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements${query}`, (res) => {
       let data = "";
       res.on("data", (chunk) => { data += chunk; });
       res.on("end", () => resolve(data));
     }).on("error", reject);
   });
+  const [body, localBody] = await Promise.all([fetchWall(""), fetchWall("?view=local")]);
   const elapsed = Date.now() - startedAt;
   const payload = JSON.parse(body);
+  assert.deepEqual(JSON.parse(localBody), payload, "both scopes must share the same cold local snapshot");
 
   // 「没等扫描」的结构性证据是 sessions_pending === true：冷缓存分支只做一次
   // sidecar 文件读就应答、把重建踢到后台，必然带这个标记（KI-033 的契约）。

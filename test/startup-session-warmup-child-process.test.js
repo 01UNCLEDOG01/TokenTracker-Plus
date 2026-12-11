@@ -69,8 +69,8 @@ test("local-api yields session rebuilds to the warmup child instead of blocking 
   // Explicit session reads fall back to the stored sidecar during the window.
   // 2026-12-04: that fallback is streamed. readSessionSidecar() is one
   // fs.readFileSync of the whole ~55MB sidecar plus a JSON.parse per line — it
-  // measured 4.3s of blocked event loop, longer than the host's 3s health
-  // probe, so the server was killed mid-fan-out. Guard both halves: the
+  // measured 4.3s of blocked event loop, longer than one host health probe's
+  // 3s deadline. Guard both halves: the
   // streamed reader is the one used, and no warm-window branch may go back to
   // the synchronous read.
   assert.match(
@@ -83,4 +83,16 @@ test("local-api yields session rebuilds to the warmup child instead of blocking 
     /\?\s*readSessionSidecar\(/,
     "no warm-window branch may read the sidecar synchronously",
   );
+});
+
+test("request-time session analytics uses asynchronous sidecar reads outside warmup", () => {
+  const analytics = read("src/lib/session-analytics.js");
+  const localApi = read("src/lib/local-api.js");
+  const build = analytics.slice(
+    analytics.indexOf("async function buildSessionAnalyticsInternal("),
+    analytics.indexOf("module.exports ="),
+  );
+  assert.match(build, /return readSidecarAsync\(sidecarPath\)/, "guard the cache-hit path");
+  assert.doesNotMatch(build, /\breadSidecar\s*\(/, "cache hits and rebuilds must avoid synchronous reads");
+  assert.doesNotMatch(localApi, /\breadSessionSidecar\s*\(\s*[^)\s]/, "HTTP handlers must avoid the CLI reader");
 });

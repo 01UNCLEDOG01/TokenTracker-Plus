@@ -79,7 +79,7 @@ const {
 const { parseCodexRolloutFile } = require("./codex-rollout-parser");
 const { computeRowCost, getModelPricingInfo } = require("./pricing");
 const { lookupTokenMonitorSessionTotals } = require("./token-monitor-speed");
-const { sessionArchivePath, readSessionArchive, reconcileSessionArchive, serializeSessionArchive } = require("./session-archive");
+const { sessionArchivePath, readSessionArchiveAsync, reconcileSessionArchive, serializeSessionArchiveAsync } = require("./session-archive");
 const { normalizePerformance, mergePerformance, createClaudePerformanceCollector, createCodexPerformanceCollector, createZcodePerformanceCollector } = require("./session-performance");
 const { lookupTokenMonitorPerformance } = require("./token-monitor-speed");
 const { readSqliteJsonRows, readSqliteJsonRowsAsync } = require("./sqlite-reader");
@@ -4505,6 +4505,28 @@ function readSidecar(sidecarPath) {
   } catch { return []; }
 }
 
+async function readSidecarAsync(sidecarPath) {
+  const input = fs.createReadStream(sidecarPath, { encoding: "utf8" });
+  const rows = [];
+  let pending = "";
+  try {
+    for await (const chunk of input) {
+      const lines = (pending + chunk).split("\n");
+      pending = lines.pop();
+      for (const line of lines) {
+        if (!line) continue;
+        rows.push(repriceSessionRecord(JSON.parse(line)));
+        if (rows.length % 100 === 0) await new Promise((resolve) => setImmediate(resolve));
+      }
+    }
+    if (pending) rows.push(repriceSessionRecord(JSON.parse(pending)));
+    return rows;
+  } catch {
+    // Preserve the synchronous reader's all-or-nothing behavior on corrupt files.
+    return [];
+  }
+}
+
 async function writeAtomic(filePath, content) {
   await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
@@ -5282,7 +5304,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       Number.isFinite(checkedAt) &&
       Date.now() - checkedAt < Math.max(0, Number(cacheTtlMs) || 0)
     ) {
-      return readSidecar(sidecarPath);
+      return readSidecarAsync(sidecarPath);
     }
   }
   const discovered = await discoverSessionFiles(home);
@@ -5294,7 +5316,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   if (incompleteDirs.length > 0) {
     warnIncompleteDiscovery(incompleteDirs);
     if (!force && previousMeta?.version === SIDECAR_VERSION) {
-      const cached = readSidecar(sidecarPath);
+      const cached = await readSidecarAsync(sidecarPath);
       Object.defineProperty(cached, "incompleteDirs", { value: incompleteDirs, enumerable: false });
       return cached;
     }
@@ -5334,11 +5356,11 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   ]);
   if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`);
-    return readSidecar(sidecarPath);
+    return readSidecarAsync(sidecarPath);
   }
 
   const previousRows = previousMeta?.version === SIDECAR_VERSION
-    ? readSidecar(sidecarPath)
+    ? await readSidecarAsync(sidecarPath)
     : [];
   const previousRowsByFile = new Map(previousRows
     .filter((row) => typeof row?._cache_key === "string")
@@ -5346,8 +5368,8 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const previousFiles = previousMeta?.version === SIDECAR_VERSION && previousMeta.files
     ? previousMeta.files
     : {};
-  const archive = readSessionArchive(home);
-  const archiveSeed = archive.length ? archive : readSidecar(sidecarPath).map((row, index) => ({
+  const archive = await readSessionArchiveAsync(home);
+  const archiveSeed = archive.length ? archive : (await readSidecarAsync(sidecarPath)).map((row, index) => ({
     ...row, _cache_key: row._cache_key || `legacy:${row.session_hash}:${index}`,
   }));
   const seenClaudeMessages = new Set();
@@ -5533,12 +5555,12 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     // ZCode databases form one deduplicated inventory. If any read fails, retain its last
     // complete rows even on a forced refresh; skippedFiles still reports that
     // these rows could not be refreshed. Older cache schemas must be rebuilt.
-    sessions.push(...readSidecar(sidecarPath).filter((row) =>
+    sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) =>
       row.source === "zcode" && row.version === SIDECAR_VERSION));
   }
   if (incompleteOpencodeScan) {
     await writeIncompleteMarker(incompleteOpencodePath, incompleteOpencodeMarker);
-    sessions.push(...readSidecar(sidecarPath).filter((row) =>
+    sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) =>
       isOpencodeFamilySource(row.source) && row.version === SIDECAR_VERSION));
   }
   // dsh (DeepSeek Harness) stores one compressed transcript per conversation,
@@ -5597,15 +5619,15 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
 
   if (incompleteKimiScan) {
     await writeIncompleteMarker(incompleteKimiPath, incompleteKimiMarker);
-    sessions.push(...readSidecar(sidecarPath).filter((row) => row.source === "kimi" && row.version === SIDECAR_VERSION));
+    sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) => row.source === "kimi" && row.version === SIDECAR_VERSION));
   }
   if (incompleteOmpScan) {
     await writeIncompleteMarker(incompleteOmpPath, incompleteOmpMarker);
-    sessions.push(...readSidecar(sidecarPath).filter((row) => row.source === "omp" && row.version === SIDECAR_VERSION));
+    sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) => row.source === "omp" && row.version === SIDECAR_VERSION));
   }
   if (incompleteAstudioScan) {
     await writeIncompleteMarker(incompleteAstudioPath, incompleteAstudioMarker);
-    sessions.push(...readSidecar(sidecarPath).filter((row) => row.source === "astudio" && row.version === SIDECAR_VERSION));
+    sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) => row.source === "astudio" && row.version === SIDECAR_VERSION));
   }
   const archived = reconcileSessionArchive(sessions, archiveSeed);
   for (const row of archived.retained) {
@@ -5652,7 +5674,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan && !incompleteAstudioScan;
   const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION;
   if (incompleteDirs.length === 0 && (completeScan || !hasPreviousSnapshot)) {
-    await writeAtomic(sessionArchivePath(home), serializeSessionArchive(archived.snapshots));
+    await writeAtomic(sessionArchivePath(home), await serializeSessionArchiveAsync(archived.snapshots));
     const content = sessions.map(serializeSessionRecord).join("\n") + (sessions.length ? "\n" : "");
     await writeAtomic(sidecarPath, content);
     const generatedAt = new Date().toISOString();
@@ -6391,6 +6413,7 @@ module.exports = {
   SIDECAR_VERSION,
   resolveSessionSidecarPath,
   readSessionSidecar: readSidecar,
+  readSessionSidecarAsync: readSidecarAsync,
   repriceSessionRecord,
   sessionHash,
   antigravityBlobTitleFromBuffer,

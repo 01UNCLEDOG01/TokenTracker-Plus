@@ -311,7 +311,13 @@ function useAchievementsView({ enabled, poller, cacheKey, tiersKey }) {
       return undefined;
     }
     let cancelled = false;
-    setState((prev) => ({ ...prev, status: "loading" }));
+    setState((prev) => {
+      if (prev.achievements.length > 0) return prev;
+      const cached = getCachedAchievements(cacheKey, tiersKey);
+      return cached
+        ? { status: "ready", achievements: cached, error: null }
+        : { status: "loading", achievements: [], error: null };
+    });
     poller({ timeZone })
       .then((achievements) => {
         if (cancelled) return;
@@ -323,7 +329,11 @@ function useAchievementsView({ enabled, poller, cacheKey, tiersKey }) {
       })
       .catch((error) => {
         if (cancelled) return;
-        setState({ status: "error", achievements: [], error });
+        setState((prev) => ({
+          status: prev.achievements.length > 0 ? "ready" : "error",
+          achievements: prev.achievements,
+          error,
+        }));
       });
     return () => {
       cancelled = true;

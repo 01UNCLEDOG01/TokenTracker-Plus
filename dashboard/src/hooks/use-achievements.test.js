@@ -179,6 +179,7 @@ describe("achievement notification artwork", () => {
     getLocalAchievements.mockReturnValue(new Promise(() => {}));
 
     const { result, unmount } = renderHook(() => useAchievements());
+    expect(result.current.status).toBe("ready");
 
     expect(result.current.achievements[0]).toMatchObject({ tier: 2, metric_value: 20, next_threshold: 70 });
     unmount();
@@ -307,6 +308,7 @@ describe("local scope view (成就页「本机」页签)", () => {
 
     getLocalAchievements.mockReturnValue(new Promise(() => {}));
     const { result, unmount } = renderHook(() => useLocalAchievements());
+    expect(result.current.status).toBe("ready");
 
     expect(result.current.achievements[0]).toMatchObject({ tier: 0 });
     expect(result.current.achievements[0].remote_raised).toBeUndefined();

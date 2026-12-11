@@ -92,30 +92,39 @@ export function PerksPage() {
   }, [claimsOwner]);
 
   const sendClaims = async (payload) => {
-    // A late A request may finish after B signs in. It may still write with A's
-    // token, but it must not update B's in-memory claims or baseline.
     const ownerAtStart = claimsOwner;
     const token = await auth?.getAccessToken?.();
-    if (!token) {
+    if (!token || ownerAtStart !== claimsOwnerRef.current) {
       const error = new Error("not signed in");
       error.noRetry = true;
       throw error;
     }
     const remote = await getPublicVisibility({ accessToken: token });
+    if (ownerAtStart !== claimsOwnerRef.current) {
+      const error = new Error("account changed");
+      error.noRetry = true;
+      throw error;
+    }
     const remoteClaims = normalizePerkClaims(remote?.perks_claims, PERK_PROVIDERS);
     const remoteBackfill = normalizePerkBackfill(remote?.perks_claims?.backfill, PERK_PROVIDERS);
     const remoteSignature = perksClaimsSignature(remoteClaims, remoteBackfill);
-    let outgoing = payload;
+    // The GET may overlap a new click. Base the write on the current local
+    // ledger and retain recovered queue entries if local storage was stale.
+    const currentClaims = unsavedClaims.current ?? readPerksClaims(ownerAtStart) ?? {};
+    const providers = { ...payload.providers };
+    for (const [id, cycles] of Object.entries(currentClaims)) {
+      providers[id] = { ...providers[id], ...cycles };
+    }
+    const backfill = mergePerkBackfill(payload.backfill, backfillRef.current);
+    let outgoing = { schema: 3, providers, backfill };
     if (syncBaseline.current && remoteSignature !== syncBaseline.current) {
-      const merged = mergePerkClaims(payload.providers, remoteClaims, PERK_PROVIDERS);
-      const mergedBackfill = mergePerkBackfill(payload.backfill, remoteBackfill);
+      const merged = mergePerkClaims(providers, remoteClaims, PERK_PROVIDERS);
+      const mergedBackfill = mergePerkBackfill(backfill, remoteBackfill);
       outgoing = { schema: 3, providers: merged, backfill: mergedBackfill };
-      writePerksClaims(merged, ownerAtStart);
+      unsavedClaims.current = writePerksClaims(merged, ownerAtStart) ? null : merged;
       writePerkBackfill(mergedBackfill, ownerAtStart);
-      if (ownerAtStart === claimsOwnerRef.current) {
-        setClaims(merged);
-        setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
-      }
+      setClaims(merged);
+      setBackfill(normalizePerkBackfill(mergedBackfill, PERK_PROVIDERS));
     }
     await setPublicVisibility({ accessToken: token, perks_claims: outgoing });
     if (ownerAtStart === claimsOwnerRef.current) {

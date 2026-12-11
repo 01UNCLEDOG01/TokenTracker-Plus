@@ -15,7 +15,7 @@ const {
   listExcludedSources,
   normalizeUsageScope,
 } = require("./source-metadata");
-const { accountSlugFor, fetchAccountUsage, fetchAccountFunction, mintAccessToken, seedAccessTokenCache, decodeJwtExpMs, invalidateCloudAccountPayloadCache, getCloudAccountSessionGeneration, accountViewUpstreamTimeoutMs } = require("./cloud-account");
+const { accountSlugFor, fetchAccountUsage, fetchAccountFunction, mintAccessToken, waitForAccountAuth, seedAccessTokenCache, decodeJwtExpMs, invalidateCloudAccountPayloadCache, getCloudAccountSessionGeneration, accountViewUpstreamTimeoutMs } = require("./cloud-account");
 const { resetCloudDeviceUsage, readCloudUsageReset } = require("./cloud-usage-reset");
 const { isTerminalSource } = require("./terminal-sources");
 const { isLoopbackHostname } = require("./loopback-host");
@@ -3067,6 +3067,7 @@ function createLocalApiHandler({
   }
 
   let _achievementsCache = null;
+  const achievementsColdReads = new Map();
   const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
   // 冷启动/满页进入成就页时，重算要重放整条队列（本机 224MB/1.5s 解析）+ 同步读
   // 54MB 会话侧车（~2.8s）。这段后台计算会把事件循环占住，而成就页紧接着要拉
@@ -3313,15 +3314,18 @@ function createLocalApiHandler({
       };
     }
   }
-  function mintAccessTokenCoordinated(options = {}) {
+  async function mintAccessTokenCoordinated(options = {}) {
     const runtime = getRuntime();
     if (runtime?.cloudProvider !== "supabase") {
       return mintAccessToken(options);
     }
-    return withSupabaseRefreshLock(() => {
+    const generation = getCloudAccountSessionGeneration();
+    let stoppedWaiting = false;
+    const refresh = withSupabaseRefreshLock(() => {
+      const activeRuntime = getRuntime();
+      if (stoppedWaiting || generation !== getCloudAccountSessionGeneration()) return null;
       const currentRt = getRefreshTokenForCloud() || options.refreshToken;
       if (!currentRt) return mintAccessToken(options);
-      const activeRuntime = getRuntime();
       if (
         latestSupabaseSession &&
         latestSupabaseSession.fingerprint === fingerprintFor(activeRuntime) &&
@@ -3338,12 +3342,24 @@ function createLocalApiHandler({
       return mintAccessToken({
         ...options,
         refreshToken: currentRt,
+        // The lock owns refresh-token rotation even if this request stops waiting.
+        timeoutMs: activeRuntime.httpTimeoutMs,
         onAuthPayload: async (data) => {
-          recordSupabaseSessionPayload(data, getRuntime(), { isNewSignIn: false });
+          const currentRuntime = getRuntime();
+          if (generation !== getCloudAccountSessionGeneration()) return;
+          recordSupabaseSessionPayload(data, currentRuntime, { isNewSignIn: false });
           if (typeof options.onAuthPayload === "function") await options.onAuthPayload(data);
         },
       });
     });
+    try {
+      return await waitForAccountAuth(refresh, options.timeoutMs);
+    } catch (error) {
+      if (options.throwOnFailure) throw error;
+      return null;
+    } finally {
+      stoppedWaiting = true;
+    }
   }
   const runtimeConfigPath = path.join(path.dirname(qp), "config.json");
   const instancePath = path.join(trackerDataDir, "runtime-instance.json");
@@ -6744,13 +6760,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
       const recomputeAchievements = async ({ sessionsPending = false } = {}) => {
         void refreshAchievementSkills();
-        const { allRows } = await scopedRowsForUrl(url);
-        const queueRows = allRows;
-        const { projectRows } = await readProjectUsageContext(qp, url);
-        // Always fold in the stored snapshot: it is a file read, so it costs
-        // nothing like a rescan, and it keeps session_marathon/sprinter at their
-        // real values instead of dropping them to zero while a rebuild runs.
-        const highlights = await readStoredSessionHighlights();
+        // These snapshots come from different files. Fold in the stored session
+        // values without waiting for the background rescan.
+        const [{ allRows: queueRows }, { projectRows }, highlights] = await Promise.all([
+          scopedRowsForUrl(url),
+          readProjectUsageContext(qp, url),
+          readStoredSessionHighlights(),
+        ]);
         const { readCachedSkillUsage } = require("./skill-usage");
         const skills = readCachedSkillUsage(achievementsScanHome())?.skills || [];
         const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ...highlights, skills });
@@ -6954,9 +6970,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         _achievementsRecomputeTimer = null;
       }
       _achievementsRecomputeTzKey = tzKey;
-      const coldPayload = await recomputeAchievements({ sessionsPending: true });
-      _achievementsLastComputeAt = Date.now();
-      persistAchievementsDiskCache();
+      const coldKey = JSON.stringify([tzKey, url.searchParams.get("from"), url.searchParams.get("to")]);
+      let coldRead = achievementsColdReads.get(coldKey);
+      if (!coldRead) {
+        coldRead = recomputeAchievements({ sessionsPending: true })
+          .then((payload) => {
+            _achievementsLastComputeAt = Date.now();
+            persistAchievementsDiskCache();
+            return payload;
+          })
+          .finally(() => achievementsColdReads.delete(coldKey));
+        achievementsColdReads.set(coldKey, coldRead);
+      }
+      const coldPayload = await coldRead;
       serveAchievements(coldPayload);
       refreshSessionsInBackground();
       return true;

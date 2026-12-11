@@ -316,13 +316,15 @@ describe("UsageLimitsPanel Codex Reset Bank", () => {
   });
 
   it("keeps the Reset Bank surface passive without action controls", () => {
-    renderCodex({
+    const codex = renderCodex({
       available_count: 1,
       total_earned_count: 1,
       credits: [credit("2030-01-01T10:45:00.000Z", "2030-01-11T10:45:00.000Z")],
     });
 
-    expect(document.querySelectorAll("button")).toHaveLength(0);
+    const bank = codex.getByText(copy("limits.codex_reset_bank.title")).closest("[data-reset-bank-section]");
+    expect(bank).not.toBeNull();
+    expect(bank.querySelectorAll("button, [role='button']")).toHaveLength(0);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("toolbar")).not.toBeInTheDocument();
     expect(screen.queryByText(/redeem|claim|action/i)).not.toBeInTheDocument();
