@@ -147,6 +147,13 @@ function seedAccessTokenCache({ baseUrl, refreshToken, accessToken, now = Date.n
 // intermittent "Activity silently dropped to this-machine data" symptom.
 const mintInflight = new Map();
 
+// The ceiling for a SHARED refresh flight. Individual callers stop waiting on
+// their own budget; this only bounds how long the underlying refresh may live
+// when every waiter has already given up. It must exceed the slowest account
+// read budget (20s for the cross-device model breakdown) so one short-budget
+// reader can never cancel the refresh another reader still needs.
+const MINT_FLIGHT_TIMEOUT_MS = 30_000;
+
 // Ordinary cross-device reads may lag by two minutes for summaries and five
 // minutes for charts. Uploads and explicit refreshes invalidate this window.
 // Serialized copies prevent consumers from changing another consumer's data.
@@ -489,7 +496,14 @@ async function mintAccessToken({
 
   let inflight = mintInflight.get(cacheKey);
   if (!inflight) {
-    inflight = performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs, onAuthPayload })
+    // The shared flight must NOT be bound to the first caller's budget: that
+    // caller's abort timer would cancel the underlying refresh for every other
+    // waiter (a 12s summary read aborting a 20s model-breakdown read). Give
+    // the flight its own ceiling and let each caller stop waiting on its own
+    // deadline below; the refresh keeps running so the next caller can reuse
+    // the rotated token instead of burning a second refresh.
+    const flightTimeoutMs = Math.max(timeoutMs || 0, MINT_FLIGHT_TIMEOUT_MS);
+    inflight = performMint({ root, anonKey, refreshToken, fetchImpl, now, timeoutMs: flightTimeoutMs, onAuthPayload })
       .finally(() => {
         // Only clear our own entry: a later caller may already have started a
         // fresh mint after this one settled.
@@ -499,7 +513,13 @@ async function mintAccessToken({
   }
 
   try {
-    return await inflight;
+    // Wait on the shared flight with THIS caller's own budget. The flight is
+    // deduped by (root, refreshToken), so without this the first caller's
+    // timeout would decide the deadline for every other waiter: a 20s
+    // model-breakdown read waiting behind a 12s summary read would give up at
+    // 12s and the whole fan-out would abort in the same millisecond.
+    // The underlying refresh keeps running for the next caller to reuse.
+    return await waitForAccountAuth(inflight, timeoutMs);
   } catch (e) {
     if (throwOnFailure) throw e;
     return null;

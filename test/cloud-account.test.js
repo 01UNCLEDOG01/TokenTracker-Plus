@@ -395,6 +395,56 @@ test("concurrent mints with the same refresh token share one refresh request", a
   for (const r of results) assert.equal(r.accessToken, jwt);
 });
 
+test("a shared refresh flight is not bound to the first caller's budget", async () => {
+  // The dashboard's account fan-out mixes budgets: 12s for ordinary slugs and
+  // 20s for the cross-device model breakdown. They share ONE refresh flight
+  // (same root + refresh token), so when the first caller's abort timer
+  // cancelled the underlying refresh, every waiter failed in the SAME
+  // millisecond — the whole panel dropped to this-machine data at once.
+  // Each caller must stop waiting on its own deadline instead.
+  __resetCloudAccountCacheForTests();
+  let calls = 0;
+  const slowAuth = async (url, init) => {
+    calls += 1;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" })),
+        60_000,
+      );
+      if (init && init.signal) {
+        init.signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }));
+        });
+      }
+    });
+  };
+
+  const started = Date.now();
+  const read = (timeoutMs) => fetchAccountUsage({
+    usageSlug: "tokentracker-usage-summary",
+    searchParams: new URLSearchParams("from=2026-12-01&to=2026-12-01"),
+    baseUrl: "https://api.test",
+    anonKey: "",
+    refreshToken: "r1",
+    fetchImpl: slowAuth,
+    timeoutMs,
+  }).then(() => null, (error) => error?.code || error?.name || "error");
+
+  const [shortBudget, longBudget] = await Promise.all([read(150), read(600)]);
+  const elapsed = Date.now() - started;
+
+  assert.equal(calls, 1, "both readers share one refresh request");
+  assert.equal(shortBudget, "auth_timeout");
+  assert.equal(longBudget, "auth_timeout");
+  // The short-budget reader must not cancel the flight the long-budget reader
+  // is still waiting on: the second failure lands a full budget later.
+  assert.ok(
+    elapsed >= 550,
+    `the long-budget reader must wait its own deadline, not the first caller's (elapsed=${elapsed}ms)`,
+  );
+});
+
 test("a failed single-flight mint does not poison later attempts", async () => {
   __resetCloudAccountCacheForTests();
   const jwt = makeJwt({ expSeconds: Math.floor(Date.now() / 1000) + 3600 });
