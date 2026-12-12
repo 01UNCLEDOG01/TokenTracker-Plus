@@ -70,7 +70,9 @@ test("provider columns are derived from the same deduped scan as the totals", ()
 });
 
 test("leaderboard snapshots and badge metrics share the Agent2API-deduped hourly scan", () => {
-  assert.equal((writer.match(/self_host_usage_hourly_dedup/g) || []).length, 2);
+  // 快照（周/月、total 徽章宽度兜底）与徽章指标都走同一去重扫描；trae-cn
+  // 积分（36 步）也加入了该函数的调用方，所以只断言至少两处快照用法。
+  assert.ok((writer.match(/self_host_usage_hourly_dedup/g) || []).length >= 2);
   assert.match(writer, /FROM public\.self_host_usage_hourly_dedup\(\$1\)/);
   assert.match(writer, /WITH hourly AS \(SELECT \* FROM public\.self_host_usage_hourly_dedup\(\$1\)\)/);
 });

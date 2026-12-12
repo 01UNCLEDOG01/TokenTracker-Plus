@@ -289,6 +289,9 @@ leaderboard.range.total,dashboard,LeaderboardPage,LeaderboardPage,range_total,Al
 leaderboard.generated_at,dashboard,LeaderboardPage,LeaderboardPage,generated_at,Updated {{ts}},,active
 leaderboard.generated_stale,dashboard,LeaderboardPage,LeaderboardPage,generated_stale,Snapshot may be stale,,active
 leaderboard.counts,dashboard,LeaderboardPage,LeaderboardPage,counts,{{users}} users · {{entries}} entries · {{devices}} devices,,active
+leaderboard.devices_count,dashboard,LeaderboardPage,LeaderboardPage,devices_count,{{count}} devices,,active
+leaderboard.devices_expand_aria,dashboard,LeaderboardPage,LeaderboardRow,devices_expand_aria,Expand device breakdown for {{name}},,active
+leaderboard.devices_collapse_aria,dashboard,LeaderboardPage,LeaderboardRow,devices_collapse_aria,Collapse device breakdown for {{name}},,active
 leaderboard.scope_note,dashboard,LeaderboardPage,LeaderboardPage,scope_note,The global board uses UTC; the personal Dashboard All covers the last 24 months.,,active
 leaderboard.community.modal.total_tokens_lower,dashboard,CommunityStatsModal,CommunityStatsModal,total_tokens_lower,Total tokens (lower bound),,active
 leaderboard.community.source.community,dashboard,CommunityStatsModal,CommunityStatsModal,source_community,authoritative community aggregate,,active

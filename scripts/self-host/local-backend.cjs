@@ -681,6 +681,23 @@ async function main() {
 
       let totalAgg = null;
       const periodRows = [];
+      // Snapshot ownership (站主 2026-12-13): an instance that also runs the
+      // tokentracker-leaderboard-refresh edge function must NOT keep a second
+      // local writer — the two disagree on dedup (this scan has no pricing
+      // table, the edge prices every grain) and the account row would flip
+      // between two token counts every 10 minutes. The edge is the sole
+      // snapshot writer there; this writer keeps profiles and badges only.
+      // Default stays ON for self-host installs that run no edge cron.
+      if (process.env.TOKENTRACKER_LOCAL_BACKEND_LEADERBOARD_SNAPSHOTS === "0") {
+        // Badges still run below and trendsetter needs the model-breadth
+        // number the snapshot scan used to produce, so keep one cheap query.
+        totalAgg = { models: (await db.query(
+          "SELECT COALESCE(jsonb_object_agg(DISTINCT model, 0), '{}'::jsonb) AS models"
+          + " FROM public.self_host_usage_hourly_dedup($1)"
+          + " WHERE model IS NOT NULL AND hour_start >= '1970-01-01'",
+          [user.id],
+        )).rows[0]?.models || {} };
+      } else {
       for (const [period, fromDay, toDay] of periods) {
         const fromIso = period === "total"
           ? "1970-01-01T00:00:00Z"
@@ -759,6 +776,7 @@ async function main() {
             ...PROVIDER_COLUMNS.map((column) => agg[column])]);
         }
       }
+      } // end snapshot branch (TOKENTRACKER_LOCAL_BACKEND_LEADERBOARD_SNAPSHOTS)
       collected.push(...periodRows);
       if (!topUser || Number(totalAgg.total_tokens) > topTotal) {
         topUser = user;
@@ -939,16 +957,13 @@ async function main() {
           );
         }
       }
-      // 清理陈旧行（站主 2026-11-12 按设备拆行后）：零用量快照不留；已有
-      // 设备级行的账号再留一份账号级旧行会让榜单出现重复。
+      // 清理陈旧行：零用量快照不留。账号行不再按设备行存在与否回收
+      // （站主 2026-12-13）：此前这段 cleanup 会把 refresh 边缘函数每小时
+      // 写的账号行删掉，榜单在「有账号行/没账号行」之间闪烁，且设备行
+      // （无价格表，成本≈0）与账号行并存时同账号出现三个互相矛盾的金额。
+      // 账号行现在恒存在；设备行由 refresh 的设备支路用同一价格路径重写，
+      // 或在本写器独占的实例上继续按设备拆行（成本退回 hourly 求和的旧行为）。
       await db.query("DELETE FROM tokentracker_leaderboard_snapshots WHERE total_tokens = 0");
-      await db.query(
-        "DELETE FROM tokentracker_leaderboard_snapshots s"
-        + " WHERE s.device_id = '' AND EXISTS ("
-        + "   SELECT 1 FROM tokentracker_leaderboard_snapshots d"
-        + "   WHERE d.user_id = s.user_id AND d.period = s.period AND d.device_id <> ''"
-        + " )",
-      );
       process.stdout.write("[local-backend] leaderboard snapshots refreshed (" + collected.length + " rows)\n");
     } catch (error) {
       process.stdout.write("[local-backend] leaderboard snapshot refresh failed: "

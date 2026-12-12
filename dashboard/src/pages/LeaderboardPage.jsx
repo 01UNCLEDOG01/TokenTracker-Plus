@@ -324,6 +324,8 @@ function MobileLeaderboardRow({
   onOpenProfile,
   equippedTitle,
   showBadges = true,
+  devicesExpanded = false,
+  onToggleDevices,
 }) {
   if (entry?.is_ellipsis) {
     return (
@@ -339,6 +341,8 @@ function MobileLeaderboardRow({
 
   const isMe = Boolean(entry?.is_me);
   const isAnon = !isMe && isAnonymousName(entry?.display_name);
+  const deviceRows = Array.isArray(entry?.devices) ? entry.devices : [];
+  const hasDeviceRows = deviceRows.length !== 0;
   const profileUserId = typeof entry?.user_id === "string" ? entry.user_id : null;
   const rowClickable = Boolean(profileUserId);
   const rowName = name;
@@ -405,6 +409,25 @@ function MobileLeaderboardRow({
               </span>
             )}
             {showBadges && <BadgeMini badges={entry?.badges} className="shrink-0 scale-95" />}
+            {hasDeviceRows && (
+              <button
+                type="button"
+                aria-expanded={devicesExpanded}
+                aria-label={copy(devicesExpanded ? "leaderboard.devices_collapse_aria" : "leaderboard.devices_expand_aria", { name })}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (typeof onToggleDevices === "function") onToggleDevices();
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium text-oai-gray-400 transition-colors hover:bg-oai-gray-100 hover:text-oai-gray-600 dark:text-oai-gray-500 dark:hover:bg-oai-gray-800/70 dark:hover:text-oai-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-oai-gray-500/60"
+              >
+                <span className="tabular-nums">
+                  {typeof entry?.device_count === "number" ? entry.device_count : deviceRows.length}
+                </span>
+                <svg viewBox="0 0 12 12" aria-hidden="true" className={cn("h-3 w-3 transition-transform duration-200", devicesExpanded && "rotate-180")} fill="none">
+                  <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            )}
           </div>
           <div className="mt-1 text-[11px] text-oai-gray-400 dark:text-oai-gray-500">
             <span>{copy("leaderboard.column.est_cost")}</span>
@@ -426,7 +449,92 @@ function MobileLeaderboardRow({
         </div>
       </div>
       <MobileProviderStats entry={entry} orderedColumns={orderedColumns} />
+      {devicesExpanded && hasDeviceRows && (
+        <div className="mt-2 space-y-1">
+          {deviceRows.map((device, deviceIdx) => {
+            const deviceLabel = device?.device_label || device?.display_name || "";
+            const deviceId = typeof device?.device_id === "string" && device.device_id.trim() ? device.device_id : null;
+            const deviceClickable = Boolean(deviceId) && Boolean(profileUserId);
+            return (
+              <div
+                key={`mobile-device-${entry?.rank}-${device?.device_id ?? deviceIdx}`}
+                role={deviceClickable ? "button" : undefined}
+                tabIndex={deviceClickable ? 0 : undefined}
+                onClick={deviceClickable ? () => onOpenProfile(profileUserId, deviceId) : undefined}
+                onKeyDown={deviceClickable ? (event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    onOpenProfile(profileUserId, deviceId);
+                  }
+                } : undefined}
+                aria-label={deviceClickable ? copy("leaderboard.profile_modal.row_aria", { name: deviceLabel }) : undefined}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-lg bg-oai-gray-50 px-3 py-2 dark:bg-oai-gray-900/60",
+                  deviceClickable && "cursor-pointer hover:bg-oai-gray-100 dark:hover:bg-oai-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-oai-gray-500/50",
+                )}
+              >
+                <span className="min-w-0 truncate text-[11px] text-oai-gray-500 dark:text-oai-gray-400">
+                  <span className="mr-1 text-oai-gray-400 dark:text-oai-gray-500" aria-hidden="true">↳</span>
+                  {deviceLabel}
+                </span>
+                <span className="flex shrink-0 items-center gap-3 text-[11px] tabular-nums text-oai-gray-500 dark:text-oai-gray-400">
+                  <TotalTokens value={device?.total_tokens} />
+                  <span>{formatCost(device?.estimated_cost_usd, currency, rate)}</span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
+  );
+}
+
+// 展开式设备子行（站主 2026-12-13）：榜单按账号排名，设备行不再占名次，
+// 而是挂在账号行的 devices 子数组里，点击账号行的 chevron 展开。点击子行
+// 打开该设备的个人资料弹窗（device_id 是真实设备 UUID，profile 端已支持）。
+function LeaderboardDeviceSubRow({ accountEntry, device, currency, rate, orderedColumns, onOpenProfile }) {
+  const deviceId = typeof device?.device_id === "string" && device.device_id.trim() ? device.device_id : null;
+  const label = device?.device_label || device?.display_name || "";
+  const clickable = Boolean(deviceId) && Boolean(accountEntry?.user_id) && typeof onOpenProfile === "function";
+  const rowProps = clickable
+    ? {
+        role: "button",
+        tabIndex: 0,
+        onClick: () => onOpenProfile(accountEntry.user_id, deviceId),
+        onKeyDown: (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onOpenProfile(accountEntry.user_id, deviceId);
+          }
+        },
+        "aria-label": copy("leaderboard.profile_modal.row_aria", { name: label }),
+      }
+    : {};
+  return (
+    <tr
+      className={cn(
+        "bg-oai-gray-50/60 dark:bg-oai-gray-900/40 text-xs transition-colors",
+        clickable && "cursor-pointer hover:bg-oai-gray-100/70 dark:hover:bg-oai-gray-900/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-oai-gray-500/50",
+      )}
+      {...rowProps}
+    >
+      <td className={cn(lbStickyTdRank(false), "text-oai-gray-400 dark:text-oai-gray-500")} aria-hidden="true">
+        ↳
+      </td>
+      <td className={lbStickyTdUser(false)}>
+        <div className="flex min-w-0 items-center pl-7">
+          <span className="min-w-0 truncate text-xs text-oai-gray-600 dark:text-oai-gray-300">{label}</span>
+        </div>
+      </td>
+      <td className="px-3 sm:px-4 py-2.5 text-oai-gray-600 dark:text-oai-gray-300 whitespace-nowrap text-right tabular-nums">
+        <TotalTokens value={device?.total_tokens} />
+      </td>
+      <td className="hidden sm:table-cell px-3 sm:px-4 py-2.5 text-oai-gray-500 dark:text-oai-gray-400 whitespace-nowrap text-right tabular-nums" title="Based on estimated API pricing, not actual billing">
+        {formatCost(device?.estimated_cost_usd, currency, rate)}
+      </td>
+      <LeaderboardTokenCells entry={device} orderedColumns={orderedColumns} />
+    </tr>
   );
 }
 
@@ -901,6 +1009,19 @@ export function LeaderboardPage({
     return firstIndex;
   }, [displayEntries]);
 
+  // 展开状态按 user_id 记（一个账号一行，设备挂在它下面）；换周期/翻页保留，
+  // 用户自己收起。
+  const [expandedAccounts, setExpandedAccounts] = useState(() => new Set());
+  const toggleAccountDevices = useCallback((userId) => {
+    if (!userId) return;
+    setExpandedAccounts((prev) => {
+      const next = new Set(prev);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  }, []);
+
   const myPage = useMemo(
     () => pageContainingRank(me?.rank, pageSize),
     [me?.rank, pageSize],
@@ -1028,10 +1149,46 @@ export function LeaderboardPage({
                     "aria-label": copy("leaderboard.profile_modal.row_aria", { name }),
                   }
                 : {};
+              const deviceRows = Array.isArray(entry?.devices) ? entry.devices : [];
+              const hasDeviceRows = deviceRows.length !== 0;
+              const devicesExpanded = Boolean(entry?.user_id) && expandedAccounts.has(entry.user_id);
+              const deviceCount = typeof entry?.device_count === "number" ? entry.device_count : deviceRows.length;
+              const devicesChevron = hasDeviceRows ? (
+                <button
+                  type="button"
+                  aria-expanded={devicesExpanded}
+                  aria-label={copy(devicesExpanded ? "leaderboard.devices_collapse_aria" : "leaderboard.devices_expand_aria", { name })}
+                  title={copy("leaderboard.devices_count", { count: deviceCount })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleAccountDevices(entry.user_id);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-oai-gray-400 transition-colors hover:bg-oai-gray-100 hover:text-oai-gray-600 dark:text-oai-gray-500 dark:hover:bg-oai-gray-800/70 dark:hover:text-oai-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-oai-gray-500/60"
+                >
+                  <span className="tabular-nums">{deviceCount}</span>
+                  <svg viewBox="0 0 12 12" aria-hidden="true" className={cn("h-3 w-3 transition-transform duration-200", devicesExpanded && "rotate-180")} fill="none">
+                    <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              ) : null;
+              const deviceSubRows = devicesExpanded
+                ? deviceRows.map((device, deviceIdx) => (
+                    <LeaderboardDeviceSubRow
+                      key={`device-${entry?.user_id}-${device?.device_id ?? deviceIdx}`}
+                      accountEntry={entry}
+                      device={device}
+                      currency={currency}
+                      rate={rate}
+                      orderedColumns={orderedColumns}
+                      onOpenProfile={openProfileModal}
+                    />
+                  ))
+                : null;
 
               if (isMe) {
                 const isPinned = Boolean(entry?.is_pinned);
                 return (
+                  <React.Fragment key={`row-${entry?.rank}-${name}${isPinned ? "-pin" : ""}`}>
                   <tr
                     key={`row-${entry?.rank}-${name}${isPinned ? "-pin" : ""}`}
                     {...rowInteractiveProps}
@@ -1086,6 +1243,7 @@ export function LeaderboardPage({
                         {showRowBadges && (
                           <BadgeMini badges={entry?.badges} className="hidden xl:inline-flex shrink-0" />
                         )}
+                        {devicesChevron}
                       </div>
                     </td>
                     <td className="px-3 sm:px-4 py-4 font-medium text-oai-black dark:text-oai-white whitespace-nowrap text-right tabular-nums bg-oai-gray-50 dark:bg-oai-gray-900">
@@ -1096,12 +1254,14 @@ export function LeaderboardPage({
                     </td>
                     <LeaderboardTokenCells entry={entry} isMe orderedColumns={orderedColumns} />
                   </tr>
+                  {deviceSubRows}
+                  </React.Fragment>
                 );
               }
 
               return (
+                <React.Fragment key={`row-${entry?.rank}-${name}`}>
                 <tr
-                  key={`row-${entry?.rank}-${name}`}
                   {...rowInteractiveProps}
                   className={cn(
                     "group transition-colors",
@@ -1137,6 +1297,7 @@ export function LeaderboardPage({
                       {showRowBadges && (
                         <BadgeMini badges={entry?.badges} className="hidden xl:inline-flex shrink-0" />
                       )}
+                      {devicesChevron}
                     </div>
                   </td>
                   <td className="px-3 sm:px-4 py-4 font-semibold text-oai-gray-800 dark:text-oai-gray-200 whitespace-nowrap text-right tabular-nums bg-white dark:bg-oai-gray-950 group-hover:bg-oai-gray-50 dark:group-hover:bg-oai-gray-900/60">
@@ -1147,6 +1308,8 @@ export function LeaderboardPage({
                   </td>
                   <LeaderboardTokenCells entry={entry} isMe={false} orderedColumns={orderedColumns} />
                 </tr>
+                {deviceSubRows}
+                </React.Fragment>
               );
             })}
           </tbody>
@@ -1173,6 +1336,8 @@ export function LeaderboardPage({
               onOpenProfile={openProfileModal}
               equippedTitle={equippedTitle}
               showBadges={!entry?.user_id || badgeOwnerIndex.get(entry.user_id) === entryIdx}
+              devicesExpanded={Boolean(entry?.user_id) && expandedAccounts.has(entry.user_id)}
+              onToggleDevices={() => toggleAccountDevices(entry.user_id)}
             />
           );
         })}

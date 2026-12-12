@@ -187,6 +187,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // re-emissions can land their credits. The request-only footnote is
     // removed dashboard-side in the same batch.
     {id:"36-trae-cn-bill-credits",sql:read("migrations/20261213060000_self-host-trae-cn-bill-credits.sql")},
+    // Leaderboard account-first (站主 2026-12-13): the board ranks account rows
+    // only; device rows become expandable sub-rows (devices array) priced by
+    // the refresh edge's own pricing path instead of the ≈0 hourly cost sum.
+    // Retires the 2026-12-12 SQL device cron and rebuilds all device rows.
+    {id:"37-leaderboard-account-first",sql:read("migrations/20261213120000_leaderboard-account-first.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

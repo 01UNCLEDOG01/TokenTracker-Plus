@@ -1117,6 +1117,63 @@ function newUserAgg(): UserAgg {
   };
 }
 
+// Device expansion wire (2026-12-13): same compression idea as the account
+// pack, but each row carries a device pair (device_id, device_name) so the
+// refresh can price per-device rows through the same computeRowCost path as
+// account rows. Row layout: [u, d, n, s, m, t, tt, in, out, cr, cw, ro, cost].
+interface DeviceCompactUsage {
+  format: string;
+  user_ids: string[];
+  device_ids: string[];
+  device_names: string[];
+  sources: string[];
+  model_names: string[];
+  pricing_tiers: (string | null)[];
+  rows: number[][];
+}
+
+interface DeviceUsageRow extends HourlyRow {
+  device_id: string;
+  device_name: string;
+}
+
+function decodeCompactLeaderboardUsageByDevice(payload: DeviceCompactUsage): DeviceUsageRow[] {
+  if (payload?.format !== "leaderboard-usage-device-v1"
+    || !Array.isArray(payload.user_ids) || !Array.isArray(payload.device_ids)
+    || !Array.isArray(payload.device_names) || !Array.isArray(payload.sources)
+    || !Array.isArray(payload.model_names) || !Array.isArray(payload.pricing_tiers)
+    || !Array.isArray(payload.rows)) {
+    throw new Error("Invalid compact device leaderboard payload");
+  }
+  const dimensions = [
+    payload.user_ids, payload.device_ids, payload.device_names,
+    payload.sources, payload.model_names, payload.pricing_tiers,
+  ];
+  return payload.rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== 13
+      || [row[0], row[1], row[2], row[3], row[4], row[5]].some((index, dim) => !Number.isInteger(index)
+        || index < 0 || index >= dimensions[dim].length)) {
+      throw new Error("Invalid compact device leaderboard row");
+    }
+    const pricingTier = payload.pricing_tiers[row[5]];
+    return {
+      user_id: payload.user_ids[row[0]],
+      device_id: payload.device_ids[row[1]],
+      device_name: payload.device_names[row[2]],
+      source: payload.sources[row[3]],
+      model: payload.model_names[row[4]],
+      total_tokens: row[6],
+      input_tokens: row[7],
+      output_tokens: row[8],
+      cached_input_tokens: row[9],
+      cache_creation_input_tokens: row[10],
+      reasoning_output_tokens: row[11],
+      ...(pricingTier != null ? { pricing_tier: pricingTier } : {}),
+      ...(row[12] != null ? { total_cost_usd: row[12] } : {}),
+    };
+  });
+}
+
 /**
  * GET ?anomalies=1 — counts-only anti-cheat queue health and independent
  * read-back for the GitHub Actions scanner.
@@ -1790,6 +1847,153 @@ export default async function (req: Request): Promise<Response> {
         duration_ms: Date.now() - periodStartedAt,
       });
       return json({ error: staleDeleteErr.message }, 500);
+    }
+
+    // --- Device expansion pass (站主 2026-12-13) ---
+    // Device sub-rows priced through the SAME computeRowCost mirror as account
+    // rows, so an account row and its devices finally agree. The retired SQL
+    // cron (20261212120000) summed hourly total_cost_usd, which is ≈0 outside
+    // a few provider-reported sources — the ¥48,549 vs ¥377/¥0.00 mismatch.
+    // Aggregation semantics come from leaderboard_usage_compact_by_device,
+    // which mirrors the account machine branch (cluster dedup, revoked
+    // devices excluded, cursor/trae-cn account-level sources excluded).
+    //
+    // Placement: AFTER the stale delete above, which already pruned every row
+    // of this window older than this generation — including the previous
+    // generation's device rows — so vanished devices are pruned for free and
+    // this pass only upserts what still exists. Fail-soft by design: a device
+    // pass failure costs the expandable UI, never the account rows.
+    const deviceStartedAt = Date.now();
+    try {
+      const deviceRowsRaw: DeviceUsageRow[] = [];
+      if (period === "total") {
+        // Same shard rhythm as the account pass: eight disjoint UUID ranges,
+        // two at a time, keep every response bounded. The device scan cannot
+        // ride the rollup (no device dimension there), so it walks the full
+        // hourly history — the known ≈98% coverage boundary.
+        for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
+          const shardBatch = await Promise.all(
+            TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
+              client.database.rpc(
+                "leaderboard_usage_compact_by_device",
+                { p_from: rangeStart, p_to: rangeEnd, p_user_from: from, p_user_to: to },
+              ),
+            ),
+          );
+          const failedShard = shardBatch.find((result) => result.error);
+          if (failedShard?.error) throw new Error(failedShard.error.message);
+          for (const result of shardBatch) {
+            deviceRowsRaw.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+          }
+        }
+      } else {
+        const result = await client.database.rpc(
+          "leaderboard_usage_compact_by_device",
+          { p_from: rangeStart, p_to: rangeEnd },
+        );
+        if (result.error) throw new Error(result.error.message);
+        deviceRowsRaw.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+      }
+
+      const accountRowByUser = new Map(upsertRows.map((row) => [row.user_id, row]));
+      const deviceAggMap = new Map<string, {
+        userId: string;
+        deviceId: string;
+        deviceName: string;
+        agg: UserAgg;
+      }>();
+      for (const row of deviceRowsRaw) {
+        // Only users already on the board this generation, and never anonymous
+        // accounts: a device name is a stable machine identifier ranked right
+        // under a pseudonym, which effectively de-anonymizes it.
+        const accountRow = accountRowByUser.get(row.user_id);
+        if (!accountRow || metadataMap.get(row.user_id)?.leaderboard_anonymous) continue;
+        const key = `${row.user_id}|${row.device_id}`;
+        let entry = deviceAggMap.get(key);
+        if (!entry) {
+          entry = { userId: row.user_id, deviceId: row.device_id, deviceName: row.device_name, agg: newUserAgg() };
+          deviceAggMap.set(key, entry);
+        }
+        if (row.device_name > entry.deviceName) entry.deviceName = row.device_name;
+        const tokens = Number(row.total_tokens) || 0;
+        const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
+        (entry.agg as unknown as Record<string, number>)[col] += tokens;
+        entry.agg.total_tokens += tokens;
+        entry.agg.estimated_cost_usd += computeRowCost(row);
+      }
+
+      const deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {
+        const accountRow = accountRowByUser.get(entry.userId)!;
+        const agg = entry.agg;
+        return {
+          user_id: entry.userId,
+          period,
+          from_day,
+          to_day,
+          // Informational only: the reader ranks account rows exclusively and
+          // hands devices to the UI as an ordered sub-array.
+          rank: accountRow.rank,
+          gpt_tokens: agg.gpt_tokens,
+          claude_tokens: agg.claude_tokens,
+          gemini_tokens: agg.gemini_tokens,
+          cursor_tokens: agg.cursor_tokens,
+          opencode_tokens: agg.opencode_tokens,
+          openclaw_tokens: agg.openclaw_tokens,
+          hermes_tokens: agg.hermes_tokens,
+          kiro_tokens: agg.kiro_tokens,
+          copilot_tokens: agg.copilot_tokens,
+          kimi_tokens: agg.kimi_tokens,
+          zcode_tokens: agg.zcode_tokens,
+          dsh_tokens: agg.dsh_tokens,
+          trae_cn_tokens: agg.trae_cn_tokens,
+          workbuddy_tokens: agg.workbuddy_tokens,
+          workbuddy_ai_tokens: agg.workbuddy_ai_tokens,
+          antigravity_tokens: agg.antigravity_tokens,
+          qoder_tokens: agg.qoder_tokens,
+          qoder_cn_tokens: agg.qoder_cn_tokens,
+          codearts_tokens: agg.codearts_tokens,
+          agent2api_tokens: agg.agent2api_tokens,
+          other_tokens: agg.other_tokens,
+          device_id: entry.deviceId,
+          device_label: entry.deviceName,
+          total_tokens: agg.total_tokens,
+          estimated_cost_usd: Math.round(agg.estimated_cost_usd * 100) / 100,
+          display_name: `${accountRow.display_name} · ${entry.deviceName}`,
+          avatar_url: null,
+          github_url: null,
+          is_public: accountRow.is_public,
+          generated_at: generatedAt,
+        };
+      });
+
+      for (let i = 0; i < deviceUpsertRows.length; i += 200) {
+        const batch = deviceUpsertRows.slice(i, i + 200);
+        const { error: deviceUpsertErr } = await client.database
+          .from("tokentracker_leaderboard_snapshots")
+          .upsert(batch, { onConflict: "user_id,period,from_day,to_day,device_id" });
+        if (deviceUpsertErr) throw new Error(deviceUpsertErr.message);
+      }
+
+      logRefreshEvent({
+        event: "device_rows_completed",
+        request_id: requestId,
+        period,
+        from_day,
+        to_day,
+        device_rows: deviceUpsertRows.length,
+        device_scan_groups: deviceRowsRaw.length,
+        duration_ms: Date.now() - deviceStartedAt,
+      });
+    } catch (deviceErr) {
+      logRefreshEvent({
+        event: "device_rows_failed",
+        request_id: requestId,
+        period,
+        from_day,
+        to_day,
+        error: deviceErr instanceof Error ? deviceErr.message : String(deviceErr),
+        duration_ms: Date.now() - deviceStartedAt,
+      });
     }
 
     results[period] = { upserted: upsertRows.length };
