@@ -61,7 +61,7 @@ reasoning_output_tokens       = reasoning tokens (Codex/acode/every-code/OmO/Cli
 total_tokens                  = input + output + cache_creation + cache_read (+ reasoning_output when output excludes reasoning); Codex/acode/every-code/OmO/Cline/Muse keep reasoning as an informational subset because it is already included in output_tokens
 ```
 
-**Cost is computed from `input_tokens + output_tokens + cached_input_tokens + cache_creation_input_tokens + reasoning_output_tokens` only — never `total_tokens`** (`computeRowCost` in `src/lib/pricing/index.js`). If a new provider only fills `total_tokens` with input=0/output=0, the dashboard renders **$0 cost** regardless of pricing entries. Distribute the total across columns or extend `computeRowCost`.
+**Cost is computed from `input_tokens + output_tokens + cached_input_tokens + cache_creation_input_tokens + reasoning_output_tokens` only — never `total_tokens`** (`computeRowCost` in `src/lib/pricing/index.js`). If a new provider only fills `total_tokens` with input=0/output=0, the dashboard renders **$0 cost** regardless of pricing entries. Recover the provider breakdown or extend `computeRowCost` with verified evidence. Never invent a split. Reasoning included in output and priority subsets must not be counted twice. Apply a priority premium only with a published model rate.
 
 ### Queue entry
 
@@ -89,7 +89,7 @@ UTC, half-hour buckets, append-only — readers take the latest entry per `(sour
 
 ## Release workflow
 
-Follow `AGENTS.md` 「发版链固定顺序」 and the local `GATE_REGISTRY.md` §4 for platform packaging, versioning and Publish authority. Windows uses `bundle-node.ps1` (PET dashboard build; since 2026-11-13 it skips the rebuild when the dist fingerprint matches and takes Node from a checksum-verified mirror with a persistent cache) → `dotnet publish -c Release -r win-x64 --self-contained true` → stage `EmbeddedServer` → `verify-windows-package.cjs` → `dotnet test` → `ISCC` → install → hash/version smoke. Use a fresh staging directory or the governed replacement procedure; do not copy an existing child into itself. macOS uses its own bundle/package scripts and must be verified on a Mac. `npm run mirror:installed` refreshes both Windows runtime trees with a five-endpoint smoke; it does not rebuild the native shell.
+Follow `AGENTS.md` “Platforms, build, and release” for release authority and the platform package chain below. If a local `GATE_REGISTRY.md` is present, consult its current gate entries; otherwise use the tracked workflow, scripts, and verifiers. Windows uses `bundle-node.ps1` (PET dashboard build; since 2026-11-13 it skips the rebuild when the dist fingerprint matches and takes Node from a checksum-verified mirror with a persistent cache) → `dotnet publish -c Release -r win-x64 --self-contained true` → stage `EmbeddedServer` → `verify-windows-package.cjs` → `dotnet test` → `ISCC` → install → hash/version smoke. Use a fresh staging directory or the governed replacement procedure; do not copy an existing child into itself. macOS uses its own bundle/package scripts and must be verified on a Mac. `npm run mirror:installed` refreshes both Windows runtime trees with a five-endpoint smoke; it does not rebuild the native shell.
 
 `TokenTrackerWin/EmbeddedServer/` bundles the CLI runtime and built dashboard — bumping only `package.json` leaves desktop-app users on the stale embedded copy.
 
@@ -103,11 +103,16 @@ Every managed version location must match or `validate:versions` fails. The auth
 
 When the user says "release" or "发 release", that is explicit approval for the release commit(s) + push — do not ask again for commit/push permission within that scope.
 
+### Package verification
+
+- Both bundle scripts must include PET and quota pages and verify the Node checksum. Never substitute a bare dashboard build. Windows: stage with robocopy /MIR into the verified publish target. Before ISCC require matching version, matchedInputs > 0 and coreclr/hostfxr/hostpolicy. Under Git Bash use MSYS_NO_PATHCONV=1 and /DMyAppVersion=X.Y.Z. Stop the app, install /VERYSILENT, verify FileVersion, runtime endpoints and hashes. Check unexpected package size/file-count drops.
+- Mac: use full Xcode and the committed TokenTrackerBar project, not the legacy shell or project.yml. Preserve six locales, WidgetKit sandbox/embedding, pets, quotas and settings. Verify the pinned runtime, dist fingerprint, Info.plist version, absence of runtime symlinks and signatures before distribution. Never edit a signed bundle. Run npm test, install in /Applications, check menu bar, three windows, endpoints, exit tree and single-instance behavior from the DMG. Record size and SHA-256 for DMG and ZIP.
+
 ### Steps
 
-1. Bump the version in **one** place — `package.json` is the single source of truth. Run `npm version <X.Y.Z|patch|minor>` (or `npm run sync-versions` after hand edits): the `version` npm-lifecycle hook runs `scripts/sync-versions.cjs`, which syncs the version into every file listed in `scripts/version-files.cjs` and `git add`s them so they land in the version commit. They all stay in lockstep automatically — don't hand-edit any of them.
-2. `git commit` with pathspec and `git push origin standalone:main` (development happens on the `standalone` branch; `origin` = this repo). The Windows CI job retains its public-repository guard. There is no npm publish path; platform packages follow `AGENTS.md`.
-3. The Windows package is built **locally, not by CI** — follow the fixed chain above, then record size + SHA-256 in the ledger.
+1. Bump the version in **one** place — `package.json` is the single source of truth. Run `npm run sync-versions` after editing the root version and check `npm run validate:versions` before tagging: the `version` npm-lifecycle hook runs `scripts/sync-versions.cjs`, which syncs the version into every file listed in `scripts/version-files.cjs` and `git add`s them so they land in the version commit. They all stay in lockstep automatically — don't hand-edit any of them.
+2. Commit with explicit paths and push the current `main` branch to this fork’s `origin`, after fetching and reconciling with `origin/main`. Do not force-push. The Windows CI job retains its public-repository guard. There is no npm publish path; platform packages follow `AGENTS.md`.
+3. For a local Windows release, build on Windows — follow the fixed chain above, then record size + SHA-256 in the ledger.
 
 Release notes: one English line, no markdown sections (`Fix token stats inflation caused by duplicate queue entries`).
 
