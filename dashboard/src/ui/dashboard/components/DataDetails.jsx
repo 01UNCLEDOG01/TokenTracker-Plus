@@ -143,6 +143,8 @@ export function DataDetails({
   sortIconFor,
   pagedDetails,
   dailyBreakdownRows = [],
+  dailyBreakdownLoading = false,
+  dailyBreakdownError = false,
   dailyBreakdownColumns = [],
   dailyBreakdownAriaSortFor,
   dailyBreakdownSortIconFor,
@@ -535,7 +537,21 @@ export function DataDetails({
       {/* Daily Tab */}
       {activeTab === "daily" && (
         <div>
-          {dailyBreakdownRows?.length === 0 ? (
+          {/* Three empty states (2026-12-13): the account view always pulls a
+              30-day window that can take seconds on a cold cloud round-trip,
+              and a fetch failure looks identical to "no data" — reporting
+              either as "还没有数据" lied about the state. Loading and error
+              get their own copy; only a finished, genuinely empty fetch keeps
+              the onboarding command. */}
+          {dailyBreakdownRows?.length === 0 && dailyBreakdownLoading ? (
+            <div className="oai-text-body-sm text-oai-gray-500 dark:text-oai-gray-300 mb-4">
+              {copy("dashboard.daily.loading")}
+            </div>
+          ) : dailyBreakdownRows?.length === 0 && dailyBreakdownError ? (
+            <div className="oai-text-body-sm text-oai-gray-500 dark:text-oai-gray-300 mb-4">
+              {copy("dashboard.daily.error")}
+            </div>
+          ) : dailyBreakdownRows?.length === 0 ? (
             <div className="oai-text-body-sm text-oai-gray-500 dark:text-oai-gray-300 mb-4">
               {dailyEmptyPrefix}
               <code className="mx-1 rounded border border-oai-gray-300 dark:border-oai-gray-700 oai-bg-elevated px-1.5 py-0.5 font-mono oai-text-caption">

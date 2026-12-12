@@ -150,6 +150,8 @@
   "dashboard.install.cmd.sync": "npx --yes github:01UNCLEDOG01/TokenTracker-Plus sync",
   "dashboard.daily.title": "Tägliche Aufschlüsselung",
   "dashboard.daily.empty": "Noch keine Daten. Nutze zuerst ein KI-CLI und führe dann {{cmd}} aus.",
+  "dashboard.daily.loading": "Wird geladen…",
+  "dashboard.daily.error": "Tagesaufstellung konnte nicht geladen werden. Bitte später erneut versuchen.",
   "dashboard.identity.title": "Dein Profil",
   "dashboard.identity.subtitle": "Verfolge deine Coding-Reise",
   "dashboard.identity.fallback": "Anonymer Benutzer",

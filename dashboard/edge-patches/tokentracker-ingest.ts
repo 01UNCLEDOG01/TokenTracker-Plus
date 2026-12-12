@@ -212,6 +212,21 @@ export default async function (req: Request): Promise<Response> {
       return json({ error: "Invalid cache_observed_input_tokens" }, 400);
     }
   }
+  // TRAE CN bill money (credits_float / cost_money_float, parser-captured since
+  // the 2026-12-12 official API stopped reporting session tokens): display
+  // metrics for the account view's credits card. They never enter
+  // total_cost_usd and no pricing rule reads them (owner ruling 2026-11-15:
+  // the ceiling/evidence fold stays the accounting truth). Fractional
+  // numerics — fail closed on negative/non-finite like the coverage signal.
+  for (const b of buckets) {
+    for (const key of ["credits", "cost_cny"] as const) {
+      if (b?.[key] == null) continue;
+      const v = Number(b[key]);
+      if (!Number.isFinite(v) || v < 0) {
+        return json({ error: `Invalid ${key}` }, 400);
+      }
+    }
+  }
   const mappedRows = buckets.map((b: Record<string, unknown>) => ({
     user_id: userId,
     device_id: deviceId,
@@ -241,6 +256,9 @@ export default async function (req: Request): Promise<Response> {
     cache_observed_input_tokens: b.cache_observed_input_tokens == null
       ? null
       : Number(b.cache_observed_input_tokens),
+    // Bill money rides the row to the hourly ledger (2026-12-13). Absent → 0.
+    credits: b.credits == null ? 0 : Number(b.credits),
+    cost_cny: b.cost_cny == null ? 0 : Number(b.cost_cny),
   }));
 
   // Dedupe within the batch by (hour_start, source, model), keeping the row
@@ -250,11 +268,21 @@ export default async function (req: Request): Promise<Response> {
   // rows sharing the conflict key in one upsert make Postgres throw
   // "ON CONFLICT DO UPDATE command cannot affect row a second time" and
   // reject the entire batch — which stalled all clients until this dedupe.
+  // Bill-money tie-break (2026-12-13): the zero-token era re-emits buckets
+  // whose total_tokens stays 0 while credits land; a strict > on tokens alone
+  // kept the FIRST (credit-less) row forever, so the credits card would never
+  // fill in. Equal tokens → the larger credits (running total) wins.
   const dedupedMap = new Map<string, typeof mappedRows[number]>();
   for (const r of mappedRows) {
     const key = `${r.hour_start}|${r.source}|${r.model}`;
     const prev = dedupedMap.get(key);
-    if (!prev || (Number(r.total_tokens) || 0) > (Number(prev.total_tokens) || 0)) {
+    const rTokens = Number(r.total_tokens) || 0;
+    const prevTokens = Number(prev?.total_tokens) || 0;
+    if (
+      !prev ||
+      rTokens > prevTokens ||
+      (rTokens === prevTokens && (Number(r.credits) || 0) > (Number(prev.credits) || 0))
+    ) {
       dedupedMap.set(key, r);
     }
   }

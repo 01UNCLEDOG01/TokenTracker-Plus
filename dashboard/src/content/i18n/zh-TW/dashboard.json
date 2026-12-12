@@ -159,6 +159,8 @@
   "dashboard.install.cmd.sync": "npx --yes github:01UNCLEDOG01/TokenTracker-Plus sync",
   "dashboard.daily.title": "每日細目",
   "dashboard.daily.empty": "還沒有資料。先使用 AI CLI，再執行 {{cmd}}。",
+  "dashboard.daily.loading": "載入中…",
+  "dashboard.daily.error": "每日明細載入失敗，請稍後再試。",
   "dashboard.identity.title": "你的個人資料",
   "dashboard.identity.subtitle": "記錄你的編碼之旅",
   "dashboard.identity.fallback": "匿名使用者",

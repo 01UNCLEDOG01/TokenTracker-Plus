@@ -3931,6 +3931,8 @@ async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets })
           billable_total_tokens: totals.billable_total_tokens ?? totals.total_tokens,
           total_cost_usd: totals.total_cost_usd || 0,
           cache_observed_input_tokens: totals.cache_observed_input_tokens || undefined,
+          credits: totals.credits || undefined,
+          cost_cny: totals.cost_cny || undefined,
           usage_precision: usagePrecision || undefined,
           ...metadata,
           ...prioritySubsetOf(totals),
@@ -4022,6 +4024,8 @@ async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets })
             billable_total_tokens: totals.billable_total_tokens ?? totals.total_tokens,
             total_cost_usd: totals.total_cost_usd || 0,
             cache_observed_input_tokens: totals.cache_observed_input_tokens || undefined,
+            credits: totals.credits || undefined,
+            cost_cny: totals.cost_cny || undefined,
             usage_precision: usagePrecision || undefined,
             ...metadata,
             ...prioritySubsetOf(totals),
@@ -4851,6 +4855,15 @@ function addTotals(target, delta) {
     ((target.total_cost_usd || 0) + (delta.total_cost_usd || 0)) * USD_TICKS_PER_USD,
   ) / USD_TICKS_PER_USD;
   target.conversation_count += delta.conversation_count || 0;
+  // TRAE CN bill money (credits / ¥), display metrics only — never part of
+  // total_cost_usd or any token sum. Added only when the delta carries them,
+  // so every other provider's buckets keep their exact previous shape.
+  if (Number(delta.credits) > 0) {
+    target.credits = Math.round(((target.credits || 0) + Number(delta.credits)) * 1e6) / 1e6;
+  }
+  if (Number(delta.cost_cny) > 0) {
+    target.cost_cny = Math.round(((target.cost_cny || 0) + Number(delta.cost_cny)) * 1e6) / 1e6;
+  }
 }
 
 function subtractTotals(target, totals) {
@@ -4889,6 +4902,22 @@ function subtractTotals(target, totals) {
     0,
     target.conversation_count - (totals.conversation_count || 0),
   );
+  // Credits/¥ must reconcile like the token columns (a re-observed session's
+  // old contribution is subtracted before the new one is added — skipping the
+  // subtraction would double every credit on each re-observation). Unlike the
+  // integer columns these are float fields, so they are NOT in
+  // assertTraeCnBucketCovers (same reasoning that excludes total_cost_usd);
+  // the clamp below is the corruption backstop. Zero results delete the key so
+  // credit-less buckets keep their exact previous shape.
+  for (const field of ["credits", "cost_cny"]) {
+    if (totals[field] == null && target[field] == null) continue;
+    const next = Math.max(
+      0,
+      Math.round(((target[field] || 0) - (totals[field] || 0)) * 1e6) / 1e6,
+    );
+    if (next > 0) target[field] = next;
+    else delete target[field];
+  }
 }
 
 function totalsKey(totals) {
@@ -4913,6 +4942,12 @@ function totalsKey(totals) {
   // The cache-coverage signal rides the same treatment: only appended when
   // present, so non-TRAE-CN buckets keep their stable queuedKey.
   if (Number(totals.cache_observed_input_tokens) > 0) key += `|o:${totals.cache_observed_input_tokens}`;
+  // TRAE CN bill money: appended only when present, so the unchanged-detection
+  // (and the queuedKey skip) stays byte-stable for credit-less sessions while a
+  // newly reported credit figure correctly counts as a change and reconciles.
+  const creditsValue = Math.round((Number(totals.credits) || 0) * 1e6) / 1e6;
+  const costCnyValue = Math.round((Number(totals.cost_cny) || 0) * 1e6) / 1e6;
+  if (creditsValue > 0 || costCnyValue > 0) key += `|c:${creditsValue},${costCnyValue}`;
   return key;
 }
 
@@ -27001,6 +27036,14 @@ function isValidTraeCnTotals(totals) {
   ]) {
     if (!Number.isSafeInteger(totals[key]) || totals[key] < 0) return false;
   }
+  // Bill money (credits/¥) is optional and fractional: absent on every
+  // contribution recorded before the capture existed, present values must be
+  // finite nonnegative numbers (never integers — the bill reports 82.5276).
+  for (const key of ["credits", "cost_cny"]) {
+    const value = totals[key];
+    if (value === undefined || value === null) continue;
+    if (!Number.isFinite(value) || value < 0) return false;
+  }
   return true;
 }
 
@@ -27070,6 +27113,21 @@ function traeCnTokenField(row, extra, key) {
   return undefined;
 }
 
+// Money fields (credits_float / cost_money_float) are fractional bill figures,
+// not integer token counters: absent means "this bill shape predates the
+// field" (legal — treated as 0), while a present non-finite or negative value
+// is a malformed bill and fails closed like the token fields do. Rounded to
+// 1e-6 on capture so repeated adds/subtracts never accumulate float drift.
+function traeCnMoneyField(row, key) {
+  const value = row ? row[key] : undefined;
+  if (value === undefined || value === null) return 0;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`Trae CN session row has an invalid ${key}.`);
+  }
+  return Math.round(n * 1e6) / 1e6;
+}
+
 // Normalize one raw session row into the canonical contribution, or throw
 // before any cursor/bucket mutation happens. Returns
 // { sessionId, model, bucketStart, totals }.
@@ -27130,25 +27188,47 @@ function normalizeTraeCnSession(row) {
   if (!Number.isSafeInteger(total)) {
     throw new Error("Trae CN session row token totals overflow.");
   }
+  // Money fields from the official bill (probe 2026-12-13: every row carries
+  // credits_float/cost_money_float; GLM-5.3-Flash bills 82.5276 credits =
+  // ¥2.06319). Since the 12-12 client update the API reports session token
+  // counts as explicit zeros and stops deriving them anywhere else — the
+  // credit/money figures are the ONLY honest quantities left for those
+  // sessions, so they are captured here for the dashboard's credits card
+  // (owner-approved option A). They are DISPLAY metrics only: they never enter
+  // total_cost_usd, so the ceiling-fold accounting stays untouched (owner
+  // ruling 2026-11-15). Absent → 0 (older bill shapes); present but malformed
+  // → fail closed like the token fields.
+  const credits = traeCnMoneyField(row, "credits_float");
+  const costCny = traeCnMoneyField(row, "cost_money_float");
+  const totals = {
+    input_tokens: rawInput - cachedInput - cacheCreation,
+    output_tokens: outputTokens,
+    cached_input_tokens: cachedInput,
+    cache_creation_input_tokens: cacheCreation,
+    reasoning_output_tokens: 0,
+    total_tokens: total,
+    billable_total_tokens: total,
+    conversation_count: 1,
+  };
+  // Zero-omitted (the priority-subset discipline): credit-less sessions keep
+  // byte-stable totals/totalsKey, so re-observing them without credits is a
+  // no-op instead of a reconcile churn.
+  if (credits > 0) totals.credits = credits;
+  if (costCny > 0) totals.cost_cny = costCny;
   return {
     sessionId,
     model,
     bucketStart,
-    totals: {
-      input_tokens: rawInput - cachedInput - cacheCreation,
-      output_tokens: outputTokens,
-      cached_input_tokens: cachedInput,
-      cache_creation_input_tokens: cacheCreation,
-      reasoning_output_tokens: 0,
-      total_tokens: total,
-      billable_total_tokens: total,
-      conversation_count: 1,
-    },
+    totals,
   };
 }
 
 // Fail closed instead of letting subtractTotals clamp a stored prior
 // contribution that exceeds its source bucket (a corruption signal).
+// INTEGER columns only: total_cost_usd — and now the TRAE CN bill money
+// (credits/cost_cny) — are float accumulators whose binary rounding can trail
+// a recomputed sum by ulps, so they rely on subtractTotals' clamp instead of a
+// strict covers assertion.
 function assertTraeCnBucketCovers(bucketTotals, previousTotals) {
   for (const key of [
     "input_tokens",
@@ -27224,6 +27304,12 @@ async function appendTraeCnSessionStates({ queuePath, observations, verifiedAtMs
         cache_creation_input_tokens: t.cache_creation_input_tokens,
         reasoning_output_tokens: t.reasoning_output_tokens,
         total_tokens: t.total_tokens,
+        // Bill money rides the canonical observation so the account view's
+        // credits card survives the cross-device upsert (LWW whole-row
+        // replace). Omitted when absent/zero: older observations keep their
+        // exact previous shape.
+        ...(Number(t.credits) > 0 ? { credits: t.credits } : {}),
+        ...(Number(t.cost_cny) > 0 ? { cost_cny: t.cost_cny } : {}),
         snapshot_verified_at: verifiedAt,
       }),
     );

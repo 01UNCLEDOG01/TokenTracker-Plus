@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-14T11:56:03.845Z",
+  "generatedAt": "2026-12-12T21:25:26.024Z",
   "root": "dashboard/src",
   "rules": {
     "colors": "hex/rgb(a) literals",
@@ -7,7 +7,7 @@
   },
   "totals": {
     "colors": 511,
-    "rawText": 176
+    "rawText": 174
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -176,13 +176,6 @@
         "0 && ("
       ]
     },
-    "dashboard/src/pages/perks/PerkCard.jsx": {
-      "colors": 0,
-      "rawText": 1,
-      "rawTextTokens": [
-        "96; const collapsed = long && !expanded; return ("
-      ]
-    },
     "dashboard/src/pet.jsx": {
       "colors": 18,
       "rawText": 2,
@@ -337,8 +330,10 @@
     },
     "dashboard/src/ui/dashboard/components/DataDetails.jsx": {
       "colors": 0,
-      "rawText": 4,
+      "rawText": 6,
       "rawTextTokens": [
+        ") : dailyBreakdownRows?.length === 0 && dailyBreakdownError ? (",
+        ") : dailyBreakdownRows?.length === 0 ? (",
         "0 && (",
         "0 ? Math.min(100, Math.max(2, (tokensRaw / maxTokens) * 100)) : 0; const sources = Array.isArray(entry?.sources) ? entry.sources : []; const visibleSources = sources.slice(0, PROJECT_SOURCE_ICON_LIMIT); const overflowCount = sources.length - visibleSources.length; // A button, not an external link: clicking opens the local drill-down // modal. Never navigate to project_ref — leaking which repos the user // works on to an external host is not this panel's call to make. return (",
         "1 ? ("
@@ -444,11 +439,9 @@
     },
     "dashboard/src/ui/dashboard/components/UsageOverview.jsx": {
       "colors": 13,
-      "rawText": 5,
+      "rawText": 3,
       "rawTextTokens": [
         "0 && (",
-        "0 || (!providerCost && providerRequests",
-        "0) && (",
         "1 ? ("
       ]
     },
@@ -551,13 +544,6 @@
         "3,067",
         "6,830,736,916",
         "88,214"
-      ]
-    },
-    "dashboard/src/ui/marketing/v3/LeaderboardSection.jsx": {
-      "colors": 0,
-      "rawText": 1,
-      "rawTextTokens": [
-        "0 ? Math.max(6, Math.round((tokens / maxTokens) * 100)) : 0; return ("
       ]
     },
     "dashboard/src/ui/marketing/v3/TokenGalaxy.jsx": {

@@ -912,3 +912,86 @@ test("#653 server-reported cost survives aggregation (Grok has no published rate
     await fs.promises.rm(tmp, { recursive: true, force: true });
   }
 });
+
+// TRAE CN bill money (2026-12-13): the official API stopped reporting session
+// tokens and switched to credits/¥. The source keeps a card the same way the
+// Qoder credit banner does — the credits ride the fleet row for the card
+// sub-line. The old request-only footnote is gone, so buildFleetData's filter
+// is now the only thing standing between a credits source and invisibility.
+test("buildFleetData keeps a credits-carrying zero-token source and passes the bill money", async () => {
+  const mod = await loadDashboardModule("dashboard/src/lib/model-breakdown.ts");
+  const fleetData = mod.buildFleetData({
+    pricing: { pricing_mode: "list" },
+    sources: [
+      {
+        source: "trae-cn",
+        totals: {
+          total_tokens: 0,
+          total_cost_usd: "0",
+          conversation_count: 4,
+          credits: 82.5276,
+          cost_cny: 2.06319,
+        },
+        models: [
+          {
+            model: "GLM-5.3-Flash",
+            model_id: "GLM-5.3-Flash",
+            totals: { total_tokens: 0, conversation_count: 4, credits: 82.5276, cost_cny: 2.06319 },
+          },
+        ],
+      },
+      // A source with nothing at all stays dropped — the filter's other arms
+      // are unchanged.
+      {
+        source: "ghost",
+        totals: { total_tokens: 0, total_cost_usd: "0" },
+        models: [],
+      },
+    ],
+  });
+  const traeCn = fleetData.find((row) => row.source === "trae-cn");
+  assert.ok(traeCn, "credits-carrying zero-token source keeps its card");
+  assert.equal(traeCn.usage, 0);
+  assert.equal(traeCn.usd, 0);
+  assert.equal(traeCn.requests, 4);
+  assert.equal(traeCn.credits, 82.5276);
+  assert.equal(traeCn.costCny, 2.06319);
+  assert.ok(!fleetData.some((row) => row.source === "ghost"), "empty source stays dropped");
+});
+
+test("buildFleetData sums credits through alias merging and drops nothing for zero-credit sources", async () => {
+  const mod = await loadDashboardModule("dashboard/src/lib/model-breakdown.ts");
+  const fleetData = mod.buildFleetData({
+    pricing: { pricing_mode: "list" },
+    sources: [
+      {
+        // Two rows of the same source (e.g. a stale device plus a fresh one)
+        // must merge into one card with the money summed — the TOKEN_TOTAL_KEYS
+        // plumbing exists exactly so alias merging keeps this intact.
+        source: "trae-cn",
+        totals: { total_tokens: 0, total_cost_usd: "0", conversation_count: 1, credits: 8.1136, cost_cny: 0.20284 },
+        models: [],
+      },
+      {
+        source: "trae-cn",
+        totals: { total_tokens: 0, total_cost_usd: "0", conversation_count: 3, credits: 82.5276, cost_cny: 2.06319 },
+        models: [],
+      },
+      // Token-backed sources without credits keep working with no credits key
+      // (pre-bill payloads): the card renders exactly as before.
+      {
+        source: "cli",
+        totals: { total_tokens: 500, total_cost_usd: "0.5" },
+        models: [{ model: "gpt-4o", model_id: "gpt-4o", totals: { total_tokens: 500 } }],
+      },
+    ],
+  });
+  const traeCn = fleetData.find((row) => row.source === "trae-cn");
+  assert.ok(traeCn, "merged credits source keeps its card");
+  assert.equal(traeCn.credits, 8.1136 + 82.5276);
+  assert.equal(traeCn.costCny, 0.20284 + 2.06319);
+  assert.equal(traeCn.requests, 4);
+  const cli = fleetData.find((row) => row.source === "cli");
+  assert.equal(cli.credits, 0);
+  assert.equal(cli.costCny, 0);
+});

@@ -709,3 +709,101 @@ test("transport retry replays the ORIGINAL session state record verbatim (append
   assert.equal(replayed, first, "re-delivery carries the original logical fetch stamp");
   assert.ok(JSON.parse(first).snapshot_verified_at);
 });
+
+// TRAE CN bill money (2026-12-13): the official usage API stopped reporting
+// session tokens and switched to credits_float/cost_money_float. The parser
+// captures them onto bucket totals for the dashboard's credits card — display
+// metrics only, they never enter total_cost_usd.
+test("bill money rides bucket rows; credit-less sessions keep the legacy zero-omitted shape", async (t) => {
+  const { dir, queuePath } = tempQueue();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cursors = {};
+  await parseTraeCnApiIncremental({
+    sessions: [
+      sessionRow({
+        session_id: "s-credits",
+        model_name: "GLM-5.3-Flash",
+        credits_float: 8.1136,
+        cost_money_float: 0.20284,
+      }),
+      sessionRow({ session_id: "s-legacy", model_name: "doubao-pro" }),
+    ],
+    cursors,
+    queuePath,
+  });
+  const rows = queueRows(queuePath).filter((row) => row.source === "trae-cn" && !row.kind);
+  const credited = rows.find((row) => row.model?.toLowerCase() === "glm-5.3-flash");
+  const legacy = rows.find((row) => row.model === "doubao-pro");
+  assert.ok(credited && legacy, "both sessions queued");
+  assert.equal(credited.credits, 8.1136);
+  assert.equal(credited.cost_cny, 0.20284);
+  assert.equal(credited.total_tokens, 110);
+  assert.ok(!("credits" in legacy) && !("cost_cny" in legacy), "credit-less bucket row omits the money keys");
+  assert.equal(cursors.traeCn.sessions["s-credits"].totals.credits, 8.1136);
+  assert.equal(cursors.traeCn.sessions["s-legacy"].totals.credits, undefined);
+});
+
+test("malformed bill money fails closed before any cursor or queue mutation", async (t) => {
+  const { dir, queuePath } = tempQueue();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cursors = {};
+  await assert.rejects(
+    () =>
+      parseTraeCnApiIncremental({
+        sessions: [sessionRow({ credits_float: -1 })],
+        cursors,
+        queuePath,
+      }),
+    /invalid credits_float/,
+  );
+  await assert.rejects(
+    () =>
+      parseTraeCnApiIncremental({
+        sessions: [sessionRow({ session_id: "s2", cost_money_float: Number.NaN })],
+        cursors,
+        queuePath,
+      }),
+    /invalid cost_money_float/,
+  );
+  assert.equal(queueRows(queuePath).length, 0, "nothing enqueued");
+  assert.ok(!cursors.traeCn, "no cursors written");
+});
+
+test("a credit-less observation reconciles into the credited bill without token churn", async (t) => {
+  const { dir, queuePath } = tempQueue();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cursors = {};
+  // First the API reported the session without bill money...
+  await parseTraeCnApiIncremental({
+    sessions: [sessionRow({ session_id: "s-recon", model_name: "kimi-k2.7-code" })],
+    cursors,
+    queuePath,
+  });
+  const before = cursors.traeCn.sessions["s-recon"].totals;
+  // ...then the same session re-arrives with credits (same tokens). The
+  // reconcile rewrites the bucket with the money fields added, tokens equal.
+  await parseTraeCnApiIncremental({
+    sessions: [
+      sessionRow({
+        session_id: "s-recon",
+        model_name: "kimi-k2.7-code",
+        credits_float: 82.5276,
+        cost_money_float: 2.06319,
+      }),
+    ],
+    cursors,
+    queuePath,
+  });
+  const after = cursors.traeCn.sessions["s-recon"].totals;
+  assert.equal(after.total_tokens, before.total_tokens, "tokens unchanged by the money reconcile");
+  assert.equal(after.credits, 82.5276);
+  assert.equal(after.cost_cny, 2.06319);
+  const rows = queueRows(queuePath).filter(
+    (row) => !row.kind && row.source === "trae-cn" && row.model?.toLowerCase() === "kimi-k2.7-code",
+  );
+  assert.equal(rows.length, 2, "both observations queued");
+  assert.ok(!("credits" in rows[0]), "first observation is credit-less");
+  assert.equal(rows[1].credits, 82.5276);
+  assert.equal(rows[1].cost_cny, 2.06319);
+  assert.equal(rows[1].total_tokens, rows[0].total_tokens);
+});

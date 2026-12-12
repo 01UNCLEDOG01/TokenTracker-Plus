@@ -938,6 +938,12 @@ interface Totals {
   cache_creation_input_tokens: number;
   reasoning_output_tokens: number;
   total_cost_usd: string;
+  // TRAE CN bill money (credits_float / cost_money_float), 2026-12-13: display
+  // metrics for the credits card. Never priced, never folded into
+  // total_cost_usd (owner ruling 2026-11-15: the ceiling fold stays the
+  // accounting truth).
+  credits: number;
+  cost_cny: number;
 }
 
 interface GroupedRow {
@@ -956,9 +962,11 @@ interface GroupedRow {
 }
 
 // [source, model, pricing_tier, total, input, output, cache_read, cache_write,
-// reasoning, cache_observed] already summed over [from, to], as returned by
-// account_model_breakdown_compact. The trailing observed slot (2026-11-15)
-// feeds the TRAE cache fold; a missing slot defaults to 0 = unmeasured.
+// reasoning, cache_observed, credits, cost_cny] already summed over [from, to],
+// as returned by account_model_breakdown_compact. The trailing observed slot
+// (2026-11-15) feeds the TRAE cache fold; a missing slot defaults to 0 =
+// unmeasured. The two 2026-12-13 bill-money slots feed the credits card; the
+// wire packer trims trailing zeros, so a credit-less dim arrives slotless.
 type CompactDim = [string | null, string | null, string | null, number | string,
   number | string, number | string, number | string, number | string, number | string,
   ...(number | string)[]];
@@ -982,6 +990,13 @@ function decodeModelBreakdownWire(data: unknown): CompactDim[] {
     wire.source_names[row[0]], wire.model_names[row[1]], wire.pricing_tiers[row[2]],
     token(row, 3), token(row, 4), token(row, 5), token(row, 6), token(row, 7), token(row, 8),
     token(row, 9),
+    // Bill-money slots (2026-12-13): extend ONLY when the wire actually
+    // carries them. A legacy 10-slot dim keeps its legacy shape — decoding an
+    // old cache entry (or any fixture asserting the legacy contract) stays
+    // byte-identical — and the aggregation below reads the extension
+    // length-conditionally, so shorter rows degrade to 0 on their own.
+    ...(row.length > 10 ? [token(row, 10)] : []),
+    ...(row.length > 11 ? [token(row, 11)] : []),
   ]);
 }
 
@@ -1325,7 +1340,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   // `r.bucket >= from && r.bucket <= to` filter this used to do here — then
   // summed the days away. `bucket` and `conversations` are gone because nothing
   // below reads them.
-  const filtered: (GroupedRow & { cache_observed_input_tokens: number | null })[] = dims.map((d) => ({
+  const filtered: (GroupedRow & {
+    cache_observed_input_tokens: number | null;
+    credits: number;
+    cost_cny: number;
+  })[] = dims.map((d) => ({
     bucket: "",
     source: d[0] as string,
     model: d[1] as string,
@@ -1340,6 +1359,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     // A missing slot degrades to 0 = unmeasured (the wire packer trims
     // trailing zeros); the fold's actual gate is the evidence pool.
     cache_observed_input_tokens: d.length > 9 ? Math.max(0, Number(d[9]) || 0) : 0,
+    // Bill-money slots (2026-12-13): summed credits / ¥ for the credits card.
+    // Missing slots degrade to 0 (wire packer trims trailing zeros) — old SQL
+    // generations keep every legacy client at exact byte-compatible output.
+    credits: d.length > 10 ? Math.max(0, Number(d[10]) || 0) : 0,
+    cost_cny: d.length > 11 ? Math.max(0, Number(d[11]) || 0) : 0,
     conversations: 0,
   }));
 
@@ -1364,6 +1388,8 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     cache_creation_input_tokens: 0,
     reasoning_output_tokens: 0,
     total_cost_usd: "0",
+    credits: 0,
+    cost_cny: 0,
   });
 
   const bySource = new Map<string, SourceAgg>();
@@ -1387,6 +1413,8 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     sa.totals.cached_input_tokens += Number(row.cached_input_tokens) || 0;
     sa.totals.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
     sa.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
+    sa.totals.credits += Number(row.credits) || 0;
+    sa.totals.cost_cny += Number(row.cost_cny) || 0;
 
     let ma = sa.models.get(mdl);
     if (!ma) {
@@ -1400,6 +1428,8 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totals.cached_input_tokens += Number(row.cached_input_tokens) || 0;
     ma.totals.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
     ma.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
+    ma.totals.credits += Number(row.credits) || 0;
+    ma.totals.cost_cny += Number(row.cost_cny) || 0;
     ma.totalCostUsd += foldTraeRowCost(row, computeRowCost(row), evidence);
   }
 

@@ -522,6 +522,7 @@ export function DashboardPage({
   const {
     daily: dailyBreakdownDaily,
     loading: dailyBreakdownLoading,
+    error: dailyBreakdownError,
     refresh: refreshDailyBreakdown,
   } = useUsageData({
     baseUrl,
@@ -1734,6 +1735,8 @@ export function DashboardPage({
       sortIconFor={sortIconFor}
       pagedDetails={pagedDetails}
       dailyBreakdownRows={sortedDailyBreakdownRows}
+      dailyBreakdownLoading={dailyBreakdownLoading}
+      dailyBreakdownError={dailyBreakdownError}
       dailyBreakdownColumns={dailyBreakdownColumns}
       dailyBreakdownAriaSortFor={dailyAriaSortFor}
       dailyBreakdownSortIconFor={dailySortIconFor}

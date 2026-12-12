@@ -5394,6 +5394,11 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
             cache_creation_input_tokens: Number(bucket.cache_creation_input_tokens) || 0,
             reasoning_output_tokens: Number(bucket.reasoning_output_tokens) || 0,
             total_tokens: Number(bucket.total_tokens) || 0,
+            // TRAE CN bill money rides the canonical observation to the account
+            // view's credits card (display metric only — never cost). Omitted
+            // when the record predates the capture.
+            ...(Number(bucket.credits) > 0 ? { credits: Number(bucket.credits) } : {}),
+            ...(Number(bucket.cost_cny) > 0 ? { cost_cny: Number(bucket.cost_cny) } : {}),
             ...(typeof bucket.snapshot_verified_at === "string" && bucket.snapshot_verified_at
               ? { snapshot_verified_at: bucket.snapshot_verified_at }
               : {}),

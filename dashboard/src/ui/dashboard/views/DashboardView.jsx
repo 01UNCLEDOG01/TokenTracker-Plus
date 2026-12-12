@@ -186,6 +186,8 @@ export function DashboardView(props) {
     sortIconFor,
     pagedDetails,
     dailyBreakdownRows,
+    dailyBreakdownLoading,
+    dailyBreakdownError,
     dailyBreakdownColumns,
     dailyBreakdownAriaSortFor,
     dailyBreakdownSortIconFor,
@@ -386,6 +388,8 @@ export function DashboardView(props) {
               sortIconFor={sortIconFor}
               pagedDetails={pagedDetails}
               dailyBreakdownRows={dailyBreakdownRows}
+              dailyBreakdownLoading={dailyBreakdownLoading}
+              dailyBreakdownError={dailyBreakdownError}
               dailyBreakdownColumns={dailyBreakdownColumns}
               dailyBreakdownAriaSortFor={dailyBreakdownAriaSortFor}
               dailyBreakdownSortIconFor={dailyBreakdownSortIconFor}

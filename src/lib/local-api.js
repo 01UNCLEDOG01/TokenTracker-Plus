@@ -416,6 +416,18 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     sa.totals.cached_input_tokens += row.cached_input_tokens || 0;
     sa.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     sa.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+    // TRAE CN bill money (credits/¥, parser-captured from the official bill):
+    // display metrics for the dashboard's credits card — they ride alongside
+    // the token columns and never enter total_cost_usd (owner ruling: the
+    // ceiling-fold accounting stays untouched). Assigned only when the row
+    // carries credits, so sources without bill money keep the exact payload
+    // shape they always had.
+    if (Number(row.credits) > 0) {
+      sa.totals.credits = Math.round(((sa.totals.credits || 0) + Number(row.credits)) * 1e6) / 1e6;
+    }
+    if (Number(row.cost_cny) > 0) {
+      sa.totals.cost_cny = Math.round(((sa.totals.cost_cny || 0) + Number(row.cost_cny)) * 1e6) / 1e6;
+    }
     // Cache-coverage signal (TRAE CN request ledger only): input-side
     // volume from rows actually carrying the client's exact_* fields.
     // Undefined on every other source's rows, so the sum stays 0 there.
@@ -449,6 +461,12 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     ma.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     ma.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
     ma.totals.conversation_count += row.conversation_count || 0;
+    if (Number(row.credits) > 0) {
+      ma.totals.credits = Math.round(((ma.totals.credits || 0) + Number(row.credits)) * 1e6) / 1e6;
+    }
+    if (Number(row.cost_cny) > 0) {
+      ma.totals.cost_cny = Math.round(((ma.totals.cost_cny || 0) + Number(row.cost_cny)) * 1e6) / 1e6;
+    }
     if (row.cache_observed_input_tokens != null) {
       ma.totals.cache_observed_input_tokens = (ma.totals.cache_observed_input_tokens || 0) +
         (Number(row.cache_observed_input_tokens) || 0);

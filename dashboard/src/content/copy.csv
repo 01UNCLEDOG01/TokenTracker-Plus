@@ -345,6 +345,8 @@ dashboard.install.copied,dashboard,DashboardPage,AsciiBox,install_copy,Copied to
 dashboard.install.cmd.sync,dashboard,DashboardPage,AsciiBox,install_cmd,npx --yes github:01UNCLEDOG01/TokenTracker-Plus sync,,active
 dashboard.daily.title,dashboard,DashboardPage,AsciiBox,title,Daily Breakdown,,active
 dashboard.daily.empty,dashboard,DashboardPage,AsciiBox,empty_state,No data yet. Use your AI CLI then run {{cmd}}.,,active
+dashboard.daily.loading,dashboard,DashboardPage,DataDetails,loading,Loading…,,active
+dashboard.daily.error,dashboard,DashboardPage,DataDetails,error,Daily breakdown failed to load. Please retry later.,,active
 dashboard.identity.title,dashboard,DashboardPage,IdentityCard,title,Your Profile,,active
 dashboard.identity.subtitle,dashboard,DashboardPage,IdentityCard,subtitle,Track your coding journey,,active
 dashboard.identity.fallback,dashboard,DashboardPage,IdentityCard,handle_fallback,Anonymous,,active
@@ -726,9 +728,7 @@ usage.overview.expand,ui,DashboardPage,UsageOverview,expand,expand,,active
 usage.overview.collapse,ui,DashboardPage,UsageOverview,collapse,collapse,,active
 usage.overview.model_count,ui,DashboardPage,UsageOverview,model_count,{{count}} models,,active
 usage.overview.request_count,ui,DashboardPage,UsageOverview,request_count,{{count}} requests,,active
-usage.overview.request_only_item,ui,DashboardPage,UsageOverview,request_only_item,{{label}} · {{count}} requests,,active
-usage.overview.request_only_note,ui,DashboardPage,UsageOverview,request_only_note,Active without token data: {{items}}. Per-model detail in All models.,,active
-usage.overview.request_only_separator,ui,DashboardPage,UsageOverview,request_only_separator,", ",,active
+usage.overview.credits_line,ui,DashboardPage,UsageOverview,credits_line,Credits {{credits}} · ¥{{cny}},,active
 usage.overview.model_details_aria,ui,DashboardPage,UsageOverview,model_details_aria,{{provider}} model details,,active
 usage.overview.all_tools,ui,DashboardPage,UsageOverview,all_tools,All,,active
 usage.overview.all_models,ui,DashboardPage,UsageOverview,all_models,All models,,active

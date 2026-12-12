@@ -87,6 +87,13 @@ const TOKEN_TOTAL_KEYS = [
   // merging for the estimate gate — without it a hit-rate-derived ratio would
   // stand in for real coverage (owner ruling 2026-11-07).
   "cache_observed_input_tokens",
+  // TRAE CN bill money (credits_float / cost_money_float, 2026-12-13): the
+  // official usage API stopped reporting session tokens and switched to a
+  // credits/¥ bill. Display metrics for the credits card only — they never
+  // enter total_cost_usd (owner ruling 2026-11-15 keeps the ceiling fold as
+  // the accounting truth). Must survive alias merging like the rest.
+  "credits",
+  "cost_cny",
 ];
 
 // Token-type split keys as carried on provider/all-model entries (`tokens`
@@ -136,6 +143,8 @@ function emptyTotals() {
     reasoning_output_tokens: 0,
     conversation_count: 0,
     total_cost_usd: "0",
+    credits: 0,
+    cost_cny: 0,
   };
 }
 
@@ -207,11 +216,17 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
       // Request-only providers (issue 948: credit-billed transcripts that
       // report no tokens) carry their activity as conversation_count.
       const totalRequests = Math.max(0, toFiniteNumber(entry?.totals?.conversation_count) ?? 0);
+      // TRAE CN bill money (2026-12-13): display credits / ¥ for the credits
+      // card sub-line. Zero-token sources keep the honest 0.00% grid row.
+      const totalCredits = Math.max(0, toFiniteNumber(entry?.totals?.credits) ?? 0);
+      const totalCny = Math.max(0, toFiniteNumber(entry?.totals?.cost_cny) ?? 0);
       return {
         source: entry?.source,
         totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
         totalRequests,
         totalCost: Number.isFinite(totalCost) ? totalCost : 0,
+        totalCredits,
+        totalCny,
         inputTokens: Math.max(0, toFiniteNumber(entry?.totals?.input_tokens) ?? 0),
         cacheRead: Math.max(0, toFiniteNumber(entry?.totals?.cached_input_tokens) ?? 0),
         cacheCreate: Math.max(0, toFiniteNumber(entry?.totals?.cache_creation_input_tokens) ?? 0),
@@ -222,8 +237,10 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
     // international bills credits), and a request-only source carries
     // conversation_count with no tokens (issue 948). Ranking is by tokens, but
     // dropping either here made the card disappear rather than show its cost or
-    // its request count.
-    .filter((entry) => entry.totalTokens > 0 || entry.totalCost > 0 || entry.totalRequests > 0);
+    // its request count. Credits-billed sources (TRAE CN 2026-12-13) keep a
+    // card the same way; the old request-only footnote row is gone.
+    .filter((entry) =>
+      entry.totalTokens > 0 || entry.totalCost > 0 || entry.totalRequests > 0 || entry.totalCredits > 0);
 
   if (!normalizedSources.length) return [];
 
@@ -349,6 +366,9 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
         usd: entry.totalCost,
         usage: entry.totalTokens,
         requests: entry.totalRequests,
+        // Bill money for the credits card sub-line (TRAE CN, 2026-12-13).
+        credits: entry.totalCredits,
+        costCny: entry.totalCny,
         cacheHitRate,
         cacheReusedTokens: entry.cacheRead,
         cacheInputTokens,

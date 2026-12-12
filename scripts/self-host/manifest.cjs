@@ -177,6 +177,16 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // The reader now calls leaderboard_public_page() and fails closed without it.
     {id:"34-leaderboard-public-privacy",sql:read("migrations/20261205120000_leaderboard-public-privacy-gate.sql")},
     {id:"35-claims-revision",sql:read("migrations/20261205120200_claims-revision.sql")},
+    // TRAE CN bill credits (2026-12-13, owner-approved option A): the official
+    // usage API stopped reporting session tokens and switched to a credits/¥
+    // bill. The parser captures credits_float/cost_money_float (display
+    // metrics only — total_cost_usd and the ceiling fold stay untouched); this
+    // step stores them on tokentracker_hourly, carries them through
+    // account_usage_grouped and the model-breakdown compact/wire (trailing
+    // slots 10/11), and fixes the ingest batch tie-break so zero-token
+    // re-emissions can land their credits. The request-only footnote is
+    // removed dashboard-side in the same batch.
+    {id:"36-trae-cn-bill-credits",sql:read("migrations/20261213060000_self-host-trae-cn-bill-credits.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the
