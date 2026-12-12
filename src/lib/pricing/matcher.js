@@ -11,6 +11,8 @@
 //   6. LiteLLM reverse substring (longest-key first)
 //   7. null  (caller decides what to do — typically zero-pricing + negative cache)
 
+const GPT63_SUFFIX_RE = /^astra(?:-(?:xhigh|high|medium|low|max|priority))?(?:-fast)?$/;
+
 const SUFFIX_STRIP_PATTERNS = [
   /-xhigh-fast$/,
   /-high-fast$/,
@@ -298,19 +300,34 @@ function lookupContainedExactCaseInsensitive(table, model) {
   return null;
 }
 
+function hasRejectedRawGpt63Suffix(rawLower, sourceKey) {
+  if (sourceKey !== "cursor" && sourceKey !== "antigravity") return false;
+  const trimmed = rawLower.trim().replace(/[^a-z0-9.\/]+/g, "-").replace(/^openai[\/-]/, "");
+  const match = trimmed.match(/(?:^|\/)gpt-6(?:\.3|-3)-(.+)$/);
+  if (!match) return false;
+  return !GPT63_SUFFIX_RE.test(match[1]);
+}
+
 function lookupPricing(model, { curated, litellm, source } = {}) {
   if (!model || typeof model !== "string") {
     return { hit: false, source: "empty", value: null };
   }
-  const normalize =
-    typeof source === "string" ? SOURCE_MODEL_NORMALIZERS[source.toLowerCase()] : null;
+  const rawLower = model.toLowerCase();
+  const sourceKey = typeof source === "string" ? source.toLowerCase() : "";
+  // Source-specific normalizers may remove decorations for other model
+  // families. Validate raw GPT-6.3 ids first so stripping `minimal`,
+  // `thinking`, or reordered Fast/effort fragments cannot make an unknown
+  // variant inherit Astra's rate. This gate is deliberately GPT-6.3-only.
+  if (hasRejectedRawGpt63Suffix(rawLower, sourceKey)) {
+    return { hit: false, source: "miss", value: null };
+  }
+  const normalize = typeof source === "string" ? SOURCE_MODEL_NORMALIZERS[sourceKey] : null;
   const lookupModel = normalize ? normalize(model) : model;
   const lower = lookupModel.toLowerCase();
   const dotForm = buildDotRestoredModel(lookupModel);
 
   // 0. CURATED source exact. Source-specific prices apply only to their source,
   // preventing collisions with public prices for same-named models from other CLIs.
-  const sourceKey = typeof source === "string" ? source.toLowerCase() : "";
   if (sourceKey === "workbuddy-ai" && lower.trim() === "auto") {
     return { hit: false, source: "miss", value: null };
   }
@@ -371,6 +388,22 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     return { hit: true, source: "litellm:exact-dot", value: litellmDotExact };
   }
 
+  // GPT-6.3 Astra: exact family, provider prefix, reasoning effort, and Fast
+  // decorations share the official base rate. Unknown variants stay unpriced.
+  const gpt63Candidates = [lower.trim(), dotForm.trim()]
+    .map((value) => value.replace(/^openai[\/-]/, ""))
+    .map((value) => value.match(/(?:^|\/)gpt-6\.3-(.+)$/)?.[1] || null)
+    .filter(Boolean);
+  if (gpt63Candidates.length) {
+    for (const suffix of gpt63Candidates) {
+      const value = curated.exact?.["gpt-6.3-astra"];
+      if (value && GPT63_SUFFIX_RE.test(suffix)) {
+        return { hit: true, source: "curated:gpt-6.3", value };
+      }
+    }
+    return { hit: false, source: "miss", value: null };
+  }
+
   // Unknown GPT-6.2 variants stay unpriced (upstream #1139). Only Astra, Sol,
   // Astra Law and the two Healthcare configurations have confirmed rates.
   // Healthcare accepts reasoning/Fast decorations but publishes no Ultrafast
@@ -396,7 +429,6 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
   // The retired preview alias is valid only as the exact callable id. Provider
   // prefixes and source-normalized separators are aliases; dated snapshots,
   // local/custom namespaces, Cline gateways and Batch/Flex delivery ids are not.
-  const rawLower = String(model).toLowerCase();
   const unpricedByNormalizer =
     lookupModel === "__tokentracker_unpriced_unsloth_model__" ||
     (sourceKey === "unsloth" && (rawLower.startsWith("local/") || rawLower.startsWith("unpriced/")));

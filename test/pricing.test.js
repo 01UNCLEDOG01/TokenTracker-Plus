@@ -2059,3 +2059,352 @@ test("index: Antigravity -free variants keep the list-price card (fork rule)", a
   assert.equal(cost, pricing.computeRowCost({ ...row, model: "gpt-oss-120b", source: "antigravity" }));
   assert.ok(cost > 0);
 });
+
+test("GPT-6.3 rejected raw variants cannot be reopened by source-specific normalization", () => {
+  const model = "gpt-6.3-astra";
+  const sources = ["codex", "cursor", "antigravity"];
+  const accepted = [
+    model,
+    `${model}-low`,
+    `${model}-medium`,
+    `${model}-high`,
+    `${model}-xhigh`,
+    `${model}-max`,
+    `${model}-low-fast`,
+    `${model}-high-fast`,
+    `${model}-xhigh-fast`,
+    `${model}-max-fast`,
+    `${model}-fast`,
+    `${model}-priority`,
+    `${model}-priority-fast`,
+    `openai/${model}`,
+    `openai/${model}-high`,
+    `openai/gpt-6-3-astra`,
+    "gpt-6-3-astra",
+  ];
+  const rejected = [
+    `${model}-minimal`,
+    `${model}-thinking`,
+    `${model}-fast-high`,
+    `${model}-fast-low`,
+    `${model}-fast-medium`,
+    `${model}-fast-xhigh`,
+    `${model}-fast-max`,
+    `${model}-fast-priority`,
+    `${model}-high-priority`,
+    `${model}-priority-high`,
+    `${model}-high-unknown`,
+    `${model}-unknown-fast`,
+    `${model}-law`,
+    `${model}-healthcare`,
+    `${model}-sol`,
+    `${model}-ultrafast`,
+    `${model}-batch`,
+    `${model}-flex`,
+    `${model}-20261212`,
+  ];
+
+  for (const source of sources) {
+    for (const id of accepted) {
+      const result = matcher.lookupPricing(id, { curated: curatedPricing, litellm: {}, source });
+      assert.equal(result.hit, true, `${source}: ${id}`);
+    }
+    for (const id of rejected) {
+      const result = matcher.lookupPricing(id, { curated: curatedPricing, litellm: {}, source });
+      assert.equal(result.hit, false, `${source}: ${id}`);
+      assert.equal(result.value, null, `${source}: ${id}`);
+    }
+  }
+});
+
+test("GPT-6.3 provider-prefixed raw variants cannot evade source-specific normalization", async () => {
+  pricing.resetPricingForTests();
+  await pricing.ensurePricingLoaded({
+    cachePath: tmpCachePath(),
+    fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
+  });
+
+  const sources = ["codex", "cursor", "antigravity"];
+  const accepted = [
+    "gpt-6.3-astra-high-fast",
+    "gpt-6.3-astra-priority-fast",
+    "openai/gpt-6.3-astra",
+    "openai-gpt-6.3-astra",
+    "openai/gpt-6.3-astra-high",
+    "openai-gpt-6.3-astra-high",
+    "openai/gpt-6.3-astra-high-fast",
+    "openai-gpt-6.3-astra-high-fast",
+    "openai/gpt-6.3-astra-priority-fast",
+    "openai-gpt-6.3-astra-priority-fast",
+    "openai/gpt-6-3-astra",
+    "openai-gpt-6-3-astra",
+    "openai/gpt-6.3-astra",
+    "openai/gpt-6-3-astra-high",
+    "openai-gpt-6.3-astra-priority-fast",
+    "openai-gpt-6-3-astra-priority-fast",
+  ];
+  const rejected = [
+    "openai-gpt-6.3-astra-minimal",
+    "openai-gpt-6.3-astra-thinking",
+    "openai-gpt-6.3-astra-fast-high",
+    "openai-gpt-6.3-astra-high-priority",
+    "openai-gpt-6.3-astra-fast-priority",
+    "openai-gpt-6.3-astra-high-unknown",
+    "openai-gpt-6.3-astra-unknown-fast",
+    "openai-gpt-6.3-astra-fast-low",
+    "openai-gpt-6.3-astra-fast-medium",
+    "openai-gpt-6.3-astra-fast-xhigh",
+    "openai-gpt-6.3-astra-fast-max",
+    "openai-gpt-6.3-astra-law",
+    "openai-gpt-6.3-astra-healthcare",
+    "openai-gpt-6.3-astra-sol",
+    "openai-gpt-6.3-astra-ultrafast",
+    "openai-gpt-6.3-astra-batch",
+    "openai-gpt-6.3-astra-flex",
+    "openai-gpt-6.3-astra-20261212",
+    "openai-gpt-6.3-astra-unknown",
+    "openai/gpt-6.3-astra-minimal",
+    "openai/gpt-6.3-astra-fast-high",
+    "openai/gpt-6.3-astra-high-priority",
+    "openai/gpt-6.3-astra-fast-priority",
+    "openai/gpt-6.3-astra-law",
+    "openai-gpt-6-3-astra-minimal",
+    "openai-gpt-6-3-astra-fast-high",
+    "openai-gpt-6-3-astra-high-priority",
+    "openai-gpt-6-3-astra-fast-priority",
+    "openai/gpt-6-3-astra-minimal",
+    "openai-law",
+    "openai-gpt-law",
+    "openai-law-fast",
+    "openai-gpt-law-fast",
+    "openai-gpt-6.3-astra-law-fast",
+    "openai/gpt-6.3-astra-law-fast",
+  ];
+  const million = 1_000_000;
+  const base = {
+    input_tokens: million,
+    output_tokens: million,
+    cached_input_tokens: million,
+    cache_creation_input_tokens: million,
+    reasoning_output_tokens: 0,
+  };
+
+  for (const source of sources) {
+    for (const id of accepted) {
+      const actual = pricing.computeRowCost({ ...base, source, model: id });
+      assert.ok(Math.abs(actual - 58.4) < 1e-9, `${source}: ${id}: accepted got ${actual}`);
+    }
+    for (const id of rejected) {
+      const actual = pricing.computeRowCost({ ...base, source, model: id });
+      assert.equal(actual, 0, `${source}: ${id}: rejected got ${actual}`);
+    }
+  }
+});
+
+test("GPT-6.3 separator variants cannot evade rejected raw matching", async () => {
+  pricing.resetPricingForTests();
+  await pricing.ensurePricingLoaded({
+    cachePath: tmpCachePath(),
+    fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
+  });
+
+  const accepted = [
+    "gpt-6.3 astra",
+    "gpt-6.3 - astra",
+    "gpt-6.3 astra high",
+    "gpt-6.3 astra high fast",
+    "gpt-6.3 astra high-fast",
+    "gpt-6.3 astra high - fast",
+    "gpt-6.3 astra priority fast",
+    "gpt-6.3 astra priority-fast",
+    "gpt-6.3 astra max fast",
+    "gpt-6-3 astra",
+    "gpt-6-3 astra high fast",
+    "openai/gpt-6.3 astra",
+    "openai/gpt-6.3 astra high fast",
+    "openai-gpt-6.3 astra",
+    "openai-gpt-6.3 astra high fast",
+    "openai/gpt-6-3 astra",
+    "openai-gpt-6-3 astra",
+  ];
+  const rejected = [
+    "gpt-6.3 astra minimal",
+    "gpt-6.3 astra thinking",
+    "gpt-6.3 astra fast high",
+    "gpt-6.3 astra fast-high",
+    "gpt-6.3 astra high priority",
+    "gpt-6.3 astra high-priority",
+    "gpt-6.3 astra fast priority",
+    "gpt-6.3 astra fast-priority",
+    "gpt-6.3 astra high unknown",
+    "gpt-6.3 astra high-unknown",
+    "gpt-6.3 astra unknown fast",
+    "gpt-6.3 astra unknown-fast",
+    "gpt-6.3 astra law",
+    "gpt-6.3 astra healthcare",
+    "gpt-6.3 astra sol",
+    "gpt-6.3 astra ultrafast",
+    "gpt-6.3 astra batch",
+    "gpt-6.3 astra flex",
+    "gpt-6.3 astra mythos",
+    "gpt-6.3 astra sonnet",
+    "gpt-6.3 astra opus",
+    "gpt-6.3 astra fable",
+    "gpt-6.3 astra haiku",
+    "openai-gpt-6.3 astra minimal",
+    "openai/gpt-6.3 astra fast-high",
+    "openai-gpt-6-3 astra high-priority",
+  ];
+  const million = 1_000_000;
+  const base = {
+    input_tokens: million,
+    output_tokens: million,
+    cached_input_tokens: million,
+    cache_creation_input_tokens: million,
+    reasoning_output_tokens: 0,
+  };
+
+  for (const source of ["cursor", "antigravity"]) {
+    for (const id of accepted) {
+      const actual = pricing.computeRowCost({ ...base, source, model: id });
+      assert.ok(Math.abs(actual - 58.4) < 1e-9, `${source}: ${id}: accepted got ${actual}`);
+    }
+    for (const id of rejected) {
+      const actual = pricing.computeRowCost({ ...base, source, model: id });
+      assert.equal(actual, 0, `${source}: ${id}: rejected got ${actual}`);
+    }
+  }
+});
+
+test("GPT-6.3 Astra official Standard, cache, long-context, Fast, and strict matching", async () => {
+  pricing.resetPricingForTests();
+  const cachePath = tmpCachePath();
+  await pricing.ensurePricingLoaded({
+    cachePath,
+    fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
+  });
+
+  const closeTo = (actual, expected, message) => {
+    assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: got ${actual}, expected ${expected}`);
+  };
+  const model = "gpt-6.3-astra";
+  const info = pricing.getModelPricingInfo(model, { source: "codex" });
+  assert.equal(info.status, "priced");
+  assert.equal(info.input, 8);
+  assert.equal(info.output, 40);
+  assert.equal(info.cache_read, 0.4);
+  assert.equal(info.cache_write, 10);
+  assert.equal(info.priority_multiplier, 2);
+  assert.equal(info.ultrafast_multiplier, undefined);
+
+  const million = 1_000_000;
+  const short = {
+    source: "codex",
+    model,
+    input_tokens: million,
+    output_tokens: million,
+    cached_input_tokens: million,
+    cache_creation_input_tokens: million,
+    reasoning_output_tokens: 0,
+  };
+  const shortCost = 8 + 40 + 0.4 + 10;
+  closeTo(pricing.computeRowCost(short), shortCost, "official short-context input/output/cache rates");
+
+  const fast = {
+    ...short,
+    priority_input_tokens: million,
+    priority_cached_input_tokens: million,
+    priority_cache_creation_input_tokens: million,
+    priority_output_tokens: million,
+  };
+  closeTo(pricing.computeRowCost(fast), shortCost * 2, "Fast mode is 2x Standard short context");
+
+  const ultrafast = {
+    ...short,
+    ultrafast_input_tokens: million,
+    ultrafast_cached_input_tokens: million,
+    ultrafast_cache_creation_input_tokens: million,
+    ultrafast_output_tokens: million,
+  };
+  closeTo(pricing.computeRowCost(ultrafast), shortCost, "no Ultrafast multiplier is invented");
+
+  const longShort = {
+    source: "codex",
+    model,
+    input_tokens: 400_000,
+    output_tokens: 1_000,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    reasoning_output_tokens: 0,
+  };
+  const long = {
+    ...longShort,
+    long_context_input_tokens: 400_000,
+    long_context_output_tokens: 1_000,
+  };
+  closeTo(
+    pricing.computeRowCost(long) - pricing.computeRowCost(longShort),
+    3.22,
+    "requests above 272K input reprice whole request at long-context rates",
+  );
+
+  const empty = {
+    source: "codex",
+    model,
+    input_tokens: 0,
+    output_tokens: 0,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    reasoning_output_tokens: 0,
+  };
+  const cacheReadShort = { ...empty, cached_input_tokens: million };
+  const cacheReadLong = { ...cacheReadShort, long_context_cached_input_tokens: million };
+  closeTo(pricing.computeRowCost(cacheReadLong) - pricing.computeRowCost(cacheReadShort), 0.4, "long cache read is 2x");
+
+  const cacheWriteShort = { ...empty, cache_creation_input_tokens: million };
+  const cacheWriteLong = { ...cacheWriteShort, long_context_cache_creation_input_tokens: million };
+  closeTo(pricing.computeRowCost(cacheWriteLong) - pricing.computeRowCost(cacheWriteShort), 10, "30-minute long cache write is 2x");
+
+  for (const id of [
+    model,
+    `${model}-high`,
+    `${model}-xhigh`,
+    `${model}-max`,
+    `${model}-low-fast`,
+    `${model}-high-fast`,
+    `${model}-xhigh-fast`,
+    `${model}-max-fast`,
+    `${model}-fast`,
+    `${model}-priority`,
+    `${model}-priority-fast`,
+    `openai/${model}`,
+    `openai/${model}-high`,
+    "gpt-6-3-astra",
+    "GPT-6.3-Astra",
+  ]) {
+    assert.equal(pricing.getModelPricingInfo(id, { source: "codex" }).status, "priced", id);
+  }
+
+  for (const id of [
+    `${model}-law`,
+    `${model}-healthcare`,
+    `${model}-sol`,
+    `${model}-ultrafast`,
+    `${model}-batch`,
+    `${model}-flex`,
+    `${model}-20261212`,
+    `${model}-high-unknown`,
+    `${model}-max-unknown`,
+    `${model}-law-fast`,
+    `${model}-healthcare-fast`,
+    `${model}-fast-high`,
+    `${model}-high-priority`,
+    `${model}-minimal`,
+    `${model}-thinking`,
+    "gpt-6.3-astra-law",
+    "gpt-6.3-sol",
+    "gpt-6.4-astra",
+  ]) {
+    assert.equal(pricing.getModelPricingInfo(id, { source: "codex" }).status, "unpriced", id);
+  }
+});

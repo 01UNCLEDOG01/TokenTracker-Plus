@@ -987,6 +987,14 @@
       "cache_write": 12.5,
       "note": "Claude Mythos 5 standard tier (older-generation SKU), official rates verified 2026-11-18 (upstream TT #1145): $10/$50 per MTok in/out, cache_read $1 (0.1x), cache_write $12.5 (1.25x). The matcher's Mythos 5 needle ends on a tight [^0-9.-] boundary so 5-1/5.2/5-20 never inherit this rate."
     },
+    "gpt-6.3-astra": {
+      "input": 8,
+      "output": 40,
+      "cache_read": 0.4,
+      "cache_write": 10,
+      "priority_multiplier": 2,
+      "note": "Official OpenAI GPT-6.3 Astra Standard rates verified 2026-12-12: $8 input / $40 output, cache read $0.40, cache write $10 per MTok. cache_write is the 30-minute retention rate; 12-hour cache writes are not separately modeled. Requests above 272K input use 2x input/cache and 1.5x output; long-context cache write is $20 per MTok for 30-minute retention. Fast mode is 2x; Batch half-Standard is not separately modeled. Source: https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+    },
     "gpt-6.2-astra": {
       "input": 8,
       "output": 40,

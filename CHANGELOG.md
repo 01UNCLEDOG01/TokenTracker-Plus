@@ -8,6 +8,9 @@
 
 ## [未发布]
 
+## [1.56.0] - 2026-12-12
+
+- **新增 GPT-6.3 Astra 价格**：新增 `gpt-6.3-astra`。短上下文输入 / 缓存读取 / 30 分钟缓存写入 / 输出分别为 **$8 / $0.4 / $10 / $40**；请求输入超过 272K 时全请求按 **$16 / $0.8 / $20 / $60** 计价（每百万 token）；长 / 短均可叠加 Fast 2x（仅对已记录的 Fast 请求子集计价）。本地与全部云端价格表同步；云端汇总记录 Standard short-context。Batch、12 小时缓存保留、Ultrafast 未单独建模。官方来源：[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。
 - **TRAE CN 自动选择有效登录目录**：未设置 `TOKENTRACKER_TRAE_CN_HOME` 时，Windows 会在 `Trae CN`、`Trae CN - Beta`、`TRAE SOLO CN` 中选择一个 JWT 尚未过期且可读取的安装；有效的 `Trae CN` 优先，Beta / SOLO 作为单一回退，不会从多个目录重复采集。手工设置 `TOKENTRACKER_TRAE_CN_HOME` 仍然最高优先，不会被静默改选；macOS `TRAE SOLO CN` legacy root 保持不变。
 - **排行榜可以按设备看了**：公开榜单原本只有账号级一行，现在会额外写出每台设备的快照行（显示为「账号 · 设备名」），排名、头像、公开性继承账号行。口径与账号行一致——按机器簇去重、只算未撤销设备、账号级来源（cursor / trae-cn）不重复计入；本周与本月两台设备之和与账号行完全相等。累计（total）周期只覆盖小时表仍留存的历史（约 98%），更早的已归档进汇总表且没有设备维度，差额不会自行补齐。
 - **排行榜定时刷新恢复**：定时任务此前每小时都返回 401（把共享密钥发在 `Authorization` 头，而函数只在 `x-refresh-secret` 头认它），榜单自 12-10 起没有更新。现已改发 `x-refresh-secret` 并重挂任务，榜单每小时 23 分重算账号行、33 分拆分设备行。

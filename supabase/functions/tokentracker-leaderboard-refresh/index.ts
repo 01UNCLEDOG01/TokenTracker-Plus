@@ -171,10 +171,11 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "gpt-5.6-sol": { input: 4, output: 20, cache_read: 0.4, cache_write: 5 },
   "gpt-5.6-terra": { input: 2, output: 12, cache_read: 0.2, cache_write: 2.5 },
   "gpt-5.6-luna": { input: 0.2, output: 1.2, cache_read: 0.02, cache_write: 0.25 },
-  // GPT-6 Astra Standard USD/MTok, verified 2026-09-07:
-  // https://developers.openai.com/api/docs/models/gpt-6-astra
+  // GPT-6.3 Astra Standard USD/MTok, verified 2026-12-12:
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
   // Cloud buckets do not retain per-request context/service tier. Use the
   // standard short-context estimate; never infer long context from totals.
+  "gpt-6.3-astra": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
   "gpt-6.2-astra": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
   "gpt-6.2-astra-law": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
   "gpt-6.2-astra-healthcare": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
@@ -530,6 +531,18 @@ const SOURCE_EXACT_PRICING = {
 
 function getModelPricing(model: string, source = "") {
   if (!model) return ZERO_PRICING;
+
+  // GPT-6.3 Astra accepts reasoning/Fast decorations; unknown variants stay unpriced.
+  // This check runs before every other matcher so a `gpt-6.3-*` id containing
+  // another model family's keyword cannot inherit that family's rate.
+  const GPT63_SUFFIX_RE = /^astra(?:-(?:xhigh|high|medium|low|max|priority))?(?:-fast)?$/;
+  const gpt63 = model.trim().toLowerCase().replace(/(\d+)-(\d+)/g, "$1.$2").replace(/^openai[\/-]/, "");
+  const gpt63Match = gpt63.match(/(?:^|\/)gpt-6\.3-(.+)$/);
+  if (gpt63Match) {
+    if (GPT63_SUFFIX_RE.test(gpt63Match[1])) return MODEL_PRICING["gpt-6.3-astra"];
+    return ZERO_PRICING;
+  }
+
   if (source.toLowerCase() === "workbuddy-ai" && model.trim().toLowerCase() === "auto") return ZERO_PRICING;
   if (source.toLowerCase() === "acode") {
     const normalized = normalizeIFlytekMaasModel(model);
