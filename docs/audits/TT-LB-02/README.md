@@ -31,7 +31,7 @@
 | W0 | 隔离研发与基线建立 | 完成 | [01-W0-baseline.md](./01-W0-baseline.md) |
 | W1 | 阅读历史设计与既有规则 | 完成 | [02-W1-history.md](./02-W1-history.md) |
 | W2 | 六条统计链路地图 | 完成 | [03-W2-chain-map.md](./03-W2-chain-map.md) |
-| W3 | 只读生产对账与根因 | 待开始 | — |
+| W3 | 只读生产对账与根因 | 完成 | [06](./06-W3-reconciliation.md) [07](./07-W3-token-analysis.md) [08](./08-W3-pricing-analysis.md) [09](./09-W3-rollup-analysis.md) [10](./10-M02-cron-remediation-plan.md) [11](./11-W4-W6-proposed-design.md) |
 | W4 | RED 测试与 Token 聚合修复 | 待开始 | — |
 | W5 | 金额缓存折算修复 | 待开始 | — |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
@@ -46,4 +46,6 @@
 
 ## 当前状态
 
-`W1/W2 完成，等待 Business 审查`。未改业务代码、未新增迁移、未改版本、未部署生产、未推送 main。
+`W3 完成，等待 Business 裁定算法方案`。未改业务代码、未新增迁移、未改版本、未部署生产、未推送 main。
+
+W3 关键结论：Token 差 9.45 亿全部来自 Agent2API 守卫缺失；金额差约 ¥9,572 几乎全部是 TRAE CN 被归零，恢复 fold 后 `$8,743.51 ≈ ¥58,229`；rollup 只覆盖 cursor 1.5 亿，TRAE CN 全在实时尾部；M02 旧 cron 每小时失败，修复方案已备但未执行。
