@@ -132,22 +132,25 @@ function formatProviderPercent(provider) {
 // token total would sit; rows with neither keep the legacy empty cell. A
 // merged row can carry BOTH (issue 948: token usage from one tool,
 // request-only activity from another) — show both instead of hiding the
-// requests behind the token total (owner ruling 2026-12-13: request counts
-// restored everywhere). The ONLY exception: zero-token rows carrying TRAE CN
-// bill money show the credits/¥ line alone — Beta sessions don't report
-// tokens, so the official conversation counts behind those rows don't line
-// up with real usage, and a wrong number is worse than none (owner ruling:
-// 宁愿不写也别写错). The money detail lives HERE, not on the card (which
-// reads "N models" like every other card).
+// requests behind the token total. Zero-token rows carrying bill money
+// (TRAE CN credits) read "积分 X · ¥Y · N 个请求" — the owner restored the
+// request suffix on credit rows too (2026-12-13 third pass: glm=9 也是请求,
+// 全部请求数都恢复; the earlier complaint was the CARD reading a wrong
+// conversation total, which stays off the cards). The money detail lives in
+// the model rows, not on the card (which reads "N models" like every other
+// card).
 function modelTokensCellLabel(model, formatTokens) {
   const positive = formatPositiveTokens(formatTokens, model?.usage);
   const requests = Math.max(0, Number(model?.requests) || 0);
   const credits = Math.max(0, Number(model?.credits) || 0);
   if (!positive && credits > 0) {
-    return copy("usage.overview.credits_line", {
+    const creditsLine = copy("usage.overview.credits_line", {
       credits: credits.toFixed(2),
       cny: (Math.max(0, Number(model?.costCny) || 0)).toFixed(2),
     });
+    return requests > 0
+      ? `${creditsLine} · ${copy("usage.overview.request_count", { count: requests })}`
+      : creditsLine;
   }
   if (positive && requests > 0) {
     return `${positive} · ${copy("usage.overview.request_count", { count: requests })}`;
@@ -803,20 +806,12 @@ export function UsageOverview({
                     const sortedModels = [...provider.models].sort((a, b) => {
                       return (b.share || 0) - (a.share || 0);
                     });
-                    const providerSource = String(provider?.source || provider?.label || "").trim().toLowerCase();
-                    const isTraeProvider = providerSource === "trae" || providerSource === "trae-cn";
 
                     const providerHeading = contextSource
                       ? contextBreakdownHeading(contextSource)
                       : formatProviderDisplayName(provider.label);
                     return (
                       <React.Fragment key={provider.label}>
-                        {isTraeProvider && (
-                          <TraePricingNotice
-                            estimate={provider?.traeEstimate || null}
-                            variant={providerSource === "trae-cn" ? "cn" : "intl"}
-                          />
-                        )}
                         <ProviderExpandedSection
                           provider={provider}
                           color={color}
@@ -1129,6 +1124,12 @@ function KiroEstimateNotice() {
 // folded those models to the hit rate the owner achieves on the same model at
 // other sources; this notice states the basis and keeps the all-uncached
 // ceiling as the reference point.
+//
+// Layout (owner ruling 2026-12-13, after seeing the WorkBuddy banner): the
+// bold summary line and the gray explanation render as SEPARATE lines — the
+// WorkBuddy credit banner's two-part style — never one flowing line with the
+// title and body jammed together. It also renders INSIDE the expanded
+// section, below the provider heading, like every other source banner.
 function TraePricingNotice({ estimate = null, variant = "intl" }) {
   const { currency, rate } = useCurrency();
   const isCn = variant === "cn";
@@ -1141,29 +1142,29 @@ function TraePricingNotice({ estimate = null, variant = "intl" }) {
     });
   }
   return (
-    <p className="mb-3 text-[10px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
-      <span className="font-medium text-oai-gray-500 dark:text-oai-gray-400">
+    <div>
+      <p className="mb-1 text-[11px] leading-snug text-oai-gray-600 dark:text-oai-gray-300 tabular-nums">
         {estimateLine
           ? copy(isCn ? "usage.overview.trae_cn_notice_title" : "usage.overview.trae_notice_title")
           : copy(isCn
               ? "usage.overview.trae_cn_notice_title_unestimated"
               : "usage.overview.trae_notice_title_unestimated")}
-        .
-      </span>{" "}
-      {estimateLine
-        ? copy(isCn ? "usage.overview.trae_cn_notice_body" : "usage.overview.trae_notice_body")
-        : // No estimate ran (no same-model peer evidence this period): saying
-          // "cache is estimated" would contradict the measured-0% card.
-          copy(isCn
-            ? "usage.overview.trae_cn_notice_body_unestimated"
-            : "usage.overview.trae_notice_body_unestimated")}
+      </p>
+      <p className="mb-3 text-[10px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
+        {estimateLine
+          ? copy(isCn ? "usage.overview.trae_cn_notice_body" : "usage.overview.trae_notice_body")
+          : // No estimate ran (no same-model peer evidence this period): saying
+            // "cache is estimated" would contradict the measured-0% card.
+            copy(isCn
+              ? "usage.overview.trae_cn_notice_body_unestimated"
+              : "usage.overview.trae_notice_body_unestimated")}
+      </p>
       {estimateLine ? (
-        <span className="block mt-0.5">
-          {estimateLine}{" "}
-          {copy("usage.overview.trae_estimate_basis")}
-        </span>
+        <p className="mb-3 text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400 tabular-nums">
+          {estimateLine} {copy("usage.overview.trae_estimate_basis")}
+        </p>
       ) : null}
-    </p>
+    </div>
   );
 }
 
@@ -1201,6 +1202,11 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
   // notice for it instead of a hard number.
   const isKiro =
     String(provider?.source || provider?.label || "").trim().toLowerCase() === "kiro";
+  // TRAE cards carry the cache-basis notice inside the section (below the
+  // heading, WorkBuddy-banner style — owner ruling 2026-12-13), not floating
+  // above the heading.
+  const isTraeIntl = providerSource === "trae";
+  const isTraeCn = providerSource === "trae-cn";
 
   return (
                       <div>
@@ -1226,6 +1232,12 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
                           <WorkbuddyCreditSpend from={from} to={to} edition={workbuddyEdition} />
                         )}
                         {isVyceai && <VyceAiSpend />}
+                        {(isTraeIntl || isTraeCn) && (
+                          <TraePricingNotice
+                            estimate={provider?.traeEstimate || null}
+                            variant={isTraeCn ? "cn" : "intl"}
+                          />
+                        )}
 
                         {/* Input-side cache hit rate for this provider. Omitted
                             entirely when the source does no prompt caching (rate
