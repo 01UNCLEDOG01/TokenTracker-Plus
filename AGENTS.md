@@ -18,6 +18,12 @@ This fork is local-first and ships its own Windows package, native macOS package
 
 Tracked architecture and release mechanics live in CLAUDE.md. This file governs fork-specific workflow and approval. In a conflict, this file governs branch, privacy, fork workflow, and approval; verify technical behavior against current source and tests. `README.md` is user-facing. `CHANGELOG.md` is the public summary, not a private handoff ledger.
 
+## Current cloud backend (read before any deployment or migration)
+
+- The active cloud backend is the **hosted Supabase project** recorded in the desktop client's persisted runtime config and in `.env.local`. Verify the live target from those sources before any migration, edge-function deploy, or production diagnostics. Never infer the target from historical runbooks or archived ledgers.
+- The legacy self-hosted InsForge instance on the **J2900 router was retired on 2026-12-13**: its containers, images, data directory, init scripts and cron entries were removed and the host returned to plain-router use. References to that instance — `scripts/self-host/deploy-router.sh`, `pending/tt-backend-deploy/第二台设备接入说明.md`, example `join-machine.cjs` base URLs, and the J2900 notes in `GATE_REGISTRY.md` §5 — are archive material, **not deployment targets**. Do not deploy to, restart, or restore that instance; it no longer exists.
+- Hosted schema and function changes go through the Supabase Management API and `supabase functions deploy --use-api --no-verify-jwt`; tokens stay in `.env.local` and are never printed. The 2026-12-13 leaderboard deployment record lives in the local-only `HANDOFF.md`.
+
 For handoff, start with the current local HANDOFF. Before commits/deployments consult the local GATE_REGISTRY when available; run `npm run validate:fast` before committing. Reconcile dated notes against Git, scripts and actual installed versions. Keep the five private ledgers out of Git. Update FORK_STATUS and applicable KNOWN_ISSUES after a batch, keep HANDOFF to the latest round and index resolved issues in one line. Archive completed dated sections outside the repo with a byte-preserving backup first. Record release history only in RELEASE_LEDGER and synchronize version references in FORK_STATUS, HANDOFF and GATE_REGISTRY. Trae CN and ZCode use their own local error ledgers: consult applicable lessons first, append dated entries with provenance, never overwrite the other tool's history.
 
 ## Product, accounting, privacy, and commercial integrity
