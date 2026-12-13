@@ -130,7 +130,10 @@ export function QoderCnOfficialSpend({ from, to }) {
   // snapshot still answered, so the card has numbers - just not today's. This
   // is an actionable state, not a dead feed: the user must refresh the cookie
   // to see the live ledger again. Render a prominent banner above the figures.
-  const sessionExpired = cn.saved_session_expired === true;
+  // cn can also be null: a loaded limits payload without a qoderCn ledger.
+  // Only the loading state (undefined) is handled above — reading the flag off
+  // null crashed the whole drill-down when the endpoint answered empty.
+  const sessionExpired = cn?.saved_session_expired === true;
 
   // "We could not fetch it" and "you used nothing" must never look the same.
   // Returning null here removed the whole block, and a missing block reads as

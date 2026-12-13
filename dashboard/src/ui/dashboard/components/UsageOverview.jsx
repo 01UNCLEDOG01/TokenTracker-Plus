@@ -132,10 +132,22 @@ function formatProviderPercent(provider) {
 // token total would sit; rows with neither keep the legacy empty cell. A
 // merged row can carry BOTH (issue 948: token usage from one tool,
 // request-only activity from another) — show both instead of hiding the
-// requests behind the token total.
+// requests behind the token total. Zero-token rows carrying TRAE CN bill
+// money (2026-12-13) show ONLY the credits/¥ line — the official session
+// counts behind "requests" are unreliable since the API stopped reporting
+// session tokens, and a wrong number is worse than none (owner ruling:
+// 宁愿不写也别写错). The money detail lives HERE, not on the card (which
+// now reads only "N models").
 function modelTokensCellLabel(model, formatTokens) {
   const positive = formatPositiveTokens(formatTokens, model?.usage);
   const requests = Math.max(0, Number(model?.requests) || 0);
+  const credits = Math.max(0, Number(model?.credits) || 0);
+  if (!positive && credits > 0) {
+    return copy("usage.overview.credits_line", {
+      credits: credits.toFixed(2),
+      cny: (Math.max(0, Number(model?.costCny) || 0)).toFixed(2),
+    });
+  }
   if (positive && requests > 0) {
     return `${positive} · ${copy("usage.overview.request_count", { count: requests })}`;
   }
@@ -692,45 +704,18 @@ export function UsageOverview({
                 const isExpanded = activeProvider === provider.label;
                 const displayLabel = formatProviderDisplayName(provider.label);
                 const percentLabel = formatProviderPercent(provider);
-                // A token-less source reads "0.00%" and looks like an empty card,
-                // so it carries its money — or, when it has no money either, its
-                // conversation count — on the sub-line instead. Only this case:
-                // every card that reports tokens keeps its original two lines.
-                // Qoder CN bills credits and reports neither tokens nor cost, so
-                // without the request count its card showed nothing but "0.00%".
-                // TRAE CN (2026-12-13) reports bill credits instead of tokens:
-                // the credits sub-line takes precedence over the request count.
-                const providerCost = formatCost(provider.usd, currency, rate);
-                const providerRequests = Math.max(0, Number(provider.requests) || 0);
-                const providerCredits = Math.max(0, Number(provider.credits) || 0);
-                const providerCny = Math.max(0, Number(provider.costCny) || 0);
-                const creditsLine =
-                  provider.usage <= 0 && providerCredits > 0
-                    ? copy("usage.overview.credits_line", {
-                        credits: providerCredits.toFixed(2),
-                        cny: providerCny.toFixed(2),
-                      })
-                    : null;
-                const modelCount = copy("usage.overview.model_count", { count: provider.models.length });
-                // The TRAE pricing caveat lives on the TRAE card itself (short
-                // hint + tooltip), never on the combined totals above. Cost
-                // folding for unknown-cache models happens upstream in
+                // Owner ruling 2026-12-13: every card's sub-line reads only
+                // "N models" — the money/request variants that zero-token
+                // cards used to carry moved into the per-model rows below
+                // (modelTokensCellLabel), so all cards render uniformly.
+                const modelCountLabel = copy("usage.overview.model_count", { count: provider.models.length });
+                // The TRAE pricing caveat stays card-scoped (short hint +
+                // tooltip on the international TRAE card only). Cost folding
+                // for unknown-cache models happens upstream in
                 // applyTraeEstimatedCosts, so provider.usd is already the
                 // estimate here and no per-card interval math is needed.
                 const isTraeCard =
                   String(provider?.source || provider?.label || "").trim().toLowerCase() === "trae";
-                const modelCountLabel =
-                  provider.usage > 0
-                    ? modelCount
-                    : creditsLine
-                      ? providerRequests > 0
-                        ? `${creditsLine} · ${copy("usage.overview.request_count", { count: providerRequests })}`
-                        : creditsLine
-                      : !providerCost && providerRequests <= 0
-                        ? modelCount
-                        : `${modelCount} · ${
-                            providerCost || copy("usage.overview.request_count", { count: providerRequests })
-                          }`;
 
                 return (
                   <button

@@ -269,6 +269,12 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const name = resolveModelName(model, safeCopy("shared.placeholder.short"));
           const id = resolveModelId(model);
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
+          // TRAE CN bill money rides the model totals (slots 10/11): the
+          // per-model row shows it where a token total would sit for
+          // zero-token models (owner ruling 2026-12-13 — the credits card
+          // itself shows only "N models").
+          const modelCredits = Math.max(0, toFiniteNumber(model?.totals?.credits) ?? 0);
+          const modelCny = Math.max(0, toFiniteNumber(model?.totals?.cost_cny) ?? 0);
           // Request-only models book no cost — the endpoint total is a literal
           // 0 and there is no token base to prorate entry cost from, so keep
           // null and let the UI show "—" instead of a fabricated "$0.00". A
@@ -286,7 +292,12 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
                 : null;
           // Same rule as the source list above: a model row stays when it
           // carries money or request activity even though it reports no tokens.
-          if (modelTokens <= 0 && !(Number(modelCost) > 0) && modelRequests <= 0) return null;
+          if (
+            modelTokens <= 0 &&
+            !(Number(modelCost) > 0) &&
+            modelRequests <= 0 &&
+            modelCredits <= 0
+          ) return null;
           const share =
             entry.totalTokens > 0 ? Math.round((modelTokens / entry.totalTokens) * 1000) / 10 : 0;
           // Per-model token-type splits feed the expandable detail rows in
@@ -336,6 +347,8 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             usage: modelTokens,
             requests: modelRequests,
             cost: modelCost,
+            credits: modelCredits,
+            costCny: modelCny,
             tokens,
             cacheHitRate: modelCacheHitRate,
             pricing: model?.pricing || null,
@@ -809,8 +822,10 @@ export function buildAllModels(fleetData: any) {
     for (const model of models) {
       const usage = toFiniteNumber(model?.usage);
       // Request-only rows (issue 948) carry no usage but do carry a request count.
+      // Zero-token credit rows (TRAE CN, 2026-12-13) carry bill money instead.
       const requests = Math.max(0, toFiniteNumber(model?.requests) ?? 0);
-      if ((usage == null || usage <= 0) && requests <= 0) continue;
+      const credits = Math.max(0, toFiniteNumber(model?.credits) ?? 0);
+      if ((usage == null || usage <= 0) && requests <= 0 && credits <= 0) continue;
       // usage stays 0 for request-only rows; normalize once so the aggregation
       // loop below never sees a possibly-null number.
       const usageValue = usage ?? 0;
@@ -820,7 +835,14 @@ export function buildAllModels(fleetData: any) {
           ? model.id.trim()
           : null;
       if (!name) continue;
-      modelRows.push({ model, name, usage: usageValue, requests });
+      modelRows.push({
+        model,
+        name,
+        usage: usageValue,
+        requests,
+        credits: Math.max(0, toFiniteNumber(model?.credits) ?? 0),
+        costCny: Math.max(0, toFiniteNumber(model?.costCny) ?? 0),
+      });
     }
   }
 
@@ -828,7 +850,7 @@ export function buildAllModels(fleetData: any) {
     modelRows.map((row) => ({ name: row.name, weight: row.usage })),
   );
 
-  for (const { model, name, usage, requests } of modelRows) {
+  for (const { model, name, usage, requests, credits, costCny } of modelRows) {
     const identity = resolveAggregateModelIdentity(name, bareNames);
     if (!identity) continue;
     const { key } = identity;
@@ -839,6 +861,8 @@ export function buildAllModels(fleetData: any) {
       requests: 0,
       cost: 0,
       hasCost: false,
+      credits: 0,
+      costCny: 0,
       nameWeight: 0,
       tokens: { input: 0, output: 0, cached: 0, cacheCreate: 0, reasoning: 0 },
       speedTiers: null,
@@ -846,6 +870,10 @@ export function buildAllModels(fleetData: any) {
     };
     current.usage += usage;
     current.requests += requests;
+    // TRAE CN bill money sums across the same model in multiple tools the
+    // same way cost does (display metric only — never cost).
+    current.credits += credits;
+    current.costCny += costCny;
     // Combine token-type splits across tools alongside the usage total.
     const splits = model?.tokens || {};
     for (const splitKey of MODEL_TOKEN_SPLIT_KEYS) {
@@ -894,6 +922,8 @@ export function buildAllModels(fleetData: any) {
       usage: model.usage,
       requests: model.requests,
       cost: model.hasCost ? model.cost : null,
+      credits: model.credits,
+      costCny: model.costCny,
       tokens: { ...model.tokens },
       ...(model.pricing ? { pricing: model.pricing } : {}),
       ...(model.speedTiers ? { speedTiers: model.speedTiers } : {}),

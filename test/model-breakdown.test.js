@@ -228,10 +228,12 @@ test("buildAllModels creates a complete cross-tool personal model ranking", asyn
   ]);
 
   const zeroSplits = { input: 0, output: 0, cached: 0, cacheCreate: 0, reasoning: 0 };
+  // TRAE CN bill money rides the aggregate rows (display metric only) —
+  // credit-free models carry explicit zeros so the merged cells stay honest.
   assert.deepEqual(models, [
-    { id: "gpt-5.6", name: "GPT-5.6", usage: 100, requests: 0, cost: 1, tokens: zeroSplits, share: 50 },
-    { id: "claude-sonnet", name: "claude-sonnet", usage: 80, requests: 0, cost: null, tokens: zeroSplits, share: 40 },
-    { id: "gpt-5.5", name: "gpt-5.5", usage: 20, requests: 0, cost: 0.2, tokens: zeroSplits, share: 10 },
+    { id: "gpt-5.6", name: "GPT-5.6", usage: 100, requests: 0, cost: 1, credits: 0, costCny: 0, tokens: zeroSplits, share: 50 },
+    { id: "claude-sonnet", name: "claude-sonnet", usage: 80, requests: 0, cost: null, credits: 0, costCny: 0, tokens: zeroSplits, share: 40 },
+    { id: "gpt-5.5", name: "gpt-5.5", usage: 20, requests: 0, cost: 0.2, credits: 0, costCny: 0, tokens: zeroSplits, share: 10 },
   ]);
 });
 
@@ -256,9 +258,9 @@ test("model rankings merge provider-qualified ids only when a bare peer exists (
 
   const zeroSplits = { input: 0, output: 0, cached: 0, cacheCreate: 0, reasoning: 0 };
   assert.deepEqual(mod.buildAllModels(fleetData), [
-    { id: "glm-5.2", name: "GLM-5.2", usage: 100, requests: 0, cost: 1, tokens: zeroSplits, share: 76.9 },
-    { id: "openrouter/shared", name: "openrouter/shared", usage: 20, requests: 0, cost: 0.2, tokens: zeroSplits, share: 15.4 },
-    { id: "bedrock/shared", name: "bedrock/shared", usage: 10, requests: 0, cost: 0.1, tokens: zeroSplits, share: 7.7 },
+    { id: "glm-5.2", name: "GLM-5.2", usage: 100, requests: 0, cost: 1, credits: 0, costCny: 0, tokens: zeroSplits, share: 76.9 },
+    { id: "openrouter/shared", name: "openrouter/shared", usage: 20, requests: 0, cost: 0.2, credits: 0, costCny: 0, tokens: zeroSplits, share: 15.4 },
+    { id: "bedrock/shared", name: "bedrock/shared", usage: 10, requests: 0, cost: 0.1, credits: 0, costCny: 0, tokens: zeroSplits, share: 7.7 },
   ]);
 
   const top = mod.buildTopModels({
@@ -994,4 +996,65 @@ test("buildFleetData sums credits through alias merging and drops nothing for ze
   const cli = fleetData.find((row) => row.source === "cli");
   assert.equal(cli.credits, 0);
   assert.equal(cli.costCny, 0);
+});
+
+// Owner ruling 2026-12-13: the credits detail moved OFF the card (which now
+// reads only "N models") INTO the per-model rows. buildFleetData must carry
+// the bill money on each model row, and a credits-only model row must
+// survive the row-keep filter even with zero tokens and zero requests.
+test("buildFleetData carries credits on model rows and keeps a credits-only row", async () => {
+  const mod = await loadDashboardModule("dashboard/src/lib/model-breakdown.ts");
+  const fleetData = mod.buildFleetData({
+    pricing: { pricing_mode: "list" },
+    sources: [
+      {
+        source: "trae-cn",
+        totals: { total_tokens: 0, total_cost_usd: "0", conversation_count: 3, credits: 111.89, cost_cny: 2.8655 },
+        models: [
+          {
+            model: "GLM-5.3-Flash",
+            model_id: "GLM-5.3-Flash",
+            totals: { total_tokens: 0, conversation_count: 3, credits: 111.89, cost_cny: 2.8655 },
+          },
+          // A model with nothing at all stays dropped: no tokens, no cost,
+          // no requests, no credits.
+          {
+            model: "ghost-model",
+            model_id: "ghost-model",
+            totals: { total_tokens: 0, conversation_count: 0, credits: 0, cost_cny: 0 },
+          },
+        ],
+      },
+    ],
+  });
+  const traeCn = fleetData.find((row) => row.source === "trae-cn");
+  assert.ok(traeCn, "credits source keeps its card");
+  const glm = traeCn.models.find((m) => /glm/i.test(String(m.id || m.name)));
+  assert.ok(glm, "the GLM model row survives");
+  assert.equal(glm.credits, 111.89);
+  assert.equal(glm.costCny, 2.8655);
+  assert.ok(!traeCn.models.some((m) => /ghost/i.test(String(m.id || m.name))), "empty model row stays dropped");
+});
+
+// The All-models ranking aggregates the bill money across tools the same way
+// cost is summed, so a model billed in several sources shows its combined
+// credits in the merged row.
+test("buildAllModels sums credits across sources into the merged ranking rows", async () => {
+  const mod = await loadDashboardModule("dashboard/src/lib/model-breakdown.ts");
+  const models = mod.buildAllModels([
+    {
+      label: "TRAE-CN",
+      models: [{ id: "glm-5.3-flash", name: "glm-5.3-flash", usage: 0, requests: 0, cost: null, credits: 82.5276, costCny: 2.06319 }],
+    },
+    {
+      label: "ZCODE",
+      models: [{ id: "glm-5.3-flash", name: "glm-5.3-flash", usage: 0, requests: 2, cost: null, credits: 8.1136, costCny: 0.20284 }],
+    },
+  ]);
+  const glm = models.find((m) => m.id === "glm-5.3-flash");
+  assert.ok(glm, "credits-only merged row survives the ranking filter");
+  assert.equal(glm.usage, 0);
+  assert.equal(glm.requests, 2);
+  assert.equal(glm.credits, 82.5276 + 8.1136);
+  assert.equal(glm.costCny, 2.06319 + 0.20284);
 });

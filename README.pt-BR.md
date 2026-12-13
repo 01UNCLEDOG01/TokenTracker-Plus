@@ -82,7 +82,7 @@
 | **ZCode** | Drill-down da camada de sessões e captura de tok/s em milissegundos; canais próprios registram apenas output, entradas e cache recuperados pela conciliação do gateway |
 | **Qoder** | Modelos e créditos detalhados nas versões internacional e China |
 | **DeepSeek Harness** | Descompressão zstd multi-frame e cálculo de fluxo tok/s em tempo real |
-| **TRAE CN** (ByteDance) | Arquitetura de análise mesclada por requisição com drill-down de sessões; acerto de cache estimado (o cliente parou de gravar campos de cache após 2026-09) |
+| **TRAE CN** (ByteDance) | Arquitetura de análise mesclada por requisição com drill-down de sessões; acerto de cache estimado (o cliente parou de gravar campos de cache após 2026-09). Desde a atualização do cliente oficial em 2026-12-12, a API oficial de uso não reporta mais tokens de sessão (o campo permanece, mas é sempre 0) — o uso agora aparece pelos créditos e pelo valor em ¥ da conta oficial |
 | **TRAE** (internacional) | Análise por requisição com cache exato; cópias deduplicadas por id de requisição |
 
 **Extensões de fontes de cota/conta (este fork, 37 fontes no total):**

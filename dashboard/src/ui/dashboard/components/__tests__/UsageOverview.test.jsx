@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { copy } from "../../../../lib/copy";
 import { applyTraeEstimatedCosts, buildFleetData } from "../../../../lib/model-breakdown";
+import { resetLedgerNoticesCacheForTests } from "../LedgerNotices.jsx";
 import { UsageOverview } from "../UsageOverview.jsx";
 
 const breakdownProps = [];
@@ -826,7 +827,8 @@ describe("UsageOverview", () => {
     expect(screen.getByText("This device")).toBeVisible();
   });
 
-  it("shows the cost on a card that has spend but no tokens", () => {
+  it("keeps spend off the card and in the model rows of a card that has spend but no tokens", async () => {
+    const user = userEvent.setup();
     const fleet = [
       {
         source: "qoder",
@@ -867,26 +869,40 @@ describe("UsageOverview", () => {
       return (button ? button.textContent : "").replace(/\s+/g, " ").trim();
     };
     const oneModel = copy("usage.overview.model_count", { count: 1 });
+    // Owner ruling 2026-12-13: every card reads only "N models" — the spend
+    // variant that zero-token cards used to carry moved into the model rows.
     expect(cardText("QODER")).toContain(oneModel);
-    expect(cardText("QODER")).toMatch(/\$3\.56/);
+    expect(cardText("QODER")).not.toMatch(/\$/);
     expect(cardText("CODEX")).toContain(oneModel);
     expect(cardText("CODEX")).not.toMatch(/\$/);
+    // The money itself stays visible: the model row keeps the spend in its
+    // cost column behind the collapsed card (formatCost truncates to cents).
+    await act(async () => { await user.click(screen.getByRole("button", { name: /QODER:/i })); });
+    expect(screen.getByText(/\$3\.56/)).toBeVisible();
     // Spend wins over the request-only presentation: no notice row may
     // shadow the QODER card that carries the credit bill.
     expect(screen.queryByText(/Active without token data:/)).toBeNull();
   });
 
-  it("shows the conversation count on a card with neither tokens nor spend", () => {
+  it("keeps the conversation count off the card of a source with neither tokens nor spend", async () => {
+    const user = userEvent.setup();
+    // Expanding the CN card mounts QoderCnOfficialSpend, which reads the
+    // local limits endpoint; stub it so the drill-down renders deterministically.
+    // The component memoises that response in a module-level cache — reset it
+    // before and after so this fixture's qoderCn=null cannot poison later tests.
+    resetLedgerNoticesCacheForTests();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ data: { qoderCn: null } }) }),
+    );
     const fleet = [
       {
         source: "qoder-cn",
         label: "QODER-CN",
         totalPercent: "0.00",
         // Qoder CN bills credits: no tokens and, unlike the international
-        // edition, no dollar figure either — its only local activity is the
-        // conversation count, so the card must carry that instead of a bare
-        // "0.00%". Without it the card read as empty while the account had
-        // 577 real conversations.
+        // edition, no dollar figure either. Its card used to carry the
+        // conversation count; the 2026-12-13 ruling moves every such detail
+        // into the model rows so all cards read uniformly.
         usage: 0,
         requests: 577,
         usd: 0,
@@ -911,12 +927,21 @@ describe("UsageOverview", () => {
     const button = document.querySelector(selector);
     const cardText = (button ? button.textContent : "").replace(/\s+/g, " ").trim();
     expect(cardText).toContain(copy("usage.overview.model_count", { count: 2 }));
-    expect(cardText).toContain(copy("usage.overview.request_count", { count: 577 }));
+    expect(cardText).not.toContain(copy("usage.overview.request_count", { count: 577 }));
     expect(cardText).not.toMatch(/\$/);
+    // The counts themselves stay readable in the per-model rows.
+    await act(async () => { await user.click(screen.getByRole("button", { name: /QODER-CN:/i })); });
+    expect(screen.getByText(copy("usage.overview.request_count", { count: 490 }))).toBeVisible();
+    fetchSpy.mockRestore();
+    resetLedgerNoticesCacheForTests();
   });
 
   it("keeps the Qoder CN official-spend banner off the international card", async () => {
     const user = userEvent.setup();
+    // The component memoises the limits response in a module-level cache with
+    // a 60s TTL — start from a clean cache so this fixture's ledger is the
+    // one the banners render (LedgerNotices test convention).
+    resetLedgerNoticesCacheForTests();
     const spend = {
       daily: [{ date: "2026-10-09", credits: 120, cost: 1.2, messages: 40 }],
       est_anchor: { messages: 10, tokens: 4000 },
@@ -978,7 +1003,7 @@ describe("UsageOverview", () => {
     fetchSpy.mockRestore();
   });
 
-  it("keeps request-only providers out of the card grid and shows one notice row", () => {
+  it("renders request-only providers as cards now that the notice row is retired", () => {
     render(
       <UsageOverview
         period="day"
@@ -1010,10 +1035,11 @@ describe("UsageOverview", () => {
       />,
     );
 
-    expect(screen.queryByRole("button", { name: /CUSTOM_AGENT/ })).toBeNull();
-    const notice = screen.getByText(/Active without token data:/);
-    expect(notice).toBeVisible();
-    expect(notice.textContent).toContain("19 requests");
+    // The 2026-12-13 batch retired the request-only footnote row: a
+    // request-only source renders its own card like every other source, and
+    // its request count lives in the model rows behind the collapsed card.
+    expect(screen.getByRole("button", { name: /CUSTOM_AGENT/ })).toBeTruthy();
+    expect(screen.queryByText(/Active without token data:/)).toBeNull();
   });
 
   it("keeps the All card reachable when only request-only providers exist", () => {
@@ -1040,7 +1066,7 @@ describe("UsageOverview", () => {
     );
 
     expect(screen.getByRole("button", { name: /All tools/ })).toBeTruthy();
-    expect(screen.getByText(/Active without token data:/)).toBeVisible();
+    expect(screen.queryByText(/Active without token data:/)).toBeNull();
     // The request-only model row lives in the All-models detail, where its
     // request count stands in for a token total.
     fireEvent.click(screen.getByRole("button", { name: /All tools/ }));
