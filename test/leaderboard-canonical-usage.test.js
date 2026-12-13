@@ -19,13 +19,39 @@ async function issue(owner, name) {
   }, owner)).data.device_id;
 }
 
-async function insertRow({ owner, device, source, model, tokens = 1000, hour = "2026-08-01T00:00:00Z", credits = 0, costCny = 0 }) {
+async function insertRow({
+  owner, device, source, model, tokens = 1000, hour = "2026-08-01T00:00:00Z",
+  credits = 0, costCny = 0, conversations = 1,
+  input = tokens, output = 0, cached = 0, cacheWrite = 0, reasoning = 0,
+}) {
   await instance.db.query(`INSERT INTO public.tokentracker_hourly
     (user_id, device_id, hour_start, source, model, input_tokens, cached_input_tokens,
      cache_creation_input_tokens, output_tokens, reasoning_output_tokens, total_tokens,
      billable_total_tokens, conversations, total_cost_usd, credits, cost_cny)
-    VALUES ($1,$2,$3,$4,$5,$6,0,0,0,0,$6,$6,1,0,$7,$8)`,
-  [owner, device, hour, source, model, tokens, credits, costCny]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,$12,0,$13,$14)`,
+  [owner, device, hour, source, model, input, cached, cacheWrite, output, reasoning, tokens, conversations, credits, costCny]);
+}
+
+async function accountSum(owner, from, to, source = null) {
+  const r = await instance.db.query(
+    `SELECT public.account_usage_grouped($1,
+       ARRAY(SELECT id FROM public.tokentracker_devices WHERE user_id=$1 AND revoked_at IS NULL),
+       $2,$3,'hour',NULL,0) AS j`,
+    [owner, from, to],
+  );
+  const rows = r.rows[0].j || [];
+  return String(rows
+    .filter((x) => !source || x.source === source)
+    .reduce((sum, x) => sum + Number(x.total_tokens || 0), 0));
+}
+
+async function cursorDevice(owner, from, to) {
+  const r = await instance.db.query(
+    `SELECT DISTINCT device_id::text AS id
+     FROM public.leaderboard_canonical_hourly($1,$2) WHERE user_id=$3 AND source='cursor'`,
+    [from, to, owner],
+  );
+  return r.rows.map((x) => x.id);
 }
 
 async function sumV2(owner, from = "2026-01-01", to = "2027-01-01") {
@@ -168,4 +194,191 @@ test("T16: session states are not added to hourly rows", async () => {
     VALUES ($1,'trae-cn',$2,'glm-5.2','2026-08-01T00:00:00Z',999,0,0,0,0,999,now())`,
   [owner, randomUUID()]);
   assert.equal(await sumV2(owner), "1000");
+});
+
+// ── W4-R R01/R02/R03 ────────────────────────────────────────────────
+async function sourceDevices(owner, from, to, source) {
+  const r = await instance.db.query(
+    `SELECT DISTINCT device_id::text AS id
+     FROM public.leaderboard_canonical_hourly($1,$2) WHERE user_id=$3 AND source=$4`,
+    [from, to, owner, source],
+  );
+  return r.rows.map((x) => x.id).sort();
+}
+
+test("R01-A: owner is chosen from all history, not the requested period", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Old owner");
+  const second = await issue(owner, "New device");
+  await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000, hour: "2026-06-01T00:00:00Z" });
+  await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 500, hour: "2026-12-08T00:00:00Z" });
+  assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [first]);
+  // Week range has only the new device's row; owner-only semantics intentionally
+  // drops it (same as the account function), but the owner must not change.
+  assert.deepEqual(await sourceDevices(owner, "2026-12-07", "2026-12-14", "cursor"), []);
+});
+
+test("R01-B: Cursor owner-only result matches the account function (1000 vs 1500)", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Cursor first");
+  const second = await issue(owner, "Cursor second");
+  await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000 });
+  await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 1500 });
+  assert.equal(await sumV2(owner), "1000");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "cursor"), "1000");
+  assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [first]);
+});
+
+test("R01-C: revoking the old owner moves Cursor attribution to the next active device", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Owner to revoke");
+  const second = await issue(owner, "Next owner");
+  await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000, hour: "2026-06-01T00:00:00Z" });
+  await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 500, hour: "2026-06-02T00:00:00Z" });
+  await instance.db.query(`UPDATE public.tokentracker_devices SET revoked_at=now() WHERE id=$1`, [first]);
+  assert.equal(await sumV2(owner), "500");
+  assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [second]);
+});
+
+test("R01-D: no active owner keeps account-level Cursor in account rows and out of device rows", async () => {
+  const owner = await instance.user();
+  const device = await issue(owner, "Revoked cursor");
+  await insertRow({ owner, device, source: "cursor", model: "auto", tokens: 1000 });
+  await instance.db.query(`UPDATE public.tokentracker_devices SET revoked_at=now() WHERE id=$1`, [device]);
+  assert.equal(await sumV2(owner), "1000");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "cursor"), "1000");
+  const deviceSum = await instance.db.query(
+    `SELECT COALESCE(sum(total_tokens),0)::bigint AS n
+     FROM public.leaderboard_canonical_hourly('2026-01-01','2027-01-01')
+     WHERE user_id=$1 AND device_id IS NOT NULL`,
+    [owner],
+  );
+  assert.equal(String(deviceSum.rows[0].n), "0");
+});
+
+test("R01-E: Agent2API owner stays fixed across week/month/total", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Gateway old");
+  const second = await issue(owner, "Gateway new");
+  await insertRow({ owner, device: first, source: "agent2api", model: "gpt-6", tokens: 1000, hour: "2026-06-01T00:00:00Z" });
+  await insertRow({ owner, device: second, source: "agent2api", model: "gpt-6", tokens: 500, hour: "2026-12-08T00:00:00Z" });
+  for (const [from, to] of [["2026-12-07", "2026-12-14"], ["2026-12-01", "2027-01-01"], ["2026-01-01", "2027-01-01"]]) {
+    assert.deepEqual(await sourceDevices(owner, from, to, "agent2api"), [first], `${from}..${to}`);
+  }
+});
+
+test("R02-A: identical Agent2API tuple including conversations counts once", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Tuple A");
+  const second = await issue(owner, "Tuple B");
+  await insertRow({ owner, device: first, source: "agent2api", model: "gpt-6", conversations: 2 });
+  await insertRow({ owner, device: second, source: "agent2api", model: "gpt-6", conversations: 2 });
+  assert.equal(await sumV2(owner), "1000");
+});
+
+test("R02-B: same tokens but different conversations follow the account tuple semantics", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Conv A");
+  const second = await issue(owner, "Conv B");
+  await insertRow({ owner, device: first, source: "agent2api", model: "gpt-6", conversations: 1 });
+  await insertRow({ owner, device: second, source: "agent2api", model: "gpt-6", conversations: 2 });
+  assert.equal(await sumV2(owner), "2000");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "agent2api"), "2000");
+});
+
+test("R02-C: same total but different token breakdown follows the account tuple semantics", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Breakdown A");
+  const second = await issue(owner, "Breakdown B");
+  await insertRow({ owner, device: first, source: "agent2api", model: "gpt-6", tokens: 1000, input: 1000, output: 0 });
+  await insertRow({ owner, device: second, source: "agent2api", model: "gpt-6", tokens: 1000, input: 600, output: 400 });
+  assert.equal(await sumV2(owner), "2000");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "agent2api"), "2000");
+});
+
+test("R03 KNOWN GAP: zero-token credit row currently covers old TRAE tokens", async () => {
+  const owner = await instance.user();
+  const device = await issue(owner, "Zero-token span");
+  await insertRow({ owner, device, source: "trae", model: "Kimi-K2.7-Code", tokens: 1000, hour: "2026-08-01T10:00:00Z" });
+  await insertRow({ owner, device, source: "trae-cn", model: "kimi-k2.7-code", tokens: 0, credits: 10, costCny: 2, hour: "2026-08-01T10:30:00Z" });
+  // RED evidence: ingest/local-api only consider positive-Token CN rows, but the
+  // SQL span guard has no token filter, so it drops the old 1000. Fixing this
+  // changes the existing cross-source contract and needs Business approval.
+  assert.equal(await sumV2(owner), "0");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "trae"), "0");
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const ingest = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-ingest.ts"), "utf8");
+  const localApi = fs.readFileSync(path.join(__dirname, "..", "src/lib/local-api.js"), "utf8");
+  assert.match(ingest, /source !== "trae-cn" \|\| \(Number\(r\.total_tokens\) \|\| 0\) <= 0/);
+  assert.ok(localApi.includes('!== "trae-cn") continue;'));
+  assert.ok(localApi.includes('!(Number(row?.total_tokens) > 0)) continue;'));
+});
+
+// ── W4-R R05 permissions / shard range ──────────────────────────────
+test("R05-A: anon/authenticated cannot execute the internal canonical RPC", async () => {
+  const r = await instance.db.query(
+    `SELECT has_function_privilege('anon','public.leaderboard_canonical_hourly(timestamptz,timestamptz,uuid,uuid)','EXECUTE') AS anon,
+            has_function_privilege('authenticated','public.leaderboard_canonical_hourly(timestamptz,timestamptz,uuid,uuid)','EXECUTE') AS auth`,
+  );
+  assert.equal(r.rows[0].anon, false);
+  assert.equal(r.rows[0].auth, false);
+});
+
+test("R05-B: total shard passes its UUID range and does not include the other shard", async () => {
+  await instance.db.exec(`
+    CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_meta_v2(
+      id integer PRIMARY KEY, through timestamptz, repair_from date, rebuilt_at timestamptz);
+    INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from,rebuilt_at)
+      VALUES (1,'2026-05-11T00:00:00Z','2025-06-23',now())
+      ON CONFLICT (id) DO NOTHING;
+    CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_total_v2(
+      user_id uuid, source text, model text, pricing_tier text, total_tokens bigint,
+      input_tokens bigint, output_tokens bigint, cached_input_tokens bigint,
+      cache_creation_input_tokens bigint, reasoning_output_tokens bigint);
+  `);
+  const one = await instance.user();
+  const two = await instance.user();
+  const [low, high] = [one, two].sort();
+  const devLow = await issue(low, "Shard low");
+  const devHigh = await issue(high, "Shard high");
+  await insertRow({ owner: low, device: devLow, source: "trae-cn", model: "glm-5.2", tokens: 1000 });
+  await insertRow({ owner: high, device: devHigh, source: "trae-cn", model: "glm-5.2", tokens: 700 });
+
+  const r = await instance.db.query(
+    `SELECT public.leaderboard_usage_grouped_total_shard('2027-01-01',$1,$2) AS j`,
+    [low, high],
+  );
+  const rows = r.rows[0].j || [];
+  assert.ok(rows.every((x) => x.user_id >= low && x.user_id < high), "shard range must be respected");
+  assert.ok(!rows.some((x) => x.user_id === high), "high boundary is exclusive");
+  const lowRows = rows.filter((x) => x.user_id === low);
+  assert.equal(String(lowRows.reduce((sum, x) => sum + Number(x.total_tokens || 0), 0)), "1000");
+});
+
+test("R05-C: total shard body forwards the UUID range into canonical", () => {
+  const sql = require("node:fs").readFileSync(
+    require("node:path").join(__dirname, "..", "migrations/20261213180000_leaderboard-canonical-usage.sql"),
+    "utf8",
+  );
+  assert.match(sql, /leaderboard_canonical_hourly\(v_cut, p_to, p_user_from, p_user_to\)/);
+});
+
+test("R02-D: one Agent2API user is not duplicated or lost across UUID shard boundaries", async () => {
+  const one = await instance.user();
+  const two = await instance.user();
+  const [low, high] = [one, two].sort();
+  const a = await issue(low, "Agent shard low");
+  const b = await issue(high, "Agent shard high");
+  await insertRow({ owner: low, device: a, source: "agent2api", model: "gpt-6", tokens: 1000 });
+  await insertRow({ owner: high, device: b, source: "agent2api", model: "gpt-6", tokens: 700 });
+
+  const r = await instance.db.query(
+    `SELECT public.leaderboard_usage_grouped_total_shard('2027-01-01',$1,$2) AS j`,
+    [low, high],
+  );
+  const rows = (r.rows[0].j || []).filter((x) => x.source === "agent2api");
+  assert.ok(rows.every((x) => x.user_id >= low && x.user_id < high));
+  assert.ok(!rows.some((x) => x.user_id === high));
+  assert.equal(String(rows.filter((x) => x.user_id === low).reduce((s, x) => s + Number(x.total_tokens || 0), 0)), "1000");
 });

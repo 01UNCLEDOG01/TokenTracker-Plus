@@ -8553,7 +8553,7 @@ END $install$;
 
 DO $install$ DECLARE v_checksum text; BEGIN
   SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = '39-leaderboard-canonical-usage';
-  IF FOUND AND v_checksum <> 'b6e0cd83f714db32948652d849d1dd703a33edb16834d616cb4d10078500bb0e' THEN
+  IF FOUND AND v_checksum <> '318fb7d8bfe1aae8693a8b88a617c73733defa301fee25f1d7493482dd30e8d9' THEN
     RAISE EXCEPTION 'Installed step has changed: %', '39-leaderboard-canonical-usage';
   END IF;
   IF NOT FOUND THEN
@@ -8592,6 +8592,7 @@ CREATE OR REPLACE FUNCTION public.leaderboard_canonical_hourly(
   cached_input_tokens bigint,
   cache_creation_input_tokens bigint,
   reasoning_output_tokens bigint,
+  conversations bigint,
   cache_observed_input_tokens bigint,
   credits numeric,
   cost_cny numeric,
@@ -8609,7 +8610,6 @@ AS $func$
     JOIN public.tokentracker_devices d ON d.id = h.device_id
     WHERE h.source = ''cursor''
       AND d.revoked_at IS NULL
-      AND h.hour_start >= p_from AND h.hour_start < p_to
       AND (p_user_from IS NULL OR h.user_id >= p_user_from)
       AND (p_user_to IS NULL OR h.user_id < p_user_to)
     ORDER BY h.user_id, d.created_at ASC, d.id ASC
@@ -8619,7 +8619,6 @@ AS $func$
     JOIN public.tokentracker_devices d ON d.id = h.device_id
     WHERE h.source = ''agent2api''
       AND d.revoked_at IS NULL
-      AND h.hour_start >= p_from AND h.hour_start < p_to
       AND (p_user_from IS NULL OR h.user_id >= p_user_from)
       AND (p_user_to IS NULL OR h.user_id < p_user_to)
     ORDER BY h.user_id, d.created_at ASC, d.id ASC
@@ -8632,6 +8631,7 @@ AS $func$
       h.cached_input_tokens::bigint AS cached_input_tokens,
       h.cache_creation_input_tokens::bigint AS cache_creation_input_tokens,
       h.reasoning_output_tokens::bigint AS reasoning_output_tokens,
+      h.conversations::bigint AS conversations,
       COALESCE(h.cache_observed_input_tokens, 0)::bigint AS cache_observed_input_tokens,
       COALESCE(h.credits, 0)::numeric AS credits,
       COALESCE(h.cost_cny, 0)::numeric AS cost_cny,
@@ -8654,7 +8654,7 @@ AS $func$
       b.user_id, b.device_id, b.source, b.model, b.hour_start,
       b.total_tokens, b.input_tokens, b.output_tokens,
       b.cached_input_tokens, b.cache_creation_input_tokens,
-      b.reasoning_output_tokens, b.cache_observed_input_tokens,
+      b.reasoning_output_tokens, b.conversations, b.cache_observed_input_tokens,
       b.credits, b.cost_cny, b.total_cost_usd
     FROM base b
     WHERE b.source NOT IN (''cursor'', ''agent2api'')
@@ -8686,10 +8686,14 @@ AS $func$
       b.source, b.model, b.hour_start,
       b.total_tokens, b.input_tokens, b.output_tokens,
       b.cached_input_tokens, b.cache_creation_input_tokens,
-      b.reasoning_output_tokens, b.cache_observed_input_tokens,
+      b.reasoning_output_tokens, b.conversations, b.cache_observed_input_tokens,
       b.credits, b.cost_cny, b.total_cost_usd
     FROM base b
     WHERE b.source = ''cursor''
+      AND (
+        NOT EXISTS (SELECT 1 FROM cursor_owner co WHERE co.user_id = b.user_id)
+        OR b.device_id = (SELECT co.device_id FROM cursor_owner co WHERE co.user_id = b.user_id)
+      )
     ORDER BY
       b.user_id, b.hour_start, b.source, b.model,
       b.total_tokens DESC, b.updated_at DESC
@@ -8698,7 +8702,7 @@ AS $func$
       b.user_id, b.hour_start, b.source, b.model,
       b.total_tokens, b.input_tokens, b.output_tokens,
       b.cached_input_tokens, b.cache_creation_input_tokens,
-      b.reasoning_output_tokens, b.cache_observed_input_tokens,
+      b.reasoning_output_tokens, b.conversations, b.cache_observed_input_tokens,
       b.credits, b.cost_cny, b.total_cost_usd
     )
       b.user_id,
@@ -8706,7 +8710,7 @@ AS $func$
       b.source, b.model, b.hour_start,
       b.total_tokens, b.input_tokens, b.output_tokens,
       b.cached_input_tokens, b.cache_creation_input_tokens,
-      b.reasoning_output_tokens, b.cache_observed_input_tokens,
+      b.reasoning_output_tokens, b.conversations, b.cache_observed_input_tokens,
       b.credits, b.cost_cny, b.total_cost_usd
     FROM base b
     WHERE b.source = ''agent2api''
@@ -8726,7 +8730,7 @@ AS $func$
       b.user_id, b.hour_start, b.source, b.model,
       b.total_tokens, b.input_tokens, b.output_tokens,
       b.cached_input_tokens, b.cache_creation_input_tokens,
-      b.reasoning_output_tokens, b.cache_observed_input_tokens,
+      b.reasoning_output_tokens, b.conversations, b.cache_observed_input_tokens,
       b.credits, b.cost_cny, b.total_cost_usd,
       b.updated_at DESC
   )
@@ -8774,6 +8778,74 @@ AS $func$
   GROUP BY c.user_id, c.source, c.model, c.hour_start
 $func$;
 
+-- Total shards: pass the UUID shard range into the canonical scan instead of
+-- letting every shard re-aggregate all users through leaderboard_hourly_dedup_v2.
+CREATE OR REPLACE FUNCTION public.leaderboard_usage_grouped_total_shard(
+  p_to timestamptz,
+  p_user_from uuid,
+  p_user_to uuid
+) RETURNS jsonb
+LANGUAGE plpgsql STABLE
+SET search_path TO public, pg_temp
+SET work_mem TO ''48MB''
+SET hash_mem_multiplier TO ''2''
+SET statement_timeout TO ''8s''
+AS $func$
+DECLARE
+  v_through timestamptz;
+  v_cut timestamptz;
+  v_result jsonb;
+BEGIN
+  SELECT m.through INTO v_through
+  FROM public.tokentracker_leaderboard_rollup_meta_v2 m
+  WHERE m.id = 1;
+
+  IF v_through IS NULL THEN
+    RAISE EXCEPTION ''leaderboard v2 rollup is not initialized'';
+  END IF;
+
+  v_cut := date_trunc(''day'', LEAST(v_through, p_to) AT TIME ZONE ''UTC'') AT TIME ZONE ''UTC'';
+
+  SELECT COALESCE(jsonb_agg(to_jsonb(per_usm.*)), ''[]''::jsonb)
+  INTO v_result
+  FROM (
+    SELECT
+      u.user_id, u.source, u.model, u.pricing_tier,
+      SUM(u.total_tokens)::bigint AS total_tokens,
+      SUM(u.input_tokens)::bigint AS input_tokens,
+      SUM(u.output_tokens)::bigint AS output_tokens,
+      SUM(u.cached_input_tokens)::bigint AS cached_input_tokens,
+      SUM(u.cache_creation_input_tokens)::bigint AS cache_creation_input_tokens,
+      SUM(u.reasoning_output_tokens)::bigint AS reasoning_output_tokens
+    FROM (
+      SELECT
+        r.user_id, r.source, r.model, r.pricing_tier,
+        r.total_tokens, r.input_tokens, r.output_tokens,
+        r.cached_input_tokens, r.cache_creation_input_tokens,
+        r.reasoning_output_tokens
+      FROM public.tokentracker_leaderboard_rollup_total_v2 r
+      WHERE (p_user_from IS NULL OR r.user_id >= p_user_from)
+        AND (p_user_to IS NULL OR r.user_id < p_user_to)
+
+      UNION ALL
+
+      SELECT
+        c.user_id, c.source, c.model,
+        public.leaderboard_pricing_tier(c.model, c.hour_start) AS pricing_tier,
+        c.total_tokens, c.input_tokens, c.output_tokens,
+        c.cached_input_tokens, c.cache_creation_input_tokens,
+        c.reasoning_output_tokens
+      FROM public.leaderboard_canonical_hourly(v_cut, p_to, p_user_from, p_user_to) c
+      WHERE (p_user_from IS NULL OR c.user_id >= p_user_from)
+        AND (p_user_to IS NULL OR c.user_id < p_user_to)
+    ) u
+    GROUP BY u.user_id, u.source, u.model, u.pricing_tier
+  ) per_usm;
+
+  RETURN COALESCE(v_result, ''[]''::jsonb);
+END
+$func$;
+
 -- Device rows: same jsonb signature, but derived from the same canonical rows.
 -- TRAE CN and Cursor are no longer blanket-excluded; canonical assigns Cursor
 -- and Agent2API to their owner device, machine sources to the winning device.
@@ -8817,7 +8889,7 @@ $func$;
 
 NOTIFY pgrst, ''reload schema'';
 ';
-    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('39-leaderboard-canonical-usage', 'b6e0cd83f714db32948652d849d1dd703a33edb16834d616cb4d10078500bb0e');
+    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('39-leaderboard-canonical-usage', '318fb7d8bfe1aae8693a8b88a617c73733defa301fee25f1d7493482dd30e8d9');
   END IF;
 END $install$;
 
