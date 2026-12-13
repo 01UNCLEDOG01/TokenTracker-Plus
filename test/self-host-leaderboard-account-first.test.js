@@ -69,7 +69,9 @@ test("refresh prices device rows with the same computeRowCost mirror as accounts
   // 同一代次：stale 清理（generated_at < 当前代次）顺带剪掉消失的设备行。
   assert.match(refreshEdge, /is_public: accountRow\.is_public,\s*generated_at: generatedAt,/);
   // 计价必须走内嵌价格表，而不是 hourly 的恒零列。
-  assert.match(refreshEdge, /entry\.agg\.estimated_cost_usd \+= computeRowCost\(row\)/);
+  // Device rows price through computeRowCost, except TRAE CN: it bills in
+  // credits, so repricing its tokens at API list rates invents spend.
+  assert.match(refreshEdge, /entry\.agg\.estimated_cost_usd \+= row\.source === "trae-cn" \? 0 : computeRowCost\(row\)/);
   // fail-soft：设备支路失败只记事件，不拖垮账号行。
   assert.match(refreshEdge, /event: "device_rows_failed"/);
   assert.match(refreshEdge, /event: "device_rows_completed"/);

@@ -192,6 +192,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // the refresh edge's own pricing path instead of the ≈0 hourly cost sum.
     // Retires the 2026-12-12 SQL device cron and rebuilds all device rows.
     {id:"37-leaderboard-account-first",sql:read("migrations/20261213120000_leaderboard-account-first.sql")},
+    // trae-cn leaderboard source (站主 2026-12-13): read the full hourly history
+    // instead of the session-states subset (21.5亿 vs 121.2亿 tokens); the board
+    // was under-reporting TRAE CN by ~99.6亿. Hourly rows are unique per
+    // (user, hour, model), so the account-level MAX pick keeps dedup intact.
+    {id:"38-leaderboard-trae-cn-hourly-source",sql:read("migrations/20261213160000_leaderboard-trae-cn-hourly-source.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

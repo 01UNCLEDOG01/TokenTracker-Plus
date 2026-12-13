@@ -1564,7 +1564,10 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
       (agg as unknown as Record<string, number>)[col] += tokens;
       agg.total_tokens += tokens;
-      agg.estimated_cost_usd += computeRowCost(row);
+      // TRAE CN bills in credits (bill captured as cost_cny/credits), not USD
+      // API tokens. Pricing its 121亿 monthly tokens at list rates added ~$6.5k
+      // of imaginary spend; keep the tokens, exclude them from the USD estimate.
+      agg.estimated_cost_usd += row.source === "trae-cn" ? 0 : computeRowCost(row);
     }
     for (const blockedUserId of BLOCKED_LEADERBOARD_USER_IDS) {
       aggMap.delete(blockedUserId);
@@ -1885,7 +1888,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
         (entry.agg as unknown as Record<string, number>)[col] += tokens;
         entry.agg.total_tokens += tokens;
-        entry.agg.estimated_cost_usd += computeRowCost(row);
+        entry.agg.estimated_cost_usd += row.source === "trae-cn" ? 0 : computeRowCost(row);
       }
 
       const deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {
