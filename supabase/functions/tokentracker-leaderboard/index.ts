@@ -161,7 +161,12 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       .from("tokentracker_leaderboard_snapshots")
       .select("from_day, to_day")
       .eq("period", "total")
+      // Two windows can legitimately coexist for `total` (the edge writer's
+      // 1970 epoch sentinel and the local backend's earliest-usage window).
+      // Prefer the window that contains account rows: '' sorts first, so a
+      // window with only device rows never wins the tie.
       .order("to_day", { ascending: false })
+      .order("device_id", { ascending: true })
       .limit(1)
       .maybeSingle();
     const row = latest as { from_day?: string; to_day?: string } | null;
@@ -215,6 +220,9 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         .eq("from_day", from_day)
         .eq("to_day", to_day)
         .eq("user_id", verifiedViewerId)
+        // Account row only — device rows share the user_id and would win the
+        // generated_at ordering.
+        .eq("device_id", "")
         .order("generated_at", { ascending: false })
         .limit(1)
         .maybeSingle();

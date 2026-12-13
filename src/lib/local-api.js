@@ -5606,6 +5606,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       }
       json(res, {
         from, to, days: 0, scope, excluded_sources: excludedSources, sources: result.sources, trae_estimate_applied: true,
+        // Model totals carry conversation_count (this aggregate always has) —
+        // the marker lets the dashboard's localStorage cache gate trust the
+        // payload's per-model request counts instead of treating it as a
+        // pre-2026-12-13 stale entry (whose counts were zeroed server-side).
+        model_conversations: true,
         pricing: { model: "per-model", pricing_mode: "per_token_type", source: "litellm", effective_from: new Date().toISOString().slice(0, 10) },
       });
       return true;

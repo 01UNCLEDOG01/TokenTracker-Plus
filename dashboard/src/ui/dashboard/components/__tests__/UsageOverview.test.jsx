@@ -827,7 +827,7 @@ describe("UsageOverview", () => {
     expect(screen.getByText("This device")).toBeVisible();
   });
 
-  it("keeps spend off the card and in the model rows of a card that has spend but no tokens", async () => {
+  it("shows the cost on a card that has spend but no tokens", async () => {
     const user = userEvent.setup();
     const fleet = [
       {
@@ -869,22 +869,24 @@ describe("UsageOverview", () => {
       return (button ? button.textContent : "").replace(/\s+/g, " ").trim();
     };
     const oneModel = copy("usage.overview.model_count", { count: 1 });
-    // Owner ruling 2026-12-13: every card reads only "N models" — the spend
-    // variant that zero-token cards used to carry moved into the model rows.
+    // Owner ruling 2026-12-13, second pass: the cost variant is BACK on the
+    // card — stripping every sub-line variant across the board was
+    // over-reach. Only the TRAE CN bill-credits card reads "N models" alone.
     expect(cardText("QODER")).toContain(oneModel);
-    expect(cardText("QODER")).not.toMatch(/\$/);
+    expect(cardText("QODER")).toMatch(/\$3\.56/);
     expect(cardText("CODEX")).toContain(oneModel);
     expect(cardText("CODEX")).not.toMatch(/\$/);
-    // The money itself stays visible: the model row keeps the spend in its
-    // cost column behind the collapsed card (formatCost truncates to cents).
+    // The money now shows in BOTH places (owner ruling, second pass): the
+    // card sub-line variant and the model row's cost column behind the
+    // collapsed card (formatCost truncates to cents).
     await act(async () => { await user.click(screen.getByRole("button", { name: /QODER:/i })); });
-    expect(screen.getByText(/\$3\.56/)).toBeVisible();
+    expect(screen.getAllByText(/\$3\.56/).length).toBeGreaterThanOrEqual(2);
     // Spend wins over the request-only presentation: no notice row may
     // shadow the QODER card that carries the credit bill.
     expect(screen.queryByText(/Active without token data:/)).toBeNull();
   });
 
-  it("keeps the conversation count off the card of a source with neither tokens nor spend", async () => {
+  it("shows the conversation count on a card with neither tokens nor spend", async () => {
     const user = userEvent.setup();
     // Expanding the CN card mounts QoderCnOfficialSpend, which reads the
     // local limits endpoint; stub it so the drill-down renders deterministically.
@@ -900,9 +902,10 @@ describe("UsageOverview", () => {
         label: "QODER-CN",
         totalPercent: "0.00",
         // Qoder CN bills credits: no tokens and, unlike the international
-        // edition, no dollar figure either. Its card used to carry the
-        // conversation count; the 2026-12-13 ruling moves every such detail
-        // into the model rows so all cards read uniformly.
+        // edition, no dollar figure either — its only local activity is the
+        // conversation count, so the card must carry that instead of a bare
+        // "0.00%". Restored 2026-12-13 (second pass) after the uniform
+        // "N models" rework stripped it across the board.
         usage: 0,
         requests: 577,
         usd: 0,
@@ -927,9 +930,9 @@ describe("UsageOverview", () => {
     const button = document.querySelector(selector);
     const cardText = (button ? button.textContent : "").replace(/\s+/g, " ").trim();
     expect(cardText).toContain(copy("usage.overview.model_count", { count: 2 }));
-    expect(cardText).not.toContain(copy("usage.overview.request_count", { count: 577 }));
+    expect(cardText).toContain(copy("usage.overview.request_count", { count: 577 }));
     expect(cardText).not.toMatch(/\$/);
-    // The counts themselves stay readable in the per-model rows.
+    // The per-model rows keep their own counts too.
     await act(async () => { await user.click(screen.getByRole("button", { name: /QODER-CN:/i })); });
     expect(screen.getByText(copy("usage.overview.request_count", { count: 490 }))).toBeVisible();
     fetchSpy.mockRestore();

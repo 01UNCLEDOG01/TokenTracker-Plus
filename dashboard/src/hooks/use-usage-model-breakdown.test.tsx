@@ -143,4 +143,57 @@ describe("useUsageModelBreakdown", () => {
     await waitFor(() => expect(result.current.breakdown?.sources?.[0]?.totals?.total_tokens).toBe(12345));
     expect(result.current.accountFallback).toBe(false);
   });
+
+  it("treats a cache entry without the model_conversations marker as a miss", async () => {
+    // Entries written before the 2026-12-13 second pass carry per-model
+    // conversation_count silently zeroed (the compact wire dropped the
+    // column). Serving one would render token-only model rows all day —
+    // the marker gate must treat it as a miss and refetch.
+    vi.mocked(fetchCloudUsageModelBreakdown).mockResolvedValueOnce({
+      sources: [{ source: "claude", totals: { total_tokens: 1 } }],
+      trae_estimate_applied: true,
+    });
+    const first = renderHook(() =>
+      useUsageModelBreakdown({
+        baseUrl: "https://(removed)",
+        from: "2026-06-17",
+        to: "2026-11-20",
+        cacheKey: "no-marker",
+        timeZone: "UTC",
+        accountView: true,
+        accountAccessToken: "jwt-token",
+      }),
+    );
+    await waitFor(() => expect(first.result.current.breakdown).not.toBeNull());
+    first.unmount();
+
+    // Strip the marker only — everything else stays a legit entry.
+    const staleKey = Object.keys(window.localStorage).find((k) =>
+      k.startsWith("tokentracker.modelBreakdown.no-marker.cloud."),
+    );
+    expect(staleKey).toBeTruthy();
+    if (!staleKey) throw new Error("cloud-scope cache entry was not written");
+    const stored = JSON.parse(window.localStorage.getItem(staleKey) || "{}");
+    expect(stored.breakdown?.model_conversations).toBeUndefined();
+    window.localStorage.setItem(staleKey, JSON.stringify(stored));
+
+    vi.mocked(fetchCloudUsageModelBreakdown).mockResolvedValue({
+      sources: [{ source: "claude", totals: { total_tokens: 4321 } }],
+      trae_estimate_applied: true,
+      model_conversations: true,
+    });
+    const { result } = renderHook(() =>
+      useUsageModelBreakdown({
+        baseUrl: "https://(removed)",
+        from: "2026-06-17",
+        to: "2026-11-20",
+        cacheKey: "no-marker",
+        timeZone: "UTC",
+        accountView: true,
+        accountAccessToken: "jwt-token",
+      }),
+    );
+    await waitFor(() => expect(result.current.breakdown?.sources?.[0]?.totals?.total_tokens).toBe(4321));
+    expect(result.current.accountFallback).toBe(false);
+  });
 });

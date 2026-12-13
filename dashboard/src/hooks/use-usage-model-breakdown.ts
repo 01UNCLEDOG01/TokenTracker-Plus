@@ -78,6 +78,11 @@ export function useUsageModelBreakdown({
       // costs until the exact from/to window recurred (owner-reported). A
       // cache entry without the flag is a miss.
       if (parsed.breakdown.trae_estimate_applied !== true) return null;
+      // Same contract for the restored per-model conversation counts
+      // (2026-12-13 second pass): a payload without the marker has every
+      // model total's request count silently zeroed — serve it and the
+      // account view goes back to token-only rows. Treat it as a miss.
+      if (parsed.breakdown.model_conversations !== true) return null;
       // A fallback payload is this machine's data, not the account aggregate
       // — it must never be served from the cloud-scope cache. The hook stopped
       // writing these (2026-11-20), but entries written by older builds are

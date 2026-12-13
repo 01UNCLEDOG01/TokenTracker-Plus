@@ -944,6 +944,12 @@ interface Totals {
   // accounting truth).
   credits: number;
   cost_cny: number;
+  // Official conversation count, restored 2026-12-13 (second pass): the owner
+  // ruled that request counts come back EVERYWHERE (the account view's model
+  // rows had been silently zero since the compact wire dropped the column).
+  // The one display exception stays in the UI (credit-only rows), not here —
+  // the data ships regardless.
+  conversation_count: number;
 }
 
 interface GroupedRow {
@@ -962,11 +968,14 @@ interface GroupedRow {
 }
 
 // [source, model, pricing_tier, total, input, output, cache_read, cache_write,
-// reasoning, cache_observed, credits, cost_cny] already summed over [from, to],
-// as returned by account_model_breakdown_compact. The trailing observed slot
-// (2026-11-15) feeds the TRAE cache fold; a missing slot defaults to 0 =
-// unmeasured. The two 2026-12-13 bill-money slots feed the credits card; the
-// wire packer trims trailing zeros, so a credit-less dim arrives slotless.
+// reasoning, cache_observed, credits, cost_cny, conversations] already summed
+// over [from, to], as returned by account_model_breakdown_compact. The
+// trailing observed slot (2026-11-15) feeds the TRAE cache fold; a missing
+// slot defaults to 0 = unmeasured. The two 2026-12-13 bill-money slots feed
+// the credits card; slot 12 (2026-12-13 second pass) restores the per-model
+// conversation count the compact wire used to drop. The wire packer trims
+// trailing zeros, so a dim without credits/money arrives slotless and the
+// decoder's length-conditional reads degrade those to 0.
 type CompactDim = [string | null, string | null, string | null, number | string,
   number | string, number | string, number | string, number | string, number | string,
   ...(number | string)[]];
@@ -997,6 +1006,7 @@ function decodeModelBreakdownWire(data: unknown): CompactDim[] {
     // length-conditionally, so shorter rows degrade to 0 on their own.
     ...(row.length > 10 ? [token(row, 10)] : []),
     ...(row.length > 11 ? [token(row, 11)] : []),
+    ...(row.length > 12 ? [token(row, 12)] : []),
   ]);
 }
 
@@ -1338,8 +1348,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   // The RPC bucketed each row to its local day (honoring tz / tz_offset_minutes)
   // and kept only the days in [from, to] — same inclusive semantics as the
   // `r.bucket >= from && r.bucket <= to` filter this used to do here — then
-  // summed the days away. `bucket` and `conversations` are gone because nothing
-  // below reads them.
+  // summed the days away. `bucket` is gone because nothing reads it.
+  // `conversations` came BACK (2026-12-13 second pass): slot 12 carries the
+  // per-dim official conversation count, and the aggregation below sums it
+  // into source/model totals so account-view model rows can show request
+  // counts again.
   const filtered: (GroupedRow & {
     cache_observed_input_tokens: number | null;
     credits: number;
@@ -1364,7 +1377,8 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     // generations keep every legacy client at exact byte-compatible output.
     credits: d.length > 10 ? Math.max(0, Number(d[10]) || 0) : 0,
     cost_cny: d.length > 11 ? Math.max(0, Number(d[11]) || 0) : 0,
-    conversations: 0,
+    // Conversation slot (2026-12-13 second pass): same degrade-to-0 contract.
+    conversations: d.length > 12 ? Math.max(0, Number(d[12]) || 0) : 0,
   }));
 
   interface ModelAgg {
@@ -1390,6 +1404,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     total_cost_usd: "0",
     credits: 0,
     cost_cny: 0,
+    conversation_count: 0,
   });
 
   const bySource = new Map<string, SourceAgg>();
@@ -1415,6 +1430,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     sa.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
     sa.totals.credits += Number(row.credits) || 0;
     sa.totals.cost_cny += Number(row.cost_cny) || 0;
+    sa.totals.conversation_count += Number(row.conversations) || 0;
 
     let ma = sa.models.get(mdl);
     if (!ma) {
@@ -1430,6 +1446,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
     ma.totals.credits += Number(row.credits) || 0;
     ma.totals.cost_cny += Number(row.cost_cny) || 0;
+    ma.totals.conversation_count += Number(row.conversations) || 0;
     ma.totalCostUsd += foldTraeRowCost(row, computeRowCost(row), evidence);
   }
 
@@ -1462,6 +1479,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     // dashboard subtracts the same ceiling->estimate delta a second time and
     // the hero cost disagrees with the per-day heatmap cost.
     trae_estimate_applied: true,
+    // 2026-12-13 second pass: model totals carry conversation_count again.
+    // The client's localStorage cache gate treats a payload without this
+    // marker as stale (its per-model request counts would all read 0) and
+    // refetches instead of serving it.
+    model_conversations: true,
     pricing: {
       model: "per-model",
       pricing_mode: "per_token_type",

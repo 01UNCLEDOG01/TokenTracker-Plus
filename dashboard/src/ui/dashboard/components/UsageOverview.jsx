@@ -132,12 +132,13 @@ function formatProviderPercent(provider) {
 // token total would sit; rows with neither keep the legacy empty cell. A
 // merged row can carry BOTH (issue 948: token usage from one tool,
 // request-only activity from another) — show both instead of hiding the
-// requests behind the token total. Zero-token rows carrying TRAE CN bill
-// money (2026-12-13) show ONLY the credits/¥ line — the official session
-// counts behind "requests" are unreliable since the API stopped reporting
-// session tokens, and a wrong number is worse than none (owner ruling:
+// requests behind the token total (owner ruling 2026-12-13: request counts
+// restored everywhere). The ONLY exception: zero-token rows carrying TRAE CN
+// bill money show the credits/¥ line alone — Beta sessions don't report
+// tokens, so the official conversation counts behind those rows don't line
+// up with real usage, and a wrong number is worse than none (owner ruling:
 // 宁愿不写也别写错). The money detail lives HERE, not on the card (which
-// now reads only "N models").
+// reads "N models" like every other card).
 function modelTokensCellLabel(model, formatTokens) {
   const positive = formatPositiveTokens(formatTokens, model?.usage);
   const requests = Math.max(0, Number(model?.requests) || 0);
@@ -704,11 +705,19 @@ export function UsageOverview({
                 const isExpanded = activeProvider === provider.label;
                 const displayLabel = formatProviderDisplayName(provider.label);
                 const percentLabel = formatProviderPercent(provider);
-                // Owner ruling 2026-12-13: every card's sub-line reads only
-                // "N models" — the money/request variants that zero-token
-                // cards used to carry moved into the per-model rows below
-                // (modelTokensCellLabel), so all cards render uniformly.
-                const modelCountLabel = copy("usage.overview.model_count", { count: provider.models.length });
+                // Owner ruling 2026-12-13 (second pass): the request/cost
+                // sub-line variants stay on the cards that always carried
+                // them (Qoder CN's conversation count, Qoder international's
+                // credit spend) — stripping them from every card was
+                // over-reach. The ONE exception: a zero-token bill-credits
+                // card (TRAE CN money) reads "N models" — its money shows in
+                // the per-model rows below, and its official session counts
+                // are unreliable (Beta sessions don't report tokens), so
+                // credits never re-surface on a card.
+                const providerCost = formatCost(provider.usd, currency, rate);
+                const providerRequests = Math.max(0, Number(provider.requests) || 0);
+                const isCreditsCard = provider.usage <= 0 && Number(provider.credits) > 0;
+                const modelCount = copy("usage.overview.model_count", { count: provider.models.length });
                 // The TRAE pricing caveat stays card-scoped (short hint +
                 // tooltip on the international TRAE card only). Cost folding
                 // for unknown-cache models happens upstream in
@@ -716,6 +725,12 @@ export function UsageOverview({
                 // estimate here and no per-card interval math is needed.
                 const isTraeCard =
                   String(provider?.source || provider?.label || "").trim().toLowerCase() === "trae";
+                const modelCountLabel =
+                  (!providerCost && providerRequests <= 0) || provider.usage > 0 || isCreditsCard
+                    ? modelCount
+                    : `${modelCount} · ${
+                        providerCost || copy("usage.overview.request_count", { count: providerRequests })
+                      }`;
 
                 return (
                   <button
