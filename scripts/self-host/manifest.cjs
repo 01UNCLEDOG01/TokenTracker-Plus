@@ -197,6 +197,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // was under-reporting TRAE CN by ~99.6亿. Hourly rows are unique per
     // (user, hour, model), so the account-level MAX pick keeps dedup intact.
     {id:"38-leaderboard-trae-cn-hourly-source",sql:read("migrations/20261213160000_leaderboard-trae-cn-hourly-source.sql")},
+    // TT-LB-02 W4: one canonical hourly usage contract for account and device
+    // rows. TRAE CN follows machine-cluster semantics (not cross-device MAX);
+    // Cursor stays account-level; Agent2API reuses the account guards. Existing
+    // function signatures stay stable; the old step 38 file is not edited.
+    {id:"39-leaderboard-canonical-usage",sql:read("migrations/20261213180000_leaderboard-canonical-usage.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

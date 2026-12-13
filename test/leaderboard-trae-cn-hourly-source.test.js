@@ -1,11 +1,9 @@
-// 2026-12-13: the leaderboard's trae-cn account branch used to read only
-// tokentracker_account_session_states, which covers session-identified traffic
-// (335 rows / 21.5亿 tokens) and dropped most of the hourly history
-// (2,373 rows / 121.2亿). The board under-reported TRAE CN by ~99.6亿.
+// TT-LB-02 W4: TRAE CN follows the canonical machine-cluster contract.
 //
-// This test installs the real manifest (including step 38) and asserts the
-// account branch reads hourly rows and keeps the MAX dedup for multi-device
-// repeats.
+// Step 38 read hourly rows but collapsed every device with a global MAX. W4
+// replaces that with the account aggregation's machine-cluster semantics:
+// duplicate device_ids on ONE physical machine collapse; independent machines
+// keep their local usage and sum.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -15,8 +13,8 @@ const { fixture } = require("./helpers/self-host-fixture.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
-const migration = read("migrations/20261213160000_leaderboard-trae-cn-hourly-source.sql");
-const hosted = read("supabase/migrations/20261213160000_leaderboard_trae_cn_hourly_source.sql");
+const migration = read("migrations/20261213180000_leaderboard-canonical-usage.sql");
+const hosted = read("supabase/migrations/20261213180000_leaderboard_canonical_usage.sql");
 const manifest = read("scripts/self-host/manifest.cjs");
 const refreshEdge = read("dashboard/edge-patches/tokentracker-leaderboard-refresh.ts");
 
@@ -24,39 +22,68 @@ let instance;
 test.before(async () => { instance = await fixture(); });
 test.after(async () => { await instance?.close(); });
 
-test("step 38 is installable and the hosted migration mirrors it", () => {
-  assert.match(manifest, /38-leaderboard-trae-cn-hourly-source/);
-  assert.match(manifest, /20261213160000_leaderboard-trae-cn-hourly-source\.sql/);
+test("step 39 is installable and the hosted migration mirrors it", () => {
+  assert.match(manifest, /39-leaderboard-canonical-usage/);
+  assert.match(manifest, /20261213180000_leaderboard-canonical-usage\.sql/);
   for (const [label, sql] of [["self-host", migration], ["hosted", hosted]]) {
-    assert.match(sql, /AND h\.source = 'trae-cn'/, `${label} must read trae-cn from hourly`);
-    assert.ok(!/FROM tokentracker_account_session_states s\s+WHERE[\s\S]{0,120}source = 'trae-cn'/.test(sql),
-      `${label} must not aggregate trae-cn from session states`);
-    assert.match(sql, /DISTINCT ON \(h\.user_id, h\.source, h\.model, h\.hour_start\)/);
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.leaderboard_canonical_hourly/, `${label} canonical fn`);
+    assert.match(sql, /COALESCE\(b\.machine_cluster_id, b\.device_id::text\)/, `${label} cluster key`);
+    assert.match(sql, /b\.source NOT IN \('cursor', 'agent2api'\)/, `${label} machine sources`);
+    assert.match(sql, /tc\.source = 'trae-cn'/, `${label} old TRAE span guard`);
   }
-  // TRAE CN bills in credits; repricing 121亿 tokens at API list rates added
-  // ~$6.5k of imaginary spend, so the USD estimate must skip this source.
+  // TRAE CN price zeroing stays until W5 replaces it with the evidence fold.
   assert.match(refreshEdge, /row\.source === "trae-cn" \? 0 : computeRowCost\(row\)/);
 });
 
-test("trae-cn account rows come from complete hourly history and still dedup multi-device repeats", async () => {
-  const owner = await instance.user();
-  const issue = async (name) => (await instance.request("tokentracker-device-token-issue", {
+async function issue(owner, name) {
+  return (await instance.request("tokentracker-device-token-issue", {
     device_name: name, platform: "test", machine_id: randomUUID(),
   }, owner)).data.device_id;
-  const first = await issue("TRAE host A");
-  const second = await issue("TRAE host B");
+}
 
-  const insert = `INSERT INTO public.tokentracker_hourly
+async function insertTrae(owner, device, tokens, hour = "2026-08-01T00:00:00Z") {
+  await instance.db.query(`INSERT INTO public.tokentracker_hourly
     (user_id, device_id, hour_start, source, model, input_tokens, cached_input_tokens,
      cache_creation_input_tokens, output_tokens, reasoning_output_tokens, total_tokens,
      billable_total_tokens, conversations, total_cost_usd)
-    VALUES ($1,$2,$3,'trae-cn','Kimi-K2.7-Code',1000,0,0,0,0,1000,1000,1,0)`;
-  await instance.db.query(insert, [owner, first, "2026-08-01T00:00:00Z"]);
-  await instance.db.query(insert, [owner, second, "2026-08-01T00:00:00Z"]);
+    VALUES ($1,$2,$3,'trae-cn','Kimi-K2.7-Code',$4,0,0,0,0,$4,$4,1,0)`,
+  [owner, device, hour, tokens]);
+}
 
-  const result = await instance.db.query(
-    `SELECT sum(total_tokens)::bigint AS n FROM public.leaderboard_hourly_dedup_v2('2026-01-01','2027-01-01')`,
+async function sumV2(owner) {
+  const r = await instance.db.query(
+    `SELECT COALESCE(sum(total_tokens),0)::bigint AS n FROM public.leaderboard_hourly_dedup_v2('2026-01-01','2027-01-01') WHERE user_id=$1`,
+    [owner],
   );
-  // 两台设备同一 (user, hour, model) 只取最大行 -> 1000，而不是 2000。
-  assert.equal(String(result.rows[0].n), "1000");
+  return String(r.rows[0].n);
+}
+
+test("T02: two device_ids on one physical machine collapse to one copy", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Same machine A");
+  const second = await issue(owner, "Same machine B");
+  const cluster = `cluster-${randomUUID()}`;
+  await instance.db.query(`INSERT INTO public.tokentracker_device_machine(device_id,machine_cluster_id) VALUES ($1,$2),($3,$2)`,
+    [first, cluster, second]);
+  await insertTrae(owner, first, 1000);
+  await insertTrae(owner, second, 1000);
+  assert.equal(await sumV2(owner), "1000");
+});
+
+test("T03: two independent machines keep their own TRAE CN usage and sum", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "Independent A");
+  const second = await issue(owner, "Independent B");
+  await insertTrae(owner, first, 1000);
+  await insertTrae(owner, second, 600);
+  assert.equal(await sumV2(owner), "1600");
+});
+
+test("T04: non-overlapping device history is fully preserved", async () => {
+  const owner = await instance.user();
+  const first = await issue(owner, "History A");
+  const second = await issue(owner, "History B");
+  await insertTrae(owner, first, 1000, "2026-08-01T00:00:00Z");
+  await insertTrae(owner, second, 600, "2026-08-01T02:00:00Z");
+  assert.equal(await sumV2(owner), "1600");
 });
