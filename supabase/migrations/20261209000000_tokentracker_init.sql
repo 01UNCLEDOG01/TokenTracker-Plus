@@ -9335,7 +9335,7 @@ END $install$;
 
 DO $install$ DECLARE v_checksum text; BEGIN
   SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = '41-leaderboard-trae-pricing-components';
-  IF FOUND AND v_checksum <> '522b8b3286c0e9793eaab1b44540286fe5e9f4df9a6b9b6bb5e45250e4e08bec' THEN
+  IF FOUND AND v_checksum <> '5383ff69e35d955c5a4b18e7bcbb7d9098e6d29c3ede18378e08636d07972f74' THEN
     RAISE EXCEPTION 'Installed step has changed: %', '41-leaderboard-trae-pricing-components';
   END IF;
   IF NOT FOUND THEN
@@ -9371,6 +9371,20 @@ AS $func$
           0.5 * (k.input_tokens + k.cached_input_tokens + k.cache_creation_input_tokens)
         THEN ''measured'' ELSE ''unmeasured''
       END AS fold_class,
+      -- R01: precompute the per-row eligible unmeasured input. The aggregate
+      -- must SUM this value; re-running LEAST(inputSide-observed, input) after
+      -- grouping is a second nonlinearity and over-folds cache-creation rows.
+      CASE
+        WHEN (k.input_tokens + k.cached_input_tokens + k.cache_creation_input_tokens) <= 0
+          OR k.cache_observed_input_tokens >=
+            0.5 * (k.input_tokens + k.cached_input_tokens + k.cache_creation_input_tokens)
+        THEN 0
+        ELSE GREATEST(0, LEAST(
+          (k.input_tokens + k.cached_input_tokens + k.cache_creation_input_tokens)
+            - k.cache_observed_input_tokens,
+          k.input_tokens
+        ))
+      END AS eligible_fold_input_tokens,
       k.total_tokens, k.input_tokens, k.output_tokens,
       k.cached_input_tokens, k.cache_creation_input_tokens,
       k.reasoning_output_tokens, k.cache_observed_input_tokens,
@@ -9389,6 +9403,7 @@ AS $func$
       SUM(cache_creation_input_tokens)::bigint AS cache_creation_input_tokens,
       SUM(reasoning_output_tokens)::bigint AS reasoning_output_tokens,
       SUM(cache_observed_input_tokens)::bigint AS cache_observed_input_tokens,
+      SUM(eligible_fold_input_tokens)::bigint AS eligible_fold_input_tokens,
       SUM(total_cost_usd) AS total_cost_usd,
       SUM(conversations)::bigint AS conversations,
       SUM(credits) AS credits,
@@ -9405,7 +9420,7 @@ GRANT EXECUTE ON FUNCTION public.leaderboard_trae_pricing_components(timestamptz
 
 NOTIFY pgrst, ''reload schema'';
 ';
-    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('41-leaderboard-trae-pricing-components', '522b8b3286c0e9793eaab1b44540286fe5e9f4df9a6b9b6bb5e45250e4e08bec');
+    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('41-leaderboard-trae-pricing-components', '5383ff69e35d955c5a4b18e7bcbb7d9098e6d29c3ede18378e08636d07972f74');
   END IF;
 END $install$;
 

@@ -41,6 +41,6 @@
 
 ## 4. 未验证/限制
 
-- **refresh 端到端未在夹具中执行**：self-host fixture 只挂 private functions，refresh 是 cron/secret 入口，直接 HTTP 返回 404；因此“真实 refresh 写快照”标记 **UNVERIFIED**。SQL 分量、实际 fold、Edge 源码接线与编译均已验证。
-- 账号概要/模型明细/详情仍使用范围聚合后 fold；F01 对它们是已证实风险，未在 W5 改造。
+- **refresh 端到端已执行**（W5-R1）：隔离夹具编译并挂载真实 refresh handler；合成账号/设备/证据/小时行写入后调用真实 handler，读取 snapshot 验证账号与设备金额。见 `21-W5R1...`。
+- 账号概要/模型明细/详情仍使用范围聚合后 fold；F01 对它们是已证实风险，未在 W5 改造（W5-R2 方案 A）。
 - 历史 rollup 无分量；total 的历史 TRAE 若存在会走基础价回退。

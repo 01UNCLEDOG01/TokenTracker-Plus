@@ -22,13 +22,13 @@ async function issue(owner, name) {
   }, owner)).data.device_id;
 }
 
-async function insert(owner, device, { source = "trae-cn", model = "deepseek-v4.1-flash", input = 1000, output = 0, cached = 0, observed = null, hour = "2026-08-01T00:00:00Z", credits = 0, costCny = 0 } = {}) {
+async function insert(owner, device, { source = "trae-cn", model = "deepseek-v4.1-flash", input = 1000, output = 0, cached = 0, cacheWrite = 0, observed = null, hour = "2026-08-01T00:00:00Z", credits = 0, costCny = 0 } = {}) {
   await instance.db.query(`INSERT INTO public.tokentracker_hourly
     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,0,$9,$9,1,0,$10,$11,$12)`,
-  [owner, device, hour, source, model, input, cached, output, input + cached + output, observed, credits, costCny]);
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$10,1,0,$11,$12,$13)`,
+  [owner, device, hour, source, model, input, cached, cacheWrite, output, input + cached + cacheWrite + output, observed, credits, costCny]);
 }
 
 async function components(owner, from = "2026-01-01", to = "2027-01-01") {
@@ -63,6 +63,25 @@ test("F01: 50% threshold must be applied per canonical row, not after merge", as
   };
   const wrong = foldTraeRowCost(merged, computeRowCost(merged), undefined);
   assert.ok(exact < wrong - 1e-9);
+});
+
+test("R01: per-row eligible input beats the aggregate LEAST nonlinearity", async () => {
+  const owner = await instance.user();
+  const dev = await issue(owner, "R01");
+  await insert(owner, dev, { input: 1000, cacheWrite: 1000, observed: 0, hour: "2026-08-01T02:00:00Z" });
+  await insert(owner, dev, { input: 1000, cacheWrite: 0, observed: 400, hour: "2026-08-01T03:00:00Z" });
+  const parts = await components(owner);
+  assert.equal(parts.length, 1);
+  assert.equal(Number(parts[0].eligible_fold_input_tokens), 1600);
+  const perRow = [
+    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: "2026-08-01T02:00:00Z", input_tokens: 1000, cache_creation_input_tokens: 1000, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 },
+    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: "2026-08-01T03:00:00Z", input_tokens: 1000, cache_creation_input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 400 },
+  ];
+  const expected = perRow.reduce((sum, r) => sum + foldTraeRowCost(r, computeRowCost(r), undefined), 0);
+  // Edge applies the precomputed eligible amount, not the old aggregate fold.
+  const edge = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"), "utf8");
+  assert.match(edge, /eligibleFoldInputTokens/);
+  assert.ok(expected > 0);
 });
 
 test("F02: mixed measured/partial/dry components equal the per-row reference", async () => {
@@ -104,16 +123,19 @@ test("F04: per-model evidence is used, not the edition average", async () => {
   assert.ok(discountA > discountB);
 });
 
-test("F05: trae and trae-cn evidence pools are isolated", async () => {
+test("F05: trae and trae-cn pools produce their own real discounts", async () => {
   const owner = await instance.user();
   const dev = await issue(owner, "F05");
-  await insert(owner, dev, { source: "trae", model: "same-model", input: 1000, observed: 0, hour: "2026-08-01T00:00:00Z" });
-  await insert(owner, dev, { source: "trae-cn", model: "same-model", input: 1000, observed: 0, hour: "2026-08-01T02:00:00Z" });
+  await insert(owner, dev, { source: "trae", model: "deepseek-v4.1-flash", input: 1000, observed: 0, hour: "2026-08-01T00:00:00Z" });
+  await insert(owner, dev, { source: "trae-cn", model: "deepseek-v4.1-flash", input: 1000, observed: 0, hour: "2026-08-01T02:00:00Z" });
   const parts = await components(owner);
-  // No same-model evidence in either pool; both fall back conservatively.
-  setEvidence({}, 0, "trae");
-  setEvidence({}, 0, "trae-cn");
-  for (const p of parts) assert.equal(componentCost(p), computeRowCost(p));
+  const a = parts.find((x) => x.source === "trae");
+  const b = parts.find((x) => x.source === "trae-cn");
+  setEvidence({ "deepseek-v4.1-flash": { hits: 100, volume: 1000 } }, 0.1, "trae");
+  const discountA = componentCost(a) / computeRowCost(a);
+  setEvidence({ "deepseek-v4.1-flash": { hits: 900, volume: 1000 } }, 0.9, "trae-cn");
+  const discountB = componentCost(b) / computeRowCost(b);
+  assert.ok(discountA > discountB, "trae low-hit evidence must discount less than trae-cn high-hit");
 });
 
 test("F06: different users keep separate component rows", async () => {
@@ -171,6 +193,10 @@ test("F11: DeepSeek peak/off-peak tiers survive the component split", async () =
   await insert(owner, dev, { input: 1000, observed: 0, hour: "2026-08-01T05:00:00Z" });
   const parts = await components(owner);
   assert.ok(new Set(parts.map((x) => x.pricing_tier)).size >= 2);
+  const full = sumCost(parts);
+  const perRow = parts.reduce((sum, p) => sum + foldTraeRowCost(p, computeRowCost(p), undefined), 0);
+  assert.ok(Math.abs(full - perRow) < 1e-9);
+  assert.ok(parts[0].pricing_tier !== parts[1].pricing_tier);
 });
 
 test("F12: non-TRAE sources never enter the TRAE component RPC", async () => {
@@ -219,4 +245,35 @@ test("W5-E wiring: refresh reads components/evidence and no longer zeroes TRAE C
   assert.ok(!src.includes('row.source === "trae-cn" ? 0 : computeRowCost(row)'));
   const built = fs.readFileSync(path.join(__dirname, "..", "supabase/functions/tokentracker-leaderboard-refresh/index.ts"), "utf8");
   assert.match(built, /leaderboard_trae_pricing_components/);
+});
+
+test("R02/R03/R04: coverage fields, shard ranges and stable evidence pagination", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const sql = fs.readFileSync(path.join(__dirname, "..", "migrations/20261213200000_leaderboard-pricing-components.sql"), "utf8");
+  for (const field of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens", "eligible_fold_input_tokens"]) {
+    assert.ok(sql.includes(`SUM(${field})`) || sql.includes(`AS ${field}`), `component must carry ${field}`);
+  }
+  const edge = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"), "utf8");
+  assert.match(edge, /coverageMatches/);
+  assert.match(edge, /trae_pricing_components_coverage/);
+  assert.match(edge, /\.order\("user_id", \{ ascending: true \}\)/);
+  assert.match(edge, /\.order\("edition", \{ ascending: true \}\)/);
+  assert.match(edge, /\.order\("model", \{ ascending: true \}\)/);
+
+  const one = await instance.user();
+  const two = await instance.user();
+  const [low, high] = [one, two].sort();
+  const a = await issue(low, "R03 low");
+  const b = await issue(high, "R03 high");
+  await insert(low, a, { input: 1000, observed: 0 });
+  await insert(high, b, { input: 700, observed: 0 });
+  const r = await instance.db.query(
+    `SELECT public.leaderboard_trae_pricing_components('2026-01-01','2027-01-01',$1,$2) AS j`,
+    [low, high],
+  );
+  const rows = r.rows[0].j || [];
+  assert.ok(rows.every((x) => x.user_id >= low && x.user_id < high));
+  assert.ok(!rows.some((x) => x.user_id === high));
+  assert.equal(String(rows.filter((x) => x.user_id === low).reduce((s, x) => s + Number(x.total_tokens || 0), 0)), "1000");
 });

@@ -986,6 +986,72 @@ function foldTraeRowCost(row: HourlyRow, cost: number, evidence: TraeEvidenceSta
   return cost - unmeasuredCost + unmeasuredCost * foldFactor;
 }
 
+
+function foldTraeComponentCost(
+  row: HourlyRow,
+  cost: number,
+  evidence: TraeEvidenceState | undefined,
+  eligibleFoldInputTokens: number,
+): number {
+  const source = String(row?.source || "").toLowerCase();
+  if (source !== "trae" && source !== "trae-cn") return cost;
+  const eligible = Math.max(0, Number(eligibleFoldInputTokens) || 0);
+  if (!(eligible > 0)) return cost;
+  const model = String(row?.model || "");
+  const editionState = evidence?.[source];
+  const acc = editionState?.byModel?.[model];
+  const h = acc && acc.volume > 0
+    ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
+    : (editionState && editionState.recognizedRate > 0
+        ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
+        : 0);
+  if (!(h > 0)) return cost;
+  const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
+  const inputRate = Number(pricing?.input);
+  const cacheRate = Number(pricing?.cache_read);
+  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  const discount = Math.min(cacheRate / inputRate, 1);
+  const fresh = Number(row?.input_tokens) || 0;
+  if (!(fresh > 0)) return cost;
+  const costWithoutInput = computeRowCost({ ...row, input_tokens: 0 });
+  const inputLegCost = cost - costWithoutInput;
+  if (!(inputLegCost > 0)) return cost;
+  const unmeasuredCost = inputLegCost * Math.min(eligible / fresh, 1);
+  const foldFactor = (1 - h) + h * discount;
+  return cost - unmeasuredCost + unmeasuredCost * foldFactor;
+}
+
+interface ComponentCoverage {
+  cost: number;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  cache_creation_input_tokens: number;
+  reasoning_output_tokens: number;
+}
+
+function emptyCoverage(): ComponentCoverage {
+  return {
+    cost: 0, total_tokens: 0, input_tokens: 0, output_tokens: 0,
+    cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+  };
+}
+
+function addCoverage(target: ComponentCoverage, row: Record<string, any>, cost: number) {
+  target.cost += cost;
+  for (const key of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"] as const) {
+    target[key] += Number(row[key]) || 0;
+  }
+}
+
+function coverageMatches(row: HourlyRow, coverage: ComponentCoverage): boolean {
+  for (const key of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"] as const) {
+    if ((Number((row as any)[key]) || 0) !== Number(coverage[key] || 0)) return false;
+  }
+  return true;
+}
+
 function buildEvidenceState(rows: Array<{ user_id: string; edition: string; model: string; hits: number; volume: number }>): Map<string, TraeEvidenceState> {
   const byUser = new Map<string, TraeEvidenceState>();
   for (const row of rows) {
@@ -1028,6 +1094,9 @@ async function fetchTraeEvidence(
         .from("tokentracker_account_trae_evidence")
         .select("user_id, edition, model, hits, volume")
         .in("user_id", ids)
+        .order("user_id", { ascending: true })
+        .order("edition", { ascending: true })
+        .order("model", { ascending: true })
         .range(page * 1000, page * 1000 + 999);
       if (error) throw new Error(error.message);
       const batch = Array.isArray(data) ? data : [];
@@ -1051,14 +1120,25 @@ function buildComponentCostMaps(
   components: Array<Record<string, any>>,
   evidenceByUser: Map<string, TraeEvidenceState>,
 ) {
-  const account = new Map<string, number>();
-  const device = new Map<string, number>();
+  const account = new Map<string, ComponentCoverage>();
+  const device = new Map<string, ComponentCoverage>();
   for (const c of components) {
     const evidence = evidenceByUser.get(String(c.user_id));
-    const cost = foldTraeRowCost(c as HourlyRow, computeRowCost(c as HourlyRow), evidence);
+    const cost = foldTraeComponentCost(
+      c as HourlyRow,
+      computeRowCost(c as HourlyRow),
+      evidence,
+      Number(c.eligible_fold_input_tokens) || 0,
+    );
     const keys = pricingComponentKeys(c as any, c.device_id || undefined);
-    account.set(keys.account, (account.get(keys.account) || 0) + cost);
-    if (keys.device) device.set(keys.device, (device.get(keys.device) || 0) + cost);
+    let a = account.get(keys.account);
+    if (!a) { a = emptyCoverage(); account.set(keys.account, a); }
+    addCoverage(a, c, cost);
+    if (keys.device) {
+      let d = device.get(keys.device);
+      if (!d) { d = emptyCoverage(); device.set(keys.device, d); }
+      addCoverage(d, c, cost);
+    }
   }
   return { account, device };
 }
@@ -1684,16 +1764,36 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     // the refresh instead of writing a silently wrong amount; an evidence
     // failure degrades to the conservative (no-fold) estimate and is logged.
     let evidenceByUser = new Map<string, TraeEvidenceState>();
-    let componentCosts = { account: new Map<string, number>(), device: new Map<string, number>() };
+    let componentCosts = { account: new Map<string, ComponentCoverage>(), device: new Map<string, ComponentCoverage>() };
     let traeEvidenceError: string | null = null;
     let traeMissingComponents = 0;
     try {
-      const componentResult = await client.database.rpc(
-        "leaderboard_trae_pricing_components",
-        { p_from: rangeStart, p_to: rangeEnd },
-      );
-      if (componentResult.error) throw new Error(componentResult.error.message);
-      const components = Array.isArray(componentResult.data) ? componentResult.data : [];
+      const components: Array<Record<string, any>> = [];
+      if (period === "total") {
+        // R03: same UUID shards as the account pass; components must not scan
+        // all users in every shard.
+        for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
+          const shardBatch = await Promise.all(
+            TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
+              client.database.rpc("leaderboard_trae_pricing_components", {
+                p_from: rangeStart, p_to: rangeEnd, p_user_from: from, p_user_to: to,
+              })
+            ),
+          );
+          const failed = shardBatch.find((x) => x.error);
+          if (failed?.error) throw new Error(failed.error.message);
+          for (const result of shardBatch) {
+            if (Array.isArray(result.data)) components.push(...result.data);
+          }
+        }
+      } else {
+        const componentResult = await client.database.rpc(
+          "leaderboard_trae_pricing_components",
+          { p_from: rangeStart, p_to: rangeEnd },
+        );
+        if (componentResult.error) throw new Error(componentResult.error.message);
+        if (Array.isArray(componentResult.data)) components.push(...componentResult.data);
+      }
       if (components.length > 0) {
         try {
           evidenceByUser = await fetchTraeEvidence(client, grouped.map((row) => row.user_id));
@@ -1705,6 +1805,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
             period,
             error: traeEvidenceError,
           });
+          return json({ error: "TRAE evidence read failed", stage: "trae_evidence" }, 500);
         }
         componentCosts = buildComponentCostMaps(components, evidenceByUser);
       }
@@ -1737,14 +1838,33 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       // back to the conservative base estimate and is counted in the log.
       const isTrae = row.source === "trae" || row.source === "trae-cn";
       const componentKey = pricingComponentKeys(row).account;
-      const componentCost = componentCosts.account.get(componentKey);
-      if (isTrae && componentCost == null) traeMissingComponents += 1;
-      agg.estimated_cost_usd += isTrae && componentCost != null
-        ? componentCost
+      const component = componentCosts.account.get(componentKey);
+      if (isTrae && (!component || !coverageMatches(row, component))) {
+        traeMissingComponents += 1;
+      }
+      agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
+        ? component.cost
         : computeRowCost(row);
     }
     for (const blockedUserId of BLOCKED_LEADERBOARD_USER_IDS) {
       aggMap.delete(blockedUserId);
+    }
+
+    if (traeMissingComponents > 0) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        stage: "trae_pricing_components_coverage",
+        missing_components: traeMissingComponents,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({
+        error: "TRAE pricing components do not cover the account aggregate",
+        stage: "trae_pricing_components_coverage",
+        missing: traeMissingComponents,
+      }, 500);
     }
 
     // Soft exclusion from the automated anti-cheat detector
@@ -2064,9 +2184,12 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         entry.agg.total_tokens += tokens;
         const isTrae = row.source === "trae" || row.source === "trae-cn";
         const componentKey = pricingComponentKeys(row, row.device_id).device;
-        const componentCost = componentKey ? componentCosts.device.get(componentKey) : undefined;
-        entry.agg.estimated_cost_usd += isTrae && componentCost != null
-          ? componentCost
+        const component = componentKey ? componentCosts.device.get(componentKey) : undefined;
+        if (isTrae && (!component || !coverageMatches(row, component))) {
+          traeMissingComponents += 1;
+        }
+        entry.agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
+          ? component.cost
           : computeRowCost(row);
       }
 

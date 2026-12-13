@@ -26,6 +26,9 @@ async function fixture() {
   const manifest=await buildFunctions(directory);
   const sdk=path.join(path.dirname(require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]})),"index.mjs");
   const handlers={};
+  // W5-R1: mount the real refresh handler too. It is a cron/secret entry in
+  // production, not a private function, but the isolated host must exercise
+  // the actual handler rather than a reimplementation.
   for(const slug of privateFunctions) {
     const filename=path.join(directory,slug+".js");
     const output=await build({entryPoints:[filename],bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
@@ -117,6 +120,16 @@ async function fixture() {
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));base="http://127.0.0.1:"+server.address().port;env.INSFORGE_BASE_URL=base;
   globalThis.Deno={env:{get:key=>env[key]}};
+  // W5-R1: compile/mount the real refresh handler AFTER Deno.env exists.
+  {
+    const filename=path.join(directory,"tokentracker-leaderboard-refresh.js");
+    const output=await build({entryPoints:[path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-refresh.ts")],
+      bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
+      alias:{"npm:@insforge/sdk":sdk}});
+    const compiled=new Module(filename,module);compiled.filename=filename;compiled.paths=Module._nodeModulePaths(path.dirname(filename));
+    compiled._compile(output.outputFiles[0].text,filename);
+    handlers["tokentracker-leaderboard-refresh"]=compiled.exports.default||compiled.exports;
+  }
   globalThis.fetch=async(input,init)=>{const url=new URL(typeof input==="string"?input:input.url||input.href);if(url.origin!==base)throw Error("Self-host fixture attempted another backend");return originalFetch(input,init);};
   return {db,env,manifest,base,token,
     user:async()=>{const id=randomUUID();await db.query("INSERT INTO auth.users VALUES($1)",[id]);return id;},
