@@ -943,6 +943,7 @@ function computeRowCost(row: HourlyRow): number {
   );
 }
 
+
 /** source -> snapshot column name */
 const SOURCE_COLUMN_MAP: Record<string, string> = {
   codex: "gpt_tokens",
@@ -971,6 +972,130 @@ const SOURCE_COLUMN_MAP: Record<string, string> = {
   codearts: "codearts_tokens",
   agent2api: "agent2api_tokens",
 };
+
+// ── W5: TRAE cache-evidence fold at canonical pricing components ─────
+// Mirrors src/lib/local-api.js:foldTraeRowCost and the account Edge copies.
+// Keep the 50% measured-coverage gate: folding an already-measured row
+// double-discounts the best-reported data.
+interface TraeEditionEvidence {
+  byModel: Record<string, { hits: number; volume: number }>;
+  recognizedRate: number;
+}
+type TraeEvidenceState = Record<string, TraeEditionEvidence>;
+
+function foldTraeRowCost(row: HourlyRow, cost: number, evidence: TraeEvidenceState | undefined): number {
+  const source = String(row?.source || "").toLowerCase();
+  if (source !== "trae" && source !== "trae-cn") return cost;
+  if (row?.cache_observed_input_tokens == null) return cost;
+  const model = String(row?.model || "");
+  const inputSide = (Number(row?.input_tokens) || 0)
+    + (Number(row?.cached_input_tokens) || 0)
+    + (Number(row?.cache_creation_input_tokens) || 0);
+  if (!(inputSide > 0)) return cost;
+  const observed = Math.max(0, Number(row.cache_observed_input_tokens) || 0);
+  const coverage = Math.min(observed / inputSide, 1);
+  if (coverage >= 0.5) return cost;
+  const unmeasured = Math.min(inputSide - observed, Number(row?.input_tokens) || 0);
+  if (!(unmeasured > 0)) return cost;
+  const editionState = evidence?.[source];
+  const acc = editionState?.byModel?.[model];
+  const h = acc && acc.volume > 0
+    ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
+    : (editionState && editionState.recognizedRate > 0
+        ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
+        : 0);
+  if (!(h > 0)) return cost;
+  const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
+  const inputRate = Number(pricing?.input);
+  const cacheRate = Number(pricing?.cache_read);
+  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  const discount = Math.min(cacheRate / inputRate, 1);
+  const fresh = Number(row?.input_tokens) || 0;
+  if (!(fresh > 0)) return cost;
+  const costWithoutInput = computeRowCost({ ...row, input_tokens: 0 });
+  const inputLegCost = cost - costWithoutInput;
+  if (!(inputLegCost > 0)) return cost;
+  const unmeasuredCost = inputLegCost * (unmeasured / fresh);
+  const foldFactor = (1 - h) + h * discount;
+  return cost - unmeasuredCost + unmeasuredCost * foldFactor;
+}
+
+function buildEvidenceState(rows: Array<{ user_id: string; edition: string; model: string; hits: number; volume: number }>): Map<string, TraeEvidenceState> {
+  const byUser = new Map<string, TraeEvidenceState>();
+  for (const row of rows) {
+    let state = byUser.get(row.user_id);
+    if (!state) {
+      state = { trae: { byModel: {}, recognizedRate: 0 }, "trae-cn": { byModel: {}, recognizedRate: 0 } };
+      byUser.set(row.user_id, state);
+    }
+    if (row.edition !== "trae" && row.edition !== "trae-cn") continue;
+    state[row.edition].byModel[row.model] = { hits: Number(row.hits) || 0, volume: Number(row.volume) || 0 };
+  }
+  for (const state of byUser.values()) {
+    for (const edition of ["trae", "trae-cn"] as const) {
+      const rates = Object.values(state[edition].byModel)
+        .filter((x) => x.volume > 0)
+        .map((x) => Math.min(Math.max(x.hits / x.volume, 0), 1))
+        .sort((a, b) => a - b);
+      if (rates.length) {
+        const mid = Math.floor(rates.length / 2);
+        state[edition].recognizedRate = rates.length % 2
+          ? rates[mid]
+          : (rates[mid - 1] + rates[mid]) / 2;
+      }
+    }
+  }
+  return byUser;
+}
+
+async function fetchTraeEvidence(
+  client: { database: { from: (table: string) => any } },
+  userIds: string[],
+): Promise<Map<string, TraeEvidenceState>> {
+  const unique = [...new Set(userIds)].filter(Boolean);
+  const rows: Array<{ user_id: string; edition: string; model: string; hits: number; volume: number }> = [];
+  for (let offset = 0; offset < unique.length; offset += 50) {
+    const ids = unique.slice(offset, offset + 50);
+    let page = 0;
+    for (;;) {
+      const { data, error } = await client.database
+        .from("tokentracker_account_trae_evidence")
+        .select("user_id, edition, model, hits, volume")
+        .in("user_id", ids)
+        .range(page * 1000, page * 1000 + 999);
+      if (error) throw new Error(error.message);
+      const batch = Array.isArray(data) ? data : [];
+      rows.push(...batch);
+      if (batch.length < 1000) break;
+      page += 1;
+    }
+  }
+  return buildEvidenceState(rows);
+}
+
+function pricingComponentKeys(row: { user_id: string; source: string; model: string; pricing_tier?: string | null }, deviceId?: string) {
+  const tier = row.pricing_tier ?? "";
+  return {
+    account: `${row.user_id}|${row.source}|${row.model}|${tier}`,
+    device: deviceId ? `${row.user_id}|${deviceId}|${row.source}|${row.model}|${tier}` : null,
+  };
+}
+
+function buildComponentCostMaps(
+  components: Array<Record<string, any>>,
+  evidenceByUser: Map<string, TraeEvidenceState>,
+) {
+  const account = new Map<string, number>();
+  const device = new Map<string, number>();
+  for (const c of components) {
+    const evidence = evidenceByUser.get(String(c.user_id));
+    const cost = foldTraeRowCost(c as HourlyRow, computeRowCost(c as HourlyRow), evidence);
+    const keys = pricingComponentKeys(c as any, c.device_id || undefined);
+    account.set(keys.account, (account.get(keys.account) || 0) + cost);
+    if (keys.device) device.set(keys.device, (device.get(keys.device) || 0) + cost);
+  }
+  return { account, device };
+}
 
 interface DateRange {
   from_day: string;
@@ -1587,6 +1712,49 @@ export default async function (req: Request): Promise<Response> {
     const scannedRows = grouped.length; // pre-aggregated groups (not raw rows)
     const pageCount = 1; // single RPC round-trip
 
+    // W5: one bulk evidence read + one pricing-component RPC per period.
+    // Components split measured/unmeasured canonical rows before aggregation,
+    // so the per-row 50% fold gate is preserved. A components failure fails
+    // the refresh instead of writing a silently wrong amount; an evidence
+    // failure degrades to the conservative (no-fold) estimate and is logged.
+    let evidenceByUser = new Map<string, TraeEvidenceState>();
+    let componentCosts = { account: new Map<string, number>(), device: new Map<string, number>() };
+    let traeEvidenceError: string | null = null;
+    let traeMissingComponents = 0;
+    try {
+      const componentResult = await client.database.rpc(
+        "leaderboard_trae_pricing_components",
+        { p_from: rangeStart, p_to: rangeEnd },
+      );
+      if (componentResult.error) throw new Error(componentResult.error.message);
+      const components = Array.isArray(componentResult.data) ? componentResult.data : [];
+      if (components.length > 0) {
+        try {
+          evidenceByUser = await fetchTraeEvidence(client, grouped.map((row) => row.user_id));
+        } catch (evidenceErr) {
+          traeEvidenceError = (evidenceErr as Error).message;
+          logRefreshEvent({
+            event: "trae_evidence_failed",
+            request_id: requestId,
+            period,
+            error: traeEvidenceError,
+          });
+        }
+        componentCosts = buildComponentCostMaps(components, evidenceByUser);
+      }
+    } catch (componentErr) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        stage: "trae_pricing_components",
+        error: (componentErr as Error).message,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({ error: (componentErr as Error).message, stage: "trae_pricing_components" }, 500);
+    }
+
     const aggMap = new Map<string, UserAgg>();
     for (const row of grouped) {
       let agg = aggMap.get(row.user_id);
@@ -1598,10 +1766,16 @@ export default async function (req: Request): Promise<Response> {
       const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
       (agg as unknown as Record<string, number>)[col] += tokens;
       agg.total_tokens += tokens;
-      // TRAE CN bills in credits (bill captured as cost_cny/credits), not USD
-      // API tokens. Pricing its 121亿 monthly tokens at list rates added ~$6.5k
-      // of imaginary spend; keep the tokens, exclude them from the USD estimate.
-      agg.estimated_cost_usd += row.source === "trae-cn" ? 0 : computeRowCost(row);
+      // W5: TRAE-family rows use the per-component folded cost. A missing
+      // component (e.g. a historical rollup row with no hourly source) falls
+      // back to the conservative base estimate and is counted in the log.
+      const isTrae = row.source === "trae" || row.source === "trae-cn";
+      const componentKey = pricingComponentKeys(row).account;
+      const componentCost = componentCosts.account.get(componentKey);
+      if (isTrae && componentCost == null) traeMissingComponents += 1;
+      agg.estimated_cost_usd += isTrae && componentCost != null
+        ? componentCost
+        : computeRowCost(row);
     }
     for (const blockedUserId of BLOCKED_LEADERBOARD_USER_IDS) {
       aggMap.delete(blockedUserId);
@@ -1922,7 +2096,12 @@ export default async function (req: Request): Promise<Response> {
         const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
         (entry.agg as unknown as Record<string, number>)[col] += tokens;
         entry.agg.total_tokens += tokens;
-        entry.agg.estimated_cost_usd += row.source === "trae-cn" ? 0 : computeRowCost(row);
+        const isTrae = row.source === "trae" || row.source === "trae-cn";
+        const componentKey = pricingComponentKeys(row, row.device_id).device;
+        const componentCost = componentKey ? componentCosts.device.get(componentKey) : undefined;
+        entry.agg.estimated_cost_usd += isTrae && componentCost != null
+          ? componentCost
+          : computeRowCost(row);
       }
 
       const deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {

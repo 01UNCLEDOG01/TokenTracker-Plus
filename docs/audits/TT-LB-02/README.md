@@ -35,7 +35,7 @@
 | W4 | RED 测试与 Token 聚合修复 | 完成（候选） | [12](./12-W4-statistical-contract.md) [13](./13-W4-implementation-and-tests.md) [14](./14-W5-design.md) |
 | W4-R | 独立审查整改（R01–R05） | 完成（候选） | [15](./15-W4R-review-remediation.md) |
 | W4-R2 | Cursor 解耦 + TRAE 正 Token 覆盖 | 完成（最终候选） | [16](./16-W4R2-cursor-decouple-and-trae-coverage.md) |
-| W5 | 金额缓存折算修复 | 待开始 | — |
+| W5 | 金额缓存折算修复 | 完成（候选，含未解决项） | [17](./17-W5-pricing-contract.md) [18](./18-W5-components-and-refresh.md) [19](./19-W5-reconciliation-and-rollup.md) [20](./20-W6-handoff.md) |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
 | W7 | 完整测试与门禁 | 待开始 | — |
 | W8 | 验收标准核对 | 待开始 | — |
@@ -48,6 +48,8 @@
 
 ## 当前状态
 
-**W4 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。
+**W5 CANDIDATE READY FOR BUSINESS REVIEW（含未解决项）**。
 
-Cursor 统计与展示归属已解耦：账号统计读全设备副本并沿用全行 MAX，固定 owner 仅决定设备展示。TRAE CN 零 Token 账单不再覆盖正 Token 旧 TRAE，四处判断与真实 ingest 端到端验证通过。定向 60/60、相关回归 99/99、安装器幂等 22/22、validate:fast 11/11。历史 3 条候选是否曾丢失仍 UNKNOWN；金额临时归零保留，W5 未开始。未部署生产、未推 main、未改版本。
+W5 用 `leaderboard_trae_pricing_components` 在规范行先分 measured/unmeasured，再聚合可加分量；Edge refresh 批量读证据、逐分量 fold，已删除两处 TRAE CN 归零。F01–F15 15/15；W5+W4 定向 75/75；相关回归 112 通过 + 1 既有 SKIP；安装器 22/22；validate 11/11。
+
+**未解决**：账号概要/模型明细/详情的 dim 级聚合 fold 仍有 F01 非线性误差；refresh 端到端受夹具限制 UNVERIFIED；自托管写入器仍用 account-summary 且设备独立排名；历史 rollup 无分量列（W6）；CNY 汇率来源未锁定。未部署生产、未推 main、未改版本。

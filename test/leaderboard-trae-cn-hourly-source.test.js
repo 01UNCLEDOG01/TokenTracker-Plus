@@ -31,8 +31,10 @@ test("step 39 is installable and the hosted migration mirrors it", () => {
     assert.match(sql, /b\.source NOT IN \('cursor', 'agent2api'\)/, `${label} machine sources`);
     assert.match(sql, /tc\.source = 'trae-cn'/, `${label} old TRAE span guard`);
   }
-  // TRAE CN price zeroing stays until W5 replaces it with the evidence fold.
-  assert.match(refreshEdge, /row\.source === "trae-cn" \? 0 : computeRowCost\(row\)/);
+  // W5 replaced the zeroing with component + evidence fold wiring.
+  assert.match(refreshEdge, /leaderboard_trae_pricing_components/);
+  assert.match(refreshEdge, /fetchTraeEvidence/);
+  assert.ok(!refreshEdge.includes('row.source === "trae-cn" ? 0 : computeRowCost(row)'));
 });
 
 async function issue(owner, name) {

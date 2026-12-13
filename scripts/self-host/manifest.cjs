@@ -206,6 +206,8 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // zero-Token TRAE CN rows cannot suppress old TRAE with positive Tokens.
     // Step 36 stays untouched; these are CREATE OR REPLACE overrides.
     {id:"40-trae-coverage-cursor-decouple",sql:read("migrations/20261213190000_leaderboard-trae-coverage-and-cursor.sql")},
+    // W5: canonical-row TRAE pricing components (measured/unmeasured split).
+    {id:"41-leaderboard-trae-pricing-components",sql:read("migrations/20261213200000_leaderboard-pricing-components.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the
