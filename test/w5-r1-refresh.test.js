@@ -1,4 +1,5 @@
-// TT-LB-02 W5-R1: real refresh handler, component fold, R01 nonlinearity.
+// TT-LB-02 W5-R1: real refresh handler, correct force_refresh field,
+// dynamic UTC dates, real RPC/write assertions and non-accumulating refresh.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
@@ -6,8 +7,24 @@ const { fixture } = require("./helpers/self-host-fixture.cjs");
 const { computeRowCost, foldTraeRowCost, __setTraeFoldStateForTest } = require("../src/lib/local-api");
 
 let instance;
-test.before(async () => { instance = await fixture(); });
+test.before(async () => {
+  instance = await fixture();
+  await instance.installRefreshSchema();
+});
 test.after(async () => { await instance?.close(); });
+
+function weekHours() {
+  const now = new Date();
+  const monday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const at = (day, hour) => {
+    const date = new Date(monday);
+    date.setUTCDate(date.getUTCDate() + day);
+    date.setUTCHours(hour, 0, 0, 0);
+    return date.toISOString();
+  };
+  return { first: at(1, 2), second: at(2, 3) };
+}
 
 async function insert(owner, device, { input, cacheWrite = 0, observed = 0, hour }) {
   await instance.db.query(`INSERT INTO public.tokentracker_hourly
@@ -18,77 +35,97 @@ async function insert(owner, device, { input, cacheWrite = 0, observed = 0, hour
   [owner, device, hour, input, cacheWrite, input + cacheWrite, observed]);
 }
 
-test("R01/R06: refresh folds per-row eligible input, not the aggregate min", async () => {
-  // The self-host manifest does not install the hosted compact RPCs; the real
-  // refresh handler needs them. Install the hosted RPC migration verbatim.
-  const fs = require("node:fs");
-  const path = require("node:path");
-  await instance.db.exec("CREATE ROLE service_role;");
-  await instance.db.exec(fs.readFileSync(path.join(__dirname, "..", "supabase/migrations/20261209000700_tokentracker_leaderboard_refresh_rpcs.sql"), "utf8"));
-  // The legacy hosted RPC migration redefines v2 with the pre-W4 body; replay
-  // the W4/W5 candidates to restore the reviewed semantics.
-  for (const file of [
-    "20261213180000_leaderboard_canonical_usage.sql",
-    "20261213190000_leaderboard_trae_coverage_and_cursor.sql",
-    "20261213200000_leaderboard_pricing_components.sql",
-  ]) {
-    await instance.db.exec(fs.readFileSync(path.join(__dirname, "..", "supabase/migrations", file), "utf8"));
-  }
-  await instance.db.exec("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin;");
+async function setEvidence(owner, hits) {
+  await instance.db.query(`INSERT INTO public.tokentracker_account_trae_evidence
+    (user_id,edition,model,hits,volume) VALUES ($1,'trae-cn','deepseek-v4.1-flash',$2,1000)
+    ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
+  [owner, hits]);
+  __setTraeFoldStateForTest({
+    byModel: { "deepseek-v4.1-flash": { hits, volume: 1000 } },
+    recognizedRate: hits / 1000,
+    edition: "trae-cn",
+  });
+}
+
+function expectedCost(hours) {
+  return hours.reduce((sum, row) => sum + foldTraeRowCost(row, computeRowCost(row), undefined), 0);
+}
+
+async function snapshots(owner) {
+  const account = await instance.db.query(
+    `SELECT user_id,device_id,total_tokens,estimated_cost_usd,rank,generated_at
+     FROM public.tokentracker_leaderboard_snapshots
+     WHERE period='week' AND device_id='' AND user_id=$1`, [owner]);
+  const device = await instance.db.query(
+    `SELECT user_id,device_id,total_tokens,estimated_cost_usd,rank,generated_at
+     FROM public.tokentracker_leaderboard_snapshots
+     WHERE period='week' AND device_id<>'' AND user_id=$1`, [owner]);
+  return { account: account.rows, device: device.rows };
+}
+
+test("W5-R1: force_refresh bypasses throttle, executes real RPCs and never accumulates", async () => {
   const owner = await instance.user();
   const issued = (await instance.request("tokentracker-device-token-issue", {
     device_name: "R01 refresh", platform: "test", machine_id: randomUUID(),
   }, owner)).data;
-  await insert(owner, issued.device_id, { input: 1000000, cacheWrite: 1000000, observed: 0, hour: "2026-12-08T02:00:00Z" });
-  await insert(owner, issued.device_id, { input: 1000000, cacheWrite: 0, observed: 400000, hour: "2026-12-08T03:00:00Z" });
-  await instance.db.query(`INSERT INTO public.tokentracker_account_trae_evidence
-    (user_id,edition,model,hits,volume) VALUES ($1,'trae-cn','deepseek-v4.1-flash',900,1000)
-    ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
-  [owner]);
+  const hours = weekHours();
+  await insert(owner, issued.device_id, { input: 1000000, cacheWrite: 1000000, observed: 0, hour: hours.first });
+  await insert(owner, issued.device_id, { input: 1000000, cacheWrite: 0, observed: 400000, hour: hours.second });
+  await setEvidence(owner, 900);
 
-  const res = await instance.request("tokentracker-leaderboard-refresh",
-    { period: "week", force: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
-  assert.equal(res.response.status, 200, res.data?.error || "refresh failed");
+  instance.control.clearRequests();
+  const first = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.equal(first.response.status, 200, first.data?.error || "refresh failed");
+  assert.equal(first.data.results.week.skipped, undefined, "force_refresh must not report skipped");
+  assert.equal(first.data.results.week.upserted, 1);
+  const rpcs = instance.control.requests().filter((entry) => entry.rpc).map((entry) => entry.rpc);
+  for (const rpc of ["leaderboard_usage_compact", "leaderboard_trae_pricing_components", "leaderboard_usage_compact_by_device"]) {
+    assert.ok(rpcs.includes(rpc), `real refresh must call ${rpc}; got ${rpcs.join(",")}`);
+  }
+  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
+  assert.ok(writes.length >= 2, "must really write account and device snapshots");
 
-  __setTraeFoldStateForTest({
-    byModel: { "deepseek-v4.1-flash": { hits: 900, volume: 1000 } },
-    recognizedRate: 0.9,
-    edition: "trae-cn",
-  });
-  const rows = [
-    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: "2026-12-08T02:00:00Z", input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 1000000, output_tokens: 0, reasoning_output_tokens: 0, total_cost_usd: 0, cache_observed_input_tokens: 0 },
-    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: "2026-12-08T03:00:00Z", input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_cost_usd: 0, cache_observed_input_tokens: 400000 },
-  ];
-  const expected = rows.reduce((sum, row) => sum + foldTraeRowCost(row, computeRowCost(row), undefined), 0);
-
-  const snap = await instance.db.query(
+  const original = await instance.db.query(
     `SELECT estimated_cost_usd, total_tokens FROM public.tokentracker_leaderboard_snapshots
-     WHERE period='week' AND device_id='' AND user_id=$1 ORDER BY generated_at DESC LIMIT 1`,
-    [owner],
-  );
-  assert.equal(Number(snap.rows[0].total_tokens), 3000000);
-  assert.ok(Number(snap.rows[0].estimated_cost_usd) > 0);
-  assert.ok(Math.abs(Number(snap.rows[0].estimated_cost_usd) - expected) < 0.01,
-    `${snap.rows[0].estimated_cost_usd} != ${expected}`);
+     WHERE period='week' AND device_id='' AND user_id=$1`, [owner]);
+  assert.equal(Number(original.rows[0].total_tokens), 3000000);
+  const expectedAt900 = expectedCost([
+    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: hours.first, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 1000000, output_tokens: 0, reasoning_output_tokens: 0, total_cost_usd: 0, cache_observed_input_tokens: 0 },
+    { source: "trae-cn", model: "deepseek-v4.1-flash", hour_start: hours.second, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_cost_usd: 0, cache_observed_input_tokens: 400000 },
+  ]);
+  assert.ok(Math.abs(Number(original.rows[0].estimated_cost_usd) - expectedAt900) < 0.01,
+    `${original.rows[0].estimated_cost_usd} != ${expectedAt900}`);
 
-  const devSnap = await instance.db.query(
-    `SELECT estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots
-     WHERE period='week' AND device_id<>'' AND user_id=$1 ORDER BY generated_at DESC LIMIT 1`,
-    [owner],
-  );
-  assert.ok(devSnap.rows.length === 1 && Number(devSnap.rows[0].estimated_cost_usd) > 0);
-  assert.ok(Math.abs(Number(devSnap.rows[0].estimated_cost_usd) - Number(snap.rows[0].estimated_cost_usd)) < 0.01);
+  // Prove the amount is recomputed from changed data, then prove a second
+  // refresh with unchanged data does not accumulate.
+  await setEvidence(owner, 100);
+  const changed = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.equal(changed.response.status, 200, changed.data?.error || "second refresh failed");
+  assert.equal(changed.data.results.week.skipped, undefined);
+  const afterChange = await instance.db.query(
+    `SELECT estimated_cost_usd, total_tokens FROM public.tokentracker_leaderboard_snapshots
+     WHERE period='week' AND device_id='' AND user_id=$1`, [owner]);
+  assert.ok(Number(afterChange.rows[0].estimated_cost_usd) > Number(original.rows[0].estimated_cost_usd),
+    "lower hit-rate evidence must produce a higher non-discounted amount");
+  assert.equal(Number(afterChange.rows[0].total_tokens), 3000000, "unchanged usage tokens must not double");
 
-  // R06.8: a second refresh must not accumulate.
   const again = await instance.request("tokentracker-leaderboard-refresh",
-    { period: "week", force: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
   assert.equal(again.response.status, 200);
-  const count = await instance.db.query(
-    `SELECT count(*)::int AS n FROM public.tokentracker_leaderboard_snapshots
-     WHERE period='week' AND device_id='' AND user_id=$1`,
-    [owner],
-  );
-  assert.equal(count.rows[0].n, 1);
+  assert.equal(again.data.results.week.skipped, undefined);
+  const afterAgain = await snapshots(owner);
+  assert.equal(afterAgain.account.length, 1);
+  assert.equal(afterAgain.device.length, 1);
+  assert.equal(Number(afterAgain.account[0].estimated_cost_usd), Number(afterChange.rows[0].estimated_cost_usd));
+  assert.equal(Number(afterAgain.account[0].total_tokens), 3000000);
+  assert.equal(Number(afterAgain.device[0].estimated_cost_usd), Number(afterAgain.account[0].estimated_cost_usd));
+  assert.equal(afterAgain.account[0].device_id, "");
+  assert.notEqual(afterAgain.device[0].device_id, "");
+  assert.equal(afterAgain.account[0].user_id, owner);
+  assert.equal(afterAgain.device[0].user_id, owner);
+  assert.equal(afterAgain.account[0].rank, 1);
 });
 
 test("C02.3: refresh without a valid secret/token is rejected", async () => {

@@ -26,24 +26,74 @@ async function fixture() {
   const manifest=await buildFunctions(directory);
   const sdk=path.join(path.dirname(require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]})),"index.mjs");
   const handlers={};
-  // W5-R1: mount the real refresh handler too. It is a cron/secret entry in
-  // production, not a private function, but the isolated host must exercise
-  // the actual handler rather than a reimplementation.
-  for(const slug of privateFunctions) {
-    const filename=path.join(directory,slug+".js");
-    const output=await build({entryPoints:[filename],bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
+  // W5-R1: mount the real refresh handler and the two real public read
+  // handlers. They are edge functions in production, not private functions,
+  // but the isolated host must exercise the actual code rather than a
+  // reimplementation.
+  const compileHandler=async (outputName,entryPoint,strict=false)=>{
+    const filename=path.join(directory,outputName+".js");
+    const output=await build({entryPoints:[entryPoint],bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
       alias:{"npm:@insforge/sdk":sdk,"npm:@insforge/sdk@1.4.5":sdk},
-      plugins:[{name:"locked-self-host-fixture-imports",setup(builder){
+      ...(strict?{plugins:[{name:"locked-self-host-fixture-imports",setup(builder){
         builder.onResolve({filter:/^npm:/},args=>{
           const match=args.path.match(/^npm:((?:@[^/]+\/)?[^@/]+)@([^/]+)(\/.*)?$/);
           if(!match)throw Error("Unpinned self-host fixture dependency: "+args.path);
           if(match[1]==="@insforge/sdk")return {path:sdk};
           return {path:require.resolve(match[1]+(match[3]||""),{paths:[path.join(root,"node_modules/urllib"),root]})};
         });
-      }}]});
+      }}]}:{})});
     const compiled=new Module(filename,module);compiled.filename=filename;compiled.paths=Module._nodeModulePaths(path.dirname(filename));
-    compiled._compile(output.outputFiles[0].text,filename);handlers[slug]=compiled.exports.default||compiled.exports;
+    compiled._compile(output.outputFiles[0].text,filename);
+    handlers[outputName]=compiled.exports.default||compiled.exports;
+  };
+  for(const slug of privateFunctions) {
+    await compileHandler(slug,path.join(directory,slug+".js"),true);
   }
+
+  // W5-R1-VERIFY: default-off fault injection and request recording. Rules are
+  // matched against the REAL HTTP request the handler makes (RPC name, table,
+  // method, nth call, and PostgREST cursor). Nothing here reimplements refresh.
+  const faults=[];
+  const mutations=[];
+  const requestLog=[];
+  const ruleMatches=(rule,desc)=>{
+    if(rule.enabled===false)return false;
+    if(rule.type==="rpc"&&desc.rpc!==rule.name)return false;
+    if(rule.type==="table"&&desc.table!==rule.name)return false;
+    if(rule.type==="function"&&desc.function!==rule.name)return false;
+    if(rule.method&&rule.method.toUpperCase()!==desc.method)return false;
+    if(rule.onConflict!==undefined&&String(desc.onConflict||"")!==String(rule.onConflict))return false;
+    if(rule.limit!==undefined&&String(desc.limit||"")!==String(rule.limit))return false;
+    if(rule.offset!==undefined&&String(Number(desc.offset||0))!==String(Number(rule.offset)))return false;
+    rule.count=(rule.count||0)+1;
+    return !rule.call||rule.call===rule.count;
+  };
+  const fireRule=(rules,desc)=>{
+    const rule=rules.find(candidate=>ruleMatches(candidate,desc));
+    if(!rule)return null;
+    if(rule.once!==false)rule.enabled=false;
+    return rule;
+  };
+  const control={
+    fail({rpc,table,function:fn,method,call=1,status=500,body,once=true,onConflict,limit,offset}={}){
+      const type=rpc?"rpc":table?"table":fn?"function":null;
+      if(!type)throw Error("fail rule needs rpc, table or function");
+      const rule={type,name:rpc||table||fn,method:method?.toUpperCase(),call,status,body:body||{code:"INJECTED_FAILURE",message:"Injected "+type+" failure"},once,onConflict,limit,offset,count:0,enabled:true};
+      faults.push(rule);return rule;
+    },
+    mutate({rpc,table,function:fn,method,call=1,once=true,onConflict,limit,offset,apply}={}){
+      const type=rpc?"rpc":table?"table":fn?"function":null;
+      if(!type||typeof apply!=="function")throw Error("mutate rule needs rpc/table/function and apply");
+      const rule={type,name:rpc||table||fn,method:method?.toUpperCase(),call,once,onConflict,limit,offset,apply,count:0,enabled:true};
+      mutations.push(rule);return rule;
+    },
+    clear(){faults.length=0;mutations.length=0;},
+    requests(filter={}){
+      return requestLog.filter(entry=>Object.entries(filter).every(([key,value])=>entry[key]===value)).map(entry=>JSON.parse(JSON.stringify(entry)));
+    },
+    clearRequests(){requestLog.length=0;},
+  };
+
   const originalFetch=globalThis.fetch;const previousDeno=globalThis.Deno;
   const secret="isolated-self-host-fixture-"+randomUUID();let base;
   const token=(sub,role="authenticated",exp=Math.floor(Date.now()/1000)+3600)=>{
@@ -55,27 +105,53 @@ async function fixture() {
     JWT_SECRET:secret,TOKENTRACKER_CLOUD_ENVIRONMENT:"live",TOKENTRACKER_DASHBOARD_URL:"https://private.example.test"};
   const serverCredential=env.INSFORGE_SERVICE_ROLE_KEY;
   const server=http.createServer(async(req,res)=>{
-    const send=(status,value)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(value));};
     let raw="";for await(const chunk of req)raw+=chunk;
     const url=new URL(req.url,base);
+    const params=Object.fromEntries(url.searchParams);
+    const rpcPath="/api/database/rpc/";
+    const isRpc=url.pathname.startsWith(rpcPath);
+    const isFunction=url.pathname.startsWith("/functions/");
+    const target=isFunction?url.pathname.split("/").pop():isRpc?url.pathname.slice(rpcPath.length):url.pathname.split("/").pop();
+    const parsedBody=(()=>{if(!raw)return null;try{return JSON.parse(raw);}catch{return raw.slice(0,200);}})();
+    const entry={at:new Date().toISOString(),method:req.method,path:url.pathname,params,rpc:isRpc?target:null,
+      table:!isRpc&&!isFunction?target:null,function:isFunction?target:null,body:parsedBody,
+      authorized:Boolean(req.headers.authorization),onConflict:params.on_conflict||null,
+      limit:params.limit||null,offset:params.offset||null,status:null,rowCount:null};
+    requestLog.push(entry);
+    const send=(status,value,headers={"Content-Type":"application/json"})=>{
+      entry.status=status;
+      res.writeHead(status,headers);
+      res.end(typeof value==="string"?value:JSON.stringify(value));
+    };
+    const desc={rpc:entry.rpc,table:entry.table,function:entry.function,method:req.method,
+      onConflict:entry.onConflict,limit:entry.limit,offset:entry.offset};
     try {
-      if(url.pathname.startsWith("/functions/")) {
-        const handler=handlers[url.pathname.split("/").pop()];
+      if(isFunction) {
+        const injected=fireRule(faults,desc);
+        if(injected){send(injected.status,injected.body);return;}
+        const handler=handlers[target];
         if(!handler){send(404,{error:"Function not installed"});return;}
         const result=await handler(new Request(url,{method:req.method,headers:req.headers,...(raw?{body:raw}:{})}));
-        res.writeHead(result.status,Object.fromEntries(result.headers));res.end(await result.text());return;
+        const text=await result.text();
+        const headers=Object.fromEntries(result.headers);
+        send(result.status,text,headers);return;
       }
       if(req.headers.authorization!=="Bearer "+serverCredential){send(403,{message:"server role required"});return;}
+      const injected=fireRule(faults,desc);
+      if(injected){send(injected.status,injected.body);return;}
+      const mutation=fireRule(mutations,desc);
+      let out;
       await db.transaction(async tx=>{
         await tx.exec("SET LOCAL ROLE project_admin");
-        if(url.pathname.startsWith("/api/database/rpc/")) {
-          const args=JSON.parse(raw||"{}");const names=Object.keys(args);
+        if(isRpc) {
+          const args=parsedBody&&typeof parsedBody==="object"&&!Array.isArray(parsedBody)?parsedBody:{};
+          const names=Object.keys(args);
           const values=names.map(name=>args[name]&&typeof args[name]==="object"&&!Array.isArray(args[name])?JSON.stringify(args[name]):args[name]);
-          const result=await tx.query(`SELECT ${identifier(url.pathname.split("/").pop())}(${names.map((name,index)=>identifier(name)+" => $"+(index+1)).join(",")}) AS r`,values);
-          send(200,result.rows[0].r);return;
+          const result=await tx.query(`SELECT ${identifier(target)}(${names.map((name,index)=>identifier(name)+" => $"+(index+1)).join(",")}) AS r`,values);
+          out={status:200,body:result.rows[0].r};return;
         }
-        const table=identifier(url.pathname.split("/").pop());const args=[];const filters=[];
-        for(const [key,value]of url.searchParams) {
+        const table=identifier(target);const args=[];const filters=[];
+        for(const [key,value]of Object.entries(params)) {
           if(["select","order","limit","offset","columns","on_conflict"].includes(key))continue;
           const column=identifier(key);
           if(value==="is.null")filters.push(column+" IS NULL");
@@ -84,15 +160,15 @@ async function fixture() {
           else {const at=value.indexOf(".");const op={eq:"=",neq:"<>",gte:">=",gt:">",lte:"<=",lt:"<"}[value.slice(0,at)];if(!op)throw Error("Unsupported SQL filter "+key);args.push(value.slice(at+1));filters.push(column+op+"$"+args.length);}
         }
         const where=filters.length?" WHERE "+filters.join(" AND "):"";
-        const selection=url.searchParams.get("select")||"*";const selected=selection==="*"?"*":selection.split(",").map(identifier).join(",");
+        const selection=params.select||"*";const selected=selection==="*"?"*":selection.split(",").map(identifier).join(",");
         let result;
         if(req.method==="POST") {
-          const rows=JSON.parse(raw);if(!Array.isArray(rows))throw Error("Expected SDK array insert");
+          const rows=parsedBody;if(!Array.isArray(rows))throw Error("Expected SDK array insert");
           const names=Object.keys(rows[0]);const values=rows.flatMap(row=>names.map(name=>row[name]));
           // PostgREST upsert: POST with on_conflict=<cols> means INSERT ... ON
           // CONFLICT DO UPDATE (same semantics as local-backend's emulation —
           // badge-sync and public-visibility upsert through this fixture).
-          const onConflict=url.searchParams.get("on_conflict");
+          const onConflict=params.on_conflict;
           const insertInto=`INSERT INTO ${table} (${names.map(identifier).join(",")}) VALUES ${rows.map((_,row)=>"("+names.map((_,column)=>"$"+(row*names.length+column+1)).join(",")+")").join(",")}`;
           if(onConflict) {
             const conflictNames=onConflict.split(",").map(col=>col.trim());
@@ -105,39 +181,55 @@ async function fixture() {
         } else if(req.method==="DELETE") {
           result=await tx.query(`DELETE FROM ${table}${where} RETURNING ${selected}`,args);
         } else if(req.method==="PATCH") {
-          const values=JSON.parse(raw);const names=Object.keys(values);const initial=args.length;args.push(...names.map(name=>values[name]));
+          const values=parsedBody;const names=Object.keys(values);const initial=args.length;args.push(...names.map(name=>values[name]));
           result=await tx.query(`UPDATE ${table} SET ${names.map((name,index)=>identifier(name)+"=$"+(initial+index+1)).join(",")}${where} RETURNING ${selected}`,args);
         } else {
           let sql=`SELECT ${selected} FROM ${table}${where}`;
-          if(url.searchParams.has("order"))sql+=" ORDER BY "+url.searchParams.get("order").split(",").map(part=>{const [name,direction]=part.split(".");return identifier(name)+(direction==="desc"?" DESC":" ASC");}).join(",");
-          sql+=" LIMIT "+Math.min(1000,Number(url.searchParams.get("limit"))||100)+" OFFSET "+(Number(url.searchParams.get("offset"))||0);
+          if(params.order)sql+=" ORDER BY "+params.order.split(",").map(part=>{const [name,direction]=part.split(".");return identifier(name)+(direction==="desc"?" DESC":" ASC");}).join(",");
+          sql+=" LIMIT "+Math.min(1000,Number(params.limit)||100)+" OFFSET "+(Number(params.offset)||0);
           result=await tx.query(sql,args);
         }
         if(req.headers.accept?.includes("vnd.pgrst.object")) {
-          if(result.rows.length!==1){send(406,{code:"PGRST116",message:"No single object",details:"The result contains "+result.rows.length+" rows"});return;}
-          send(200,result.rows[0]);
-        } else send(200,result.rows);
+          if(result.rows.length!==1){out={status:406,body:{code:"PGRST116",message:"No single object",details:"The result contains "+result.rows.length+" rows"}};return;}
+          out={status:200,body:result.rows[0]};return;
+        }
+        out={status:200,body:result.rows};
       });
+      if(Array.isArray(out.body)){entry.rowCount=out.body.length;entry.rows=out.body;}
+      // Mutation runs AFTER the read transaction commits, so the next RPC
+      // genuinely observes the revised isolated data.
+      if(mutation)await mutation.apply(db,{request:entry,response:out,context:desc});
+      out.status===406?send(406,out.body):send(out.status,out.body);
     } catch(error){if(process.env.TOKENTRACKER_SELF_HOST_FIXTURE_DEBUG)console.error(error.message);send(500,{code:error.code||"SELF_HOST_SQL",message:error.message});}
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));base="http://127.0.0.1:"+server.address().port;env.INSFORGE_BASE_URL=base;
   globalThis.Deno={env:{get:key=>env[key]}};
-  // W5-R1: compile/mount the real refresh handler AFTER Deno.env exists.
-  {
-    const filename=path.join(directory,"tokentracker-leaderboard-refresh.js");
-    const output=await build({entryPoints:[path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-refresh.ts")],
-      bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
-      alias:{"npm:@insforge/sdk":sdk}});
-    const compiled=new Module(filename,module);compiled.filename=filename;compiled.paths=Module._nodeModulePaths(path.dirname(filename));
-    compiled._compile(output.outputFiles[0].text,filename);
-    handlers["tokentracker-leaderboard-refresh"]=compiled.exports.default||compiled.exports;
-  }
+  // Compile/mount the real edge handlers AFTER Deno.env exists.
+  await compileHandler("tokentracker-leaderboard-refresh",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"));
+  await compileHandler("tokentracker-leaderboard",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard.ts"));
+  await compileHandler("tokentracker-leaderboard-profile",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-profile.ts"));
   globalThis.fetch=async(input,init)=>{const url=new URL(typeof input==="string"?input:input.url||input.href);if(url.origin!==base)throw Error("Self-host fixture attempted another backend");return originalFetch(input,init);};
-  return {db,env,manifest,base,token,
+  const installRefreshSchema=async()=>{
+    const role=await db.query("SELECT 1 FROM pg_roles WHERE rolname='service_role'");
+    if(!role.rows.length)await db.exec("CREATE ROLE service_role;");
+    const files=[
+      "supabase/migrations/20261209000700_tokentracker_leaderboard_refresh_rpcs.sql",
+      "supabase/migrations/20261213180000_leaderboard_canonical_usage.sql",
+      "supabase/migrations/20261213190000_leaderboard_trae_coverage_and_cursor.sql",
+      "supabase/migrations/20261213200000_leaderboard_pricing_components.sql",
+    ];
+    for(const file of files)await db.exec(await fs.readFile(path.join(root,file),"utf8"));
+    await db.exec("GRANT USAGE ON SCHEMA public TO project_admin, service_role; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin;");
+  };
+  return {db,env,manifest,base,token,control,installRefreshSchema,
     user:async()=>{const id=randomUUID();await db.query("INSERT INTO auth.users VALUES($1)",[id]);return id;},
-    request:async(slug,value,owner)=>{const response=await originalFetch(base+"/functions/"+slug,{method:value===undefined?"GET":"POST",
-      headers:{...(owner?{Authorization:"Bearer "+(/^[0-9a-f-]{36}$/i.test(owner)?token(owner):owner)}:{}),"Content-Type":"application/json"},
-      ...(value===undefined?{}:{body:JSON.stringify(value)})});return {response,data:await response.json()};},
+    request:async(slug,value,owner,query={})=>{
+      const url=new URL(base+"/functions/"+slug);
+      for(const [key,item]of Object.entries(query))url.searchParams.set(key,String(item));
+      const response=await originalFetch(url,{method:value===undefined?"GET":"POST",
+        headers:{...(owner?{Authorization:"Bearer "+(/^[0-9a-f-]{36}$/i.test(owner)?token(owner):owner)}:{}),"Content-Type":"application/json"},
+        ...(value===undefined?{}:{body:JSON.stringify(value)})});return {response,data:await response.json()};
+    },
     close:async()=>{globalThis.fetch=originalFetch;if(previousDeno===undefined)delete globalThis.Deno;else globalThis.Deno=previousDeno;
       await new Promise(resolve=>server.close(resolve));await db.close();await fs.rm(directory,{recursive:true,force:true});},
   };

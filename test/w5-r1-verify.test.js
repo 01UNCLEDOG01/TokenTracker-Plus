@@ -1,0 +1,549 @@
+// TT-LB-02 W5-R1-VERIFY | Business formal contract 2026-12-13
+// V01-V10 + two real isolation counterexamples. Every case invokes the actual
+// tokentracker-leaderboard-refresh edge handler through the isolated host.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const { fixture } = require("./helpers/self-host-fixture.cjs");
+const { computeRowCost, foldTraeRowCost, __setTraeFoldStateForTest } = require("../src/lib/local-api");
+
+const MODEL = "deepseek-v4.1-flash";
+const SNAP_FIELDS = ["user_id", "device_id", "total_tokens", "estimated_cost_usd", "rank", "generated_at"];
+const SECRET = () => instance.env.INSFORGE_SERVICE_ROLE_KEY;
+let instance;
+
+// Each acceptance case gets a fresh isolated database. A failure-injection
+// case must never inherit another case's revised or partially published rows.
+test.beforeEach(async () => {
+  instance = await fixture();
+  await instance.installRefreshSchema();
+});
+test.afterEach(async () => { await instance?.close(); instance = null; });
+
+function windows() {
+  const now = new Date();
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const monday = new Date(today);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const monthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0));
+  const fmt = (d) => d.toISOString().slice(0, 10);
+  const hour = (day, h = 2) => {
+    const d = new Date(day);
+    d.setUTCHours(h, 0, 0, 0);
+    return d.toISOString();
+  };
+  return {
+    now,
+    today: fmt(today),
+    week: { from_day: fmt(monday), to_day: fmt(sunday), hour: hour(monday, 2) },
+    month: { from_day: fmt(monthStart), to_day: fmt(monthEnd), hour: hour(monthStart, 2) },
+    total: { from_day: "1970-01-01", to_day: fmt(today), hour: hour(today, 2) },
+  };
+}
+
+async function issue(name) {
+  const owner = await instance.user();
+  const device = (await instance.request("tokentracker-device-token-issue", {
+    device_name: name, platform: "test", machine_id: randomUUID(),
+  }, owner)).data.device_id;
+  return { owner, device };
+}
+
+async function insertHourly(owner, device, {
+  source = "trae-cn", model = MODEL, input = 1000, output = 0, cached = 0,
+  cacheWrite = 0, observed = 0, hour = windows().total.hour,
+  credits = 0, costCny = 0,
+} = {}) {
+  const total = input + output + cached + cacheWrite;
+  await instance.db.query(`INSERT INTO public.tokentracker_hourly
+    (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+     cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+     billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$10,1,0,$11,$12,$13)`,
+  [owner, device, hour, source, model, input, cached, cacheWrite, output, total, observed, credits, costCny]);
+}
+
+async function setEvidence(owner, { edition = "trae-cn", model = MODEL, hits = 900, volume = 1000 } = {}) {
+  await instance.db.query(`INSERT INTO public.tokentracker_account_trae_evidence
+    (user_id,edition,model,hits,volume) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
+  [owner, edition, model, hits, volume]);
+}
+
+async function refresh(period, body = {}) {
+  return instance.request("tokentracker-leaderboard-refresh",
+    { period, force_refresh: true, ...body }, SECRET());
+}
+
+async function snapshots(period) {
+  const w = windows();
+  const window = w[period];
+  const result = await instance.db.query(
+    `SELECT user_id,device_id,total_tokens,estimated_cost_usd,rank,generated_at::text AS generated_at,period,from_day,to_day
+     FROM public.tokentracker_leaderboard_snapshots WHERE period=$1 AND from_day=$2 AND to_day=$3
+     ORDER BY user_id,device_id`, [period, window.from_day, window.to_day]);
+  return result.rows;
+}
+
+function snapMap(rows) {
+  return new Map(rows.map((row) => [`${row.user_id}|${row.device_id}`, row]));
+}
+
+function assertSnapshotsPreserved(before, after, label) {
+  const a = snapMap(before);
+  const b = snapMap(after);
+  assert.equal(b.size, a.size, `${label}: snapshot row count changed`);
+  for (const [key, expected] of a) {
+    const actual = b.get(key);
+    assert.ok(actual, `${label}: snapshot ${key} disappeared`);
+    for (const field of SNAP_FIELDS) {
+      assert.equal(String(actual[field]), String(expected[field]), `${label}: ${key}.${field} changed`);
+    }
+  }
+}
+
+function foldedCost(row, hits, edition = "trae-cn", rate = undefined) {
+  __setTraeFoldStateForTest({
+    byModel: { [row.model]: { hits, volume: 1000 } },
+    recognizedRate: rate ?? hits / 1000,
+    edition,
+  });
+  return foldTraeRowCost(row, computeRowCost(row));
+}
+
+async function seedWeekUser(name, { input = 1000, observed = 0, hits = 900 } = {}) {
+  const seeded = await issue(name);
+  const W = windows();
+  await insertHourly(seeded.owner, seeded.device, { input, observed, hour: W.week.hour });
+  await setEvidence(seeded.owner, { hits });
+  return seeded;
+}
+
+test("V01 | device partial coverage rejects publish and preserves both old snapshots", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("V01", { input: 1000, observed: 0, hits: 900 });
+  const alternate = await issue("V01 alternate");
+  const ok = await refresh("week");
+  assert.equal(ok.response.status, 200, ok.data?.error);
+  const before = await snapshots("week");
+  assert.equal(before.length, 2);
+  instance.control.clearRequests();
+
+  // After the component read, move the canonical hourly row to another real
+  // device. Account coverage keys are device-independent; the device gate sees
+  // a row with no component and must fail before any write/delete.
+  instance.control.mutate({
+    rpc: "leaderboard_trae_pricing_components", call: 1,
+    apply: async (db) => db.query(
+      "UPDATE public.tokentracker_hourly SET device_id=$1 WHERE user_id=$2 AND source='trae-cn'",
+      [alternate.device, seeded.owner]),
+  });
+  const failed = await refresh("week");
+  assert.equal(failed.response.status, 500);
+  assert.equal(failed.data.stage, "trae_device_components_coverage");
+  assertSnapshotsPreserved(before, await snapshots("week"), "V01");
+  const deletes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" });
+  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
+  assert.equal(deletes.length, 0, "V01 must not delete old snapshots");
+  assert.equal(writes.length, 0, "V01 must not write new snapshots");
+  // Restore the isolated fixture so later V items start from covered data.
+  await instance.db.query(
+    "UPDATE public.tokentracker_hourly SET device_id=$1 WHERE user_id=$2 AND source='trae-cn'",
+    [seeded.device, seeded.owner]);
+});
+
+test("V02 | account reverse coverage rejects a positive component absent from the aggregate", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("V02", { input: 1000, observed: 0, hits: 900 });
+  assert.equal((await refresh("week")).response.status, 200);
+  const before = await snapshots("week");
+  instance.control.clearRequests();
+
+  // Insert extra priced usage AFTER the main aggregate read but BEFORE the
+  // component read: components now carry positive tokens for a key the account
+  // aggregate never saw.
+  instance.control.mutate({
+    rpc: "leaderboard_usage_compact", call: 1,
+    apply: async (db) => {
+      await insertHourly(seeded.owner, seeded.device, { model: "glm-5.2", input: 500, observed: 0, hour: windows().week.hour });
+      await setEvidence(seeded.owner, { model: "glm-5.2", hits: 900 });
+    },
+  });
+  const failed = await refresh("week");
+  assert.equal(failed.response.status, 500);
+  assert.equal(failed.data.stage, "trae_pricing_components_coverage");
+  assert.ok(failed.data.missing >= 1);
+  assertSnapshotsPreserved(before, await snapshots("week"), "V02");
+  assert.equal(instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" }).length, 0);
+  await instance.db.query(
+    "DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND model='glm-5.2'", [seeded.owner]);
+  await instance.db.query(
+    "DELETE FROM public.tokentracker_account_trae_evidence WHERE user_id=$1 AND model='glm-5.2'", [seeded.owner]);
+});
+
+test("V03 | total historical rollup 1000 + live 500 rejects the 500-token sidecar", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await issue("V03");
+  const W = windows();
+  const today = new Date(W.today + "T00:00:00Z");
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from) VALUES(1,$1,$2)
+     ON CONFLICT (id) DO UPDATE SET through=EXCLUDED.through, repair_from=EXCLUDED.repair_from`,
+    [today.toISOString(), W.today]);
+  await insertHourly(seeded.owner, seeded.device, { input: 500, observed: 0, hour: W.total.hour });
+  await setEvidence(seeded.owner, { hits: 900 });
+  assert.equal((await refresh("total")).response.status, 200, "baseline total snapshot must be valid");
+  const before = (await snapshots("total")).filter((row) => row.user_id === seeded.owner);
+  assert.equal(before.length, 2);
+  instance.control.clearRequests();
+
+  // Real rollup row, not a mocked aggregate. rollup advance only replaces daily
+  // rows, so it cannot silently erase this total row.
+  await instance.db.query(`INSERT INTO public.tokentracker_leaderboard_rollup_total_v2
+    (user_id,source,model,pricing_tier,total_tokens,input_tokens,output_tokens,cached_input_tokens,
+     cache_creation_input_tokens,reasoning_output_tokens)
+    SELECT $1,'trae-cn',$2,public.leaderboard_pricing_tier($2,$3),1000,1000,0,0,0,0`,
+  [seeded.owner, MODEL, W.total.hour]);
+  const failed = await refresh("total");
+  assert.equal(failed.response.status, 500);
+  assert.equal(failed.data.stage, "trae_pricing_components_coverage");
+  const rollup = await instance.db.query(
+    "SELECT total_tokens FROM public.tokentracker_leaderboard_rollup_total_v2 WHERE user_id=$1", [seeded.owner]);
+  assert.equal(Number(rollup.rows[0].total_tokens), 1000, "rollup advance must not erase the counterexample");
+  const advanced = instance.control.requests({ rpc: "leaderboard_rollup_daily_advance_v2" });
+  assert.ok(advanced.length >= 1, "real rollup advance must be invoked");
+  const main = instance.control.requests({ rpc: "leaderboard_usage_compact_total_shard" });
+  assert.ok(main.length >= 1, "real total main aggregate must be invoked");
+  assertSnapshotsPreserved(before, (await snapshots("total")).filter((row) => row.user_id === seeded.owner), "V03");
+  // Remove the synthetic rollup so later total tests are independent.
+  await instance.db.query("DELETE FROM public.tokentracker_leaderboard_rollup_total_v2 WHERE user_id=$1", [seeded.owner]);
+});
+
+test("V04 | component RPC failure preserves the old snapshot", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("V04", { input: 1000, observed: 0, hits: 900 });
+  assert.equal((await refresh("week")).response.status, 200);
+  const before = await snapshots("week");
+  instance.control.clearRequests();
+  instance.control.fail({ rpc: "leaderboard_trae_pricing_components", call: 1, body: { message: "injected component RPC outage" } });
+  const failed = await refresh("week");
+  assert.equal(failed.response.status, 500);
+  assert.equal(failed.data.stage, "trae_pricing_components");
+  assert.match(failed.data.error, /injected component RPC outage/);
+  const attempted = instance.control.requests({ rpc: "leaderboard_trae_pricing_components" });
+  assert.ok(attempted.some((entry) => entry.status === 500), "the real RPC request must be recorded as failed");
+  assertSnapshotsPreserved(before, await snapshots("week"), "V04");
+  assert.equal(instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" }).length, 0);
+});
+
+async function evidenceFailureFixture(name) {
+  const seeded = await seedWeekUser(name, { input: 1000, observed: 0, hits: 900 });
+  const models = Array.from({ length: 1001 }, (_, i) => `evidence-${String(i).padStart(4, "0")}`);
+  for (let i = 0; i < models.length; i += 100) {
+    const batch = models.slice(i, i + 100);
+    const values = batch.flatMap((model) => [model, 100, 1000]);
+    const placeholders = batch.map((_, j) => `($1,$2,$${j * 3 + 3},$${j * 3 + 4},$${j * 3 + 5})`).join(",");
+    await instance.db.query(
+      `INSERT INTO public.tokentracker_account_trae_evidence (user_id,edition,model,hits,volume) VALUES ${placeholders}
+       ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
+      [seeded.owner, "trae-cn", ...values]);
+  }
+  return seeded;
+}
+
+for (const [id, offset] of [["V05 first page", 0], ["V05 later page", 1000]]) {
+  test(`${id} | evidence read failure preserves the old snapshot`, async () => {
+    instance.control.clear(); instance.control.clearRequests();
+    const seeded = await evidenceFailureFixture(offset === 0 ? "V05a" : "V05b");
+    assert.equal((await refresh("week")).response.status, 200);
+    const before = await snapshots("week");
+    instance.control.clearRequests();
+    instance.control.fail({
+      table: "tokentracker_account_trae_evidence", method: "GET", offset, once: false, call: 0,
+      body: { message: `injected evidence outage at offset ${offset}` },
+    });
+    const failed = await refresh("week");
+    assert.equal(failed.response.status, 500);
+    assert.equal(failed.data.stage, "trae_evidence");
+    const reads = instance.control.requests({ table: "tokentracker_account_trae_evidence" });
+    assert.ok(reads.some((entry) => entry.status === 500 && String(entry.offset || "0") === String(offset)),
+      `the real offset ${offset} evidence request must fail`);
+    assertSnapshotsPreserved(before, await snapshots("week"), id);
+    assert.equal(instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" }).length, 0);
+  });
+}
+
+test("V06 | device aggregate RPC failure in precheck preserves account and device snapshots", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("V06", { input: 1000, observed: 0, hits: 900 });
+  assert.equal((await refresh("week")).response.status, 200);
+  const before = await snapshots("week");
+  instance.control.clearRequests();
+  instance.control.fail({ rpc: "leaderboard_usage_compact_by_device", call: 1, body: { message: "injected device aggregate outage" } });
+  const failed = await refresh("week");
+  assert.equal(failed.response.status, 500);
+  assert.equal(failed.data.stage, "device_coverage");
+  assert.ok(instance.control.requests({ rpc: "leaderboard_usage_compact_by_device" }).some((entry) => entry.status === 500));
+  assertSnapshotsPreserved(before, await snapshots("week"), "V06");
+  assert.equal(instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" }).length, 0);
+});
+
+test("V07 | 51 users, real second evidence page, distinct evidence and edition isolation", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const W = windows();
+  const users = [];
+  for (let i = 0; i < 51; i += 1) {
+    const seeded = await issue(`V07-${String(i).padStart(2, "0")}`);
+    const hits = i % 2 === 0 ? 900 : 100;
+    await insertHourly(seeded.owner, seeded.device, { input: 1000000, observed: 0, hour: W.week.hour });
+    await setEvidence(seeded.owner, { hits });
+    for (let j = 0; j < 20; j += 1) {
+      await setEvidence(seeded.owner, { model: `filler-${String(j).padStart(2, "0")}`, hits: 0 });
+    }
+    users.push({ ...seeded, hits });
+  }
+  // Edition isolation on one user: the same model, two TRAE editions, two
+  // visibly different hit rates.
+  const isolation = users[0];
+  await insertHourly(isolation.owner, isolation.device, { source: "trae", model: "glm-5.2", input: 1000000, observed: 0, hour: W.week.hour });
+  await setEvidence(isolation.owner, { edition: "trae", model: "glm-5.2", hits: 100 });
+
+  const res = await refresh("week");
+  assert.equal(res.response.status, 200, res.data?.error);
+  assert.equal(res.data.results.week.skipped, undefined);
+  const evidenceReads = instance.control.requests({ table: "tokentracker_account_trae_evidence" });
+  const firstPage = evidenceReads.find((entry) => String(entry.offset || "0") === "0");
+  const secondPage = evidenceReads.find((entry) => entry.offset === "1000");
+  assert.ok(firstPage && firstPage.rowCount === 1000, "first evidence page must really return 1000 rows");
+  assert.ok(secondPage && secondPage.rowCount > 0, "second evidence page must really be requested and return rows");
+  assert.ok(evidenceReads.length >= 3, "51 users require more than one 50-user batch");
+  const totalRead = evidenceReads.reduce((sum, entry) => sum + (entry.rowCount || 0), 0);
+  const dbCount = await instance.db.query("SELECT count(*)::int AS n FROM public.tokentracker_account_trae_evidence WHERE user_id=ANY($1)", [users.map((u) => u.owner)]);
+  assert.equal(totalRead, dbCount.rows[0].n, "no evidence row lost or duplicated across pages");
+
+  // The sorted tail lives on page 2; its priced evidence must still drive cost.
+  const tailIds = [...new Set((secondPage.rows || []).map((row) => row.user_id))];
+  assert.ok(tailIds.length > 0, "second page must contain identifiable users");
+  const allSnaps = snapMap(await snapshots("week"));
+  for (const userId of tailIds) {
+    const entry = users.find((u) => u.owner === userId);
+    if (!entry) continue;
+    const snap = allSnaps.get(`${userId}|`);
+    assert.ok(snap, `second-page user ${userId} must have a fresh account snapshot`);
+    const expected = foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, entry.hits);
+    assert.ok(Math.abs(Number(snap.estimated_cost_usd) - expected) < 0.01,
+      `second-page evidence must price user ${userId} (hits=${entry.hits}): ${snap.estimated_cost_usd} != ${expected}`);
+  }
+
+  const high = users.find((u) => u.hits === 900 && u.owner !== isolation.owner);
+  const low = users.find((u) => u.hits === 100);
+  const highCost = Number(allSnaps.get(`${high.owner}|`).estimated_cost_usd);
+  const lowCost = Number(allSnaps.get(`${low.owner}|`).estimated_cost_usd);
+  assert.ok(lowCost > highCost, "different users' evidence must yield distinguishable amounts");
+
+  const expectedIsolation = foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 900)
+    + foldedCost({ model: "glm-5.2", source: "trae", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 100, "trae");
+  const isolationSnap = allSnaps.get(`${isolation.owner}|`);
+  assert.ok(Math.abs(Number(isolationSnap.estimated_cost_usd) - expectedIsolation) < 0.01,
+    `TRAE and TRAE CN evidence must stay separate: ${isolationSnap.estimated_cost_usd} != ${expectedIsolation}`);
+
+  // Formal service cap is deliberately not claimed: production calls are
+  // unauthorized in this package. The real handler asks 0..999; the isolated
+  // PostgREST emulator enforces the same 1000-row ceiling here.
+  const handlerRequests = instance.control.requests({ table: "tokentracker_account_trae_evidence" });
+  assert.ok(handlerRequests.every((entry) => Number(entry.limit || 0) === 1000), "real handler must request 1000-row pages");
+});
+
+test("V08 | week, month and total all refresh normally without throttle skip", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await issue("V08");
+  const W = windows();
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from) VALUES(1,$1,$2)
+     ON CONFLICT (id) DO UPDATE SET through=EXCLUDED.through, repair_from=EXCLUDED.repair_from`,
+    [new Date(W.today + "T00:00:00Z").toISOString(), W.today]);
+  await insertHourly(seeded.owner, seeded.device, { input: 1000000, observed: 0, hour: W.total.hour });
+  await setEvidence(seeded.owner, { hits: 900 });
+  for (const period of ["week", "month", "total"]) {
+    const res = await refresh(period);
+    assert.equal(res.response.status, 200, `${period}: ${res.data?.error}`);
+    assert.equal(res.data.results[period].skipped, undefined, `${period} must not be throttled`);
+    const rows = await snapshots(period);
+    const account = rows.find((r) => r.user_id === seeded.owner && r.device_id === "");
+    const device = rows.find((r) => r.user_id === seeded.owner && r.device_id === seeded.device);
+    assert.ok(account && device, `${period}: account and device snapshots must both be written`);
+    assert.equal(Number(account.total_tokens), 1000000);
+    assert.ok(Number(account.estimated_cost_usd) > 0);
+    assert.equal(Number(device.estimated_cost_usd), Number(account.estimated_cost_usd));
+  }
+  const requested = instance.control.requests({ function: "tokentracker-leaderboard-refresh" });
+  assert.equal(requested.length, 3);
+});
+
+test("V09 | real refresh then public list/detail hide identity, bills, credits and unauthorized amounts", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const W = windows();
+  const anon = await seedWeekUser("V09 anonymous", { input: 1000, hits: 900 });
+  const priv = await seedWeekUser("V09 private", { input: 800, hits: 900 });
+  const pub = await seedWeekUser("V09 public", { input: 600, hits: 900 });
+  const upsertSetting = (userId, sql, values) => instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public,leaderboard_anonymous,github_url,show_github_url)
+     VALUES ($1,$2,$3,$4,$5) ON CONFLICT (user_id) DO UPDATE SET
+       leaderboard_public=EXCLUDED.leaderboard_public,
+       leaderboard_anonymous=EXCLUDED.leaderboard_anonymous,
+       github_url=EXCLUDED.github_url, show_github_url=EXCLUDED.show_github_url`,
+    [userId, ...values]);
+  await upsertSetting(anon.owner, null, [true, true, null, false]);
+  await upsertSetting(priv.owner, null, [false, false, null, false]);
+  await upsertSetting(pub.owner, null, [true, false, "https://github.com/public-user", true]);
+  await instance.db.query(`INSERT INTO public.tokentracker_user_profiles (user_id,display_name,avatar_url)
+    VALUES ($1,'Secret Real Name','https://example.test/private.png')
+    ON CONFLICT (user_id) DO UPDATE SET display_name=EXCLUDED.display_name, avatar_url=EXCLUDED.avatar_url`,
+  [anon.owner]);
+  await instance.db.query(`UPDATE public.tokentracker_hourly SET credits=1234, cost_cny=5678 WHERE user_id=$1`, [pub.owner]);
+  assert.equal((await refresh("week")).response.status, 200);
+
+  const list = await instance.request("tokentracker-leaderboard", undefined, undefined, { period: "week", limit: 100 });
+  assert.equal(list.response.status, 200, JSON.stringify(list.data));
+  const listText = JSON.stringify(list.data);
+  assert.equal(listText.includes("Secret Real Name"), false, "anonymous real name must not leak");
+  assert.equal(listText.includes("https://example.test/private.png"), false, "anonymous avatar must not leak");
+  assert.equal(listText.includes("V09 private"), false, "private account must not appear");
+  assert.equal(listText.includes("5678"), false, "CNY bill must not leak");
+  assert.equal(listText.includes("1234"), false, "credits must not leak");
+  const anonRow = (list.data.entries || []).find((row) => row.is_anonymous === true);
+  assert.ok(anonRow, "anonymous aggregate row must exist");
+  for (const field of ["user_id", "github_url", "avatar_url"]) {
+    assert.equal(anonRow[field], null, `${field} must be redacted for anonymous viewer`);
+  }
+  assert.ok(anonRow.device_id === null || anonRow.device_id === "",
+    "anonymous account row must not expose a device name or id");
+  assert.equal(anonRow.display_name, "Anonymous");
+
+  const detail = await instance.request("tokentracker-leaderboard-profile", undefined, undefined, { period: "week", user_id: pub.owner });
+  assert.equal(detail.response.status, 200, JSON.stringify(detail.data));
+  const detailText = JSON.stringify(detail.data);
+  assert.equal(detailText.includes("5678"), false, "detail must not disclose CNY bill");
+  assert.equal(detailText.includes("1234"), false, "detail must not disclose credits");
+  const privateDetail = await instance.request("tokentracker-leaderboard-profile", undefined, undefined, { period: "week", user_id: priv.owner });
+  assert.equal(privateDetail.response.status, 404);
+
+  const noSecret = await instance.request("tokentracker-leaderboard-refresh", { period: "week" });
+  assert.equal(noSecret.response.status, 401);
+  const signedIn = await instance.user();
+  const weakForce = await instance.request("tokentracker-leaderboard-refresh", { period: "week", force_refresh: true }, signedIn);
+  assert.equal(weakForce.response.status, 403);
+  const weakMonth = await instance.request("tokentracker-leaderboard-refresh", { period: "month" }, signedIn);
+  assert.equal(weakMonth.response.status, 403);
+  const legalWeek = await instance.request("tokentracker-leaderboard-refresh", { period: "week" }, signedIn);
+  assert.equal(legalWeek.response.status, 200, "signed-in user may refresh week");
+});
+
+test("V10 | stale accounts, revoked devices and old generations are really DELETEd", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const W = windows();
+  const exiting = await issue("V10 exiting");
+  const staying = await issue("V10 staying");
+  const revoked = await issue("V10 revoked");
+  for (const entry of [exiting, staying, revoked]) {
+    await insertHourly(entry.owner, entry.device, { input: entry === revoked ? 100 : 1000, observed: 0, hour: W.week.hour });
+    await setEvidence(entry.owner, { hits: 900 });
+  }
+  assert.equal((await refresh("week")).response.status, 200);
+  assert.equal((await refresh("month")).response.status, 200);
+  const beforeWeek = snapMap(await snapshots("week"));
+  const beforeMonth = snapMap(await snapshots("month"));
+  assert.ok(beforeWeek.has(`${revoked.owner}|${revoked.device}`));
+  const firstGeneration = beforeWeek.get(`${staying.owner}|` ).generated_at;
+
+  instance.control.clearRequests();
+  await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1", [exiting.owner]);
+  await instance.db.query("DELETE FROM public.tokentracker_account_trae_evidence WHERE user_id=$1", [exiting.owner]);
+  await instance.db.query("UPDATE public.tokentracker_devices SET revoked_at=now() WHERE id=$1", [revoked.device]);
+  await instance.db.query("UPDATE public.tokentracker_hourly SET input_tokens=2000, total_tokens=2000 WHERE user_id=$1", [staying.owner]);
+  await setEvidence(staying.owner, { hits: 100 });
+  const res = await refresh("week");
+  assert.equal(res.response.status, 200, res.data?.error);
+
+  const afterWeek = snapMap(await snapshots("week"));
+  assert.equal(afterWeek.has(`${exiting.owner}|`), false, "user leaving the board must be deleted");
+  assert.equal(afterWeek.has(`${exiting.owner}|${exiting.device}`), false, "leaving user's device must be deleted");
+  assert.equal(afterWeek.has(`${revoked.owner}|${revoked.device}`), false, "revoked device must be deleted");
+  assert.ok(afterWeek.has(`${staying.owner}|`), "remaining account must stay");
+  assert.equal(afterWeek.get(`${staying.owner}|`).generated_at > firstGeneration, true, "old generation must be replaced");
+  assert.equal(afterWeek.get(`${staying.owner}|`).generated_at === firstGeneration, false);
+  assertSnapshotsPreserved(
+    [...beforeMonth.values()].filter((row) => row.user_id === staying.owner),
+    [...(await snapshots("month"))].filter((row) => row.user_id === staying.owner),
+    "V10 other period");
+
+  const deletes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" });
+  assert.ok(deletes.length >= 1, "real DELETE request against snapshots must occur");
+  assert.ok(deletes.some((entry) => entry.params.generated_at), "old generation DELETE must carry generated_at filter");
+  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
+  assert.ok(writes.length >= 1, "real replacement writes must occur");
+});
+
+test("BLOCKER A | observed revision after main aggregate read publishes a mixed-version amount", async () => {
+  const W = windows();
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("BLOCKER-A", { input: 1000000, observed: 0, hits: 900 });
+  assert.equal((await refresh("week")).response.status, 200);
+  const before = snapMap(await snapshots("week")).get(`${seeded.owner}|`);
+  instance.control.clearRequests();
+  const revisedObserved = 600000;
+  instance.control.mutate({
+    rpc: "leaderboard_usage_compact", call: 1,
+    apply: async (db) => db.query(
+      "UPDATE public.tokentracker_hourly SET cache_observed_input_tokens=$1 WHERE user_id=$2 AND source='trae-cn'",
+      [revisedObserved, seeded.owner]),
+  });
+  const res = await refresh("week");
+  assert.equal(res.response.status, 200, "no version guard exists: mixed-version refresh is published");
+  const after = snapMap(await snapshots("week")).get(`${seeded.owner}|`);
+  const dbObserved = await instance.db.query(
+    "SELECT cache_observed_input_tokens FROM public.tokentracker_hourly WHERE user_id=$1", [seeded.owner]);
+  assert.equal(Number(dbObserved.rows[0].cache_observed_input_tokens), revisedObserved);
+  assert.equal(Number(after.total_tokens), Number(before.total_tokens), "token columns stay unchanged, so six-column coverage passes");
+  assert.notEqual(Number(after.estimated_cost_usd), Number(before.estimated_cost_usd), "amount changed from the revised observed value");
+  const expectedBase = computeRowCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 });
+  assert.ok(Math.abs(Number(after.estimated_cost_usd) - expectedBase) < 0.01,
+    "published amount equals the post-revision no-fold cost, not the pre-revision read");
+  const failed = instance.control.requests({ rpc: "leaderboard_refresh_try_claim" }).filter((entry) => entry.status >= 400);
+  assert.equal(failed.length, 0, "no version recheck/retry RPC exists");
+  console.log("P0 RELEASE BLOCKER A: mixed-version snapshot published; no cross-RPC read version guard");
+  await instance.db.query(
+    "UPDATE public.tokentracker_hourly SET cache_observed_input_tokens=0 WHERE user_id=$1", [seeded.owner]);
+});
+
+test("BLOCKER B | account upsert succeeds but device upsert fails, leaving a partial generation", async () => {
+  instance.control.clear(); instance.control.clearRequests();
+  const seeded = await seedWeekUser("BLOCKER-B", { input: 1000, observed: 0, hits: 900 });
+  assert.equal((await refresh("week")).response.status, 200);
+  const before = snapMap(await snapshots("week"));
+  const oldDevice = before.get(`${seeded.owner}|${seeded.device}`);
+  assert.ok(oldDevice, "old device snapshot must exist before failure");
+  instance.control.clearRequests();
+  await instance.db.query("UPDATE public.tokentracker_hourly SET input_tokens=2000, total_tokens=2000 WHERE user_id=$1", [seeded.owner]);
+  instance.control.fail({
+    table: "tokentracker_leaderboard_snapshots", method: "POST", call: 2,
+    body: { code: "INJECTED_DEVICE_UPSERT_FAILURE", message: "device generation write failed" },
+  });
+  const res = await refresh("week");
+  assert.equal(res.response.status, 200, "current handler treats device pass as fail-soft");
+  const injected = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
+  assert.ok(injected.some((entry) => entry.status === 500), "second snapshot POST must be the injected HTTP failure");
+  const after = snapMap(await snapshots("week"));
+  const account = after.get(`${seeded.owner}|`);
+  assert.ok(account, "account upsert must have succeeded");
+  assert.equal(Number(account.total_tokens), 2000);
+  assert.notEqual(String(account.generated_at), String(oldDevice.generated_at));
+  assert.equal(after.has(`${seeded.owner}|${seeded.device}`), false,
+    "device row was deleted by stale-sweep before the failed device upsert: partial generation");
+  console.log("P0 RELEASE BLOCKER B: account generation committed, device generation lost; no atomic publish");
+  await instance.db.query(
+    "UPDATE public.tokentracker_hourly SET input_tokens=1000, total_tokens=1000 WHERE user_id=$1", [seeded.owner]);
+});

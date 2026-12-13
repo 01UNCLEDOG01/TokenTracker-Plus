@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-13 19:50（Asia/Shanghai）
-状态：**HANDOVER COMPLETE**；研发会话停止，不自动进入 W5-R2/W6。
+最后更新：2026-12-13 19:56（Asia/Shanghai）
+状态：**W5-R1-VERIFY 验收执行中**。正式验收合同以 [24-Business-W5-R1-VERIFY-instruction.md](./24-Business-W5-R1-VERIFY-instruction.md) 为准；旧重建清单已作废。不自动进入 W5-R2/W6。
 
 ## 1. 项目目标与授权边界
 
@@ -20,10 +20,13 @@
 |---|---|
 | 工作树 | `D:/TokenTrackerPlus/worktrees/tt-lb-02` |
 | 分支 | `fix/leaderboard-accounting-parity` |
-| 本地 HEAD | `fc96097d614a42e005b5226d6db1baa0d2d2a27c` |
-| 远端 HEAD | 同 SHA（`origin/fix/leaderboard-accounting-parity`） |
-| 工作树状态 | clean（交接前核对） |
+| 文档交接 SHA | `7d8593fc4b77703511e4130bd789d09529975f37`（START-HERE + 旧 Business 指令归档） |
+| 研发冻结 SHA | `fc96097d614a42e005b5226d6db1baa0d2d2a27c`（核心计价与门禁代码） |
+| 本轮起点 HEAD | `7d8593fc4b77703511e4130bd789d09529975f37`，与远端一致 |
+| 工作树状态 | clean（接手时核对） |
 | 主仓 | `D:/TokenTrackerPlus/repo`，`main=027671639`，未动 |
+
+> 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。
 
 ## 3. W0–W4 已验收成果
 
@@ -56,54 +59,48 @@
 | `test/w5-r1-refresh.test.js` | 真实 refresh E2E、鉴权 |
 | `test/helpers/self-host-fixture.cjs` | 隔离夹具；1000 行分页、DELETE、真实 refresh 挂载 |
 
-## 5. W5-R1-VERIFY：V01–V10 待办
+## 5. W5-R1-VERIFY：V01–V10 正式验收清单
 
-**重要**：Business 的 V01–V10 原文未在本工作树/历史检索中找到。以下为根据最新 C01–C04 与未完成项重建的验收清单，执行前须向 Business 确认编号与措辞。
+**重要**：上一 WorkBuddy 自行重建的 V01–V10 全部作废。Business 最新正式原文已归档为 [24-Business-W5-R1-VERIFY-instruction.md](./24-Business-W5-R1-VERIFY-instruction.md)。
 
-| 编号 | 待办 | 当前状态 |
-|---|---|---|
-| V01 | 真实 refresh handler 挂载、隔离 DB、真实鉴权 | PASS（基础路径 + 401） |
-| V02 | 账号/设备分量完整覆盖、双向检查、失败不发布 | 代码 PASS；C01-A/B/C/E 注入未做 |
-| V03 | R01 eligible 逐行数学、cache_creation 反例 | PASS（SQL + E2E） |
-| V04 | 历史 rollup 1000 + 尾部 500 部分覆盖拒绝 | UNVERIFIED |
-| V05 | 分量/证据/设备失败保留旧快照 | UNVERIFIED（代码返回 500） |
-| V06 | >50 用户分批、>1000 证据分页、第二页失败 | UNVERIFIED |
-| V07 | 读取期间 Token/分项/observed/归属变化的一致性 | UNKNOWN；无跨 RPC 版本机制 |
-| V08 | week/month/total 正常路径、重复刷新不累计 | week PASS；month/total UNVERIFIED |
-| V09 | F06/F12/F13/F15 实际入口金额对拍 | 部分 PASS（F13 设备快照；F06/F12/F15 部分） |
-| V10 | 权限最小化、迁移校验和、两轨道/产物一致 | PASS（现有测试；未做生产权限证明） |
+正式编号与含义：
+
+- 正式合同原文优先于本文件任何旧描述。
+- V01 设备部分覆盖；V02 账号反向覆盖；V03 历史部分覆盖；V04 分量 RPC 失败；V05 证据读取失败（首页/后续页）；V06 设备聚合 RPC 失败；V07 真实多用户分页及证据隔离；V08 三个正常统计周期；V09 隐私与鉴权；V10 旧快照清理。
+- 所有 V 项必须执行实际 refresh handler；失败场景必须先生成有效旧快照，再注入故障并逐字段对比 `user_id`、`device_id`、`total_tokens`、`estimated_cost_usd`、`rank`、`generated_at`。
+- 执行状态及命令/证据见 [25-W5R1-VERIFY-evidence.md](./25-W5R1-VERIFY-evidence.md)，不在本文件用旧编号标记。
+- 本轮结果：V01–V10 隔离端到端 13/13 PASS；V07 正式服务 `db-max-rows` 证据缺口 BLOCKED；并发/原子性两个真实反例登记为 P0 RELEASE BLOCKER，未解决。
 
 ## 6. force 与 force_refresh 字段错误
 
-`tokentracker-leaderboard-refresh.ts` 只读取：
+正式字段只有 `force_refresh`：
 
 ```ts
 const forceRefresh = body.force_refresh === true;
 ```
 
-调用方若发送 `{ "force": true }` 会被静默忽略；现有 `test/w5-r1-refresh.test.js` 也发送 `force`。首次刷新因 30s claim 未命中而通过，重复刷新会被 throttle，不能证明 force 生效。
-
-待办：统一字段名（建议同时接受 `force` 与 `force_refresh`，或只保留一个并修所有调用方），补测试证明 throttle 被绕过、非 privileged 不能 force。
+Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**，除非另有实际兼容证据并获批准。旧 `test/w5-r1-refresh.test.js` 的 `force:true` 是测试缺陷，已列入 W5-R1-VERIFY 修复项；重复刷新必须断言没有 `skipped:true`，并以真实 RPC 与快照写入证明刷新确实执行。
 
 ## 7. 并发一致性与快照原子性发布阻塞
 
 - 主聚合、分量 RPC、设备聚合是三次独立读取；中间可能发生上传/修订。
 - 当前只用六项 Token 覆盖校验；`cache_observed_input_tokens` 变化不会被覆盖校验识别（R01/C03-C）。
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
-- 结论：**未实现原子发布**；这是 W5-R1-VERIFY/W5-R2 的发布门禁，不得宣称已解决。
-- 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；不引入全站大锁。
+- 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
+- 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；本轮不引入全站大锁，不全面重写快照发布架构。
 
 ## 8. 后续安排
 
-### W5-R2（Business 已选方案 A）
+### W5-R2（Business 已选方案 A；本轮禁止进入）
 
 - 账号概要、模型明细、详情复用严格限定 user/device/range 的内部计价分量入口。
+- 自托管写入器统一计价仍属于 W5-R2；较大结构迁移另行裁定。
 - 保留账号 compact wire 前缀与共享缓存失效。
 - 不改排行榜为账号页的聚合 fold。
 
 ### W6
 
-- 历史 rollup 增加 `cache_observed_input_tokens` + `fold_class`（或独立分量表）及触发器。
+- 历史 rollup 必须保留逐行 `eligible_fold_input_tokens` 等可加分量，不能只保存 observed 和 fold_class；本轮 V03 只构造反例，不实施正式历史 rollup 分量重建。
 - 分批重建、逐日校验、迟到/修订处理；不 TRUNCATE。
 - M01 迁移登记补偿、M02 jobid=3 退役；生产操作需授权。
 
