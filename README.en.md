@@ -243,7 +243,7 @@ The repo supports **59 AI coding tools** (from `SUPPORTED_PROVIDERS` in `src/com
 | **ZCode** | Session drill-down with millisecond tok/s capture; per-request gateway reconciliation restores the input side for self-added providers |
 | **Qoder** | Model refinement & credit balance reconciliation |
 | **DeepSeek Harness** | Multi-frame zstd decompression & live tok/s |
-| **TRAE CN** | Per-request parsing of the merged architecture & session drill-down; cache hit is estimated (the client stopped writing cache fields after 2026-09). Since the official client update on 2026-12-12, the official usage API no longer reports session tokens (the field remains but is always 0) — usage now shows the official bill's credits and ¥ amount |
+| **TRAE CN** | Per-request parsing of the merged architecture & session drill-down; cache hit is estimated (the client stopped writing cache fields after 2026-09). Regular-edition sessions still report tokens; **Beta** sessions carry no tokens in the official bill — credits billing only (shown as credits and ¥ amount, excluded from cost totals) |
 | **TRAE** (Intl) | Per-request parsing with exact cache; copies deduplicated by request id |
 
 **Quota & account source extensions (this fork, 37 sources in total):**
