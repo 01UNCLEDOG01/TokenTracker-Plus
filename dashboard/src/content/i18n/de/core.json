@@ -67,7 +67,6 @@
   "usage.overview.collapse": "Einklappen",
   "usage.overview.model_count": "{{count}} Modelle",
   "usage.overview.request_count": "{{count}} Anfragen",
-  "usage.overview.credits_line": "Credits {{credits}} · ¥{{cny}}",
   "usage.overview.credits_value": "Credits {{credits}}",
   "usage.overview.model_details_aria": "Modelldetails für {{provider}}",
   "widgets.page.title": "Menüleiste & Widgets",

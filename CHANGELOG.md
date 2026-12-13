@@ -8,6 +8,10 @@
 
 ## [未发布]
 
+## [1.57.5] - 2026-12-13（热更批次）
+
+- **积分行金额挪入 cost 列**：站主裁决——Token 格只放「积分 X · N 个请求」，¥ 金额与 token 计费行一样独占 cost 列（此前 1.57.4 把 ¥ 挤在 Token 格内，撤销）。Token 格为空的积分行由 cost 列回退渲染 ¥ 金额（costCny 原始账单币种）。删除不再使用的 copy 键 `usage.overview.credits_line`。
+
 ## [1.57.4] - 2026-12-13（热更批次）
 
 - **积分行单元内排列顺序对齐 WorkBuddy 行模板**：站主裁决「tokens → 请求数 → 钱」。积分行无 tokens，积分顶替 tokens 位置打头，排列为「积分 X · N 个请求 · ¥Y」（1.57.3 曾把请求数排在积分前，撤销）。无请求数时退化为「积分 X · ¥Y」不变。新增五语 copy 键 `usage.overview.credits_value`。

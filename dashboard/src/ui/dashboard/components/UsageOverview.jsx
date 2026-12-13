@@ -144,21 +144,16 @@ function modelTokensCellLabel(model, formatTokens) {
   const requests = Math.max(0, Number(model?.requests) || 0);
   const credits = Math.max(0, Number(model?.credits) || 0);
   if (!positive && credits > 0) {
-    // Cell order follows the WorkBuddy row template (owner ruling 2026-12-13:
-    // tokens → requests → money). Credit rows carry no tokens, so the credits
-    // take the tokens slot, the request count follows, money stays last:
-    // "积分 X · N 个请求 · ¥Y". Without requests it degrades to the combined
-    // "积分 X · ¥Y" line, unchanged.
+    // Row template (owner ruling 2026-12-13): credits take the tokens slot,
+    // the request count follows. The bill money stays OUT of the tokens cell
+    // — ModelUsageRows renders it in the dedicated cost column, exactly like
+    // every token-billed row's cost cell.
     const creditsValue = copy("usage.overview.credits_value", {
       credits: credits.toFixed(2),
     });
-    if (requests > 0) {
-      return `${creditsValue} · ${copy("usage.overview.request_count", { count: requests })} · ¥${(Math.max(0, Number(model?.costCny) || 0)).toFixed(2)}`;
-    }
-    return copy("usage.overview.credits_line", {
-      credits: credits.toFixed(2),
-      cny: (Math.max(0, Number(model?.costCny) || 0)).toFixed(2),
-    });
+    return requests > 0
+      ? `${creditsValue} · ${copy("usage.overview.request_count", { count: requests })}`
+      : creditsValue;
   }
   if (positive && requests > 0) {
     return `${positive} · ${copy("usage.overview.request_count", { count: requests })}`;
@@ -1030,7 +1025,15 @@ function ModelUsageRows({ models, color }) {
         const tokensLabel = modelTokensCellLabel(model, formatTokens);
         // applyTraeEstimatedCosts marks folded models with ceilingCost — those
         // rows show an estimated price, so the cell says so explicitly.
-        const baseCostLabel = formatCost(model.cost, currency, rate);
+        // Credit-billed rows (TRAE CN) carry their bill money in CNY on
+        // costCny instead of a USD cost: the cost column shows the raw bill
+        // amount (¥ is the bill currency, same convention as the credits
+        // line) rather than an empty cell.
+        const baseCostLabel =
+          formatCost(model.cost, currency, rate) ||
+          (Math.max(0, Number(model.costCny) || 0) > 0
+            ? `¥${Number(model.costCny).toFixed(2)}`
+            : null);
         const costLabel =
           model.ceilingCost != null && baseCostLabel
             ? `${baseCostLabel} ${copy("usage.overview.trae_row_estimate_marker")}`
