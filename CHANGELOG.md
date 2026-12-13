@@ -11,6 +11,7 @@
 ## [1.57.5] - 2026-12-13（热更批次）
 
 - **积分行金额挪入 cost 列**：站主裁决——Token 格只放「积分 X · N 个请求」，¥ 金额与 token 计费行一样独占 cost 列（此前 1.57.4 把 ¥ 挤在 Token 格内，撤销）。Token 格为空的积分行由 cost 列回退渲染 ¥ 金额（costCny 原始账单币种）。删除不再使用的 copy 键 `usage.overview.credits_line`。
+- 发布物：Windows `TokenTracker-Setup.exe` **89,972,104 B**（SHA-256 `2a203e3c…`）、`TokenTracker-win-x64.zip` **124,705,386 B**（SHA-256 `443f87d9…`）。Release `480036803` 双资产齐（CI 构建，digest 为 GitHub 服务端字段），Latest=v1.56.0（待 macOS 资产补齐后翻）。
 
 ## [1.57.4] - 2026-12-13（热更批次）
 
