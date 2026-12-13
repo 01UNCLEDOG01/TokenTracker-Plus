@@ -1,5 +1,7 @@
 # TT-LB-02｜排行榜统计准确性专项整改
 
+> **接手会话请先读 [START-HERE.md](./START-HERE.md)**。其中含当前 SHA、W0–W5 成果、V01–V10 待办、force 字段错误、原子性阻塞、测试方式与禁止操作。
+
 ## 身份与边界
 
 - 执行端：WorkBuddy（时宪）
@@ -38,6 +40,7 @@
 | W5 | 金额缓存折算修复 | 完成（候选，含未解决项） | [17](./17-W5-pricing-contract.md) [18](./18-W5-components-and-refresh.md) [19](./19-W5-reconciliation-and-rollup.md) [20](./20-W6-handoff.md) |
 | W5-R1 | 分量非线性/覆盖/分片/真实 refresh 整改 | 完成（候选） | [21](./21-W5R1-review-remediation.md) |
 | W5-R1-CLOSE | 设备门禁/夹具/异常路径收口 | 完成（最终候选，含 UNVERIFIED） | [22](./22-W5R1-CLOSE.md) |
+| 交接 | START-HERE + Business 指令原文 | 完成 | [START-HERE](./START-HERE.md) [23](./23-Business-W5R1-CLOSE-instruction.md) |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
 | W7 | 完整测试与门禁 | 待开始 | — |
 | W8 | 验收标准核对 | 待开始 | — |
