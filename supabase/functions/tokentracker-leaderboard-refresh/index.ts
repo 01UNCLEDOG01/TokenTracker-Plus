@@ -1823,6 +1823,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     }
 
     const aggMap = new Map<string, UserAgg>();
+    const seenAccountComponents = new Set<string>();
     for (const row of grouped) {
       let agg = aggMap.get(row.user_id);
       if (!agg) {
@@ -1838,6 +1839,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       // back to the conservative base estimate and is counted in the log.
       const isTrae = row.source === "trae" || row.source === "trae-cn";
       const componentKey = pricingComponentKeys(row).account;
+      if (isTrae) seenAccountComponents.add(componentKey);
       const component = componentCosts.account.get(componentKey);
       if (isTrae && (!component || !coverageMatches(row, component))) {
         traeMissingComponents += 1;
@@ -1850,6 +1852,11 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       aggMap.delete(blockedUserId);
     }
 
+    for (const [key, component] of componentCosts.account) {
+      if (Number(component.total_tokens) > 0 && !seenAccountComponents.has(key)) {
+        traeMissingComponents += 1;
+      }
+    }
     if (traeMissingComponents > 0) {
       logRefreshEvent({
         event: "period_error",
@@ -1994,6 +2001,66 @@ async function __supabaseHandler(req: Request): Promise<Response> {
 
     const __tAfterFetch = Date.now();
 
+    // C01: device coverage is validated BEFORE any snapshot upsert/delete.
+    // A device TRAE row without a complete component (or an extra positive
+    // component with no device row) aborts the period and preserves the old
+    // snapshot instead of publishing a list-price fallback.
+    let prefetchedDeviceRows: DeviceUsageRow[] | null = null;
+    {
+      const gateRows: DeviceUsageRow[] = [];
+      if (period === "total") {
+        for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
+          const shardBatch = await Promise.all(
+            TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
+              client.database.rpc("leaderboard_usage_compact_by_device", {
+                p_from: rangeStart, p_to: rangeEnd, p_user_from: from, p_user_to: to,
+              })
+            ),
+          );
+          const failed = shardBatch.find((x) => x.error);
+          if (failed?.error) return json({ error: failed.error.message, stage: "device_coverage" }, 500);
+          for (const result of shardBatch) {
+            gateRows.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+          }
+        }
+      } else {
+        const result = await client.database.rpc("leaderboard_usage_compact_by_device", {
+          p_from: rangeStart, p_to: rangeEnd,
+        });
+        if (result.error) return json({ error: result.error.message, stage: "device_coverage" }, 500);
+        gateRows.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+      }
+      const seenDeviceKeys = new Set<string>();
+      let deviceCoverageFailure = 0;
+      for (const row of gateRows) {
+        if (row.source !== "trae" && row.source !== "trae-cn") continue;
+        const key = pricingComponentKeys(row, row.device_id).device;
+        const component = key ? componentCosts.device.get(key) : undefined;
+        if (key) seenDeviceKeys.add(key);
+        if (!key || !component || !coverageMatches(row, component)) deviceCoverageFailure += 1;
+      }
+      for (const [key, component] of componentCosts.device) {
+        if (Number(component.total_tokens) > 0 && !seenDeviceKeys.has(key)) deviceCoverageFailure += 1;
+      }
+      if (deviceCoverageFailure > 0) {
+        logRefreshEvent({
+          event: "period_error",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          stage: "trae_device_components_coverage",
+          missing: deviceCoverageFailure,
+          duration_ms: Date.now() - periodStartedAt,
+        });
+        return json({
+          error: "TRAE pricing components do not cover device aggregates",
+          stage: "trae_device_components_coverage",
+          missing: deviceCoverageFailure,
+        }, 500);
+      }
+      prefetchedDeviceRows = gateRows;
+    }
+
     // --- Rank users by total_tokens DESC ---
     const sorted = Array.from(aggMap.entries()).sort((a, b) => b[1].total_tokens - a[1].total_tokens);
 
@@ -2128,8 +2195,8 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     // pass failure costs the expandable UI, never the account rows.
     const deviceStartedAt = Date.now();
     try {
-      const deviceRowsRaw: DeviceUsageRow[] = [];
-      if (period === "total") {
+      const deviceRowsRaw: DeviceUsageRow[] = prefetchedDeviceRows ?? [];
+      if (!prefetchedDeviceRows && period === "total") {
         // Same shard rhythm as the account pass: eight disjoint UUID ranges,
         // two at a time, keep every response bounded. The device scan cannot
         // ride the rollup (no device dimension there), so it walks the full
@@ -2149,7 +2216,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
             deviceRowsRaw.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
           }
         }
-      } else {
+      } else if (!prefetchedDeviceRows) {
         const result = await client.database.rpc(
           "leaderboard_usage_compact_by_device",
           { p_from: rangeStart, p_to: rangeEnd },

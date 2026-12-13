@@ -90,3 +90,8 @@ test("R01/R06: refresh folds per-row eligible input, not the aggregate min", asy
   );
   assert.equal(count.rows[0].n, 1);
 });
+
+test("C02.3: refresh without a valid secret/token is rejected", async () => {
+  const res = await instance.request("tokentracker-leaderboard-refresh", { period: "week" });
+  assert.equal(res.response.status, 401);
+});

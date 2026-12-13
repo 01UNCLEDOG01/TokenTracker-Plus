@@ -102,13 +102,15 @@ async function fixture() {
           } else {
             result=await tx.query(`${insertInto} RETURNING *`,values);
           }
+        } else if(req.method==="DELETE") {
+          result=await tx.query(`DELETE FROM ${table}${where} RETURNING ${selected}`,args);
         } else if(req.method==="PATCH") {
           const values=JSON.parse(raw);const names=Object.keys(values);const initial=args.length;args.push(...names.map(name=>values[name]));
           result=await tx.query(`UPDATE ${table} SET ${names.map((name,index)=>identifier(name)+"=$"+(initial+index+1)).join(",")}${where} RETURNING ${selected}`,args);
         } else {
           let sql=`SELECT ${selected} FROM ${table}${where}`;
           if(url.searchParams.has("order"))sql+=" ORDER BY "+url.searchParams.get("order").split(",").map(part=>{const [name,direction]=part.split(".");return identifier(name)+(direction==="desc"?" DESC":" ASC");}).join(",");
-          sql+=" LIMIT "+Math.min(100,Number(url.searchParams.get("limit"))||100)+" OFFSET "+(Number(url.searchParams.get("offset"))||0);
+          sql+=" LIMIT "+Math.min(1000,Number(url.searchParams.get("limit"))||100)+" OFFSET "+(Number(url.searchParams.get("offset"))||0);
           result=await tx.query(sql,args);
         }
         if(req.headers.accept?.includes("vnd.pgrst.object")) {

@@ -37,6 +37,7 @@
 | W4-R2 | Cursor 解耦 + TRAE 正 Token 覆盖 | 完成（最终候选） | [16](./16-W4R2-cursor-decouple-and-trae-coverage.md) |
 | W5 | 金额缓存折算修复 | 完成（候选，含未解决项） | [17](./17-W5-pricing-contract.md) [18](./18-W5-components-and-refresh.md) [19](./19-W5-reconciliation-and-rollup.md) [20](./20-W6-handoff.md) |
 | W5-R1 | 分量非线性/覆盖/分片/真实 refresh 整改 | 完成（候选） | [21](./21-W5R1-review-remediation.md) |
+| W5-R1-CLOSE | 设备门禁/夹具/异常路径收口 | 完成（最终候选，含 UNVERIFIED） | [22](./22-W5R1-CLOSE.md) |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
 | W7 | 完整测试与门禁 | 待开始 | — |
 | W8 | 验收标准核对 | 待开始 | — |
@@ -49,7 +50,9 @@
 
 ## 当前状态
 
-**W5-R1 CANDIDATE READY FOR BUSINESS REVIEW**。
+**W5-R1 FINAL CANDIDATE READY FOR BUSINESS REVIEW（含 UNVERIFIED 项）**。
+
+设备覆盖校验前移到快照写入前，账号分量反向覆盖检查；夹具支持 1000 行分页与 DELETE；真实 refresh E2E 验证账号/设备金额与重复刷新。定向 79/79、回归 62/62、安装器 22/22、validate 11/11。C01 失败注入、C02 51 用户/多页、C03 历史部分覆盖/失败路径/month/total/并发修订仍未验证；原子发布未实现。
 
 W5-R1 增加逐行 `eligible_fold_input_tokens`，Edge 不再对聚合分量重跑 50%/Math.min；分量带完整 Token 覆盖校验，不完整即拒绝发布；total 分量按 UUID 分片；证据读取稳定排序、失败即保留旧快照；夹具已挂载真实 refresh 并验证账号/设备金额与逐行 fold 一致。定向 78/78、回归 112 通过 + 1 既有 SKIP、安装器 22/22、validate 11/11。部分覆盖 E2E、>50 用户分页、账号页 W5-R2、自托管/rollup 仍未完成。
 
