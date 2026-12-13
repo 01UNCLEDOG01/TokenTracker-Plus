@@ -213,19 +213,20 @@ test("R01-A: owner is chosen from all history, not the requested period", async 
   await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000, hour: "2026-06-01T00:00:00Z" });
   await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 500, hour: "2026-12-08T00:00:00Z" });
   assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [first]);
-  // Week range has only the new device's row; owner-only semantics intentionally
-  // drops it (same as the account function), but the owner must not change.
-  assert.deepEqual(await sourceDevices(owner, "2026-12-07", "2026-12-14", "cursor"), []);
+  // Week range keeps the 500 row from the new device but attributes it to the
+  // fixed display owner; account statistics read every device copy.
+  assert.deepEqual(await sourceDevices(owner, "2026-12-07", "2026-12-14", "cursor"), [first]);
+  assert.equal(await sumV2(owner, "2026-12-07", "2026-12-14"), "500");
 });
 
-test("R01-B: Cursor owner-only result matches the account function (1000 vs 1500)", async () => {
+test("R01-B: Cursor account MAX matches the account function (1000 vs 1500)", async () => {
   const owner = await instance.user();
   const first = await issue(owner, "Cursor first");
   const second = await issue(owner, "Cursor second");
   await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000 });
   await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 1500 });
-  assert.equal(await sumV2(owner), "1000");
-  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "cursor"), "1000");
+  assert.equal(await sumV2(owner), "1500");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "cursor"), "1500");
   assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [first]);
 });
 
@@ -236,7 +237,7 @@ test("R01-C: revoking the old owner moves Cursor attribution to the next active 
   await insertRow({ owner, device: first, source: "cursor", model: "auto", tokens: 1000, hour: "2026-06-01T00:00:00Z" });
   await insertRow({ owner, device: second, source: "cursor", model: "auto", tokens: 500, hour: "2026-06-02T00:00:00Z" });
   await instance.db.query(`UPDATE public.tokentracker_devices SET revoked_at=now() WHERE id=$1`, [first]);
-  assert.equal(await sumV2(owner), "500");
+  assert.equal(await sumV2(owner), "1500");
   assert.deepEqual(await sourceDevices(owner, "2026-01-01", "2027-01-01", "cursor"), [second]);
 });
 
@@ -296,16 +297,15 @@ test("R02-C: same total but different token breakdown follows the account tuple 
   assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "agent2api"), "2000");
 });
 
-test("R03 KNOWN GAP: zero-token credit row currently covers old TRAE tokens", async () => {
+test("R03: zero-token credit row no longer covers old TRAE tokens", async () => {
   const owner = await instance.user();
   const device = await issue(owner, "Zero-token span");
   await insertRow({ owner, device, source: "trae", model: "Kimi-K2.7-Code", tokens: 1000, hour: "2026-08-01T10:00:00Z" });
   await insertRow({ owner, device, source: "trae-cn", model: "kimi-k2.7-code", tokens: 0, credits: 10, costCny: 2, hour: "2026-08-01T10:30:00Z" });
-  // RED evidence: ingest/local-api only consider positive-Token CN rows, but the
-  // SQL span guard has no token filter, so it drops the old 1000. Fixing this
-  // changes the existing cross-source contract and needs Business approval.
-  assert.equal(await sumV2(owner), "0");
-  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "trae"), "0");
+  // W4-R2: all four guards now require a positive-Token CN row. The old 1000
+  // is retained; credits/cost_cny stay independent.
+  assert.equal(await sumV2(owner), "1000");
+  assert.equal(await accountSum(owner, "2026-01-01", "2027-01-01", "trae"), "1000");
   const fs = require("node:fs");
   const path = require("node:path");
   const ingest = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-ingest.ts"), "utf8");

@@ -34,6 +34,7 @@
 | W3 | 只读生产对账与根因 | 完成 | [06](./06-W3-reconciliation.md) [07](./07-W3-token-analysis.md) [08](./08-W3-pricing-analysis.md) [09](./09-W3-rollup-analysis.md) [10](./10-M02-cron-remediation-plan.md) [11](./11-W4-W6-proposed-design.md) |
 | W4 | RED 测试与 Token 聚合修复 | 完成（候选） | [12](./12-W4-statistical-contract.md) [13](./13-W4-implementation-and-tests.md) [14](./14-W5-design.md) |
 | W4-R | 独立审查整改（R01–R05） | 完成（候选） | [15](./15-W4R-review-remediation.md) |
+| W4-R2 | Cursor 解耦 + TRAE 正 Token 覆盖 | 完成（最终候选） | [16](./16-W4R2-cursor-decouple-and-trae-coverage.md) |
 | W5 | 金额缓存折算修复 | 待开始 | — |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
 | W7 | 完整测试与门禁 | 待开始 | — |
@@ -47,6 +48,6 @@
 
 ## 当前状态
 
-**W4-R CANDIDATE READY FOR BUSINESS REVIEW**。
+**W4 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。
 
-W4 规范小时合同 + W4-R 整改：owner 选择不再受统计周期限制；Cursor 有 owner 时只取 owner 记录；Agent2API 元组补 conversations；total shard 传递 UUID 范围；TRAE CN 机器簇语义。定向 44/44、相关回归 99/99、安装器幂等 22/22、validate:fast 11/11。R03 零 Token 覆盖合同未改，RED 证据与最小方案待批准；金额仍临时归零，W5 未开始。未部署生产、未推 main、未改版本。
+Cursor 统计与展示归属已解耦：账号统计读全设备副本并沿用全行 MAX，固定 owner 仅决定设备展示。TRAE CN 零 Token 账单不再覆盖正 Token 旧 TRAE，四处判断与真实 ingest 端到端验证通过。定向 60/60、相关回归 99/99、安装器幂等 22/22、validate:fast 11/11。历史 3 条候选是否曾丢失仍 UNKNOWN；金额临时归零保留，W5 未开始。未部署生产、未推 main、未改版本。

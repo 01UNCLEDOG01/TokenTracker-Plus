@@ -104,10 +104,12 @@ AS $func$
       -- within its hour is a duplicate of the CN ledger.
       AND (
         b.source <> 'trae'
+        OR b.total_tokens <= 0
         OR NOT EXISTS (
           SELECT 1 FROM public.tokentracker_hourly tc
           WHERE tc.user_id = b.user_id
             AND tc.source = 'trae-cn'
+            AND tc.total_tokens > 0
             AND lower(tc.model) = lower(b.model)
             AND tc.hour_start >= b.hour_start
             AND tc.hour_start < b.hour_start + interval '1 hour'
@@ -131,10 +133,6 @@ AS $func$
       b.credits, b.cost_cny, b.total_cost_usd
     FROM base b
     WHERE b.source = 'cursor'
-      AND (
-        NOT EXISTS (SELECT 1 FROM cursor_owner co WHERE co.user_id = b.user_id)
-        OR b.device_id = (SELECT co.device_id FROM cursor_owner co WHERE co.user_id = b.user_id)
-      )
     ORDER BY
       b.user_id, b.hour_start, b.source, b.model,
       b.total_tokens DESC, b.updated_at DESC

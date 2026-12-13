@@ -98,7 +98,7 @@ test("R04-3: Agent2API + Antigravity overlap is 2000 old vs 1000 new", async () 
   assert.equal(await v2Sum(newDb, newSeed.user), "1000");
 });
 
-test("R04-4: Cursor 1000+1500 same bucket is MAX 1500 old vs owner-only 1000 new", async () => {
+test("R04-4: Cursor 1000+1500 same bucket is account MAX 1500 in both", async () => {
   const rows = [
     { device: 0, source: "cursor", model: "auto", tokens: 1000 },
     { device: 1, source: "cursor", model: "auto", tokens: 1500 },
@@ -106,7 +106,7 @@ test("R04-4: Cursor 1000+1500 same bucket is MAX 1500 old vs owner-only 1000 new
   const oldSeed = await seed(oldDb, rows);
   const newSeed = await seed(newDb, rows);
   assert.equal(await v2Sum(oldDb, oldSeed.user), "1500");
-  assert.equal(await v2Sum(newDb, newSeed.user), "1000");
+  assert.equal(await v2Sum(newDb, newSeed.user), "1500");
 });
 
 test("R04-5: identical Agent2API tuple on two devices is 2000 old vs 1000 new", async () => {

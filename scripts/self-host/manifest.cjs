@@ -202,6 +202,10 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // Cursor stays account-level; Agent2API reuses the account guards. Existing
     // function signatures stay stable; the old step 38 file is not edited.
     {id:"39-leaderboard-canonical-usage",sql:read("migrations/20261213180000_leaderboard-canonical-usage.sql")},
+    // W4-R2: Cursor owner is display-only (account stats read all copies);
+    // zero-Token TRAE CN rows cannot suppress old TRAE with positive Tokens.
+    // Step 36 stays untouched; these are CREATE OR REPLACE overrides.
+    {id:"40-trae-coverage-cursor-decouple",sql:read("migrations/20261213190000_leaderboard-trae-coverage-and-cursor.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the
