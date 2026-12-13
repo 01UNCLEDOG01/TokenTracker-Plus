@@ -144,13 +144,21 @@ function modelTokensCellLabel(model, formatTokens) {
   const requests = Math.max(0, Number(model?.requests) || 0);
   const credits = Math.max(0, Number(model?.credits) || 0);
   if (!positive && credits > 0) {
-    const creditsLine = copy("usage.overview.credits_line", {
+    // Cell order follows the WorkBuddy row template (owner ruling 2026-12-13:
+    // tokens → requests → money). Credit rows carry no tokens, so the credits
+    // take the tokens slot, the request count follows, money stays last:
+    // "积分 X · N 个请求 · ¥Y". Without requests it degrades to the combined
+    // "积分 X · ¥Y" line, unchanged.
+    const creditsValue = copy("usage.overview.credits_value", {
+      credits: credits.toFixed(2),
+    });
+    if (requests > 0) {
+      return `${creditsValue} · ${copy("usage.overview.request_count", { count: requests })} · ¥${(Math.max(0, Number(model?.costCny) || 0)).toFixed(2)}`;
+    }
+    return copy("usage.overview.credits_line", {
       credits: credits.toFixed(2),
       cny: (Math.max(0, Number(model?.costCny) || 0)).toFixed(2),
     });
-    return requests > 0
-      ? `${creditsLine} · ${copy("usage.overview.request_count", { count: requests })}`
-      : creditsLine;
   }
   if (positive && requests > 0) {
     return `${positive} · ${copy("usage.overview.request_count", { count: requests })}`;

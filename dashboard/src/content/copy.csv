@@ -732,6 +732,7 @@ usage.overview.collapse,ui,DashboardPage,UsageOverview,collapse,collapse,,active
 usage.overview.model_count,ui,DashboardPage,UsageOverview,model_count,{{count}} models,,active
 usage.overview.request_count,ui,DashboardPage,UsageOverview,request_count,{{count}} requests,,active
 usage.overview.credits_line,ui,DashboardPage,UsageOverview,credits_line,Credits {{credits}} · ¥{{cny}},,active
+usage.overview.credits_value,ui,DashboardPage,UsageOverview,credits_value,Credits {{credits}},,active
 usage.overview.model_details_aria,ui,DashboardPage,UsageOverview,model_details_aria,{{provider}} model details,,active
 usage.overview.all_tools,ui,DashboardPage,UsageOverview,all_tools,All,,active
 usage.overview.all_models,ui,DashboardPage,UsageOverview,all_models,All models,,active

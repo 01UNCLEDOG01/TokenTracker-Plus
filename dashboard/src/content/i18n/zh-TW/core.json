@@ -105,6 +105,7 @@
   "usage.overview.model_count": "{{count}} 個模型",
   "usage.overview.request_count": "{{count}} 個請求",
   "usage.overview.credits_line": "點數 {{credits}} · ¥{{cny}}",
+  "usage.overview.credits_value": "點數 {{credits}}",
   "usage.overview.model_details_aria": "{{provider}} 模型詳情",
   "widgets.page.title": "選單欄與小元件",
   "widgets.cta.open_gallery": "開啟小元件庫",
