@@ -4,6 +4,7 @@ const os=require("node:os");
 const http=require("node:http");
 const Module=require("node:module");
 const {randomUUID,createHmac}=require("node:crypto");
+const {gunzipSync}=require("node:zlib");
 const {build}=require("esbuild");
 const {PGlite}=require("@electric-sql/pglite");
 const {install}=require("../../scripts/self-host/install.cjs");
@@ -13,7 +14,7 @@ const root=path.resolve(__dirname,"../..");
 const identifier=value=>{if(!/^[a-z_][a-z0-9_]*$/i.test(value.trim()))throw Error("Unsupported SQL identifier");return '"'+value.trim()+'"';};
 async function platform() {
   const db=new PGlite();
-  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE project_admin BYPASSRLS;
+  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role;CREATE ROLE project_admin BYPASSRLS;
     CREATE SCHEMA auth;CREATE TABLE auth.users(id uuid PRIMARY KEY);
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     GRANT USAGE ON SCHEMA auth TO project_admin;
@@ -56,6 +57,7 @@ async function fixture() {
   const faults=[];
   const mutations=[];
   const requestLog=[];
+  const tableLimits=new Map();
   const ruleMatches=(rule,desc)=>{
     if(rule.enabled===false)return false;
     if(rule.type==="rpc"&&desc.rpc!==rule.name)return false;
@@ -87,7 +89,8 @@ async function fixture() {
       const rule={type,name:rpc||table||fn,method:method?.toUpperCase(),call,once,onConflict,limit,offset,apply,count:0,enabled:true};
       mutations.push(rule);return rule;
     },
-    clear(){faults.length=0;mutations.length=0;},
+    tableLimit(table,rows){tableLimits.set(table,rows);},
+    clear(){faults.length=0;mutations.length=0;tableLimits.clear();},
     requests(filter={}){
       return requestLog.filter(entry=>Object.entries(filter).every(([key,value])=>entry[key]===value)).map(entry=>JSON.parse(JSON.stringify(entry)));
     },
@@ -121,7 +124,7 @@ async function fixture() {
     const send=(status,value,headers={"Content-Type":"application/json"})=>{
       entry.status=status;
       res.writeHead(status,headers);
-      res.end(typeof value==="string"?value:JSON.stringify(value));
+      res.end(Buffer.isBuffer(value)?value:(typeof value==="string"?value:JSON.stringify(value)));
     };
     const desc={rpc:entry.rpc,table:entry.table,function:entry.function,method:req.method,
       onConflict:entry.onConflict,limit:entry.limit,offset:entry.offset};
@@ -132,9 +135,18 @@ async function fixture() {
         const handler=handlers[target];
         if(!handler){send(404,{error:"Function not installed"});return;}
         const result=await handler(new Request(url,{method:req.method,headers:req.headers,...(raw?{body:raw}:{})}));
-        const text=await result.text();
         const headers=Object.fromEntries(result.headers);
-        send(result.status,text,headers);return;
+        let body=Buffer.from(await result.arrayBuffer());
+        // The legacy /functions gateway decompresses edge gzip and sends
+        // identity to clients, recomputing the wire shape. Preserve that
+        // platform behaviour in the isolated host.
+        if(String(headers["content-encoding"]||"").toLowerCase()==="gzip") {
+          body=gunzipSync(body);
+          delete headers["content-encoding"];
+          delete headers["content-length"];
+          delete headers.etag;
+        }
+        send(result.status,body,headers);return;
       }
       if(req.headers.authorization!=="Bearer "+serverCredential){send(403,{message:"server role required"});return;}
       const injected=fireRule(faults,desc);
@@ -186,7 +198,10 @@ async function fixture() {
         } else {
           let sql=`SELECT ${selected} FROM ${table}${where}`;
           if(params.order)sql+=" ORDER BY "+params.order.split(",").map(part=>{const [name,direction]=part.split(".");return identifier(name)+(direction==="desc"?" DESC":" ASC");}).join(",");
-          sql+=" LIMIT "+Math.min(1000,Number(params.limit)||100)+" OFFSET "+(Number(params.offset)||0);
+          const requestedLimit=Math.min(1000,Number(params.limit)||100);
+          const serverLimit=tableLimits.get(target);
+          const effectiveLimit=serverLimit?Math.min(requestedLimit,Number(serverLimit)):requestedLimit;
+          sql+=" LIMIT "+effectiveLimit+" OFFSET "+(Number(params.offset)||0);
           result=await tx.query(sql,args);
         }
         if(req.headers.accept?.includes("vnd.pgrst.object")) {
@@ -208,6 +223,13 @@ async function fixture() {
   await compileHandler("tokentracker-leaderboard-refresh",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"));
   await compileHandler("tokentracker-leaderboard",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard.ts"));
   await compileHandler("tokentracker-leaderboard-profile",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-profile.ts"));
+  await compileHandler("tokentracker-account-summary",path.join(root,"dashboard/edge-patches/tokentracker-account-summary.ts"));
+  await compileHandler("tokentracker-account-model-breakdown",path.join(root,"dashboard/edge-patches/tokentracker-account-model-breakdown.ts"));
+  await compileHandler("tokentracker-account-daily",path.join(root,"dashboard/edge-patches/tokentracker-account-daily.ts"));
+  await compileHandler("tokentracker-account-hourly",path.join(root,"dashboard/edge-patches/tokentracker-account-hourly.ts"));
+  await compileHandler("tokentracker-account-monthly",path.join(root,"dashboard/edge-patches/tokentracker-account-monthly.ts"));
+  await compileHandler("tokentracker-account-heatmap",path.join(root,"dashboard/edge-patches/tokentracker-account-heatmap.ts"));
+  await compileHandler("tokentracker-account-devices",path.join(root,"dashboard/edge-patches/tokentracker-account-devices.ts"));
   globalThis.fetch=async(input,init)=>{const url=new URL(typeof input==="string"?input:input.url||input.href);if(url.origin!==base)throw Error("Self-host fixture attempted another backend");return originalFetch(input,init);};
   const installRefreshSchema=async()=>{
     const role=await db.query("SELECT 1 FROM pg_roles WHERE rolname='service_role'");

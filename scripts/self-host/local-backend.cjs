@@ -60,6 +60,7 @@ async function createPlatform(db) {
   await db.exec(`
     CREATE ROLE anon;
     CREATE ROLE authenticated;
+    CREATE ROLE service_role;
     CREATE ROLE project_admin BYPASSRLS;
     CREATE SCHEMA auth;
     CREATE TABLE auth.users(id uuid PRIMARY KEY);

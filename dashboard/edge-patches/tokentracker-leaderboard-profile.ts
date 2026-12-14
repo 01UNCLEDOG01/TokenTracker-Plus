@@ -19,6 +19,7 @@
  * MUST be mirrored to refresh.ts and src/lib/local-api.js.
  */
 import { createClient } from "npm:@insforge/sdk";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -912,11 +913,7 @@ async function fetchTraeEvidence(
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("edition, model, hits, volume")
-        .eq("user_id", userId);
-      if (error) throw new Error(error.message);
+      const data = await readTraeEvidenceRows(client, userId);
       const state: TraeEvidenceState = {};
       for (const row of (data ?? []) as Array<{ edition: string; model: string; hits: number | string; volume: number | string }>) {
         const edition = String(row.edition || "");
@@ -951,10 +948,8 @@ async function fetchTraeEvidence(
         if (oldest) evidenceCache.delete(oldest);
       }
       return state;
-    } catch {
-      // No stale-serve layer here (this file has no compact cache to reuse);
-      // missing evidence keeps the ceiling and never fails the request.
-      return {};
+    } catch (error) {
+      throw new Error(`TRAE evidence read failed: ${(error as Error).message}`);
     }
   })().finally(() => evidenceInFlight.delete(evidenceKey));
   evidenceInFlight.set(evidenceKey, pending);
@@ -1424,6 +1419,22 @@ export default async function (req: Request): Promise<Response> {
     return json({ error: "Failed to fetch profile" }, 500);
   }
 
+  const components = componentsByKey(await fetchAccountPricingComponents(client, {
+    userId,
+    deviceId: effectiveDeviceId,
+    fromIso: scanStartIso,
+    toIso: scanEndIso,
+    trunc: "day",
+    tz: timeZone,
+    offsetMinutes: timeZoneOffsetMinutes,
+  }));
+  const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+    userId, deviceId: effectiveDeviceId,
+    fromIso: scanStartIso, toIso: scanEndIso,
+    trunc: "day", tz: timeZone, offsetMinutes: timeZoneOffsetMinutes,
+  }), true);
+  const deps = { computeRowCost, getRowPricing };
+
   // ── Aggregate into the modal's shape. Two parallel passes:
   //   - period-scoped: totals/by_provider/best_day/favorite_model/active_days/streak/daily_trend
   //   - 365d heatmap: per-day token totals
@@ -1448,7 +1459,13 @@ export default async function (req: Request): Promise<Response> {
     const day = String(row.bucket || "");
     if (!day) continue;
     const tokens = Number(row.total_tokens) || 0;
-    const cost = foldTraeRowCost(row, computeRowCost(row), evidence);
+    const sourceLower = String(row.source || "").toLowerCase();
+    const reportedKey = componentKey(row.bucket, row.source, row.model, row.pricing_tier);
+    const cost = sourceLower === "trae" || sourceLower === "trae-cn"
+      ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
+      : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
+        ? (reported.get(reportedKey) ?? computeRowCost(row))
+        : computeRowCost(row);
     if (day >= heatmapStartDay && day < heatmapEndDay) {
       heatmapByDay.set(day, (heatmapByDay.get(day) || 0) + tokens);
       if (row.model && tokens > 0) {

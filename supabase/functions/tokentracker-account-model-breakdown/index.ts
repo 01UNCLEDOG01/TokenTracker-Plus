@@ -4,6 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1036,11 +1037,7 @@ async function fetchTraeEvidence(
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("edition, model, hits, volume")
-        .eq("user_id", userId);
-      if (error) throw new Error(error.message);
+      const data = await readTraeEvidenceRows(client, userId);
       const state: TraeEvidenceState = {};
       for (const row of (data ?? []) as Array<{ edition: string; model: string; hits: number | string; volume: number | string }>) {
         const edition = String(row.edition || "");
@@ -1076,11 +1073,7 @@ async function fetchTraeEvidence(
       }
       return state;
     } catch (error) {
-      const stale = evidenceCache.get(evidenceKey);
-      if (stale && Date.now() - stale.fetchedAt < COMPACT_STALE_IF_ERROR_MS) return stale.value;
-      // Missing evidence must never fail the request: rows stay at the ceiling.
-      console.error("trae evidence fetch failed", (error as Error).message);
-      return {};
+      throw new Error(`TRAE evidence read failed: ${(error as Error).message}`);
     }
   })().finally(() => evidenceInFlight.delete(evidenceKey));
   evidenceInFlight.set(evidenceKey, pending);
@@ -1382,6 +1375,22 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   // the ceiling-priced trae-cn share was $6,003 of a $10,292 account total).
   // Missing evidence keeps the ceiling — never fail the request over it.
   const evidence = await fetchTraeEvidence(client, userId);
+  const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
+    userId,
+    deviceId: requestedDeviceId,
+    fromIso: rangeStart,
+    toIso: rangeEnd,
+    trunc: "day",
+    tz,
+    offsetMinutes: tzOffsetMinutes,
+  }), from, to));
+  const reportedParams = {
+    userId, deviceId: requestedDeviceId, fromIso: rangeStart, toIso: rangeEnd,
+    trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
+  };
+  const reported = reportedCostsByKey(
+    componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
+  const deps = { computeRowCost, getRowPricing };
   for (const row of filtered) {
     const src = row.source || "unknown";
     const mdl = String(row.model || "unknown").trim() || "unknown";
@@ -1417,7 +1426,13 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totals.credits += Number(row.credits) || 0;
     ma.totals.cost_cny += Number(row.cost_cny) || 0;
     ma.totals.conversation_count += Number(row.conversations) || 0;
-    ma.totalCostUsd += foldTraeRowCost(row, computeRowCost(row), evidence);
+    const sourceLower = String(row.source || "").toLowerCase();
+    const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
+    ma.totalCostUsd += sourceLower === "trae" || sourceLower === "trae-cn"
+      ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false })
+      : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
+        ? (reported.get(dimKey) ?? computeRowCost(row))
+        : computeRowCost(row);
   }
 
   const sources = Array.from(bySource.values()).map((s) => {

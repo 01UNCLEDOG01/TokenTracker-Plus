@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-13 19:56（Asia/Shanghai）
-状态：**W5-R1-VERIFY 验收执行中**。正式验收合同以 [24-Business-W5-R1-VERIFY-instruction.md](./24-Business-W5-R1-VERIFY-instruction.md) 为准；旧重建清单已作废。不自动进入 W5-R2/W6。
+最后更新：2026-12-14 11:10（Asia/Shanghai）
+状态：**W5-R2 CANDIDATE READY FOR BUSINESS REVIEW**。W5-R1 已由 Business 正式结项；两个 P0 完整保留。证据见 [27-W5R2-acceptance.md](./27-W5R2-acceptance.md)。不自动进入 W6。
 
 ## 1. 项目目标与授权边界
 
@@ -71,6 +71,15 @@
 - 执行状态及命令/证据见 [25-W5R1-VERIFY-evidence.md](./25-W5R1-VERIFY-evidence.md)，不在本文件用旧编号标记。
 - 本轮结果：V01–V10 隔离端到端 13/13 PASS；V07 正式服务 `db-max-rows` 证据缺口 BLOCKED；并发/原子性两个真实反例登记为 P0 RELEASE BLOCKER，未解决。
 
+## 5A. W5-R2 统一计价（已完成候选）
+
+- 新增受限 RPC `account_trae_pricing_components`（self-host step 42）与 `account_reported_cost_components`；复用账号 `account_usage_grouped_cached` 数据域，逐小时计算 eligible，再卷到 hour/day/month。
+- 7 个有金额的账号入口已接入统一分量：summary、model-breakdown、daily、hourly、monthly、heatmap、leaderboard-profile。
+- 证据读取改为按实际返回行数分页，兼容低于 1000 行服务上限；失败 fail-closed。
+- 自托管金额继续调用真实 account-summary handler，不维护第二套 TRAE 折算；榜单结构差异未重构。
+- 专项 T01–T11 与两个 R2-A 反例 12/12 PASS；全量门禁 208/208 + 生成产物 4/4 + validate:fast 11/11。
+- 详见 [26 入口调查](./26-W5R2-R2A-entry-audit.md)、[27 验收证据](./27-W5R2-acceptance.md)。
+
 ## 6. force 与 force_refresh 字段错误
 
 正式字段只有 `force_refresh`：
@@ -87,6 +96,7 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 - 当前只用六项 Token 覆盖校验；`cache_observed_input_tokens` 变化不会被覆盖校验识别（R01/C03-C）。
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
 - 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
+- W5-R2 状态：两个 P0 完整保留，未删除、未降级；本轮新增分量 RPC 为只读无状态，不妨碍后续版本一致性/原子发布修复。
 - 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；本轮不引入全站大锁，不全面重写快照发布架构。
 
 ## 8. 后续安排
@@ -117,7 +127,8 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 ```bash
 cd D:/TokenTrackerPlus/worktrees/tt-lb-02
 NODE_PATH="D:/TokenTrackerPlus/repo/node_modules;D:/TokenTrackerPlus/repo/dashboard/node_modules" \
-  node --test test/w5-pricing-components.test.js test/w5-r1-refresh.test.js
+  node --test test/w5-pricing-components.test.js test/w5-r1-refresh.test.js \
+  test/w5-r1-verify.test.js test/w5-r2-unified-pricing.test.js
 NODE_PATH="...": node scripts/validate-fast.cjs
 ```
 

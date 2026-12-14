@@ -493,7 +493,7 @@ test("all cloud cost paths keep Pi Copilot subscription rows at zero cost", () =
       );
       assert.match(
         source,
-        /ma\.totalCostUsd \+= foldTraeRowCost\(row, computeRowCost\(row\), evidence\);/,
+        /componentCostForRow\(\{ bucket: "", \.\.\.row \}/,
         `${name}: per-row cost must go through the TRAE fold`,
       );
     } else {
@@ -653,7 +653,7 @@ test("all cloud cost paths retain DeepSeek V4 peak/off-peak pricing tiers", () =
   const breakdown = readEdge("tokentracker-account-model-breakdown.ts");
   assert.match(
     breakdown,
-    /ma\.totalCostUsd \+= foldTraeRowCost\(row, computeRowCost\(row\), evidence\);/,
+    /componentCostForRow\(\{ bucket: "", \.\.\.row \}/,
     "model breakdown must price each pricing-tier row before collapsing models",
   );
 });

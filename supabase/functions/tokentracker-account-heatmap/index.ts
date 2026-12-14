@@ -5,6 +5,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -928,11 +929,7 @@ async function fetchTraeEvidence(
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("edition, model, hits, volume")
-        .eq("user_id", userId);
-      if (error) throw new Error(error.message);
+      const data = await readTraeEvidenceRows(client, userId);
       const state: TraeEvidenceState = {};
       for (const row of (data ?? []) as Array<{ edition: string; model: string; hits: number | string; volume: number | string }>) {
         const edition = String(row.edition || "");
@@ -968,11 +965,7 @@ async function fetchTraeEvidence(
       }
       return state;
     } catch (error) {
-      const stale = evidenceCache.get(evidenceKey);
-      if (stale && Date.now() - stale.fetchedAt < COMPACT_STALE_IF_ERROR_MS) return stale.value;
-      // Missing evidence must never fail the request: rows stay at the ceiling.
-      console.error("trae evidence fetch failed", (error as Error).message);
-      return {};
+      throw new Error(`TRAE evidence read failed: ${(error as Error).message}`);
     }
   })().finally(() => evidenceInFlight.delete(evidenceKey));
   evidenceInFlight.set(evidenceKey, pending);
@@ -1128,6 +1121,16 @@ async function fetchDayCosts(
       });
       if (error) throw new Error(error.message);
       const evidence = await fetchTraeEvidence(client, userId);
+      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso, toIso,
+        trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
+      }));
+      const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso, toIso, trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
+      }), true);
+      const deps = { computeRowCost, getRowPricing };
       const byDay = new Map<string, number>();
       // Row construction mirrors the daily endpoint's dim loop byte for byte:
       // computeRowCost is linear in every token column, so summing the dims per
@@ -1147,7 +1150,14 @@ async function fetchDayCosts(
           total_tokens: 0,
           conversations: 0,
         };
-        byDay.set(day, (byDay.get(day) || 0) + foldTraeRowCost(row, computeRowCost(row), evidence));
+        const sourceLower = String(row.source || "").toLowerCase();
+        const reportedKey = componentKey(row.bucket, row.source, row.model, row.pricing_tier);
+        const cost = sourceLower === "trae" || sourceLower === "trae-cn"
+          ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
+          : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
+            ? (reported.get(reportedKey) ?? computeRowCost(row))
+            : computeRowCost(row);
+        byDay.set(day, (byDay.get(day) || 0) + cost);
       }
       dayCostCache.set(cacheKey, { fetchedAt: Date.now(), value: byDay });
       if (dayCostCache.size > 64) {

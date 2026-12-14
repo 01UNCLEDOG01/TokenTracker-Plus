@@ -31,6 +31,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1162,11 +1163,7 @@ async function fetchTraeEvidence(
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("edition, model, hits, volume")
-        .eq("user_id", userId);
-      if (error) throw new Error(error.message);
+      const data = await readTraeEvidenceRows(client, userId);
       const state: TraeEvidenceState = {};
       for (const row of (data ?? []) as Array<{ edition: string; model: string; hits: number | string; volume: number | string }>) {
         const edition = String(row.edition || "");
@@ -1202,11 +1199,9 @@ async function fetchTraeEvidence(
       }
       return state;
     } catch (error) {
-      const stale = evidenceCache.get(evidenceKey);
-      if (stale && Date.now() - stale.fetchedAt < COMPACT_STALE_IF_ERROR_MS) return stale.value;
-      // Missing evidence must never fail the request: rows stay at the ceiling.
-      console.error("trae evidence fetch failed", (error as Error).message);
-      return {};
+      // W5-R2: a partial/empty evidence pool must never be published as a
+      // complete accurate amount. Fail closed instead of dropping to ceiling.
+      throw new Error(`TRAE evidence read failed: ${(error as Error).message}`);
     }
   })().finally(() => evidenceInFlight.delete(evidenceKey));
   evidenceInFlight.set(evidenceKey, pending);
@@ -1377,10 +1372,34 @@ export default async function (req: Request): Promise<Response> {
   // the ceiling-priced trae-cn share was $6,003 of a $10,292 total). Missing
   // evidence keeps the ceiling — never fail the request over it.
   const evidence = await fetchTraeEvidence(client, userId);
+  // W5-R2: account pages consume the same restricted per-hour components as
+  // the leaderboard, so the 50% gate and Math.min clamp stay at row grain.
+  const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
+    userId,
+    deviceId: requestedDeviceId,
+    fromIso: rollingStart,
+    toIso: rollingEndNext.toISOString(),
+    trunc: "day",
+    tz,
+    offsetMinutes: tzOffsetMinutes,
+  }), from, to));
+  const reportedParams = {
+    userId, deviceId: requestedDeviceId, fromIso: rollingStart,
+    toIso: rollingEndNext.toISOString(), trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
+  };
+  const reported = reportedCostsByKey(
+    componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
+  const deps = { computeRowCost, getRowPricing };
   let totalCost = 0;
   for (const dim of compact.cost_dims) {
     const row = dimToRow(dim);
-    totalCost += foldTraeRowCost(row, computeRowCost(row), evidence);
+    const source = String(row.source || "").toLowerCase();
+    const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
+    totalCost += source === "trae" || source === "trae-cn"
+      ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false, checkTotalTokens: false })
+      : AUTHORITATIVE_COST_SOURCES.has(source)
+        ? (reported.get(dimKey) ?? computeRowCost(row))
+        : computeRowCost(row);
   }
 
   const totals = {

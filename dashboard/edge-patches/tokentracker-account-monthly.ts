@@ -4,6 +4,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -929,11 +930,7 @@ async function fetchTraeEvidence(
   if (existing) return existing;
   const pending = (async () => {
     try {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("edition, model, hits, volume")
-        .eq("user_id", userId);
-      if (error) throw new Error(error.message);
+      const data = await readTraeEvidenceRows(client, userId);
       const state: TraeEvidenceState = {};
       for (const row of (data ?? []) as Array<{ edition: string; model: string; hits: number | string; volume: number | string }>) {
         const edition = String(row.edition || "");
@@ -969,11 +966,7 @@ async function fetchTraeEvidence(
       }
       return state;
     } catch (error) {
-      const stale = evidenceCache.get(evidenceKey);
-      if (stale && Date.now() - stale.fetchedAt < COMPACT_STALE_IF_ERROR_MS) return stale.value;
-      // Missing evidence must never fail the request: rows stay at the ceiling.
-      console.error("trae evidence fetch failed", (error as Error).message);
-      return {};
+      throw new Error(`TRAE evidence read failed: ${(error as Error).message}`);
     }
   })().finally(() => evidenceInFlight.delete(evidenceKey));
   evidenceInFlight.set(evidenceKey, pending);
@@ -1139,6 +1132,17 @@ export default async function (req: Request): Promise<Response> {
   }
 
   const evidence = await fetchTraeEvidence(client, userId);
+  const components = componentsByKey(await fetchAccountPricingComponents(client, {
+    userId, deviceId: requestedDeviceId,
+    fromIso: rangeStart, toIso: rangeEnd,
+    trunc: "month", tz: null, offsetMinutes: null,
+  }));
+  const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+    userId, deviceId: requestedDeviceId,
+    fromIso: rangeStart, toIso: rangeEnd,
+    trunc: "month", tz: null, offsetMinutes: null,
+  }), true);
+  const deps = { computeRowCost, getRowPricing };
 
   const byMonth = new Map<string, {
     month: string;
@@ -1184,7 +1188,13 @@ export default async function (req: Request): Promise<Response> {
     a.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
     a.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
     a.conversation_count += Number(row.conversations) || 0;
-    a.total_cost_usd += foldTraeRowCost(row as any, computeRowCost(row), evidence);
+    const sourceLower = String(row.source || "").toLowerCase();
+    const reportedKey = componentKey(row.bucket, row.source, row.model, row.pricing_tier);
+    a.total_cost_usd += sourceLower === "trae" || sourceLower === "trae-cn"
+      ? componentCostForRow(row, evidence, components, deps)
+      : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
+        ? (reported.get(reportedKey) ?? computeRowCost(row))
+        : computeRowCost(row);
     const mdl = String(row.model || "unknown");
     a.models[mdl] = (a.models[mdl] || 0) + tt;
   }

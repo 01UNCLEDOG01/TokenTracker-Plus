@@ -41,7 +41,8 @@
 | W5-R1 | 分量非线性/覆盖/分片/真实 refresh 整改 | 完成（候选） | [21](./21-W5R1-review-remediation.md) |
 | W5-R1-CLOSE | 设备门禁/夹具/异常路径收口 | 完成（最终候选，含 UNVERIFIED） | [22](./22-W5R1-CLOSE.md) |
 | 交接 | START-HERE + Business 指令原文 | 完成 | [START-HERE](./START-HERE.md) [23](./23-Business-W5R1-CLOSE-instruction.md) |
-| W5-R1-VERIFY | V01–V10、并发/原子反例、定向回归 | 隔离端到端完成；待 Business 审查 | [24 正式合同](./24-Business-W5R1-VERIFY-instruction.md) [25 证据](./25-W5R1-VERIFY-evidence.md) |
+| W5-R1-VERIFY | V01–V10、并发/原子反例、定向回归 | Business 已验收结项 | [24 正式合同](./24-Business-W5R1-VERIFY-instruction.md) [25 证据](./25-W5R1-VERIFY-evidence.md) |
+| W5-R2 | 账号/详情/自托管统一计价 | 完成候选，待 Business 审查 | [26 入口调查](./26-W5R2-R2A-entry-audit.md) [27 验收证据](./27-W5R2-acceptance.md) |
 | W6 | 历史 rollup 与缓存一致性 | 待开始 | — |
 | W7 | 完整测试与门禁 | 待开始 | — |
 | W8 | 验收标准核对 | 待开始 | — |
@@ -54,7 +55,7 @@
 
 ## 当前状态
 
-**W5-R1 VERIFIED（隔离端到端）— READY FOR W5-R2 REVIEW；附 V07 正式服务上限证据缺口与两个 P0 发布阻塞，待 Business 独立裁定。**
+**W5-R2 CANDIDATE READY FOR BUSINESS REVIEW**。W5-R1 已结项；两个 P0 发布阻塞完整保留；V07 正式服务上限仍为发布前必查项。
 
 设备覆盖校验前移到快照写入前，账号分量反向覆盖检查；夹具支持 1000 行分页与 DELETE；真实 refresh E2E 验证账号/设备金额与重复刷新。定向 79/79、回归 62/62、安装器 22/22、validate 11/11。C01 失败注入、C02 51 用户/多页、C03 历史部分覆盖/失败路径/month/total/并发修订仍未验证；原子发布未实现。
 
