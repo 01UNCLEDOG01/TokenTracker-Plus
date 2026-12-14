@@ -13,6 +13,7 @@ vi.mock("../ui/achievements/SteamAchievementToast.jsx", () => ({
 vi.mock("../lib/copy", () => ({ copy: (key) => key }));
 
 const BADGE_KEY = "tokentracker:achievement_tiers";
+const THRESHOLDS_KEY = "tokentracker:achievement_thresholds";
 const TITLE_KEY = "tokentracker:title_resonance_tiers";
 
 describe("achievement notification artwork", () => {
@@ -102,7 +103,7 @@ describe("achievement notification artwork", () => {
     getLocalAchievements.mockResolvedValue({ achievements: [{ id: "kill_line", tier: 0 }] });
     await pollAchievements();
 
-    getLocalAchievements.mockResolvedValue({ achievements: [{ id: "kill_line", tier: 2 }] });
+    getLocalAchievements.mockResolvedValue({ achievements: [{ id: "kill_line", tier: 2, thresholds: [50, 60, 70, 80] }] });
     await pollAchievements();
 
     expect(triggerAchievementNotification).toHaveBeenCalledTimes(2);
@@ -116,6 +117,7 @@ describe("achievement notification artwork", () => {
     // Once unlocked, always unlocked: the page must not show a revoked badge
     // just because the live replay (share dilution, re-priced cost …) dipped.
     localStorage.setItem(BADGE_KEY, JSON.stringify({ kill_line: 2 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({ kill_line: "50/60/70/80" }));
     getLocalAchievements.mockResolvedValue({
       achievements: [{ id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80], next_threshold: 60 }],
     });
@@ -149,6 +151,7 @@ describe("achievement notification artwork", () => {
 
   it("floors to diamond without a next threshold", async () => {
     localStorage.setItem(BADGE_KEY, JSON.stringify({ kill_line: 4 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({ kill_line: "50/60/70/80" }));
     getLocalAchievements.mockResolvedValue({
       achievements: [{ id: "kill_line", tier: 2, thresholds: [50, 60, 70, 80], next_threshold: 70 }],
     });
@@ -173,6 +176,7 @@ describe("achievement notification artwork", () => {
 
   it("applies the high-water mark to an existing cache before the first response", () => {
     localStorage.setItem(BADGE_KEY, JSON.stringify({ kill_line: 2 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({ kill_line: "50/60/70/80" }));
     localStorage.setItem("tokentracker:cached_achievements", JSON.stringify([
       { id: "kill_line", tier: 0, metric_value: 20, thresholds: [50, 60, 70, 80], next_threshold: 50 },
     ]));
@@ -245,6 +249,7 @@ describe("achievement notification artwork", () => {
 
 describe("local scope view (成就页「本机」页签)", () => {
   const LOCAL_BADGE_KEY = "tokentracker:achievement_tiers_local";
+  const LOCAL_THRESHOLDS_KEY = "tokentracker:achievement_thresholds_local";
   const LOCAL_CACHE_KEY = "tokentracker:cached_achievements_local";
 
   beforeEach(() => {
@@ -318,7 +323,7 @@ describe("local scope view (成就页「本机」页签)", () => {
   it("keeps its own high-water mark, separate from the union's", async () => {
     // The union wall saw diamond (another device); this device only earned silver.
     localStorage.setItem(BADGE_KEY, JSON.stringify({ kill_line: 4 }));
-    getLocalAchievements.mockResolvedValue({ achievements: [{ id: "kill_line", tier: 2 }] });
+    getLocalAchievements.mockResolvedValue({ achievements: [{ id: "kill_line", tier: 2, thresholds: [50, 60, 70, 80] }] });
 
     expect((await pollLocalAchievements())[0].tier).toBe(2);
     expect(JSON.parse(localStorage.getItem(LOCAL_BADGE_KEY)).kill_line).toBe(2);
@@ -347,6 +352,7 @@ describe("local scope view (成就页「本机」页签)", () => {
 
   it("paints from the local cache before the first response", () => {
     localStorage.setItem(LOCAL_BADGE_KEY, JSON.stringify({ kill_line: 2 }));
+    localStorage.setItem(LOCAL_THRESHOLDS_KEY, JSON.stringify({ kill_line: "50/60/70/80" }));
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify([
       { id: "kill_line", tier: 1, metric_value: 20, thresholds: [50, 60, 70, 80], next_threshold: 60 },
     ]));
@@ -356,5 +362,169 @@ describe("local scope view (成就页「本机」页签)", () => {
 
     expect(result.current.achievements[0]).toMatchObject({ tier: 2, metric_value: 20, next_threshold: 70 });
     unmount();
+  });
+});
+
+
+describe("per-badge threshold versioning (门槛变更失效重算)", () => {
+  const LOCAL_BADGE_KEY = "tokentracker:achievement_tiers_local";
+  const LOCAL_THRESHOLDS_KEY = "tokentracker:achievement_thresholds_local";
+  const LOCAL_CACHE_KEY = "tokentracker:cached_achievements_local";
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  it("drops legacy signature-less high-water marks on upgrade without replaying toasts", async () => {
+    localStorage.setItem(BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4, token_titan: 4 }));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        {
+          id: "tianyi_stargazer",
+          tier: 3,
+          thresholds: [1e6, 1e8, 1e9, 1e10],
+          next_threshold: 1e10,
+        },
+        {
+          id: "token_titan",
+          tier: 4,
+          thresholds: [1e7, 1e8, 1e9, 1e10],
+          next_threshold: null,
+        },
+      ],
+    });
+
+    const result = await pollAchievements();
+
+    expect(result.find((b) => b.id === "tianyi_stargazer")).toMatchObject({ tier: 3, next_threshold: 1e10 });
+    expect(result.find((b) => b.id === "token_titan")).toMatchObject({ tier: 4, next_threshold: null });
+    expect(triggerAchievementNotification).not.toHaveBeenCalled();
+
+    const storedTiers = JSON.parse(localStorage.getItem(BADGE_KEY));
+    expect(storedTiers).toEqual({ tianyi_stargazer: 3, token_titan: 4 });
+    expect(storedTiers.__thresholds).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem(THRESHOLDS_KEY))).toEqual({
+      tianyi_stargazer: "1000000/100000000/1000000000/10000000000",
+      token_titan: "10000000/100000000/1000000000/10000000000",
+    });
+  });
+
+  it("invalidates only the badge whose ladder changed while keeping unchanged badges floored", async () => {
+    localStorage.setItem(BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4, kill_line: 2 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({
+      tianyi_stargazer: "1000000/10000000/100000000/1000000000",
+      kill_line: "50/60/70/80",
+    }));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        { id: "tianyi_stargazer", tier: 3, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: 1e10 },
+        { id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80], next_threshold: 60 },
+      ],
+    });
+
+    const result = await pollAchievements();
+
+    expect(result.find((b) => b.id === "tianyi_stargazer")).toMatchObject({ tier: 3, next_threshold: 1e10 });
+    expect(result.find((b) => b.id === "kill_line")).toMatchObject({ tier: 2, next_threshold: 70 });
+    expect(JSON.parse(localStorage.getItem(BADGE_KEY))).toEqual({ tianyi_stargazer: 3, kill_line: 2 });
+    expect(triggerAchievementNotification).not.toHaveBeenCalled();
+  });
+
+  it("prevents a stale cached snapshot with old thresholds from resurrecting a dropped tier", async () => {
+    localStorage.setItem(BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({
+      tianyi_stargazer: "1000000/10000000/100000000/1000000000",
+    }));
+    localStorage.setItem("tokentracker:cached_achievements", JSON.stringify([
+      { id: "tianyi_stargazer", tier: 4, thresholds: [1e6, 1e7, 1e8, 1e9], next_threshold: null },
+    ]));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        { id: "tianyi_stargazer", tier: 3, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: 1e10 },
+      ],
+    });
+
+    const result = await pollAchievements();
+    expect(result[0]).toMatchObject({ tier: 3, next_threshold: 1e10 });
+    expect(JSON.parse(localStorage.getItem(BADGE_KEY)).tianyi_stargazer).toBe(3);
+
+    // Also test when BADGE_KEY is absent (WKWebView seed path)
+    localStorage.removeItem(BADGE_KEY);
+    localStorage.removeItem(THRESHOLDS_KEY);
+    localStorage.setItem("tokentracker:cached_achievements", JSON.stringify([
+      { id: "tianyi_stargazer", tier: 4, thresholds: [1e6, 1e7, 1e8, 1e9], next_threshold: null },
+    ]));
+    const result2 = await pollAchievements();
+    expect(result2[0]).toMatchObject({ tier: 3, next_threshold: 1e10 });
+  });
+
+  it("fires a real diamond toast later when the badge earns the raised threshold", async () => {
+    localStorage.setItem(BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({
+      tianyi_stargazer: "1000000/10000000/100000000/1000000000",
+    }));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        { id: "tianyi_stargazer", tier: 3, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: 1e10 },
+      ],
+    });
+    await pollAchievements();
+    expect(triggerAchievementNotification).not.toHaveBeenCalled();
+
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        { id: "tianyi_stargazer", tier: 4, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: null },
+      ],
+    });
+    await pollAchievements();
+    expect(triggerAchievementNotification).toHaveBeenCalledTimes(1);
+    expect(triggerAchievementNotification).toHaveBeenCalledWith(expect.objectContaining({
+      badge: expect.objectContaining({ id: "tianyi_stargazer" }),
+      tier: 4,
+      isTierUp: true,
+    }));
+  });
+
+  it("does not floor the first-paint cache with a stale high-water mark from an older ladder", () => {
+    localStorage.setItem(BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4 }));
+    localStorage.setItem(THRESHOLDS_KEY, JSON.stringify({
+      tianyi_stargazer: "1000000/10000000/100000000/1000000000",
+    }));
+    localStorage.setItem("tokentracker:cached_achievements", JSON.stringify([
+      { id: "tianyi_stargazer", tier: 3, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: 1e10 },
+    ]));
+    getLocalAchievements.mockReturnValue(new Promise(() => {}));
+
+    const { result, unmount } = renderHook(() => useAchievements());
+    expect(result.current.status).toBe("ready");
+    expect(result.current.achievements[0]).toMatchObject({ tier: 3, next_threshold: 1e10 });
+    unmount();
+  });
+
+  it("applies the same per-badge threshold versioning to pollLocalAchievements", async () => {
+    localStorage.setItem(LOCAL_BADGE_KEY, JSON.stringify({ tianyi_stargazer: 4, kill_line: 2 }));
+    localStorage.setItem(LOCAL_THRESHOLDS_KEY, JSON.stringify({
+      tianyi_stargazer: "1000000/10000000/100000000/1000000000",
+      kill_line: "50/60/70/80",
+    }));
+    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify([
+      { id: "tianyi_stargazer", tier: 4, thresholds: [1e6, 1e7, 1e8, 1e9], next_threshold: null },
+    ]));
+    getLocalAchievements.mockResolvedValue({
+      achievements: [
+        { id: "tianyi_stargazer", tier: 3, thresholds: [1e6, 1e8, 1e9, 1e10], next_threshold: 1e10 },
+        { id: "kill_line", tier: 1, thresholds: [50, 60, 70, 80], next_threshold: 60 },
+      ],
+    });
+
+    const result = await pollLocalAchievements();
+    expect(result.find((b) => b.id === "tianyi_stargazer")).toMatchObject({ tier: 3, next_threshold: 1e10 });
+    expect(result.find((b) => b.id === "kill_line")).toMatchObject({ tier: 2, next_threshold: 70 });
+    expect(JSON.parse(localStorage.getItem(LOCAL_BADGE_KEY))).toEqual({ tianyi_stargazer: 3, kill_line: 2 });
+    expect(JSON.parse(localStorage.getItem(LOCAL_THRESHOLDS_KEY))).toEqual({
+      tianyi_stargazer: "1000000/100000000/1000000000/10000000000",
+      kill_line: "50/60/70/80",
+    });
   });
 });

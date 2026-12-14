@@ -7,20 +7,26 @@ import { TITLES_REGISTRY, getTitleResonance } from "../ui/achievements/title-reg
 import { copy } from "../lib/copy";
 
 const TIERS_STORAGE_KEY = "tokentracker:achievement_tiers";
+const THRESHOLDS_STORAGE_KEY = "tokentracker:achievement_thresholds";
 const TITLE_RESONANCE_STORAGE_KEY = "tokentracker:title_resonance_tiers";
 const ACHIEVEMENTS_CACHE_KEY = "tokentracker:cached_achievements";
 // 成就页「本机」页签的独立存储：水位与首屏缓存各一套，云端并集抬过的等级
 // 绝不能漏进本机视图（新 key 从空起步，无旧形状要迁移）。
 const LOCAL_TIERS_STORAGE_KEY = "tokentracker:achievement_tiers_local";
+const LOCAL_THRESHOLDS_STORAGE_KEY = "tokentracker:achievement_thresholds_local";
 const LOCAL_ACHIEVEMENTS_CACHE_KEY = "tokentracker:cached_achievements_local";
 
-function getCachedAchievements(cacheKey = ACHIEVEMENTS_CACHE_KEY, tiersKey = TIERS_STORAGE_KEY) {
+function getCachedAchievements(
+  cacheKey = ACHIEVEMENTS_CACHE_KEY,
+  tiersKey = TIERS_STORAGE_KEY,
+  thresholdsKey = THRESHOLDS_STORAGE_KEY,
+) {
   try {
     const raw = localStorage.getItem(cacheKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return floorAchievementsAtHighWater({ achievements: parsed }, tiersKey, cacheKey);
+      return floorAchievementsAtHighWater({ achievements: parsed }, tiersKey, cacheKey, thresholdsKey);
     }
   } catch {
     // ignore
@@ -28,51 +34,107 @@ function getCachedAchievements(cacheKey = ACHIEVEMENTS_CACHE_KEY, tiersKey = TIE
   return null;
 }
 
-function readHighWaterTiers(tiersKey = TIERS_STORAGE_KEY, cacheKey = ACHIEVEMENTS_CACHE_KEY) {
-  let stored = null;
+/**
+ * Per-badge threshold signature used to detect when a badge's ladder changed.
+ *
+ * The server returns each badge's own thresholds, so storing the joined ladder
+ * per badge in a companion key lets us invalidate only the badges whose ladder
+ * changed (and legacy marks that predate threshold signatures) without
+ * polluting tokentracker:achievement_tiers for other readers.
+ */
+function thresholdsSignature(thresholds) {
+  if (!Array.isArray(thresholds) || thresholds.length === 0) return null;
+  return thresholds.join("/");
+}
+
+function readStoredTiers(tiersKey) {
   try {
     const raw = localStorage.getItem(tiersKey);
     const parsed = raw ? JSON.parse(raw) : null;
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      stored = Object.fromEntries(Object.entries(parsed).filter(([, tier]) =>
+      return Object.fromEntries(Object.entries(parsed).filter(([, tier]) =>
         Number.isInteger(tier) && tier >= 0 && tier <= 4,
       ));
     }
   } catch {
     // ignore
   }
+  return null;
+}
+
+function readStoredThresholds(thresholdsKey) {
+  try {
+    const raw = localStorage.getItem(thresholdsKey);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return Object.fromEntries(Object.entries(parsed).filter(([, sig]) =>
+        typeof sig === "string" && sig.length > 0,
+      ));
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function readHighWaterTiers(
+  tiersKey = TIERS_STORAGE_KEY,
+  cacheKey = ACHIEVEMENTS_CACHE_KEY,
+  thresholdsKey = THRESHOLDS_STORAGE_KEY,
+  achievements = [],
+) {
+  const liveSigs = new Map();
+  for (const badge of achievements || []) {
+    if (!badge?.id) continue;
+    const sig = thresholdsSignature(badge.thresholds);
+    if (sig) liveSigs.set(badge.id, sig);
+  }
+
+  const rawTiers = readStoredTiers(tiersKey);
+  const storedThresholds = readStoredThresholds(thresholdsKey);
+  let validFloor = null;
+
+  if (rawTiers) {
+    validFloor = {};
+    for (const [id, tier] of Object.entries(rawTiers)) {
+      const liveSig = liveSigs.get(id) ?? null;
+      if (liveSig === null || (storedThresholds && storedThresholds[id] === liveSig)) {
+        validFloor[id] = tier;
+      }
+    }
+  }
+
   // WKWebView can retain the achievement snapshot while its separate
   // high-water key is missing after an upgrade/storage reset. Seed the floor
   // from that snapshot before the first live poll, or the first dip becomes
-  // the new (lower) high-water mark.
+  // the new (lower) high-water mark — but only when the cached badge's
+  // threshold signature still matches the live ladder.
   try {
     const raw = localStorage.getItem(cacheKey);
     const cached = raw ? JSON.parse(raw) : null;
     if (Array.isArray(cached)) {
-      stored ||= {};
       for (const badge of cached) {
         const tier = Number(badge?.tier);
         if (!badge?.id || !Number.isInteger(tier) || tier < 0 || tier > 4) continue;
-        stored[badge.id] = Math.max(stored[badge.id] || 0, tier);
+        const liveSig = liveSigs.get(badge.id) ?? null;
+        const cachedSig = thresholdsSignature(badge.thresholds);
+        const canSeed = liveSig === null || (
+          cachedSig === liveSig
+          && (rawTiers === null || (storedThresholds && storedThresholds[badge.id] === liveSig))
+        );
+        if (!canSeed) continue;
+        validFloor ||= {};
+        validFloor[badge.id] = Math.max(validFloor[badge.id] || 0, tier);
       }
     }
   } catch {
     // ignore
   }
-  return stored;
+
+  return validFloor;
 }
 
-// Once unlocked, always unlocked. The server recomputes every badge from the
-// live queue on each poll, so share badges (kill_line / heart_model) and
-// re-priced cost badges legitimately dip below a tier the user has already
-// seen. The 2026-10-27 high-water mark only stopped toasts from re-firing;
-// the page still rendered the dipped reading, which looked like a revoked
-// achievement. Floor every displayed tier at the best tier this browser has
-// ever observed — toasts stay honest because max(live, highWater) > highWater
-// is exactly "the live reading climbed above the mark".
-function floorAchievementsAtHighWater(data, tiersKey = TIERS_STORAGE_KEY, cacheKey = ACHIEVEMENTS_CACHE_KEY) {
-  const achievements = Array.isArray(data?.achievements) ? data.achievements : [];
-  const prevTiers = readHighWaterTiers(tiersKey, cacheKey);
+function applyHighWaterFloor(achievements, prevTiers) {
   if (!prevTiers) return achievements;
   return achievements.map((badge) => {
     if (!badge?.id) return badge;
@@ -91,20 +153,66 @@ function floorAchievementsAtHighWater(data, tiersKey = TIERS_STORAGE_KEY, cacheK
   });
 }
 
+// Once unlocked, always unlocked. The server recomputes every badge from the
+// live queue on each poll, so share badges (kill_line / heart_model) and
+// re-priced cost badges legitimately dip below a tier the user has already
+// seen. The 2026-10-27 high-water mark only stopped toasts from re-firing;
+// the page still rendered the dipped reading, which looked like a revoked
+// achievement. Floor every displayed tier at the best tier this browser has
+// ever observed — toasts stay honest because max(live, highWater) > highWater
+// is exactly "the live reading climbed above the mark".
+function floorAchievementsAtHighWater(
+  data,
+  tiersKey = TIERS_STORAGE_KEY,
+  cacheKey = ACHIEVEMENTS_CACHE_KEY,
+  thresholdsKey = THRESHOLDS_STORAGE_KEY,
+) {
+  const achievements = Array.isArray(data?.achievements) ? data.achievements : [];
+  const prevTiers = readHighWaterTiers(tiersKey, cacheKey, thresholdsKey, achievements);
+  return applyHighWaterFloor(achievements, prevTiers);
+}
+
+function writeThresholdsSnapshot(thresholdsKey, achievements) {
+  const existing = readStoredThresholds(thresholdsKey) || {};
+  const next = { ...existing };
+  let count = Object.keys(next).length;
+  for (const b of achievements || []) {
+    if (!b?.id) continue;
+    const sig = thresholdsSignature(b.thresholds);
+    if (sig) {
+      if (!(b.id in next)) count += 1;
+      next[b.id] = sig;
+    }
+  }
+  if (count > 0) {
+    localStorage.setItem(thresholdsKey, JSON.stringify(next));
+  }
+}
+
 /**
  * Poll local achievements, evaluate progression and trigger toasts on unlocks/tier-ups.
  */
 export async function pollAchievements({ timeZone } = {}) {
   const tz = timeZone || getBrowserTimeZone();
   const data = await getLocalAchievements({ timeZone: tz, tzOffsetMinutes: getBrowserTimeZoneOffsetMinutes() });
-  const achievements = floorAchievementsAtHighWater(data, TIERS_STORAGE_KEY, ACHIEVEMENTS_CACHE_KEY);
+  const rawAchievements = Array.isArray(data?.achievements) ? data.achievements : [];
+  const floorTiers = readHighWaterTiers(
+    TIERS_STORAGE_KEY,
+    ACHIEVEMENTS_CACHE_KEY,
+    THRESHOLDS_STORAGE_KEY,
+    rawAchievements,
+  );
+  const achievements = applyHighWaterFloor(rawAchievements, floorTiers);
 
   try {
-    const prevTiers = readHighWaterTiers(TIERS_STORAGE_KEY, ACHIEVEMENTS_CACHE_KEY);
+    const rawObservedTiers = readStoredTiers(TIERS_STORAGE_KEY);
+    const hasObservedBaseline = Boolean(rawObservedTiers || floorTiers);
 
-    if (prevTiers) {
+    if (hasObservedBaseline) {
       for (const b of achievements) {
-        const oldTier = prevTiers[b.id] || 0;
+        // Keep rawObservedTiers in toast comparison so upgrading from legacy
+        // signature-less storage never replays toasts for already-unlocked badges.
+        const oldTier = Math.max(rawObservedTiers?.[b.id] || 0, floorTiers?.[b.id] || 0);
         const curTier = b.tier || 0;
         // remote_raised: the tier came from the account union (another device
         // earned it) — lift the wall silently. Toasts only fire for movement
@@ -128,9 +236,11 @@ export async function pollAchievements({ timeZone } = {}) {
     // when the underlying ratio moves, and storing the dipped value made every
     // rebound look like a fresh unlock. Apply the mark at read time for both
     // live responses and the first-paint cache; keep the cached snapshot raw.
+    // Only use floorTiers (validated against current thresholds) when writing so
+    // stale marks earned under an older ladder are overwritten cleanly.
     const highWaterTiers = {};
     for (const b of achievements) {
-      if (b && b.id) highWaterTiers[b.id] = Math.max(b.tier || 0, prevTiers?.[b.id] || 0);
+      if (b && b.id) highWaterTiers[b.id] = Math.max(b.tier || 0, floorTiers?.[b.id] || 0);
     }
     const previousTitles = JSON.parse(localStorage.getItem(TITLE_RESONANCE_STORAGE_KEY) || "null");
     const badgeMap = new Map(achievements.map((badge) => [badge.id, { id: badge.id, tier: badge.tier || 0 }]));
@@ -139,7 +249,9 @@ export async function pollAchievements({ timeZone } = {}) {
     // silently, exactly like the badges that feed it.
     const toastBadgeMap = new Map(achievements.map((badge) => [badge.id, {
       id: badge.id,
-      tier: badge.remote_raised ? Math.max(badge.local_tier || 0, prevTiers?.[badge.id] || 0) : (badge.tier || 0),
+      tier: badge.remote_raised
+        ? Math.max(badge.local_tier || 0, rawObservedTiers?.[badge.id] || 0, floorTiers?.[badge.id] || 0)
+        : (badge.tier || 0),
     }]));
     const currentTitleTiers = {};
     for (const title of TITLES_REGISTRY) {
@@ -170,6 +282,7 @@ export async function pollAchievements({ timeZone } = {}) {
     }
     localStorage.setItem(TITLE_RESONANCE_STORAGE_KEY, JSON.stringify(currentTitleTiers));
     localStorage.setItem(TIERS_STORAGE_KEY, JSON.stringify(highWaterTiers));
+    writeThresholdsSnapshot(THRESHOLDS_STORAGE_KEY, rawAchievements);
     localStorage.setItem(ACHIEVEMENTS_CACHE_KEY, JSON.stringify(data.achievements));
   } catch {
     // Safe handling for storage restrictions
@@ -216,18 +329,20 @@ export async function pollLocalAchievements({ timeZone } = {}) {
   // answering the union for as long as the hot-mirror window lasts, and the
   // next mount paints this cache before the fetch resolves.
   const downgraded = (Array.isArray(data?.achievements) ? data.achievements : []).map(downgradeMergedToLocal);
-  const achievements = floorAchievementsAtHighWater(
-    { achievements: downgraded },
+  const floorTiers = readHighWaterTiers(
     LOCAL_TIERS_STORAGE_KEY,
     LOCAL_ACHIEVEMENTS_CACHE_KEY,
+    LOCAL_THRESHOLDS_STORAGE_KEY,
+    downgraded,
   );
+  const achievements = applyHighWaterFloor(downgraded, floorTiers);
   try {
-    const prevTiers = readHighWaterTiers(LOCAL_TIERS_STORAGE_KEY, LOCAL_ACHIEVEMENTS_CACHE_KEY);
     const highWaterTiers = {};
     for (const b of achievements) {
-      if (b && b.id) highWaterTiers[b.id] = Math.max(b.tier || 0, prevTiers?.[b.id] || 0);
+      if (b && b.id) highWaterTiers[b.id] = Math.max(b.tier || 0, floorTiers?.[b.id] || 0);
     }
     localStorage.setItem(LOCAL_TIERS_STORAGE_KEY, JSON.stringify(highWaterTiers));
+    writeThresholdsSnapshot(LOCAL_THRESHOLDS_STORAGE_KEY, downgraded);
     localStorage.setItem(LOCAL_ACHIEVEMENTS_CACHE_KEY, JSON.stringify(downgraded));
   } catch {
     // Safe handling for storage restrictions
@@ -295,9 +410,9 @@ export function useAchievementWatcher({ intervalMs = 60000, enabled = true } = {
  * The poller owns everything beyond fetching: the union poller also fires
  * toasts and persists title resonance; the local poller only floors + caches.
  */
-function useAchievementsView({ enabled, poller, cacheKey, tiersKey }) {
+function useAchievementsView({ enabled, poller, cacheKey, tiersKey, thresholdsKey }) {
   const [state, setState] = useState(() => {
-    const cached = typeof window !== "undefined" ? getCachedAchievements(cacheKey, tiersKey) : null;
+    const cached = typeof window !== "undefined" ? getCachedAchievements(cacheKey, tiersKey, thresholdsKey) : null;
     if (cached) {
       return { status: "ready", achievements: cached, error: null };
     }
@@ -313,7 +428,7 @@ function useAchievementsView({ enabled, poller, cacheKey, tiersKey }) {
     let cancelled = false;
     setState((prev) => {
       if (prev.achievements.length > 0) return prev;
-      const cached = getCachedAchievements(cacheKey, tiersKey);
+      const cached = getCachedAchievements(cacheKey, tiersKey, thresholdsKey);
       return cached
         ? { status: "ready", achievements: cached, error: null }
         : { status: "loading", achievements: [], error: null };
@@ -338,7 +453,7 @@ function useAchievementsView({ enabled, poller, cacheKey, tiersKey }) {
     return () => {
       cancelled = true;
     };
-  }, [enabled, timeZone, poller, cacheKey, tiersKey]);
+  }, [enabled, timeZone, poller, cacheKey, tiersKey, thresholdsKey]);
 
   return state;
 }
@@ -353,6 +468,7 @@ export function useAchievements({ enabled = true } = {}) {
     poller: pollAchievements,
     cacheKey: ACHIEVEMENTS_CACHE_KEY,
     tiersKey: TIERS_STORAGE_KEY,
+    thresholdsKey: THRESHOLDS_STORAGE_KEY,
   });
 }
 
@@ -365,6 +481,7 @@ export function useLocalAchievements({ enabled = true } = {}) {
     poller: pollLocalAchievements,
     cacheKey: LOCAL_ACHIEVEMENTS_CACHE_KEY,
     tiersKey: LOCAL_TIERS_STORAGE_KEY,
+    thresholdsKey: LOCAL_THRESHOLDS_STORAGE_KEY,
   });
 }
 
