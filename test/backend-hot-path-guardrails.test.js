@@ -333,9 +333,14 @@ test("total leaderboard shards the model-granular response without changing pric
   assert.match(edgeSource, /TOTAL_USER_SHARDS\.slice\(shardIndex, shardIndex \+ 2\)\.map/u);
   assert.match(edgeSource, /"leaderboard_usage_compact_total_shard"/u);
   assert.match(edgeSource, /totalRows\.push\(\.\.\.decodeCompactLeaderboardUsage\(result\.data as CompactLeaderboardUsage\)\)/u);
+  assert.doesNotMatch(
+    edgeSource,
+    /row\.source\s*===\s*"trae-cn"\s*\?\s*0/u,
+    "sharded rows must not zero out TRAE CN instead of pricing it",
+  );
   assert.match(
     edgeSource,
-    /for \(const row of grouped\)[\s\S]*agg\.estimated_cost_usd \+= computeRowCost\(row\)/u,
+    /for \(const row of grouped\)[\s\S]*isTrae && component && coverageMatches\(row, component\)[\s\S]*\? component\.cost[\s\S]*: authoritative && reportedEntry[\s\S]*\? reportedCostForRow\(row, reportedEntry, \{ computeRowCost, getRowPricing \}\)[\s\S]*: computeRowCost\(row\)/u,
     "sharded rows must still use the canonical edge pricing function",
   );
 });
@@ -618,10 +623,20 @@ const TRAE_FOLD_FUNCTIONS = [
   "tokentracker-leaderboard-profile.ts",
 ];
 test("account pricing copies consult the TRAE evidence fold", () => {
+  const sharedEvidence = read("dashboard/edge-patches/_shared/account-pricing-components.ts");
+  assert.match(
+    sharedEvidence,
+    /\.from\("tokentracker_account_trae_evidence"\)/u,
+    "shared account pricing helper must read the evidence table",
+  );
   for (const file of TRAE_FOLD_FUNCTIONS) {
     const source = read(`dashboard/edge-patches/${file}`);
     assert.match(source, /function foldTraeRowCost\(/u, `${file} must carry the fold`);
-    assert.match(source, /tokentracker_account_trae_evidence/u, `${file} must read the evidence table`);
+    assert.match(
+      source,
+      /readTraeEvidenceRows\(client,\s*userId\)/u,
+      `${file} must read the evidence table via the shared helper`,
+    );
     assert.match(source, /cache_observed_input_tokens/u, `${file} must consume the coverage signal`);
   }
   // The ingest must store the coverage signal and pass the evidence through.

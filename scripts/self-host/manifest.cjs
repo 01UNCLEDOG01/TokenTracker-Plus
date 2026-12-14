@@ -222,6 +222,9 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     {id:"45-leaderboard-total-cut",sql:read("migrations/20261214130000_leaderboard-total-cut.sql")},
     // W6-B/C: additive historical pricing components + combined read.
     {id:"46-leaderboard-pricing-history",sql:read("migrations/20261214140000_leaderboard-pricing-history.sql")},
+    // W6-R: wire historical pricing components into refresh, fix boundaries,
+    // missing-raw completeness, device-less accounts, invalidation and advance.
+    {id:"47-leaderboard-pricing-history-integration",sql:read("migrations/20261214150000_leaderboard-pricing-history-integration.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

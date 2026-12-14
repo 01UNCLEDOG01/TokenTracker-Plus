@@ -239,6 +239,10 @@ async function fixture() {
       "supabase/migrations/20261213180000_leaderboard_canonical_usage.sql",
       "supabase/migrations/20261213190000_leaderboard_trae_coverage_and_cursor.sql",
       "supabase/migrations/20261213200000_leaderboard_pricing_components.sql",
+      "supabase/migrations/20261214120000_leaderboard_reported_costs.sql",
+      "supabase/migrations/20261214130000_leaderboard_total_cut.sql",
+      "supabase/migrations/20261214140000_leaderboard_pricing_history.sql",
+      "supabase/migrations/20261214150000_leaderboard_pricing_history_integration.sql",
     ];
     for(const file of files)await db.exec(await fs.readFile(path.join(root,file),"utf8"));
     await db.exec("GRANT USAGE ON SCHEMA public TO project_admin, service_role; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin;");

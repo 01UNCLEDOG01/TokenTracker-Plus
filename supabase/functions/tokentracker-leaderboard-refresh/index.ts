@@ -1130,7 +1130,7 @@ function buildReportedCostMaps(rows: ReportedCostRow[]) {
   const account = new Map<string, ReportedCostRow>();
   const device = new Map<string, ReportedCostRow>();
   for (const row of rows as any[]) {
-    const keys = pricingComponentKeys(row);
+    const keys = pricingComponentKeys(row, row.device_id || undefined);
     const existing = account.get(keys.account);
     if (!existing) account.set(keys.account, { ...row });
     else {
@@ -1745,6 +1745,28 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         });
         return json({ error: advanceErr.message }, 500);
       }
+    }
+
+    // W6-R: keep historical daily pricing components synced with closed days
+    // and automatically repair invalidated/revised closed days within a bounded
+    // 7-day budget before combined pricing components are read.
+    const { error: pricingAdvanceErr } = await client.database.rpc(
+      "leaderboard_pricing_daily_advance_v1",
+      { p_from: rangeStart, p_to: rangeEnd, p_max_days: 7 },
+    );
+    if (pricingAdvanceErr) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        from_day,
+        to_day,
+        stage: "pricing_history_advance",
+        error: pricingAdvanceErr.message,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({ error: pricingAdvanceErr.message, stage: "pricing_history_advance" }, 500);
     }
 
     const __t0 = Date.now();
