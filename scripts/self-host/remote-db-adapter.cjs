@@ -101,7 +101,7 @@ function openRemoteCliDb(remoteRef) {
     mode: "remote",
     remoteRef: ref,
     fingerprint,
-    async query(sql, params = []) {
+    async query(sql, params = [], options = {}) {
       const trimmed = sql.trim().replace(/;+\s*$/, "");
       const upper = trimmed.toUpperCase();
       if (upper === "BEGIN") {
@@ -123,9 +123,20 @@ function openRemoteCliDb(remoteRef) {
         bufferedWrites.push(bound);
         return { rows: [] };
       }
-      const isSelectOnly = /^(SELECT|WITH)\b/i.test(trimmed)
-        && !/\b(leaderboard_pricing_daily_rebuild_v1|leaderboard_rollup_daily_replace_v2)\b/i.test(trimmed);
-      return execRaw(bound, { readOnly: isSelectOnly });
+      const hasMutatingRpc = /\b(net\.|cron\.|cloud_|set_config|leaderboard_pricing_daily_rebuild_v1|leaderboard_rollup_daily_replace_v2|leaderboard_publish_snapshot_generation)\b/i.test(trimmed);
+      const isSelectOnly = options.readOnly !== false && /^(SELECT|WITH)\b/i.test(trimmed) && !hasMutatingRpc;
+      if (isSelectOnly) {
+        return execRaw(`BEGIN READ ONLY;\n${bound};\nCOMMIT;`, { readOnly: false });
+      }
+      return execRaw(bound, { readOnly: false });
+    },
+    async exec(sql) {
+      const trimmed = sql.trim().replace(/;+\s*$/, "");
+      if (bufferedWrites !== null && /^\s*SELECT\s+pg_advisory_xact_lock\b/i.test(trimmed)) {
+        bufferedWrites.push(trimmed);
+        return;
+      }
+      await adapter.query(sql);
     },
     async transaction(fn) {
       bufferedWrites = [];
