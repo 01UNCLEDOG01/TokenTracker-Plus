@@ -170,6 +170,9 @@ async function installStack(adminClient, track, withArchive) {
   );
   if (withArchive) {
     await runStep(manifest.read("migrations/20261005120000_cloud-usage-archive.sql"));
+  } else {
+    await adminClient.query("CREATE TABLE IF NOT EXISTS public.agentmeter_leaderboard_snapshots (user_id uuid, generated_at timestamptz NOT NULL DEFAULT clock_timestamp());");
+    await runStep(manifest.read("migrations/20261015120000_cloud-device-usage-reset.sql"));
   }
   for (const s of postSteps) await runStep(s.sql);
   await adminClient.query("GRANT USAGE ON SCHEMA public TO project_admin, service_role; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin, service_role; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin, service_role;");
@@ -371,9 +374,7 @@ async function main() {
       // Online-only DB: verify cloud_reset_device_usage serialization & lock barrier
       const rstUser = await seedUser(monitor, "w8a-reset", { dayOffset: 0 });
       await monitor.query("INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from,rebuilt_at) VALUES (1, $1::timestamptz, $2::date, now()) ON CONFLICT (id) DO NOTHING", [`${day}T00:00:00Z`, day]);
-      const machId = randomUUID();
-      await monitor.query("INSERT INTO public.tokentracker_cloud_machines(id,user_id,environment,label,machine_hash) VALUES ($1,$2,'live','m1',$3) ON CONFLICT DO NOTHING", [machId, rstUser.userId, randomUUID()]);
-      await monitor.query("INSERT INTO public.tokentracker_cloud_machine_aliases(user_id,environment,kind,alias,machine_id) VALUES ($1,'live','device',$2,$3)", [rstUser.userId, rstUser.deviceId, machId]);
+      await monitor.query("SELECT public.cloud_reconcile_machines($1, 'live')", [rstUser.userId]);
       const tokRst = (await connA.query("SELECT public.leaderboard_read_version_token(true) AS tok")).rows[0].tok;
       const genRst = await stageGen(connA, rstUser.userId, rstUser.deviceId, "week", day, day, 1000000, 0.27);
       await connB.query("BEGIN");
