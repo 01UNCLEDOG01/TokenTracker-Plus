@@ -70,6 +70,11 @@ function perksCountFromData() {
   return JSON.parse(body.slice(0, end + 1)).length;
 }
 
+function badgeCountFromCatalog() {
+  const source = fs.readFileSync(path.join(ROOT, "dashboard/src/ui/achievements/badge-catalog.js"), "utf8");
+  return [...source.matchAll(/id:\s*"([^"]+)"/g)].length;
+}
+
 // ── 本地硬校验（无网络依赖） ────────────────────────────────────────────────
 function checkLandingPage(toolCount) {
   const file = path.join(ROOT, "dashboard/index.html");
@@ -136,9 +141,9 @@ async function fetchAbout(token) {
   }
 }
 
-function checkAbout({ description, topics }, { toolCount, limitCount, perksCount }) {
+function checkAbout({ description, topics }, { toolCount, limitCount, perksCount, badgeCount }) {
   const problems = [];
-  const expectedNumbers = [toolCount, limitCount, perksCount];
+  const expectedNumbers = [toolCount, limitCount, perksCount, ...(badgeCount ? [badgeCount] : [])];
   for (const n of expectedNumbers) {
     if (!new RegExp(`\\b${n}\\b`).test(description)) {
       problems.push(`About description missing count ${n}`);
@@ -150,6 +155,14 @@ function checkAbout({ description, topics }, { toolCount, limitCount, perksCount
     .filter((n) => n !== toolCount);
   for (const n of new Set(staleToolCounts)) {
     problems.push(`About description carries stale tool count ${n} (expected ${toolCount})`);
+  }
+  if (badgeCount) {
+    const staleBadgeCounts = [...description.matchAll(/(\d+)\s*枚离线成就/g)]
+      .map((m) => Number(m[1]))
+      .filter((n) => n !== badgeCount);
+    for (const n of new Set(staleBadgeCounts)) {
+      problems.push(`About description carries stale badge count ${n} (expected ${badgeCount})`);
+    }
   }
   if (!/macos|mac os|& macos/i.test(description)) {
     problems.push("About description does not mention macOS (dual-platform since 2026-11-09)");
@@ -164,7 +177,8 @@ async function main() {
   const toolCount = toolCountFromInit();
   const limitCount = limitCountFromDashboard();
   const perksCount = perksCountFromData();
-  console.log(`[ABOUT-GATE] Code truth: ${toolCount} tools, ${limitCount} limits, ${perksCount} perks.`);
+  const badgeCount = badgeCountFromCatalog();
+  console.log(`[ABOUT-GATE] Code truth: ${toolCount} tools, ${limitCount} limits, ${perksCount} perks, ${badgeCount} badges.`);
 
   let failed = false;
 
@@ -185,7 +199,7 @@ async function main() {
     // 断网/限流：WARN 放行——本地门禁不能被网络卡死（假红纪律）。
     console.warn(`[ABOUT-GATE] WARN GitHub About not checked (${about.degraded}${token ? "" : ", no token"}) — fix locally with: PATCH /repos/.../description`);
   } else {
-    const problems = checkAbout(about, { toolCount, limitCount, perksCount });
+    const problems = checkAbout(about, { toolCount, limitCount, perksCount, badgeCount });
     for (const p of problems) {
       console.error(`[ABOUT-GATE] FAIL GitHub About: ${p}`);
       failed = true;

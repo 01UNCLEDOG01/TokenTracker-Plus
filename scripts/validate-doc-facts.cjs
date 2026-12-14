@@ -25,6 +25,29 @@ const badgeCatalog = read("dashboard/src/ui/achievements/badge-catalog.js");
 const badgeIds = [...badgeCatalog.matchAll(/\{\s*id:\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
 const registry = read("dashboard/src/ui/achievements/title-registry.js");
 const titleIds = [...registry.matchAll(/\{\s*id:\s*"([a-z0-9_]+)",\s*difficulty:/g)].map((m) => m[1]);
+function readPerkCount() {
+  try {
+    const { PERK_PROVIDERS } = require(path.join(ROOT, "dashboard/src/data/perksData.js"));
+    if (Array.isArray(PERK_PROVIDERS)) return PERK_PROVIDERS.length;
+  } catch { /* fallback to bracket scan */ }
+  const source = read("dashboard/src/data/perksData.js");
+  const marker = "export const PERK_PROVIDERS = [";
+  const start = source.indexOf(marker);
+  if (start < 0) throw new Error("PERK_PROVIDERS not found in perksData.js");
+  const body = source.slice(start + "export const PERK_PROVIDERS = ".length);
+  let depth = 0;
+  let end = -1;
+  for (let i = 0; i < body.length; i += 1) {
+    if (body[i] === "[") depth += 1;
+    else if (body[i] === "]") {
+      depth -= 1;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) throw new Error("PERK_PROVIDERS is not balanced in perksData.js");
+  return JSON.parse(body.slice(0, end + 1)).length;
+}
+const perkCount = readPerkCount();
 const shortNameToId = new Map();
 for (const block of registry.match(/\{\s*id:\s*"[a-z0-9_]+",[\s\S]*?\n {2}\}/g) || []) {
   const id = (block.match(/^\{\s*id:\s*"([a-z0-9_]+)"/) || [])[1];
@@ -77,6 +100,9 @@ for (const rel of ["docs/getting-started.zh-CN.md", "docs/getting-started.zh-CN.
   if (!m) { fail(`${rel} 里找不到「N 枚成就 + M 个称号」这句，计数无法核对`); continue; }
   if (Number(m[1]) !== badgeIds.length) fail(`${rel} 写 ${m[1]} 枚成就，代码是 ${badgeIds.length} 枚`);
   if (Number(m[2]) !== titleIds.length) fail(`${rel} 写 ${m[2]} 个称号，代码是 ${titleIds.length} 个`);
+  const perkMatch = text.match(/(\d+)\s*家服务商/);
+  if (!perkMatch) fail(`${rel} 里找不到「N 家服务商」这句，福利计数无法核对`);
+  else if (Number(perkMatch[1]) !== perkCount) fail(`${rel} 写 ${perkMatch[1]} 家服务商，代码是 ${perkCount} 家`);
 }
 
 // ── C. heatmap quantile claims ──────────────────────────────────────────────
@@ -121,6 +147,6 @@ if (errors.length) {
   process.exit(1);
 }
 console.log(
-  `Doc facts ok: ${guideRows} guide rows, ${badgeIds.length} badges / ${titleIds.length} titles, ` +
+  `Doc facts ok: ${guideRows} guide rows, ${badgeIds.length} badges / ${titleIds.length} titles / ${perkCount} perks, ` +
   `quantiles ${[...codeSet].join("/")}, ${retired.names.length} retired names checked.`,
 );
