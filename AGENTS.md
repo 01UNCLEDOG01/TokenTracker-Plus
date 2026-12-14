@@ -77,3 +77,11 @@ For handoff, start with the current local HANDOFF. Before commits/deployments co
 For code-level contracts and established regression lessons, read the matching CLAUDE.md section when touching that area: provider parsing/accounting, dashboard layout, native bridge, skills registry concurrency, cloud moderation, or known validator false positives. Avoid copying those implementation notes into this file; keep one detailed source.
 
 InsForge/cloud features are optional self-hosted features. The upstream instance is retired and blocked. Use array inserts, auth.users(id) and auth.uid() policies. Before cloud implementation, use the supported InsForge skills and read the self-host docs. Keep credentials external, use authenticated owner-scoped rows and RLS, and preserve both storage `url` and `key`.
+
+## Mandatory closeout (CLEAN-GOV v1)
+
+Every agent on every platform owns its worktrees, branches, temporary files, duplicate dependencies and builds. Record applicable development, review, release, production verification, announcements and archived evidence. Once delivery is formally accepted, review local cleanup. Report full completion only after cleanup and its receipt.
+
+Protect primary and shared checkouts, active work, pending reviews or releases, paused work, holds and unknown owners. A merge, clean status or age alone proves nothing. Freeze exact paths and revisions. Verify remote reachability, original evidence, rollback and recovery, ownership, locks, other sessions and untracked or ignored files. Obtain approval before transferring another task's files. Verify hashes and record custody. Only propose fully recoverable items with no unarchived unique work.
+
+Obtain owner approval for each exact batch. Recheck before acting and skip any drift. Limit cleanup to approved local registrations, unused local branches and artifacts. Use the system trash, verify recovery and never permanently delete or empty trash. No unauthorized remote branch or tag deletion. Report item counts, worktrees before and after, bytes in trash, actual space freed and retained items with reasons. Apply stricter project rules and escalate conflicts.
