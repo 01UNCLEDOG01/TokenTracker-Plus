@@ -1,7 +1,9 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 23:59（Asia/Shanghai）
-状态：**W7 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W7-CLOSE 代码冻结于 `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：补齐 64 槽 `FOR SHARE` 最终提交序列化屏障、过渡表无意义更新抑制、全路径触发器与混合无主归属自托管计价，已合入最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`）；`PGlite` 隔离测试与全量门禁通过，本机无 PostgreSQL/Docker 标记 `REAL-PG-CONCURRENCY BLOCKED` 并附可复现双连接脚本移交 W8，保留 W8 生产只读核验。未推 `main`、未部署生产、未进入 W8。验收证据见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)。
+最后更新：2026-12-15 02:00（Asia/Shanghai）
+状态：**W8 CODE CANDIDATE READY (`75be4a87c`) / LIVE-PROD REPLAY BLOCKED UNTIL CUTOVER READ-ONLY CHECK**。W8 代码冻结于 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51 + PG 17 三轨并发实测 + `W8-C` 自托管全账号公开读取 + `M01` hosted 账本工具，已包含 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，`step <= 38` 零修改）：
+- GitHub Actions 真实 `PostgreSQL 17.12` 三轨并发（`self-host+archive` 12/12、`self-host --no-archive` 11/11、`hosted` 12/12，`deadlocks_detected = 0`）已于 Run `49353924085` 全绿通过，`P0-A`、`P0-B`、`L02`、`REAL-PG-CONCURRENCY`、`W8-B`、`W8-C` 均已解决；
+- 因未获生产部署与只读环境变量授权，`W8-F` 生产双设备全行按 W6–W8 折叠重放与 `W8-D3` 生产执行计划待维护窗口只读确认（已先完成生产 `13,079` 行汇总核对、本机主力机全源比对与独立 CNY/USD 汇率口径）。未推 `main`、未部署生产、未改版本、未打包。详情见 [36-W8-final-verification.md](./36-W8-final-verification.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -27,7 +29,9 @@
 | W7 代码冻结 SHA | `f60986463f80ef4745f15c399bc860910f372f8b`（step 49：`P0-A`、`P0-B`、`L02`、W7-D、W7-E 全门禁 + 25 Edge 函数/manifest/init 同步） |
 | W7 文档 SHA | `aec946abaec233123259b7b69fbd1feb34586338` |
 | W7-CLOSE 终版代码冻结 SHA | `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：64 槽 `FOR SHARE` 提交屏障、过渡表触发器、全路径触发、混合无主归属及 `verify-pg-concurrency.cjs`） |
-| W7-CLOSE 终版文档 SHA | 见 [35-W7-close-evidence.md](./35-W7-close-evidence.md) 所在后续文档提交 |
+| W7-CLOSE 终版文档 SHA | `812bda4eb281a4e80eae5e957c073f804f2ad67a`（[35-W7-close-evidence.md](./35-W7-close-evidence.md)） |
+| W8 代码冻结 SHA | `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51 触发器精度、`W8-C` 自托管 `device_id=''` 全账号读取、`M01` hosted 账本与 `.github/workflows/w8-pg-concurrency.yml`；全量 `5308` Node 测于前置代码态 `9c5630194`） |
+| W8 文档 SHA | 见 [36-W8-final-verification.md](./36-W8-final-verification.md) 所在文档提交 |
 | 已合入 `origin/main` 基线 | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`（含成就阈值版本化 `1893f6051` 及文档收尾） |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。

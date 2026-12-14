@@ -48,9 +48,9 @@
 | W6-R | 历史分量集成收口与护栏修复 | Business 已审（`a79a1b37`） | [31 交接](./31-W6R-handoff.md) [32 W6-R 验收证据](./32-W6R-remediation-evidence.md) |
 | W6-CLOSE | 冷热历史兼容与最终收口 | Business 已审结项（`d45b2d9d`） | [33 W6-CLOSE 验收证据](./33-W6-close-evidence.md) |
 | W7 | 集成可靠性治理与全门禁 | Business 已审（`f6098646`） | [34 W7 验收证据](./34-W7-reliability-evidence.md) |
-| W7-CLOSE | 最终并发事务收口与全门禁 | 终版候选，待 Business 审查（`cbd4d3c7`） | [35 W7-CLOSE 验收证据](./35-W7-close-evidence.md) |
-| W8 | 验收标准核对 | 待开始 | — |
-| W9 | 冻结候选与 Draft PR | 待开始 | — |
+| W7-CLOSE | 最终并发事务收口与全门禁 | Business 已审（`cbd4d3c7` / `812bda4e`） | [35 W7-CLOSE 验收证据](./35-W7-close-evidence.md) |
+| W8 | PG17 并发、触发器精度、自托管对账、只读/M01 治理 | 代码就绪 (`75be4a87c`)，生产重放/计划待切流窗口只读核验 | [36 W8 最终验证](./36-W8-final-verification.md) |
+| W9 | 冻结候选与 Draft PR | 待 Business/站主裁定 | — |
 
 ## 附属记录
 
@@ -59,7 +59,7 @@
 
 ## 当前状态
 
-**W7 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W7-CLOSE 终版代码冻结于 `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：64 槽 `FOR SHARE` 最终提交屏障、全路径过渡表去噪触发、`account_usage_canonical_rows_scoped` + `account_unowned_pricing_payload` + `local-backend.cjs` 混合无主归属账号历史计价；隔离 PGlite 与全量 `5304` Node / `187` Vitest 门禁 0 失败；因本机无 PostgreSQL/Docker 标记 `REAL-PG-CONCURRENCY BLOCKED` 并附 [verify-pg-concurrency.cjs](../../../scripts/leaderboard/verify-pg-concurrency.cjs) 移交 W8 隔离 PG 复核，详见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)）；生产历史覆盖率、查询计划、`db-max-rows`、`M01`/`M02`、价格版本/汇率与同截点对账移交 W8，未推 `main`、未部署生产、未进入 W8。
+**W8 CODE CANDIDATE READY (`75be4a87c`) / LIVE-PROD REPLAY BLOCKED UNTIL CUTOVER READ-ONLY CHECK**。W8 代码冻结于 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51：`updated_at`/`archive_revision`/`devices.created_at` 触发器精度修复；`W8-C` 自托管 `device_id=''` canonical 全账号读取；`M01` `reconcile-ledger.cjs` hosted 适配与 M02 阻断；GitHub Actions `PostgreSQL 17.12` Run `49353924085` 三轨全绿 `deadlocks=0`），详见 [36-W8-final-verification.md](./36-W8-final-verification.md)。全量 `5308` Node 测试于 `9c5630194` 零新增失败（`5266` pass / `0` fail / `42` skipped），`W8` 定向 `4/4` 与 `validate-fast` `11/11` 于终版 `75be4a87c` 通过；待生产维护窗口执行只读行级折叠重放与执行计划采点，未推 `main`、未部署生产、未改版本、未打包。
 
 前序阶段：W7（代码 `f60986463f80ef4745f15c399bc860910f372f8b`，文档 `aec946abaec233123259b7b69fbd1feb34586338`）及 W6-CLOSE（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`）已由 Business 审查通过。
 
