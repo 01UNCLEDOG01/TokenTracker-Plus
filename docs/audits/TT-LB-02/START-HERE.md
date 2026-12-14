@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 13:57（Asia/Shanghai）
-状态：**已移交反重力（W6-R HANDOFF）**。后续研发由反重力接手；本会话停止新增研发与大规模测试。当前冻结 `88598f8a1865b1074800aeb56ad9c9085fd8ae7c`，工作树 clean，本地/远端一致。W6-R 具体技术整改条目未随交接提供，未开始 W6-R 代码改造。交接记录见 [31-W6R-handoff.md](./31-W6R-handoff.md)。
+最后更新：2026-12-14 14:35（Asia/Shanghai）
+状态：**W6-R 整改完成待审查（W6-R READY FOR BUSINESS REVIEW）**。代码冻结于 `a79a1b376cc36624d38af1a315b7e32ce07e2d68`，保留 `P0-A`/`P0-B`/`L02` 及生产未知项，未推 `main`、未部署生产、未进入 W7。验收证据见 [32-W6R-remediation-evidence.md](./32-W6R-remediation-evidence.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -10,7 +10,7 @@
 授权边界：
 
 - 只使用隔离工作树/分支；不推 `main`，不部署生产，不改正式版本号，不打包客户端。
-- 不修改已安装迁移（step38 及以前）；step39–46 为未发布候选。
+- 不修改已安装迁移（step38 及以前）；step39–47 为未发布候选。
 - 公开档案只用合成/脱敏数据；原始证据留在本地受控目录。
 - 不删除当前工作树、分支或审查历史；不 force-push。
 
@@ -20,11 +20,10 @@
 |---|---|
 | 工作树 | `D:/TokenTrackerPlus/worktrees/tt-lb-02` |
 | 分支 | `fix/leaderboard-accounting-parity` |
-| 文档交接 SHA | `7d8593fc4b77703511e4130bd789d09529975f37`（START-HERE + 旧 Business 指令归档） |
-| 研发冻结 SHA | `fc96097d614a42e005b5226d6db1baa0d2d2a27c`（核心计价与门禁代码） |
-| 本轮起点 HEAD | `7d8593fc4b77703511e4130bd789d09529975f37`，与远端一致 |
-| 工作树状态 | clean（接手时核对） |
-| 主仓 | `D:/TokenTrackerPlus/repo`，`main=027671639`，未动 |
+| 交接基线 HEAD | `3434c202405b088a3ba1c5196c2fa44fee5ad241`（前序 W6 候选代码 `88598f8a1865b1074800aeb56ad9c9085fd8ae7c`） |
+| 研发冻结 SHA | `a79a1b376cc36624d38af1a315b7e32ce07e2d68`（W6-R step 47 + refresh 集成 + rebuild/reconcile + guardrails 修复） |
+| 文档交接 SHA | 见 `32-W6R-remediation-evidence.md` 所在后续文档提交 |
+| 同期观测 `origin/main` | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，未合入、未动 |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。
 
@@ -96,13 +95,13 @@
 - W6-F：旧 cron jobid=3 退役方案保留；安装器不会重建；本轮未操作生产 cron。
 - 详见 [29 调查设计](./29-W6-audit-and-design.md)、[30 证据](./30-W6-remediation-evidence.md)。
 
-## 5C. W6-R 交接（反重力接手）
+## 5C. W6-R 整改收口（反重力接续完成，待 Business 审查）
 
-- 2026-12-14 13:57 收到 Business 交接指令：停止新增研发、不再大规模测试、核对 HEAD、保留在途成果、更新交接入口、提交推送；不部署/不推 main/不改版本。
-- 本次未收到 W6-R 具体技术整改条目；未开始 W6-R 代码改造，无被丢弃的 W6-R 在途代码。
-- 冻结：`88598f8a1865b1074800aeb56ad9c9085fd8ae7c`；本地/远端一致；工作树 clean。
-- 未完成/未证实：生产历史覆盖、生产查询计划、`db-max-rows` UNKNOWN；H08/H10/H15 的独立验证缺口；W6-E D 未故障注入；P0-A/P0-B/L02 保留。
-- 详见 [31-W6R-handoff.md](./31-W6R-handoff.md)。
+- **前序交接**：`88598f8a1865b1074800aeb56ad9c9085fd8ae7c`（WorkBuddy 代码冻结）/ `3434c202405b088a3ba1c5196c2fa44fee5ad241`（交接 HEAD）。
+- **W6-R 代码冻结 SHA**：`a79a1b376cc36624d38af1a315b7e32ce07e2d68`（step 47 历史分量接入、`incomplete` 缺口阻断、`device_id IS NULL` 索引、自动失效触发器、`rebuild-pricing-history.cjs` 断点/校验/事务回滚、`reconcile-ledger.cjs`、`backend-hot-path-guardrails.test.js:311`/`:620` 适配）。
+- **已验证（真实夹具/handler，冻结代码态）**：`validate-fast` 11/11、W6/W5/护栏/W5-R1-refresh 58/58、`w5-r1-verify` 13/13、W4/W5-R2/Self-Host 61/61（混合跑 `task-248` 曾暴露既有 `V07` 随机 UUID 偶发缺陷 `test/w5-r1-verify.test.js:331-338`，已如实记录待 Business 评估）。
+- **继续保留阻塞与未知项**：`P0-A`、`P0-B`、`L02`；生产历史覆盖、生产查询计划、`db-max-rows` UNKNOWN；未推 `main`、未部署生产、未进入 W7。
+- 详见 [32-W6R-remediation-evidence.md](./32-W6R-remediation-evidence.md) 与 [31-W6R-handoff.md](./31-W6R-handoff.md)。
 
 ## 6. force 与 force_refresh 字段错误
 
