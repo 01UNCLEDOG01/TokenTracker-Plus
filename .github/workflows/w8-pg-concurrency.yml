@@ -48,6 +48,7 @@ jobs:
               await c.connect();
               await c.query("CREATE DATABASE tt_w8_online_reset_test;");
               await c.query("CREATE DATABASE tt_w8_hosted_test;");
+              await c.query("CREATE DATABASE tt_w9_upgrade_scale_test;");
               await c.end();
             })();
           '
@@ -66,3 +67,8 @@ jobs:
         env:
           TT_TEST_PG_URL: postgres://postgres:pg_w8_ephemeral_password@127.0.0.1:5432/tt_w8_hosted_test
         run: node scripts/leaderboard/verify-pg-concurrency.cjs --isolated-ok --track hosted
+
+      - name: Run W9-PRE P02/P04 legacy upgrade, rebuild & 13k-row PG17 scale drill
+        env:
+          TT_TEST_PG_URL: postgres://postgres:pg_w8_ephemeral_password@127.0.0.1:5432/tt_w9_upgrade_scale_test
+        run: node scripts/leaderboard/verify-pg-upgrade-and-scale.cjs --isolated-ok

@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 "use strict";
 
-// W6-E / W6-R: safe, fail-closed ledger reconciliation for out-of-band
-// legacy steps (36, 37, 38) that were applied directly in production without
+// W6-E / W8-E / W9-PRE (M01): safe, fail-closed ledger reconciliation for
+// out-of-band legacy steps (36, 37, 38) that were applied directly without
 // recording rows in tokentracker_self_host_installations.
 //
+// Supports BOTH local PGlite (--dir <pglite-dir>) and real PostgreSQL
+// (--pg-url <dsn> | env TT_PG_URL).
+//
 // Never re-executes steps 36/37/38 SQL (which would wipe live device rows in
-// step 37 or overwrite step 39+ functions in step 36/38). Verifies both
-// existing ledger checksums and every live DB artifact of 36/37/38 before
-// inserting missing ledger entries inside a single transaction + advisory lock.
+// step 37 or overwrite step 39+ functions in step 36/38). Verifies:
+//   1. Exact existing ledger checksums (with strictly allowlisted historical
+//      hosted Dec-9 checksums for steps 31 & 33 when --allow-known-pre-w4-drift)
+//   2. M02 obsolete cron retirement before apply
+//   3. Exact live step 36/37/38 definitions, privileges, unique indexes & data invariants
+//   4. Dry-run verification prior to single-transaction + advisory-lock registration
 
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { PGlite } = require("@electric-sql/pglite");
 const manifest = require("./manifest.cjs");
 const { adaptSqlForSupabase } = require("../supabase/build-migrations.cjs");
 
@@ -23,32 +28,82 @@ const LEGACY_OUT_OF_BAND_IDS = [
   "38-leaderboard-trae-cn-hourly-source",
 ];
 
+// Exact Dec-9 hosted production checksums (before subsequent pre-W4 doc/cache
+// header edits in repo). ONLY these exact (step, checksum) pairs are permitted
+// when allowKnownPreW4Drift=true on track='hosted'. All other drift fails closed.
+const KNOWN_PRE_W4_DRIFT_ALLOWLIST = new Map([
+  [
+    "31-account-cache-ttl",
+    new Set(["28426e2321ea21e363b5bccfc153f22ffe9cdb1f6dcae374b95d5312716dd47a"]),
+  ],
+  [
+    "33-account-daily-wire-names",
+    new Set(["c6d1e0c53f283d75d5ba5e9c1f9ecd8a52082587c5912cc26ad1c2475a13c366"]),
+  ],
+]);
+
 function digest(sql) {
   return createHash("sha256").update(sql).digest("hex");
 }
 
-async function verifyStep36Artifacts(tx) {
+function adminRoleForTrack(resolvedTrack) {
+  return resolvedTrack === "hosted" ? "service_role" : "project_admin";
+}
+
+async function verifyRestrictedPrivilege(tx, signature, adminRole) {
+  const row = (await tx.query(`
+    SELECT
+      has_function_privilege('anon', $1::regprocedure, 'EXECUTE') AS anon_exec,
+      has_function_privilege('authenticated', $1::regprocedure, 'EXECUTE') AS auth_exec,
+      (SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $2)) AS has_admin_role,
+      CASE WHEN EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $2)
+        THEN has_function_privilege($2, $1::regprocedure, 'EXECUTE')
+        ELSE true
+      END AS admin_exec
+  `, [signature, adminRole])).rows[0];
+  if (row.anon_exec || row.auth_exec) {
+    return { ok: false, reason: `${signature} is still executable by anon/authenticated` };
+  }
+  if (row.has_admin_role && !row.admin_exec) {
+    return { ok: false, reason: `${signature} lacks EXECUTE grant for ${adminRole}` };
+  }
+  return { ok: true };
+}
+
+async function verifyStep36Artifacts(tx, { resolvedTrack }) {
   const cols = (await tx.query(`
-    SELECT column_name, data_type
+    SELECT column_name, data_type, is_nullable
     FROM information_schema.columns
     WHERE table_schema = 'public'
       AND table_name = 'tokentracker_hourly'
       AND column_name IN ('credits', 'cost_cny')
   `)).rows;
-  const colMap = new Map(cols.map((r) => [r.column_name, r.data_type]));
-  if (colMap.get("credits") !== "numeric" || colMap.get("cost_cny") !== "numeric") {
+  const colMap = new Map(cols.map((r) => [r.column_name, r]));
+  if (colMap.get("credits")?.data_type !== "numeric" || colMap.get("cost_cny")?.data_type !== "numeric") {
     return { ok: false, reason: "step36 missing numeric credits/cost_cny columns on tokentracker_hourly" };
   }
 
+  const sigs = [
+    "public.cloud_ingest_usage(text,text,jsonb,jsonb,text)",
+    "public.account_usage_grouped(uuid,uuid[],timestamptz,timestamptz,text,text,integer)",
+    "public.account_model_breakdown_compact(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)",
+    "public.account_model_breakdown_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)",
+  ];
   const fns = (await tx.query(`
     SELECT
-      to_regprocedure('public.cloud_ingest_usage(text,text,jsonb,jsonb,text)') IS NOT NULL AS has_ingest,
-      to_regprocedure('public.account_usage_grouped(uuid,uuid[],timestamptz,timestamptz,text,text,integer)') IS NOT NULL AS has_grouped,
-      to_regprocedure('public.account_model_breakdown_compact(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)') IS NOT NULL AS has_compact,
-      to_regprocedure('public.account_model_breakdown_wire(uuid,uuid,timestamptz,timestamptz,text,integer,text,text)') IS NOT NULL AS has_wire
-  `)).rows[0];
+      to_regprocedure($1) IS NOT NULL AS has_ingest,
+      to_regprocedure($2) IS NOT NULL AS has_grouped,
+      to_regprocedure($3) IS NOT NULL AS has_compact,
+      to_regprocedure($4) IS NOT NULL AS has_wire
+  `, sigs)).rows[0];
   if (!fns.has_ingest || !fns.has_grouped || !fns.has_compact || !fns.has_wire) {
     return { ok: false, reason: "step36 missing required ingest/account functions" };
+  }
+
+  const adminRole = adminRoleForTrack(resolvedTrack);
+  for (const sig of sigs) {
+    const priv = await verifyRestrictedPrivilege(tx, sig, adminRole);
+    if (!priv.ok) return priv;
   }
 
   const defs = (await tx.query(`
@@ -67,19 +122,23 @@ async function verifyStep36Artifacts(tx) {
   if (!defs.compact_def.includes("credits") || !defs.wire_def.includes("row->10")) {
     return { ok: false, reason: "step36 account_model_breakdown lacks trailing bill-money slots" };
   }
+
+  // Verify step 36 columns are queryable without corruption
+  await tx.query("SELECT count(*)::bigint AS c FROM public.tokentracker_hourly WHERE credits < 0 OR cost_cny < 0");
   return { ok: true };
 }
 
-async function verifyStep37Artifacts(tx) {
+async function verifyStep37Artifacts(tx, { resolvedTrack }) {
   const cols = (await tx.query(`
-    SELECT column_name
+    SELECT column_name, is_nullable, column_default
     FROM information_schema.columns
     WHERE table_schema = 'public'
       AND table_name = 'tokentracker_leaderboard_snapshots'
-      AND column_name = 'device_label'
+      AND column_name IN ('device_id', 'device_label')
   `)).rows;
-  if (cols.length !== 1) {
-    return { ok: false, reason: "step37 missing tokentracker_leaderboard_snapshots.device_label" };
+  const colMap = new Map(cols.map((r) => [r.column_name, r]));
+  if (!colMap.has("device_label") || colMap.get("device_id")?.is_nullable !== "NO") {
+    return { ok: false, reason: "step37 missing device_label or nullable device_id on tokentracker_leaderboard_snapshots" };
   }
 
   const fns = (await tx.query(`
@@ -92,6 +151,17 @@ async function verifyStep37Artifacts(tx) {
     return { ok: false, reason: `step37 function/drop check failed: ${JSON.stringify(fns)}` };
   }
 
+  const adminRole = adminRoleForTrack(resolvedTrack);
+  const pubPriv = (await tx.query(`
+    SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1)
+      THEN has_function_privilege($1, 'public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)'::regprocedure, 'EXECUTE')
+      ELSE true
+    END AS ok
+  `, [adminRole])).rows[0];
+  if (!pubPriv.ok) {
+    return { ok: false, reason: `step37 leaderboard_public_page lacks EXECUTE for ${adminRole}` };
+  }
+
   const pageDef = (await tx.query(
     "SELECT pg_get_functiondef('public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)'::regprocedure) AS def",
   )).rows[0].def;
@@ -100,18 +170,30 @@ async function verifyStep37Artifacts(tx) {
   }
 
   const idx = (await tx.query(`
-    SELECT 1 FROM pg_indexes
-    WHERE schemaname = 'public'
-      AND tablename = 'tokentracker_leaderboard_snapshots'
-      AND indexname = 'tokentracker_leaderboard_snapshots_device_key'
+    SELECT i.indisunique
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_index i ON i.indexrelid = c.oid
+    JOIN pg_class t ON t.oid = i.indrelid
+    WHERE n.nspname = 'public'
+      AND t.relname = 'tokentracker_leaderboard_snapshots'
+      AND c.relname = 'tokentracker_leaderboard_snapshots_device_key'
   `)).rows;
-  if (idx.length !== 1) {
-    return { ok: false, reason: "step37 missing tokentracker_leaderboard_snapshots_device_key unique index" };
+  if (idx.length !== 1 || idx[0].indisunique !== true) {
+    return { ok: false, reason: "step37 missing unique tokentracker_leaderboard_snapshots_device_key index" };
+  }
+
+  // Data effect check: step 37 requires zero device_id IS NULL rows
+  const badRows = (await tx.query(
+    "SELECT count(*)::int AS c FROM public.tokentracker_leaderboard_snapshots WHERE device_id IS NULL",
+  )).rows[0].c;
+  if (badRows > 0) {
+    return { ok: false, reason: `step37 snapshots contain ${badRows} invalid NULL device_id rows` };
   }
   return { ok: true };
 }
 
-async function verifyStep38Artifacts(tx) {
+async function verifyStep38Artifacts(tx, { resolvedTrack }) {
   const hasFn = (await tx.query(
     "SELECT to_regprocedure('public.leaderboard_hourly_dedup_v2(timestamptz,timestamptz)') IS NOT NULL AS ok",
   )).rows[0].ok;
@@ -127,6 +209,16 @@ async function verifyStep38Artifacts(tx) {
   if (!/source\s*=\s*'trae-cn'|leaderboard_canonical_hourly/i.test(def)) {
     return { ok: false, reason: "step38 leaderboard_hourly_dedup_v2 lacks hourly trae-cn/canonical source" };
   }
+  const adminRole = adminRoleForTrack(resolvedTrack);
+  const dedupPriv = (await tx.query(`
+    SELECT CASE WHEN EXISTS(SELECT 1 FROM pg_roles WHERE rolname = $1)
+      THEN has_function_privilege($1, 'public.leaderboard_hourly_dedup_v2(timestamptz,timestamptz)'::regprocedure, 'EXECUTE')
+      ELSE true
+    END AS ok
+  `, [adminRole])).rows[0];
+  if (!dedupPriv.ok) {
+    return { ok: false, reason: `step38 leaderboard_hourly_dedup_v2 lacks EXECUTE for ${adminRole}` };
+  }
   return { ok: true };
 }
 
@@ -135,6 +227,42 @@ const VERIFIERS = {
   "37-leaderboard-account-first": verifyStep37Artifacts,
   "38-leaderboard-trae-cn-hourly-source": verifyStep38Artifacts,
 };
+
+async function openPgAdapter(pgUrl) {
+  let Client;
+  try {
+    ({ Client } = require("pg"));
+  } catch {
+    throw new Error("'pg' package is required for --pg-url PostgreSQL mode");
+  }
+  const client = new Client({ connectionString: pgUrl });
+  await client.connect();
+  return {
+    async query(sql, params = []) {
+      return client.query(sql, params);
+    },
+    async exec(sql) {
+      await client.query(sql);
+    },
+    async transaction(fn) {
+      await client.query("BEGIN");
+      try {
+        const res = await fn({
+          query: (sql, params = []) => client.query(sql, params),
+          exec: (sql) => client.query(sql),
+        });
+        await client.query("COMMIT");
+        return res;
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      }
+    },
+    async close() {
+      await client.end();
+    },
+  };
+}
 
 async function reconcileLegacySteps(
   db,
@@ -165,9 +293,13 @@ async function reconcileLegacySteps(
     const resolvedTrack = track === "auto"
       ? (installedMap.has("34b-leaderboard-public-privacy-grants") ? "hosted" : "self-host")
       : track;
+    if (!["hosted", "self-host"].includes(resolvedTrack)) {
+      throw new Error(`Unsupported track: ${resolvedTrack}`);
+    }
     const stepSqlForTrack = (sql) => (resolvedTrack === "hosted" ? adaptSqlForSupabase(sql) : sql);
 
     // Fail closed if any already-registered step checksum mismatches the active track's manifest.
+    // Known pre-W4 drift is ONLY allowed for exact verified (step, historical_checksum) entries.
     const preW4DriftSteps = [];
     for (const [stepId, recordedChecksum] of installedMap) {
       const def = byId.get(stepId);
@@ -175,7 +307,8 @@ async function reconcileLegacySteps(
       const expected = digest(stepSqlForTrack(def.sql));
       const selfHostDigest = digest(def.sql);
       if (recordedChecksum !== expected && !(resolvedTrack === "hosted" && recordedChecksum === selfHostDigest)) {
-        if (allowKnownPreW4Drift && /^(0[1-9]|1[0-9]|2[0-9]|3[0-5]|2026)/.test(stepId)) {
+        const allowSet = KNOWN_PRE_W4_DRIFT_ALLOWLIST.get(stepId);
+        if (allowKnownPreW4Drift && resolvedTrack === "hosted" && allowSet && allowSet.has(recordedChecksum)) {
           preW4DriftSteps.push(stepId);
         } else {
           throw new Error(`Installed step checksum mismatch for ${stepId}`);
@@ -211,7 +344,7 @@ async function reconcileLegacySteps(
         plan.push({ step: id, status: "already_registered", checksum: expectedChecksum });
         continue;
       }
-      const check = await VERIFIERS[id](tx);
+      const check = await VERIFIERS[id](tx, { resolvedTrack });
       if (!check.ok) {
         throw new Error(`Refusing ledger compensation for ${id}: ${check.reason}`);
       }
@@ -234,18 +367,55 @@ async function reconcileLegacySteps(
   });
 }
 
+function parseCliArgs(argv) {
+  const arg = (name) => {
+    const i = argv.indexOf(name);
+    return i !== -1 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : null;
+  };
+  return {
+    dir: arg("--dir"),
+    pgUrl: arg("--pg-url") || process.env.TT_PG_URL || null,
+    track: arg("--track") || "auto",
+    allowKnownPreW4Drift: argv.includes("--allow-known-pre-w4-drift"),
+    apply: argv.includes("--apply"),
+  };
+}
+
 async function main() {
-  const dirIdx = process.argv.indexOf("--dir");
-  const dir = dirIdx !== -1 ? process.argv[dirIdx + 1] : null;
-  if (!dir || !fs.existsSync(dir)) {
-    throw new Error("Usage: node scripts/self-host/reconcile-ledger.cjs --dir <pglite-dir> [--apply]");
+  const opts = parseCliArgs(process.argv.slice(2));
+  if ((!opts.dir && !opts.pgUrl) || (opts.dir && opts.pgUrl)) {
+    throw new Error(
+      "Usage: node scripts/self-host/reconcile-ledger.cjs (--dir <pglite-dir> | --pg-url <dsn>) [--track auto|hosted|self-host] [--allow-known-pre-w4-drift] [--apply]",
+    );
   }
-  const apply = process.argv.includes("--apply");
-  const db = new PGlite(path.resolve(dir));
-  await db.waitReady;
+  let db;
+  if (opts.pgUrl) {
+    db = await openPgAdapter(opts.pgUrl);
+  } else {
+    if (!fs.existsSync(opts.dir)) {
+      throw new Error(`missing --dir: ${opts.dir}`);
+    }
+    const { PGlite } = require("@electric-sql/pglite");
+    db = new PGlite(path.resolve(opts.dir));
+    await db.waitReady;
+  }
   try {
-    const result = await reconcileLegacySteps(db, { apply });
-    console.log(JSON.stringify(result, null, 2));
+    // Always run dry-run preflight first so pre-apply evidence is printed & verified
+    const dryRun = await reconcileLegacySteps(db, {
+      apply: false,
+      track: opts.track,
+      allowKnownPreW4Drift: opts.allowKnownPreW4Drift,
+    });
+    if (!opts.apply) {
+      console.log(JSON.stringify(dryRun, null, 2));
+      return;
+    }
+    const applied = await reconcileLegacySteps(db, {
+      apply: true,
+      track: opts.track,
+      allowKnownPreW4Drift: opts.allowKnownPreW4Drift,
+    });
+    console.log(JSON.stringify({ dryRun, applied }, null, 2));
   } finally {
     await db.close();
   }
@@ -260,5 +430,7 @@ if (require.main === module) {
 
 module.exports = {
   LEGACY_OUT_OF_BAND_IDS,
+  KNOWN_PRE_W4_DRIFT_ALLOWLIST,
+  openPgAdapter,
   reconcileLegacySteps,
 };

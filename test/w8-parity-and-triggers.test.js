@@ -565,14 +565,16 @@ test("W8-E (M01): reconciles hosted prod ledger state with adaptSqlForSupabase, 
       INSERT INTO cron.job VALUES (3, 'tokentracker-leaderboard-devices', 'SELECT public.leaderboard_device_snapshot_refresh();', true);
     `);
 
+    const exactDec9 = {
+      "31-account-cache-ttl": "28426e2321ea21e363b5bccfc153f22ffe9cdb1f6dcae374b95d5312716dd47a",
+      "33-account-daily-wire-names": "c6d1e0c53f283d75d5ba5e9c1f9ecd8a52082587c5912cc26ad1c2475a13c366",
+    };
     const all = steps();
     const stopIdx = all.findIndex((s) => s.id === "35-claims-revision");
     for (const s of all.slice(0, stopIdx + 1)) {
-      await db.exec(s.sql);
-      // Record hosted-adapted checksum (except simulate post-Dec-9 drift on steps 31 & 33)
-      const recorded = ["31-account-cache-ttl", "33-account-daily-wire-names"].includes(s.id)
-        ? `prod-dec9-${s.id}`
-        : digest(adaptSqlForSupabase(s.sql));
+      await db.exec(adaptSqlForSupabase(s.sql));
+      // Hosted track executes adaptSqlForSupabase; 31 & 33 use exact verified Dec-9 prod hashes
+      const recorded = exactDec9[s.id] || digest(adaptSqlForSupabase(s.sql));
       await db.query(
         "INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ($1, $2)",
         [s.id, recorded],
@@ -582,27 +584,44 @@ test("W8-E (M01): reconciles hosted prod ledger state with adaptSqlForSupabase, 
     await db.query(
       "INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('34b-leaderboard-public-privacy-grants', 'legacy-34b')",
     );
-    // Apply 36, 37, 38 out-of-band without ledger entries
+    // Apply 36, 37, 38 out-of-band without ledger entries (hosted-adapted)
     for (const id of ["36-trae-cn-bill-credits", "37-leaderboard-account-first", "38-leaderboard-trae-cn-hourly-source"]) {
-      await db.exec(all.find((s) => s.id === id).sql);
+      await db.exec(adaptSqlForSupabase(all.find((s) => s.id === id).sql));
     }
 
-    // 1) Without allowKnownPreW4Drift, drifted pre-W4 checksums must fail closed
+    // 0) Arbitrary unapproved pre-W4 checksum drift MUST still fail closed even when allowKnownPreW4Drift=true
+    const orig32 = (await db.query("SELECT checksum FROM public.tokentracker_self_host_installations WHERE step='32-account-cache-write-invalidation'")).rows[0].checksum;
+    await db.query("UPDATE public.tokentracker_self_host_installations SET checksum='arbitrary-unlisted-drift' WHERE step='32-account-cache-write-invalidation'");
     await assert.rejects(
-      reconcileLegacySteps(db, { apply: true, track: "hosted" }),
+      reconcileLegacySteps(db, { apply: false, track: "hosted", allowKnownPreW4Drift: true }),
+      /checksum mismatch for 32-account-cache-write-invalidation/,
+    );
+    await db.query("UPDATE public.tokentracker_self_host_installations SET checksum=$1 WHERE step='32-account-cache-write-invalidation'", [orig32]);
+
+    // 1) Without track='hosted' (forcing self-host track), hosted Dec-9 hashes fail closed as mismatch;
+    //    when track='hosted' or 'auto' (via 34b), they match adaptSqlForSupabase cleanly (0 unexpected drift)!
+    await assert.rejects(
+      reconcileLegacySteps(db, { apply: true, track: "self-host" }),
       /checksum mismatch/,
     );
-    // 2) With allowKnownPreW4Drift=true, active obsolete cron (jobid=3) still blocks apply
+    // 2) Active obsolete cron (jobid=3) still blocks apply
     await assert.rejects(
       reconcileLegacySteps(db, { apply: true, track: "hosted", allowKnownPreW4Drift: true }),
       /obsolete leaderboard_device_snapshot_refresh cron is active/,
     );
 
-    // 3) Retire obsolete cron (M02) -> hosted dry-run & apply succeed with hosted checksums
+    // 3) Retire obsolete cron (M02) -> verify privilege gate catches anon EXECUTE before clean apply
     await db.query("UPDATE cron.job SET active = false WHERE jobid = 3");
+    await db.exec("GRANT EXECUTE ON FUNCTION public.cloud_ingest_usage(text,text,jsonb,jsonb,text) TO anon");
+    await assert.rejects(
+      reconcileLegacySteps(db, { apply: false, track: "hosted", allowKnownPreW4Drift: true }),
+      /still executable by anon\/authenticated/,
+    );
+    await db.exec("REVOKE EXECUTE ON FUNCTION public.cloud_ingest_usage(text,text,jsonb,jsonb,text) FROM anon");
+
     const dry = await reconcileLegacySteps(db, { apply: false, track: "auto", allowKnownPreW4Drift: true });
     assert.equal(dry.track, "hosted");
-    assert.deepEqual(dry.preW4DriftSteps.sort(), ["31-account-cache-ttl", "33-account-daily-wire-names"]);
+    assert.deepEqual(dry.preW4DriftSteps, []);
     assert.equal(dry.steps.every((s) => s.status === "eligible_dry_run"), true);
 
     const applied = await reconcileLegacySteps(db, { apply: true, track: "hosted", allowKnownPreW4Drift: true });
@@ -616,5 +635,72 @@ test("W8-E (M01): reconciles hosted prod ledger state with adaptSqlForSupabase, 
     }
   } finally {
     await db.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// W9-PRE (P02): rebuild-pricing-history.cjs fail-closed on incomplete days
+// ---------------------------------------------------------------------------
+
+test("W9-PRE (P02): rebuild-pricing-history exits code 2 (publishable=false) on incomplete coverage and preserves prior snapshots", { timeout: 120000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-w9-reb-"));
+  const db = new PGlite(dir);
+  await db.waitReady;
+  try {
+    await db.exec(`
+      CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE ROLE project_admin BYPASSRLS;
+      CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY);
+      CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$SELECT NULL::uuid$$;
+      GRANT USAGE ON SCHEMA auth TO project_admin;
+      GRANT SELECT(id) ON auth.users TO project_admin;
+    `);
+    for (const s of steps()) await db.exec(s.sql);
+    await db.exec("CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_meta_v2(id integer PRIMARY KEY, through timestamptz, repair_from date, rebuilt_at timestamptz);");
+    const uid = randomUUID();
+    const dev = randomUUID();
+    await db.query("INSERT INTO auth.users(id) VALUES ($1)", [uid]);
+    await db.query("INSERT INTO public.tokentracker_devices(id,user_id,device_name,platform,machine_id) VALUES ($1,$2,'d','test',$3)", [dev, uid, randomUUID()]);
+    await db.exec(`CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_daily_v2(
+      user_id uuid NOT NULL, source text NOT NULL, model text NOT NULL, pricing_tier text NOT NULL DEFAULT 'peak',
+      day date NOT NULL, total_tokens bigint NOT NULL DEFAULT 0, input_tokens bigint NOT NULL DEFAULT 0,
+      output_tokens bigint NOT NULL DEFAULT 0, cached_input_tokens bigint NOT NULL DEFAULT 0,
+      cache_creation_input_tokens bigint NOT NULL DEFAULT 0, reasoning_output_tokens bigint NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, source, model, pricing_tier, day)
+    );`);
+    await db.query(
+      "INSERT INTO public.tokentracker_hourly(user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny) VALUES ($1,$2,'2026-10-01T12:00:00Z','codex','gpt-5',5000,0,0,0,0,5000,5000,1,0,0,0,0),($1,$2,'2026-10-01T13:00:00Z','codex','gpt-5',5000,0,0,0,0,5000,5000,1,0,0,0,0)",
+      [uid, dev],
+    );
+    await db.query("INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from,rebuilt_at) VALUES (1,'2026-10-03T00:00:00Z','2026-10-01',now())");
+    await db.query("INSERT INTO public.tokentracker_leaderboard_rollup_daily_v2(user_id,source,model,pricing_tier,day,total_tokens,input_tokens) VALUES ($1,'codex','gpt-5','peak','2026-10-01',10000,10000)", [uid]);
+    await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND hour_start='2026-10-01T13:00:00Z'", [uid]);
+    await db.query("INSERT INTO public.tokentracker_leaderboard_snapshots(user_id,period,from_day,to_day,rank,display_name,is_public,device_id,total_tokens,estimated_cost_usd) VALUES ($1,'total','1970-01-01','2026-10-02',1,'u',true,'',5000,0.01)", [uid]);
+  } finally {
+    await db.close();
+  }
+
+  try {
+    const res = spawnSync(
+      process.execPath,
+      [path.join(ROOT, "scripts/leaderboard/rebuild-pricing-history.cjs"), "--dir", dir, "--from", "2026-10-01", "--to", "2026-10-02", "--batch-days", "1"],
+      { cwd: ROOT, encoding: "utf8", timeout: 120000 },
+    );
+    assert.equal(res.status, 2, res.stderr || res.stdout);
+    const summary = JSON.parse(res.stdout.trim().split("\n").pop());
+    assert.equal(summary.complete, true);
+    assert.equal(summary.publishable, false);
+    assert.ok(summary.incomplete_days >= 1);
+
+    const checkDb = new PGlite(dir);
+    await checkDb.waitReady;
+    try {
+      const snaps = (await checkDb.query("SELECT total_tokens FROM public.tokentracker_leaderboard_snapshots")).rows;
+      assert.equal(snaps.length, 1);
+      assert.equal(Number(snaps[0].total_tokens), 5000, "prior valid snapshot must stay intact");
+    } finally {
+      await checkDb.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

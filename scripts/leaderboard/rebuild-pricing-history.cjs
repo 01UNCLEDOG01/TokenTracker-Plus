@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 "use strict";
 
-// W6-D / W6-R: resumable, idempotent historical pricing-component rebuild.
-// Runs only against an already-installed self-host PGlite directory.
-// Production execution requires an explicit DSN client and is intentionally
-// not implemented here.
+// W6-D / W6-R / W9-PRE (P02): resumable, idempotent historical
+// pricing-component rebuild supporting BOTH local PGlite (--dir <pglite-dir>)
+// and real PostgreSQL (--pg-url <dsn> | env TT_PG_URL).
+//
+// Features:
+//   - Batched execution (--batch-days N) with atomic pre-rebuild backup
+//   - Interrupt/resume checkpointing (--stop-after-batches N) pinned by target fingerprint
+//   - Per-batch & end-of-range coverage verification against pricing_meta_v1 + pricing_daily_v1
+//   - Fail-closed non-zero exit (code 2) if incomplete_days > 0 so prior valid snapshots remain untouched
+//   - Checksum-guarded single-transaction --rollback preserving live hot usage
 
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { PGlite } = require("@electric-sql/pglite");
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -51,7 +57,12 @@ function backupDigest({ from, to, rows, meta }) {
     .digest("hex");
 }
 
+function targetFingerprint(targetLabel) {
+  return createHash("sha256").update(String(targetLabel)).digest("hex").slice(0, 16);
+}
+
 function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmpPath, JSON.stringify(data), { mode: 0o600 });
   fs.renameSync(tmpPath, filePath);
@@ -71,16 +82,93 @@ function readJsonStrict(filePath, label) {
   }
 }
 
+async function openTargetDb({ dir, pgUrl }) {
+  if (pgUrl) {
+    let Client;
+    try {
+      ({ Client } = require("pg"));
+    } catch {
+      throw new Error("'pg' package is required for --pg-url PostgreSQL mode");
+    }
+    const client = new Client({ connectionString: pgUrl });
+    await client.connect();
+    const parsed = new URL(pgUrl);
+    return {
+      mode: "pg",
+      fingerprint: targetFingerprint(`pg:${parsed.hostname}:${parsed.port || 5432}:${parsed.pathname}`),
+      async query(sql, params = []) {
+        return client.query(sql, params);
+      },
+      async close() {
+        await client.end();
+      },
+    };
+  }
+  const { PGlite } = require("@electric-sql/pglite");
+  const db = new PGlite(dir);
+  await db.waitReady;
+  return {
+    mode: "pglite",
+    fingerprint: targetFingerprint(`pglite:${path.resolve(dir)}`),
+    async query(sql, params = []) {
+      return db.query(sql, params);
+    },
+    async close() {
+      await db.close();
+    },
+  };
+}
+
+async function verifyRangeCoverage(db, fromDay, toDay) {
+  const meta = (await db.query(`
+    SELECT
+      count(*)::int AS meta_days,
+      count(*) FILTER (WHERE coverage_status = 'complete')::int AS complete_days,
+      count(*) FILTER (WHERE coverage_status <> 'complete')::int AS incomplete_days,
+      COALESCE(SUM(row_count), 0)::bigint AS meta_row_sum
+    FROM public.tokentracker_leaderboard_pricing_meta_v1
+    WHERE day >= $1::date AND day < $2::date
+  `, [fromDay, toDay])).rows[0];
+  const daily = (await db.query(`
+    SELECT
+      count(*)::int AS daily_rows,
+      COALESCE(SUM(total_tokens), 0)::bigint AS daily_tokens,
+      count(*) FILTER (WHERE coverage_status <> 'complete')::int AS daily_incomplete_rows
+    FROM public.tokentracker_leaderboard_pricing_daily_v1
+    WHERE day >= $1::date AND day < $2::date
+  `, [fromDay, toDay])).rows[0];
+  return {
+    meta_days: Number(meta?.meta_days || 0),
+    complete_days: Number(meta?.complete_days || 0),
+    incomplete_days: Number(meta?.incomplete_days || 0),
+    meta_row_sum: Number(meta?.meta_row_sum || 0),
+    daily_rows: Number(daily?.daily_rows || 0),
+    daily_tokens: Number(daily?.daily_tokens || 0),
+    daily_incomplete_rows: Number(daily?.daily_incomplete_rows || 0),
+  };
+}
+
 async function main() {
   const dir = arg("--dir");
-  if (!dir || !fs.existsSync(dir)) {
-    throw new Error(`invalid or missing --dir: ${dir || "(none)"}`);
+  const pgUrl = arg("--pg-url") || process.env.TT_PG_URL || null;
+  if ((!dir && !pgUrl) || (dir && pgUrl)) {
+    throw new Error("Specify exactly one of --dir <pglite-dir> or --pg-url <dsn>");
   }
+  if (dir && !fs.existsSync(dir)) {
+    throw new Error(`invalid or missing --dir: ${dir}`);
+  }
+  const explicitStateDir = arg("--state-dir");
+  const stateDir = explicitStateDir
+    ? path.resolve(explicitStateDir)
+    : (dir ? path.resolve(dir) : path.join(os.tmpdir(), `tt-pricing-rebuild-${targetFingerprint(pgUrl)}`));
+  fs.mkdirSync(stateDir, { recursive: true });
+
   const rollback = process.argv.includes("--rollback");
+  const allowIncomplete = process.argv.includes("--allow-incomplete");
   const hasFrom = process.argv.includes("--from");
   const hasTo = process.argv.includes("--to");
-  const checkpointPath = path.join(dir, ".pricing-rebuild-checkpoint.json");
-  const backupPath = path.join(dir, ".pricing-rebuild-backup.json");
+  const checkpointPath = path.join(stateDir, ".pricing-rebuild-checkpoint.json");
+  const backupPath = path.join(stateDir, ".pricing-rebuild-backup.json");
 
   if (rollback) {
     if (!fs.existsSync(backupPath)) throw new Error("no rebuild backup to roll back");
@@ -102,8 +190,7 @@ async function main() {
       throw new Error("rebuild backup checksum mismatch");
     }
 
-    const db = new PGlite(dir);
-    await db.waitReady;
+    const db = await openTargetDb({ dir, pgUrl });
     try {
       await db.query("BEGIN");
       try {
@@ -162,15 +249,14 @@ async function main() {
     ? positiveInt(arg("--stop-after-batches"), "--stop-after-batches")
     : null;
 
-  const db = new PGlite(dir);
-  await db.waitReady;
+  const db = await openTargetDb({ dir, pgUrl });
   try {
     const schemaCheck = (await db.query(`SELECT
       to_regclass('public.tokentracker_leaderboard_pricing_daily_v1') IS NOT NULL AS has_daily,
       to_regclass('public.tokentracker_leaderboard_pricing_meta_v1') IS NOT NULL AS has_meta,
       to_regprocedure('public.leaderboard_pricing_daily_rebuild_v1(date,date)') IS NOT NULL AS has_fn`)).rows[0];
     if (!schemaCheck.has_daily || !schemaCheck.has_meta || !schemaCheck.has_fn) {
-      throw new Error("pricing history schema is not installed in target directory");
+      throw new Error("pricing history schema is not installed in target database");
     }
 
     const existing = fs.existsSync(checkpointPath)
@@ -179,6 +265,9 @@ async function main() {
 
     let start = from;
     if (existing && existing.status === "in_progress") {
+      if (existing.target_fingerprint && existing.target_fingerprint !== db.fingerprint) {
+        throw new Error("checkpoint target database mismatch; refuse cross-database resume");
+      }
       if (existing.from !== from || existing.to !== to) {
         throw new Error(
           `active checkpoint exists for ${existing.from}..${existing.to}; resume or --rollback before starting ${from}..${to}`,
@@ -222,6 +311,7 @@ async function main() {
       });
       writeJsonAtomic(checkpointPath, {
         status: "in_progress",
+        target_fingerprint: db.fingerprint,
         from,
         to,
         next: from,
@@ -244,10 +334,17 @@ async function main() {
         "SELECT public.leaderboard_pricing_daily_rebuild_v1($1::date,$2::date) AS r",
         [cursor, end],
       )).rows[0]?.r || {};
-      incompleteDays += Number(res.incomplete_days || 0);
+      const batchCoverage = await verifyRangeCoverage(db, cursor, end);
+      const batchIncomplete = Math.max(
+        Number(res.incomplete_days || 0),
+        batchCoverage.incomplete_days,
+        batchCoverage.daily_incomplete_rows,
+      );
+      incompleteDays += batchIncomplete;
       batchesRun += 1;
       writeJsonAtomic(checkpointPath, {
         status: end >= to ? "complete" : "in_progress",
+        target_fingerprint: db.fingerprint,
         from,
         to,
         next: end,
@@ -258,28 +355,56 @@ async function main() {
       console.log(JSON.stringify({
         rebuilt_from: cursor,
         rebuilt_to: end,
-        incomplete_days: Number(res.incomplete_days || 0),
+        incomplete_days: batchIncomplete,
+        batch_verified: batchCoverage,
       }));
       cursor = end;
     }
+
+    const finalCoverage = await verifyRangeCoverage(db, from, to);
+    const totalIncomplete = Math.max(
+      incompleteDays,
+      finalCoverage.incomplete_days,
+      finalCoverage.daily_incomplete_rows,
+    );
+    const publishable = totalIncomplete === 0;
     if (cursor >= to) {
       writeJsonAtomic(checkpointPath, {
         status: "complete",
+        target_fingerprint: db.fingerprint,
         from,
         to,
         next: to,
         batch_days: batchDays,
-        incomplete_days: incompleteDays,
+        incomplete_days: totalIncomplete,
+        publishable,
         updated_at: new Date().toISOString(),
       });
     }
-    console.log(JSON.stringify({ complete: true, from, to, batches: batchesRun, incomplete_days: incompleteDays, backup: backupPath }));
+    console.log(JSON.stringify({
+      complete: true,
+      publishable,
+      from,
+      to,
+      batches: batchesRun,
+      incomplete_days: totalIncomplete,
+      coverage: finalCoverage,
+      backup: backupPath,
+    }));
+    if (!publishable && !allowIncomplete) {
+      console.error(`pricing history rebuild blocked publish: ${totalIncomplete} incomplete day(s); prior valid snapshots preserved`);
+      process.exitCode = 2;
+    }
   } finally {
     await db.close();
   }
 }
 
-main().catch((error) => {
-  console.error("pricing history rebuild failed:", error.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error("pricing history rebuild failed:", error.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { verifyRangeCoverage };
