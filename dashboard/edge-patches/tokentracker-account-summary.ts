@@ -1334,6 +1334,7 @@ export default async function (req: Request): Promise<Response> {
     ? rawDeviceId
     : null;
   const clusterId = (url.searchParams.get("cluster_id") || "").trim() || null;
+  const scopeParam = (url.searchParams.get("scope") || "").trim().toLowerCase() || null;
 
   // Range for requested [from, to]; widen ±1 day to capture TZ-shifted
   // edge hours for non-UTC callers.
@@ -1344,65 +1345,80 @@ export default async function (req: Request): Promise<Response> {
   const rangeStart = startDate.toISOString();
   const rangeEnd = nextDay.toISOString();
 
+  const priceScopedPayload = async (
+    rpcName: string,
+    rpcArgs: Record<string, unknown>,
+  ) => {
+    const { value: scopedResult } = await runConsistentAccountRead(client, async (epoch) => {
+      const { data: payload, error: rpcErr } = await client.database.rpc(rpcName, rpcArgs);
+      if (rpcErr) throw new Error(rpcErr.message);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      return { payload: (payload || {}) as { dims?: any[]; components?: any[]; reported?: any[] }, evidence };
+    });
+    const rawDims = Array.isArray(scopedResult.payload.dims) ? scopedResult.payload.dims : [];
+    const dimsInRange = rawDims.filter((r) => String(r.bucket || "") >= from && String(r.bucket || "") <= to);
+    const foldedDims = new Map<string, any>();
+    for (const r of dimsInRange) {
+      const k = componentKey("", r.source, r.model, r.pricing_tier);
+      const ex = foldedDims.get(k);
+      if (!ex) {
+        foldedDims.set(k, { ...r, bucket: "" });
+      } else {
+        for (const col of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens", "cache_observed_input_tokens", "conversations"]) {
+          ex[col] = (Number(ex[col]) || 0) + (Number(r[col]) || 0);
+        }
+        ex.total_cost_usd = (Number(ex.total_cost_usd) || 0) + (Number(r.total_cost_usd) || 0);
+      }
+    }
+    const components = componentsByDim(componentsInRange(
+      Array.isArray(scopedResult.payload.components) ? scopedResult.payload.components : [], from, to));
+    const reported = reportedCostsByKey(componentsInRange(
+      Array.isArray(scopedResult.payload.reported) ? scopedResult.payload.reported : [], from, to), false);
+    const deps = { computeRowCost, getRowPricing };
+    const mainKeys = new Set(foldedDims.keys());
+    assertComponentsCovered(mainKeys, components, false);
+    assertReportedComponentsCovered(mainKeys, reported, false);
+    let scopedCost = 0;
+    let scopedTokens = 0;
+    for (const row of foldedDims.values()) {
+      scopedTokens += Number(row.total_tokens) || 0;
+      const source = String(row.source || "").toLowerCase();
+      const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
+      scopedCost += source === "trae" || source === "trae-cn"
+        ? componentCostForRow({ bucket: "", ...row }, scopedResult.evidence, components, deps, { useBucket: false, checkTotalTokens: false })
+        : AUTHORITATIVE_COST_SOURCES.has(source)
+          ? reportedOrEstimated(row, dimKey, reported, deps, { checkTotalTokens: false })
+          : computeRowCost(row);
+    }
+    return { total_tokens: scopedTokens, total_cost_usd: scopedCost.toFixed(6) };
+  };
+
   if (clusterId) {
     try {
-      const { value: clusterResult } = await runConsistentAccountRead(client, async (epoch) => {
-        const { data: payload, error: clusterErr } = await client.database.rpc("account_cluster_pricing_payload", {
-          p_user_id: userId,
-          p_cluster_id: clusterId,
-          p_from: rangeStart,
-          p_to: rangeEnd,
-          p_tz: tz,
-          p_offset_min: tzOffsetMinutes,
-        });
-        if (clusterErr) throw new Error(clusterErr.message);
-        const evidence = await fetchTraeEvidence(client, userId, epoch);
-        return { payload: (payload || {}) as { dims?: any[]; components?: any[]; reported?: any[] }, evidence };
+      const totals = await priceScopedPayload("account_cluster_pricing_payload", {
+        p_user_id: userId,
+        p_cluster_id: clusterId,
+        p_from: rangeStart,
+        p_to: rangeEnd,
+        p_tz: tz,
+        p_offset_min: tzOffsetMinutes,
       });
-      const rawDims = Array.isArray(clusterResult.payload.dims) ? clusterResult.payload.dims : [];
-      const dimsInRange = rawDims.filter((r) => String(r.bucket || "") >= from && String(r.bucket || "") <= to);
-      const foldedDims = new Map<string, any>();
-      for (const r of dimsInRange) {
-        const k = componentKey("", r.source, r.model, r.pricing_tier);
-        const ex = foldedDims.get(k);
-        if (!ex) {
-          foldedDims.set(k, { ...r, bucket: "" });
-        } else {
-          for (const col of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens", "cache_observed_input_tokens", "conversations"]) {
-            ex[col] = (Number(ex[col]) || 0) + (Number(r[col]) || 0);
-          }
-          ex.total_cost_usd = (Number(ex.total_cost_usd) || 0) + (Number(r.total_cost_usd) || 0);
-        }
-      }
-      const components = componentsByDim(componentsInRange(
-        Array.isArray(clusterResult.payload.components) ? clusterResult.payload.components : [], from, to));
-      const reported = reportedCostsByKey(componentsInRange(
-        Array.isArray(clusterResult.payload.reported) ? clusterResult.payload.reported : [], from, to), false);
-      const deps = { computeRowCost, getRowPricing };
-      const mainKeys = new Set(foldedDims.keys());
-      assertComponentsCovered(mainKeys, components, false);
-      assertReportedComponentsCovered(mainKeys, reported, false);
-      let clusterCost = 0;
-      let clusterTokens = 0;
-      for (const row of foldedDims.values()) {
-        clusterTokens += Number(row.total_tokens) || 0;
-        const source = String(row.source || "").toLowerCase();
-        const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
-        clusterCost += source === "trae" || source === "trae-cn"
-          ? componentCostForRow({ bucket: "", ...row }, clusterResult.evidence, components, deps, { useBucket: false, checkTotalTokens: false })
-          : AUTHORITATIVE_COST_SOURCES.has(source)
-            ? reportedOrEstimated(row, dimKey, reported, deps, { checkTotalTokens: false })
-            : computeRowCost(row);
-      }
-      return json({
-        from,
-        to,
-        cluster_id: clusterId,
-        totals: {
-          total_tokens: clusterTokens,
-          total_cost_usd: clusterCost.toFixed(6),
-        },
+      return json({ from, to, cluster_id: clusterId, totals });
+    } catch (e) {
+      return json({ error: (e as Error).message }, 500);
+    }
+  }
+
+  if (scopeParam === "unowned") {
+    try {
+      const totals = await priceScopedPayload("account_unowned_pricing_payload", {
+        p_user_id: userId,
+        p_from: rangeStart,
+        p_to: rangeEnd,
+        p_tz: tz,
+        p_offset_min: tzOffsetMinutes,
       });
+      return json({ from, to, scope: "unowned", totals });
     } catch (e) {
       return json({ error: (e as Error).message }, 500);
     }

@@ -625,6 +625,18 @@ async function main() {
         bucket[column] += tokens;
         if (grain.model) bucket.models[grain.model] = (bucket.models[grain.model] || 0) + tokens;
       };
+      const addBucket = (target, src) => {
+        target.total_tokens += Number(src.total_tokens) || 0;
+        target.input_tokens += Number(src.input_tokens) || 0;
+        target.output_tokens += Number(src.output_tokens) || 0;
+        target.cached_input_tokens += Number(src.cached_input_tokens) || 0;
+        target.conversations += Number(src.conversations) || 0;
+        target.cost += Number(src.cost) || 0;
+        for (const column of PROVIDER_COLUMNS) target[column] += Number(src[column]) || 0;
+        for (const [m, t] of Object.entries(src.models || {})) {
+          target.models[m] = (target.models[m] || 0) + (Number(t) || 0);
+        }
+      };
 
       const totalAggByUser = new Map();
       const SNAPSHOT_KEY_COLUMNS = ["period", "from_day", "to_day", "user_id", "device_id"];
@@ -746,6 +758,15 @@ async function main() {
               toDay,
               "&cluster_id=" + encodeURIComponent(clusterId),
             );
+            const summaryUnownedCost = async (fromDay, toDay) => fetchSummaryCost(
+              fromDay,
+              toDay,
+              "&scope=unowned",
+            );
+            const hasEpochDrifted = async () => {
+              const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
+              return Boolean(midTok && String(midTok.epoch || "") !== expectedEpoch);
+            };
 
             // Active clusters only (revoked devices excluded for machine sources,
             // canonical cold+hot rows via self_host_usage_hourly_dedup).
@@ -805,6 +826,7 @@ async function main() {
 
               const accountName = isAnonymous ? "Anonymous" : fallbackName;
               if (deviceRowsRaw.length >= 2) {
+                const activeClusterIds = new Set(deviceRowsRaw.map((d) => d.dev_id));
                 for (const device of deviceRowsRaw) {
                   const bucket = deviceBuckets.get(device.dev_id);
                   if (!bucket || Number(bucket.total_tokens) === 0) continue;
@@ -813,8 +835,7 @@ async function main() {
                   // if summaryCost cannot supply a verified amount.
                   const clusterCost = await summaryClusterCost(fromDay, toDay, device.dev_id);
                   if (clusterCost === null) {
-                    const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
-                    if (midTok && String(midTok.epoch || "") !== expectedEpoch) {
+                    if (await hasEpochDrifted()) {
                       versionDriftDetected = true;
                       break;
                     }
@@ -830,11 +851,34 @@ async function main() {
                     isAnonymous ? "" : deviceLabel]);
                 }
                 if (versionDriftDetected) break;
+                // C03: when >=2 active clusters exist alongside unowned account-level
+                // usage (e.g. cursor/agent2api uploaded only by revoked devices),
+                // emit a compatible unowned account row so totals equal owned + unowned
+                // without fabricating device ownership or double counting.
+                const unownedBucket = emptyBucket();
+                for (const [devId, bucket] of deviceBuckets.entries()) {
+                  if (!activeClusterIds.has(devId)) addBucket(unownedBucket, bucket);
+                }
+                if (Number(unownedBucket.total_tokens) > 0) {
+                  const unownedCost = await summaryUnownedCost(fromDay, toDay);
+                  if (unownedCost === null) {
+                    if (await hasEpochDrifted()) {
+                      versionDriftDetected = true;
+                      break;
+                    }
+                    throw new Error("Unowned account pricing failed for user " + user.id + " period " + period);
+                  }
+                  userPeriodRows.push([period, fromDay, toDay, user.id, "",
+                    accountName, chosenAvatar, unownedBucket.total_tokens, unownedCost,
+                    unownedBucket.input_tokens, unownedBucket.output_tokens, unownedBucket.cached_input_tokens,
+                    unownedBucket.conversations, unownedBucket.models,
+                    ...PROVIDER_COLUMNS.map((column) => unownedBucket[column]),
+                    ""]);
+                }
               } else {
                 const accountCost = await summaryCost(fromDay, toDay, null);
                 if (accountCost === null) {
-                  const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
-                  if (midTok && String(midTok.epoch || "") !== expectedEpoch) {
+                  if (await hasEpochDrifted()) {
                     versionDriftDetected = true;
                     break;
                   }
@@ -884,8 +928,8 @@ async function main() {
                   "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
                   ["leaderboard-publish:" + period + ":" + fromDay + ":" + toDay],
                 );
-                const txTok = (await tx.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
-                if (!txTok || String(txTok.epoch || "") !== expectedEpoch) {
+                const txEpoch = (await tx.query("SELECT public.leaderboard_lock_and_read_epoch() AS epoch")).rows[0]?.epoch;
+                if (!txEpoch || String(txEpoch) !== expectedEpoch) {
                   const err = new Error("version_mismatch");
                   err.code = "W7_VERSION_MISMATCH";
                   throw err;
