@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 13:20（Asia/Shanghai）
-状态：**W6 CANDIDATE READY FOR BUSINESS REVIEW**。W5 已结项；W6-A0/A/B/C/D/E/F 已完成候选实现，G/H 证据见 [30-W6-remediation-evidence.md](./30-W6-remediation-evidence.md)。两个 P0 与 L02 保留，不自动进入 W7。
+最后更新：2026-12-14 13:57（Asia/Shanghai）
+状态：**已移交反重力（W6-R HANDOFF）**。后续研发由反重力接手；本会话停止新增研发与大规模测试。当前冻结 `88598f8a1865b1074800aeb56ad9c9085fd8ae7c`，工作树 clean，本地/远端一致。W6-R 具体技术整改条目未随交接提供，未开始 W6-R 代码改造。交接记录见 [31-W6R-handoff.md](./31-W6R-handoff.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -95,6 +95,14 @@
 - W6-E：ledger A/B/C/F 隔离演练通过；D 为 install 单事务回滚，未单独故障注入。
 - W6-F：旧 cron jobid=3 退役方案保留；安装器不会重建；本轮未操作生产 cron。
 - 详见 [29 调查设计](./29-W6-audit-and-design.md)、[30 证据](./30-W6-remediation-evidence.md)。
+
+## 5C. W6-R 交接（反重力接手）
+
+- 2026-12-14 13:57 收到 Business 交接指令：停止新增研发、不再大规模测试、核对 HEAD、保留在途成果、更新交接入口、提交推送；不部署/不推 main/不改版本。
+- 本次未收到 W6-R 具体技术整改条目；未开始 W6-R 代码改造，无被丢弃的 W6-R 在途代码。
+- 冻结：`88598f8a1865b1074800aeb56ad9c9085fd8ae7c`；本地/远端一致；工作树 clean。
+- 未完成/未证实：生产历史覆盖、生产查询计划、`db-max-rows` UNKNOWN；H08/H10/H15 的独立验证缺口；W6-E D 未故障注入；P0-A/P0-B/L02 保留。
+- 详见 [31-W6R-handoff.md](./31-W6R-handoff.md)。
 
 ## 6. force 与 force_refresh 字段错误
 
