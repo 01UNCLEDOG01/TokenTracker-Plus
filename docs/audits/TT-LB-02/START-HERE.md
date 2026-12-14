@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 21:55（Asia/Shanghai）
-状态：**W7 CANDIDATE READY FOR BUSINESS REVIEW**。代码冻结于 `f60986463f80ef4745f15c399bc860910f372f8b`（step 49 可靠性治理：已解决 `P0-A`、`P0-B`、`L02` 及 `W7-D` 隔离/删改护栏，合并最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`）；保留 W8 生产专项门禁。未推 `main`、未部署生产、未进入 W8。验收证据见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)。
+最后更新：2026-12-14 23:59（Asia/Shanghai）
+状态：**W7 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W7-CLOSE 代码冻结于 `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：补齐 64 槽 `FOR SHARE` 最终提交序列化屏障、过渡表无意义更新抑制、全路径触发器与混合无主归属自托管计价，已合入最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`）；`PGlite` 隔离测试与全量门禁通过，本机无 PostgreSQL/Docker 标记 `REAL-PG-CONCURRENCY BLOCKED` 并附可复现双连接脚本移交 W8，保留 W8 生产只读核验。未推 `main`、未部署生产、未进入 W8。验收证据见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -10,7 +10,7 @@
 授权边界：
 
 - 只使用隔离工作树/分支；不推 `main`，不部署生产，不改正式版本号，不打包客户端。
-- 不修改已安装迁移（step38 及以前）；step39–49 为未发布候选。
+- 不修改已安装迁移（step38 及以前）；step39–50 为未发布候选。
 - 公开档案只用合成/脱敏数据；原始证据留在本地受控目录。
 - 不删除当前工作树、分支或审查历史；不 force-push。
 
@@ -25,7 +25,9 @@
 | W6-CLOSE 冻结 SHA | `d45b2d9d8803abbb07955614b672a7812a2a52da`（step 48 冷热读写、归档校验、擦除兼容、报告成本双向门禁与确定性 V07） |
 | W6-CLOSE 文档 SHA | `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6` |
 | W7 代码冻结 SHA | `f60986463f80ef4745f15c399bc860910f372f8b`（step 49：`P0-A`、`P0-B`、`L02`、W7-D、W7-E 全门禁 + 25 Edge 函数/manifest/init 同步） |
-| W7 文档 SHA | 见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md) 所在后续文档提交 |
+| W7 文档 SHA | `aec946abaec233123259b7b69fbd1feb34586338` |
+| W7-CLOSE 终版代码冻结 SHA | `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：64 槽 `FOR SHARE` 提交屏障、过渡表触发器、全路径触发、混合无主归属及 `verify-pg-concurrency.cjs`） |
+| W7-CLOSE 终版文档 SHA | 见 [35-W7-close-evidence.md](./35-W7-close-evidence.md) 所在后续文档提交 |
 | 已合入 `origin/main` 基线 | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`（含成就阈值版本化 `1893f6051` 及文档收尾） |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。
@@ -118,6 +120,16 @@
 - **移交 W8 生产专项**：实际历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01` 精确迁移补偿核验、`M02` 实际 cron 核验、正式价格版本、汇率来源、同截点最终金额对账。
 - 详见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)。
 
+## 5E. W7-CLOSE 最终并发事务收口（终版候选，待 Business 审查）
+
+- **W7-CLOSE 终版代码冻结 SHA**：`cbd4d3c7474623a472a08f3a880328f09266c4f7`（基于已审 W7 `f6098646` / `aec946ab`，保留 `origin/main` `bfcdb2d2` 与 step `<= 38` 零差异）。
+- **四项区分报告**：
+  - **已完成代码整改**：step 50 `leaderboard_lock_and_read_epoch()` `FOR SHARE` 64 槽提交屏障、过渡表去噪触发器（覆盖 `rollup_daily_v2`/`rollup_total_v2`/`pricing_daily_v1`/`pricing_user_days_v1`/`a2a_aliases`/`auth.users` 并卸除遥测 `session_states` 触发）、`account_usage_canonical_rows_scoped` + `account_unowned_pricing_payload` + `local-backend.cjs` 混合无主归属（`C03`）与双连接脚本 [verify-pg-concurrency.cjs](../../../scripts/leaderboard/verify-pg-concurrency.cjs)。
+  - **已完成隔离实测**：`w7-close-concurrency.test.js` `4/4`、9 份定向批 `91/91`、Vitest 12 文件 `187 passed`、全量 Node `5304` 用例 `5262` pass / `0` fail / `42` pre-existing skipped、`build-functions --check`、`validate-fast` `11/11`。
+  - **尚待真实 PostgreSQL 并发验证**：`REAL-PG-CONCURRENCY BLOCKED`（本机无 `postgres`/`docker`/`wsl`），已留 `verify-pg-concurrency.cjs` 交由 W8 在隔离 PostgreSQL 完成 `T01`–`T06` 双连接测试。
+  - **W8 生产只读核验**：历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01`/`M02`、正式价格版本/汇率与同截点金额对账。
+- 详见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)。
+
 ## 6. force 与 force_refresh 字段错误
 
 正式字段只有 `force_refresh`：
@@ -134,10 +146,10 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 - 当前只用六项 Token 覆盖校验；`cache_observed_input_tokens` 变化不会被覆盖校验识别（R01/C03-C）。
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
 - 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
-- W5-R2-R 状态：两个 P0 当时保留；至 **W7（step 49 / `f60986463`）**，`P0-A`、`P0-B` 与 `L02` 均已实施修复并通过真实隔离/子进程故障注入验收（详见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)）。
+- W5-R2-R 状态：两个 P0 当时保留；至 **W7 / W7-CLOSE（step 49–50 / `cbd4d3c74`）**，`P0-A`、`P0-B` 与 `L02` 代码整改及隔离实测均已完成（含 `FOR SHARE` 最终提交屏障与真实 SQL 事务回滚），尚待 W8 隔离双连接 PostgreSQL 实测（`REAL-PG-CONCURRENCY BLOCKED`），详见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)。
 - L01：排行榜权威报告成本混合计价，W6-A0 已修复并有真实 refresh 反例。
-- L02：自托管机器簇统一计价与失败保护，**W7-C 已解决**。
-- 剩余移交 W8 生产验证项：生产历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01` 生产补偿核验、`M02` 生产 cron 核验、正式价格版本、汇率来源、同截点最终金额对账。
+- L02：自托管机器簇统一计价、混合无主归属兼容与失败保护，**W7-C + W7-CLOSE C03 已完成代码与隔离实测**。
+- 剩余移交 W8 验证项：隔离双连接 PostgreSQL `T01`–`T06` 并发、生产历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01` 生产补偿核验、`M02` 生产 cron 核验、正式价格版本、汇率来源、同截点最终金额对账。
 
 ## 8. 后续安排
 

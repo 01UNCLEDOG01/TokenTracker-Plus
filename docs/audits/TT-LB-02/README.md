@@ -47,7 +47,8 @@
 | W6 | 历史 rollup、迁移及 cron 治理 | 完成候选，待 Business 审查 | [29 调查设计](./29-W6-audit-and-design.md) [30 证据](./30-W6-remediation-evidence.md) |
 | W6-R | 历史分量集成收口与护栏修复 | Business 已审（`a79a1b37`） | [31 交接](./31-W6R-handoff.md) [32 W6-R 验收证据](./32-W6R-remediation-evidence.md) |
 | W6-CLOSE | 冷热历史兼容与最终收口 | Business 已审结项（`d45b2d9d`） | [33 W6-CLOSE 验收证据](./33-W6-close-evidence.md) |
-| W7 | 集成可靠性治理与全门禁 | 完成候选，待 Business 审查（`f6098646`） | [34 W7 验收证据](./34-W7-reliability-evidence.md) |
+| W7 | 集成可靠性治理与全门禁 | Business 已审（`f6098646`） | [34 W7 验收证据](./34-W7-reliability-evidence.md) |
+| W7-CLOSE | 最终并发事务收口与全门禁 | 终版候选，待 Business 审查（`cbd4d3c7`） | [35 W7-CLOSE 验收证据](./35-W7-close-evidence.md) |
 | W8 | 验收标准核对 | 待开始 | — |
 | W9 | 冻结候选与 Draft PR | 待开始 | — |
 
@@ -58,9 +59,9 @@
 
 ## 当前状态
 
-**W7 CANDIDATE READY FOR BUSINESS REVIEW**。W7 代码候选冻结于 `f60986463f80ef4745f15c399bc860910f372f8b`（step 49 可靠性治理：已解决 `P0-A` 跨 RPC 一致性、`P0-B` 原子快照发布、`L02` 自托管机器簇统一计价及 `W7-D` 隔离/逐键归档证明/防复活护栏，并合入最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，全量 Node 545 文件与 Vite/Vitest 构建测试通过，详见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)）；`reconcile-ledger`、`cron`、生产查询计划、覆盖率、`db-max-rows`、价格版本/汇率及同截点对账移交 W8，未推 `main`、未部署生产、未进入 W8。
+**W7 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W7-CLOSE 终版代码冻结于 `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：64 槽 `FOR SHARE` 最终提交屏障、全路径过渡表去噪触发、`account_usage_canonical_rows_scoped` + `account_unowned_pricing_payload` + `local-backend.cjs` 混合无主归属账号历史计价；隔离 PGlite 与全量 `5304` Node / `187` Vitest 门禁 0 失败；因本机无 PostgreSQL/Docker 标记 `REAL-PG-CONCURRENCY BLOCKED` 并附 [verify-pg-concurrency.cjs](../../../scripts/leaderboard/verify-pg-concurrency.cjs) 移交 W8 隔离 PG 复核，详见 [35-W7-close-evidence.md](./35-W7-close-evidence.md)）；生产历史覆盖率、查询计划、`db-max-rows`、`M01`/`M02`、价格版本/汇率与同截点对账移交 W8，未推 `main`、未部署生产、未进入 W8。
 
-前序阶段：W6-CLOSE 已由 Business 审查结项（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`，详见 [33-W6-close-evidence.md](./33-W6-close-evidence.md)）。
+前序阶段：W7（代码 `f60986463f80ef4745f15c399bc860910f372f8b`，文档 `aec946abaec233123259b7b69fbd1feb34586338`）及 W6-CLOSE（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`）已由 Business 审查通过。
 
 设备覆盖校验前移到快照写入前，账号分量反向覆盖检查；夹具支持 1000 行分页与 DELETE；真实 refresh E2E 验证账号/设备金额与重复刷新。定向 79/79、回归 62/62、安装器 22/22、validate 11/11。C01 失败注入、C02 51 用户/多页、C03 历史部分覆盖/失败路径/month/total/并发修订仍未验证；原子发布未实现。
 
