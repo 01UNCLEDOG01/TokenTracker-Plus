@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
 最后更新：2026-12-14 11:10（Asia/Shanghai）
-状态：**W5-R2 CANDIDATE READY FOR BUSINESS REVIEW**。W5-R1 已由 Business 正式结项；两个 P0 完整保留。证据见 [27-W5R2-acceptance.md](./27-W5R2-acceptance.md)。不自动进入 W6。
+状态：**W5-R2 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W5-R1 已结项；R01–R07 定向整改完成；两个 P0 完整保留。证据见 [28-W5R2R-remediation.md](./28-W5R2R-remediation.md)。不自动进入 W6。
 
 ## 1. 项目目标与授权边界
 
@@ -77,8 +77,14 @@
 - 7 个有金额的账号入口已接入统一分量：summary、model-breakdown、daily、hourly、monthly、heatmap、leaderboard-profile。
 - 证据读取改为按实际返回行数分页，兼容低于 1000 行服务上限；失败 fail-closed。
 - 自托管金额继续调用真实 account-summary handler，不维护第二套 TRAE 折算；榜单结构差异未重构。
-- 专项 T01–T11 与两个 R2-A 反例 12/12 PASS；全量门禁 208/208 + 生成产物 4/4 + validate:fast 11/11。
-- 详见 [26 入口调查](./26-W5R2-R2A-entry-audit.md)、[27 验收证据](./27-W5R2-acceptance.md)。
+- R01：新增 step43 `account_usage_canonical_rows`，账号聚合与计价分量共用去重后的规范行；eligible 在原始 `hour_start` 上逐行计算。同小时跨设备 50%/Math.min 反例已从 RED 转 GREEN。
+- R02：保留原始分钟，统一峰谷判定；Kolkata 18:30Z 次日、New York DST、跨年、真实 hourly handler 已测。
+- R03：refresh 复用共享证据分页；100 行服务上限、1201 条证据、后续页失败保留旧快照已测；类型合同与反向覆盖补齐。
+- R04：混合 reported/unreported 同 dim 反例从 `1.25` 修复到 `4.25`；逐来源精确断言。
+- R05：真实启动 local-backend 并触发 `refreshSelfHostLeaderboard`，单设备/双设备快照直接查表验证；结构差异保留。
+- R06：两用户两版型隔离通过；现行产品无独立金额公开开关，未发明新设置。
+- 专项 19/19 PASS；全量回归 196/196 + 生成产物 4/4 + validate:fast 11/11。
+- 详见 [26 入口调查](./26-W5R2-R2A-entry-audit.md)、[27 首轮证据](./27-W5R2-acceptance.md)、[28 整改证据](./28-W5R2R-remediation.md)。
 
 ## 6. force 与 force_refresh 字段错误
 
@@ -96,7 +102,7 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 - 当前只用六项 Token 覆盖校验；`cache_observed_input_tokens` 变化不会被覆盖校验识别（R01/C03-C）。
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
 - 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
-- W5-R2 状态：两个 P0 完整保留，未删除、未降级；本轮新增分量 RPC 为只读无状态，不妨碍后续版本一致性/原子发布修复。
+- W5-R2-R 状态：两个 P0 完整保留，未删除、未降级；规范行函数与分量 RPC 均为只读/无状态，未改变快照发布边界，不妨碍后续版本一致性/原子发布修复。
 - 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；本轮不引入全站大锁，不全面重写快照发布架构。
 
 ## 8. 后续安排
@@ -128,7 +134,7 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 cd D:/TokenTrackerPlus/worktrees/tt-lb-02
 NODE_PATH="D:/TokenTrackerPlus/repo/node_modules;D:/TokenTrackerPlus/repo/dashboard/node_modules" \
   node --test test/w5-pricing-components.test.js test/w5-r1-refresh.test.js \
-  test/w5-r1-verify.test.js test/w5-r2-unified-pricing.test.js
+  test/w5-r1-verify.test.js test/w5-r2-unified-pricing.test.js test/w5-r2-self-host-writer.test.js
 NODE_PATH="...": node scripts/validate-fast.cjs
 ```
 

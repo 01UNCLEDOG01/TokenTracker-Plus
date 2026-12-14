@@ -47,8 +47,12 @@ function reference(rows) {
 }
 
 function pricedRow(day, hour, { input = 1000, cacheWrite = 0, observed = 0 }) {
+  return pricedRowAt(`${day}T${hour}:00Z`, { input, cacheWrite, observed });
+}
+
+function pricedRowAt(hourStart, { input = 1000, cacheWrite = 0, observed = 0 } = {}) {
   return {
-    model: MODEL, source: "trae-cn", hour_start: `${day}T${hour}:00Z`,
+    model: MODEL, source: "trae-cn", hour_start: hourStart,
     input_tokens: input, cached_input_tokens: 0, cache_creation_input_tokens: cacheWrite,
     output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: observed,
   };
@@ -119,6 +123,222 @@ async function issueDevice(owner, name) {
   assert.equal(result.response.status, 200, JSON.stringify(result.data));
   return result.data.device_id;
 }
+
+test("R01 RED/GREEN: same-hour cross-device rows must be priced before aggregation", async () => {
+  await instance.installRefreshSchema();
+  const { owner, dates } = await seed();
+  const first = await issueDevice(owner, "same-hour-1");
+  const second = await issueDevice(owner, "same-hour-2");
+  const hour = `${dates.from}T13:00:00Z`;
+  await insertHourly(owner, first, hour, { input: 1000000, observed: 1000000 });
+  await insertHourly(owner, second, hour, { input: 1000000, observed: 0 });
+  const expected50 = reference([
+    pricedRow(dates.from, "13", { input: 1000000, observed: 1000000 }),
+    pricedRow(dates.from, "13", { input: 1000000, observed: 0 }),
+  ]);
+  const day50 = { from: dates.from, to: dates.from };
+  const summary50 = await instance.request("tokentracker-account-summary", undefined, owner, day50);
+  assert.equal(summary50.response.status, 200, JSON.stringify(summary50.data));
+  assert.ok(Math.abs(Number(summary50.data.totals.total_cost_usd) - expected50) < 1e-6,
+    `same-hour 50%: ${summary50.data.totals.total_cost_usd} != ${expected50}`);
+  const first50 = await instance.request("tokentracker-account-summary", undefined, owner,
+    { ...day50, device_id: first });
+  const second50 = await instance.request("tokentracker-account-summary", undefined, owner,
+    { ...day50, device_id: second });
+  assert.equal(first50.response.status, 200, JSON.stringify(first50.data));
+  assert.equal(second50.response.status, 200, JSON.stringify(second50.data));
+  assert.ok(Math.abs(Number(first50.data.totals.total_cost_usd) + Number(second50.data.totals.total_cost_usd) - expected50) < 1e-6,
+    `device sum ${first50.data.totals.total_cost_usd}+${second50.data.totals.total_cost_usd} != ${expected50}`);
+
+  await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1", [owner]);
+  const minHour = `${dates.to}T13:00:00Z`;
+  await insertHourly(owner, first, minHour, { input: 1000000, cacheWrite: 1000000, observed: 0 });
+  await insertHourly(owner, second, minHour, { input: 1000000, observed: 400000 });
+  const expectedMin = reference([
+    pricedRow(dates.to, "13", { input: 1000000, cacheWrite: 1000000, observed: 0 }),
+    pricedRow(dates.to, "13", { input: 1000000, observed: 400000 }),
+  ]);
+  const dayMin = { from: dates.to, to: dates.to };
+  const summaryMin = await instance.request("tokentracker-account-summary", undefined, owner, dayMin);
+  assert.equal(summaryMin.response.status, 200, JSON.stringify(summaryMin.data));
+  assert.ok(Math.abs(Number(summaryMin.data.totals.total_cost_usd) - expectedMin) < 1e-6,
+    `same-hour Math.min: ${summaryMin.data.totals.total_cost_usd} != ${expectedMin}`);
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
+     ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
+  const refresh = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.equal(refresh.response.status, 200, JSON.stringify(refresh.data));
+  const profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
+    { period: "week", user_id: owner });
+  assert.equal(profile.response.status, 200, JSON.stringify(profile.data));
+  assert.ok(Math.abs(Number(profile.data.totals.estimated_cost_usd) - expectedMin) < 1e-6,
+    `refresh/profile Math.min: ${profile.data.totals.estimated_cost_usd} != ${expectedMin}`);
+  for (const slug of [
+    "tokentracker-account-model-breakdown",
+    "tokentracker-account-daily",
+    "tokentracker-account-monthly",
+    "tokentracker-account-heatmap",
+  ]) {
+    const res = await instance.request(slug, undefined, owner, dayMin);
+    assert.equal(res.response.status, 200, `${slug}: ${JSON.stringify(res.data)}`);
+    assert.ok(Math.abs(amountFrom(slug, res.data) - expectedMin) < 1e-6,
+      `${slug}: ${amountFrom(slug, res.data)} != ${expectedMin}`);
+  }
+  const hourly = await instance.request("tokentracker-account-hourly", undefined, owner,
+    { day: dates.to, tz: "UTC" });
+  assert.equal(hourly.response.status, 200, JSON.stringify(hourly.data));
+  const hourlyCost = hourly.data.data.reduce((sum, row) => sum + Number(row.total_cost_usd), 0);
+  assert.ok(Math.abs(hourlyCost - expectedMin) < 1e-6,
+    `hourly: ${hourlyCost} != ${expectedMin}`);
+  const snapshot = await instance.db.query(
+    `SELECT estimated_cost_usd,device_id FROM public.tokentracker_leaderboard_snapshots
+     WHERE user_id=$1 AND period='week'`, [owner]);
+  assert.ok(snapshot.rows.length >= 1, JSON.stringify(snapshot.rows));
+  const accountSnapshot = snapshot.rows.find((row) => !row.device_id);
+  assert.ok(accountSnapshot, JSON.stringify(snapshot.rows));
+  // Snapshot rows are display-rounded to cents; compare at that contract.
+  assert.ok(Math.abs(Number(accountSnapshot.estimated_cost_usd) - expectedMin) < 0.01,
+    `snapshot: ${accountSnapshot.estimated_cost_usd} != ${expectedMin} rows=${JSON.stringify(snapshot.rows)}`);
+});
+
+test("R02: original minute precision drives local day, month and hourly buckets", async () => {
+  const { owner, device } = await seed();
+  const halfHour = "2026-12-31T18:30:00Z";
+  await insertHourly(owner, device, halfHour, { input: 1000000, observed: 0 });
+  const expected = reference([pricedRowAt(halfHour, { input: 1000000, observed: 0 })]);
+  const daily = await instance.request("tokentracker-account-daily", undefined, owner,
+    { from: "2026-12-31", to: "2027-01-01", tz: "Asia/Kolkata", tz_offset_minutes: 330 });
+  assert.equal(daily.response.status, 200, JSON.stringify(daily.data));
+  const jan1 = daily.data.data.find((row) => row.day === "2027-01-01");
+  assert.ok(jan1, `Kolkata 18:30Z must land on 2027-01-01: ${JSON.stringify(daily.data)}`);
+  assert.ok(Math.abs(Number(jan1.total_cost_usd) - expected) < 1e-6,
+    `Kolkata daily ${jan1.total_cost_usd} != ${expected}`);
+
+  const hourly = await instance.request("tokentracker-account-hourly", undefined, owner,
+    { day: "2026-12-31", tz: "UTC" });
+  assert.equal(hourly.response.status, 200, JSON.stringify(hourly.data));
+  const hour18 = hourly.data.data.find((row) => row.hour === "2026-12-31T18:00:00");
+  assert.ok(hour18, `hourly handler must expose the 18:00 bucket: ${JSON.stringify(hourly.data)}`);
+  assert.ok(Math.abs(Number(hour18.total_cost_usd) - expected) < 1e-6,
+    `hourly ${hour18.total_cost_usd} != ${expected}`);
+
+  const dstHour = "2026-03-08T06:30:00Z";
+  await insertHourly(owner, device, dstHour, { input: 1000000, observed: 0 });
+  const expectedDst = reference([pricedRowAt(dstHour, { input: 1000000, observed: 0 })]);
+  const ny = await instance.request("tokentracker-account-daily", undefined, owner,
+    { from: "2026-03-08", to: "2026-03-08", tz: "America/New_York" });
+  assert.equal(ny.response.status, 200, JSON.stringify(ny.data));
+  const dstDay = ny.data.data.find((row) => row.day === "2026-03-08");
+  assert.ok(dstDay, `New York DST day missing: ${JSON.stringify(ny.data)}`);
+  assert.ok(Math.abs(Number(dstDay.total_cost_usd) - expectedDst) < 1e-6,
+    `New York DST ${dstDay.total_cost_usd} != ${expectedDst}`);
+});
+
+test("R06: two users and two editions keep evidence and amounts isolated", async () => {
+  const first = await seed();
+  const secondOwner = await instance.user();
+  const secondDevice = await issueDevice(secondOwner, "edition-two");
+  const secondModel = "glm-5.2";
+  await instance.db.query(`INSERT INTO public.tokentracker_account_trae_evidence
+    (user_id,edition,model,hits,volume) VALUES ($1,'trae',$2,100,1000)
+    ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
+  [secondOwner, secondModel]);
+  await insertHourly(first.owner, first.device, `${first.dates.from}T15:00:00Z`, { input: 1000000, observed: 0 });
+  await insertHourly(secondOwner, secondDevice, `${first.dates.from}T15:00:00Z`,
+    { input: 1000000, observed: 0 });
+  await instance.db.query("UPDATE public.tokentracker_hourly SET model=$2,source='trae' WHERE user_id=$1",
+    [secondOwner, secondModel]);
+
+  __setTraeFoldStateForTest({ byModel: { [MODEL]: { hits: 900, volume: 1000 } }, recognizedRate: 0.9, edition: "trae-cn" });
+  const expectedFirst = reference([pricedRowAt(`${first.dates.from}T15:00:00Z`, { input: 1000000, observed: 0 })]);
+  __setTraeFoldStateForTest({ byModel: { [secondModel]: { hits: 100, volume: 1000 } }, recognizedRate: 0.1, edition: "trae" });
+  const expectedSecond = reference([{
+    ...pricedRowAt(`${first.dates.from}T15:00:00Z`, { input: 1000000, observed: 0 }),
+    model: secondModel, source: "trae",
+  }]);
+  const day = { from: first.dates.from, to: first.dates.from };
+  const a = await instance.request("tokentracker-account-summary", undefined, first.owner, day);
+  const b = await instance.request("tokentracker-account-summary", undefined, secondOwner, day);
+  assert.equal(a.response.status, 200, JSON.stringify(a.data));
+  assert.equal(b.response.status, 200, JSON.stringify(b.data));
+  assert.ok(Math.abs(Number(a.data.totals.total_cost_usd) - expectedFirst) < 1e-6,
+    `user A ${a.data.totals.total_cost_usd} != ${expectedFirst}`);
+  assert.ok(Math.abs(Number(b.data.totals.total_cost_usd) - expectedSecond) < 1e-6,
+    `user B ${b.data.totals.total_cost_usd} != ${expectedSecond}`);
+  assert.notEqual(Number(a.data.totals.total_cost_usd), Number(b.data.totals.total_cost_usd));
+});
+
+test("R04 RED/GREEN: mixed reported and unreported rows in one authoritative dim", async () => {
+  const { owner, device, dates } = await seed();
+  const hour = `${dates.from}T14:00:00Z`;
+  const insertReported = (deviceId, input, reported) => instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,$3,'grok','grok-4',$4,0,0,0,0,$4,$4,1,$5,0,0,0)`,
+    [owner, deviceId, hour, input, reported]);
+  const second = await issueDevice(owner, "reported-mixed");
+  await insertReported(device, 1000000, 1.25);
+  await insertReported(second, 1000000, 0);
+  const reportedRow = {
+    model: "grok-4", source: "grok", hour_start: hour,
+    input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0,
+    output_tokens: 0, reasoning_output_tokens: 0, total_cost_usd: 1.25,
+  };
+  const estimatedRow = { ...reportedRow, total_cost_usd: 0 };
+  const expected = computeRowCost(reportedRow) + computeRowCost(estimatedRow);
+  const res = await instance.request("tokentracker-account-summary", undefined, owner,
+    { from: dates.from, to: dates.from });
+  assert.equal(res.response.status, 200, JSON.stringify(res.data));
+  assert.ok(Math.abs(Number(res.data.totals.total_cost_usd) - expected) < 1e-6,
+    `mixed reported cost ${res.data.totals.total_cost_usd} != ${expected}`);
+});
+
+test("R03: refresh uses the shared evidence pager at a 100-row service cap", async () => {
+  await instance.installRefreshSchema();
+  const { owner, device } = await seed();
+  const today = new Date().toISOString().slice(0, 10);
+  await insertHourly(owner, device, `${today}T02:00:00Z`, { input: 1000000, observed: 0 });
+  for (let i = 0; i < 1200; i += 1) {
+    await instance.db.query(`INSERT INTO public.tokentracker_account_trae_evidence
+      (user_id,edition,model,hits,volume) VALUES ($1,'trae-cn',$2,0,1000)`,
+    [owner, `aa-evidence-${String(i).padStart(4, "0")}`]);
+  }
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
+     ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
+  instance.control.tableLimit("tokentracker_account_trae_evidence", 100);
+  instance.control.clearRequests();
+  const refresh = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.equal(refresh.response.status, 200, JSON.stringify(refresh.data));
+  const reads = instance.control.requests({ table: "tokentracker_account_trae_evidence" });
+  assert.ok(reads.length > 10, `refresh must page past 100 rows, got ${reads.length}`);
+  assert.deepEqual(reads.slice(0, 3).map((entry) => Number(entry.offset || 0)), [0, 100, 200]);
+  const expected = reference([pricedRowAt(`${today}T02:00:00Z`, { input: 1000000, observed: 0 })]);
+  const snapshot = await instance.db.query(
+    `SELECT estimated_cost_usd,generated_at::text AS generated_at
+     FROM public.tokentracker_leaderboard_snapshots
+     WHERE user_id=$1 AND period='week' AND device_id=''`, [owner]);
+  assert.equal(snapshot.rows.length, 1);
+  assert.ok(Math.abs(Number(snapshot.rows[0].estimated_cost_usd) - expected) < 0.01,
+    `refresh snapshot ${snapshot.rows[0].estimated_cost_usd} != ${expected}`);
+
+  const before = snapshot.rows[0];
+  instance.control.clearRequests();
+  instance.control.fail({ table: "tokentracker_account_trae_evidence", method: "GET", offset: 100,
+    call: 0, once: false, body: { message: "injected later evidence page failure" } });
+  const failed = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.notEqual(failed.response.status, 200);
+  const after = (await instance.db.query(
+    `SELECT estimated_cost_usd,generated_at::text AS generated_at
+     FROM public.tokentracker_leaderboard_snapshots
+     WHERE user_id=$1 AND period='week' AND device_id=''`, [owner])).rows[0];
+  assert.deepEqual(after, before, "later-page failure must preserve the old snapshot");
+});
 
 test("T04: machine-cluster dedup, revoked device and cross-account device scope", async () => {
   const { owner, dates } = await seed();
@@ -242,12 +462,15 @@ test("T06: zero-token bill rows keep credits and CNY without inventing USD cost"
 test("T07: authoritative cost, local inference and unpriced sources do not regress", async () => {
   const { owner, device, dates } = await seed();
   const hour = `${dates.from}T10:00:00Z`;
-  for (const [source, model, tokens, reported] of [
+  const cases = [
     ["grok", "grok-4", 1000, 1.25],
+    ["cline", "claude-sonnet-5", 1000, 2.5],
+    ["qoder", "qwen3.8-flash", 1000, 3.5],
     ["lmstudio", "local-model", 1000, 0],
     ["codex", "gpt-6", 1000, 0],
     ["__unpriced__", "unknown-model", 1000, 0],
-  ]) {
+  ];
+  for (const [source, model, tokens, reported] of cases) {
     await instance.db.query(`INSERT INTO public.tokentracker_hourly
       (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
        cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
@@ -255,12 +478,27 @@ test("T07: authoritative cost, local inference and unpriced sources do not regre
       VALUES ($1,$2,$3,$4,$5,$6,0,0,0,0,$6,$6,1,$7,0,0,0)`,
     [owner, device, hour, source, model, tokens, reported]);
   }
+  const expectedBySource = new Map(cases.map(([source, model, tokens, reported]) => [
+    source,
+    computeRowCost({
+      source, model, hour_start: hour, input_tokens: tokens, cached_input_tokens: 0,
+      cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0,
+      total_cost_usd: reported,
+    }),
+  ]));
+  const expectedTotal = [...expectedBySource.values()].reduce((a, b) => a + b, 0);
   const summary = await instance.request("tokentracker-account-summary", undefined, owner, dates);
   assert.equal(summary.response.status, 200, JSON.stringify(summary.data));
-  assert.ok(Number(summary.data.totals.total_cost_usd) >= 1.25,
-    `authoritative reported cost lost: ${JSON.stringify(summary.data.totals)}`);
+  assert.ok(Math.abs(Number(summary.data.totals.total_cost_usd) - expectedTotal) < 1e-6,
+    `authoritative total ${summary.data.totals.total_cost_usd} != ${expectedTotal}`);
   const breakdown = await instance.request("tokentracker-account-model-breakdown", undefined, owner, dates);
   assert.equal(breakdown.response.status, 200, JSON.stringify(breakdown.data));
+  for (const [source, expected] of expectedBySource) {
+    const row = breakdown.data.sources.find((entry) => entry.source === source);
+    assert.ok(row, `missing source ${source}`);
+    assert.ok(Math.abs(Number(row.totals.total_cost_usd) - expected) < 1e-6,
+      `${source}: ${row.totals.total_cost_usd} != ${expected}`);
+  }
   const sum = breakdown.data.sources.reduce((a, s) => a + Number(s.totals.total_cost_usd), 0);
   assert.ok(Math.abs(sum - Number(summary.data.totals.total_cost_usd)) < 1e-6,
     `model breakdown ${sum} != summary ${summary.data.totals.total_cost_usd}`);

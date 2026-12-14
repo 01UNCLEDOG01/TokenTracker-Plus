@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1295,6 +1295,9 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
   }), true);
   const deps = { computeRowCost, getRowPricing };
+  const mainKeys = new Set(compact.cost_dims.map(([day, source, model, tier]) =>
+    componentKey(day, source, model, tier)));
+  assertComponentsCovered(mainKeys, components, true);
   for (const [day, source, model, tier, i, o, cr, cw, rs, ob] of compact.cost_dims) {
     const a = byDay.get(day);
     if (!a) continue;
@@ -1321,7 +1324,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     a.total_cost_usd += sourceLower === "trae" || sourceLower === "trae-cn"
       ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? (reported.get(reportedKey) ?? computeRowCost(row))
+        ? reportedOrEstimated(row, reportedKey, reported, deps)
         : computeRowCost(row);
   }
 

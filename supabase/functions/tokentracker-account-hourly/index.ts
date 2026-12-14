@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1190,6 +1190,9 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
   }), true);
   const deps = { computeRowCost, getRowPricing };
+  const mainKeys = new Set(rows.filter((row) => row.bucket.slice(0, 10) === day)
+    .map((row) => componentKey(row.bucket, row.source, row.model, row.pricing_tier)));
+  assertComponentsCovered(mainKeys, components, true);
 
   const byHour = new Map<string, {
     hour: string;
@@ -1243,7 +1246,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     bucket.total_cost_usd += sourceLower === "trae" || sourceLower === "trae-cn"
       ? componentCostForRow(row, evidence, components, deps)
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? (reported.get(reportedKey) ?? computeRowCost(row))
+        ? reportedOrEstimated(row, reportedKey, reported, deps)
         : computeRowCost(row);
     const mdl = String(row.model || "unknown");
     bucket.models[mdl] = (bucket.models[mdl] || 0) + tt;

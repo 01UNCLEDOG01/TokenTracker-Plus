@@ -31,7 +31,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1360,6 +1360,8 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const reported = reportedCostsByKey(
     componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
   const deps = { computeRowCost, getRowPricing };
+  const mainKeys = new Set(compact.cost_dims.map((dim) => componentKey("", dim[0], dim[1], dim[2])));
+  assertComponentsCovered(mainKeys, components, false);
   let totalCost = 0;
   for (const dim of compact.cost_dims) {
     const row = dimToRow(dim);
@@ -1368,7 +1370,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     totalCost += source === "trae" || source === "trae-cn"
       ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false, checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(source)
-        ? (reported.get(dimKey) ?? computeRowCost(row))
+        ? reportedOrEstimated(row, dimKey, reported, deps)
         : computeRowCost(row);
   }
 

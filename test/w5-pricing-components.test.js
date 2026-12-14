@@ -257,9 +257,11 @@ test("R02/R03/R04: coverage fields, shard ranges and stable evidence pagination"
   const edge = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"), "utf8");
   assert.match(edge, /coverageMatches/);
   assert.match(edge, /trae_pricing_components_coverage/);
-  assert.match(edge, /\.order\("user_id", \{ ascending: true \}\)/);
-  assert.match(edge, /\.order\("edition", \{ ascending: true \}\)/);
-  assert.match(edge, /\.order\("model", \{ ascending: true \}\)/);
+  assert.match(edge, /readTraeEvidenceRowsForUsers/);
+  const shared = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/_shared/account-pricing-components.ts"), "utf8");
+  assert.match(shared, /\.order\("user_id", \{ ascending: true \}\)/);
+  assert.match(shared, /\.order\("edition", \{ ascending: true \}\)/);
+  assert.match(shared, /\.order\("model", \{ ascending: true \}\)/);
 
   const one = await instance.user();
   const two = await instance.user();

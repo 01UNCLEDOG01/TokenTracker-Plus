@@ -4,7 +4,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1143,6 +1143,9 @@ export default async function (req: Request): Promise<Response> {
     trunc: "month", tz: null, offsetMinutes: null,
   }), true);
   const deps = { computeRowCost, getRowPricing };
+  const mainKeys = new Set(rows.map((row) =>
+    componentKey(row.bucket, row.source, row.model, row.pricing_tier)));
+  assertComponentsCovered(mainKeys, components, true);
 
   const byMonth = new Map<string, {
     month: string;
@@ -1193,7 +1196,7 @@ export default async function (req: Request): Promise<Response> {
     a.total_cost_usd += sourceLower === "trae" || sourceLower === "trae-cn"
       ? componentCostForRow(row, evidence, components, deps)
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? (reported.get(reportedKey) ?? computeRowCost(row))
+        ? reportedOrEstimated(row, reportedKey, reported, deps)
         : computeRowCost(row);
     const mdl = String(row.model || "unknown");
     a.models[mdl] = (a.models[mdl] || 0) + tt;

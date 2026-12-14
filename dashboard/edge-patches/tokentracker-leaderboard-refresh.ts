@@ -4,6 +4,7 @@
  * 接受 POST，可选 body: { period: "week"|"month"|"total" }，不传则刷新全部三个。
  */
 import { createClient } from "npm:@insforge/sdk";
+import { readTraeEvidenceRowsForUsers } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1118,27 +1119,7 @@ async function fetchTraeEvidence(
   client: { database: { from: (table: string) => any } },
   userIds: string[],
 ): Promise<Map<string, TraeEvidenceState>> {
-  const unique = [...new Set(userIds)].filter(Boolean);
-  const rows: Array<{ user_id: string; edition: string; model: string; hits: number; volume: number }> = [];
-  for (let offset = 0; offset < unique.length; offset += 50) {
-    const ids = unique.slice(offset, offset + 50);
-    let page = 0;
-    for (;;) {
-      const { data, error } = await client.database
-        .from("tokentracker_account_trae_evidence")
-        .select("user_id, edition, model, hits, volume")
-        .in("user_id", ids)
-        .order("user_id", { ascending: true })
-        .order("edition", { ascending: true })
-        .order("model", { ascending: true })
-        .range(page * 1000, page * 1000 + 999);
-      if (error) throw new Error(error.message);
-      const batch = Array.isArray(data) ? data : [];
-      rows.push(...batch);
-      if (batch.length < 1000) break;
-      page += 1;
-    }
-  }
+  const rows = await readTraeEvidenceRowsForUsers(client as any, userIds);
   return buildEvidenceState(rows);
 }
 

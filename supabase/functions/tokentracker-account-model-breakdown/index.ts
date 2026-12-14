@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1391,6 +1391,8 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   const reported = reportedCostsByKey(
     componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
   const deps = { computeRowCost, getRowPricing };
+  const mainKeys = new Set(filtered.map((row) => componentKey("", row.source, row.model, row.pricing_tier)));
+  assertComponentsCovered(mainKeys, components, false);
   for (const row of filtered) {
     const src = row.source || "unknown";
     const mdl = String(row.model || "unknown").trim() || "unknown";
@@ -1431,7 +1433,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totalCostUsd += sourceLower === "trae" || sourceLower === "trae-cn"
       ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? (reported.get(dimKey) ?? computeRowCost(row))
+        ? reportedOrEstimated(row, dimKey, reported, deps)
         : computeRowCost(row);
   }
 

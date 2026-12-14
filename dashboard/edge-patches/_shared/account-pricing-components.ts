@@ -48,6 +48,20 @@ export const TOKEN_COLUMNS = [
 
 export const AUTHORITATIVE_COST_SOURCES = new Set(["grok", "cline", "qoder"]);
 
+export interface ReportedCostRow {
+  bucket: string;
+  source: string;
+  model: string;
+  pricing_tier: string | null;
+  reported_cost_usd?: string | number | null;
+  unreported_total_tokens?: string | number | null;
+  unreported_input_tokens?: string | number | null;
+  unreported_output_tokens?: string | number | null;
+  unreported_cached_input_tokens?: string | number | null;
+  unreported_cache_creation_input_tokens?: string | number | null;
+  unreported_reasoning_output_tokens?: string | number | null;
+}
+
 export async function fetchAccountReportedCosts(
   client: Client,
   params: {
@@ -59,7 +73,7 @@ export async function fetchAccountReportedCosts(
     tz?: string | null;
     offsetMinutes?: number | null;
   },
-): Promise<Array<{ bucket: string; source: string; model: string; pricing_tier: string | null; total_cost_usd: string | number }>> {
+): Promise<ReportedCostRow[]> {
   const { data, error } = await client.database.rpc("account_reported_cost_components", {
     p_user_id: params.userId,
     p_device_id: params.deviceId ?? null,
@@ -70,19 +84,60 @@ export async function fetchAccountReportedCosts(
     p_offset_min: params.offsetMinutes ?? null,
   });
   if (error) throw new Error(error.message || "account reported cost components failed");
-  return Array.isArray(data) ? data as any[] : [];
+  return Array.isArray(data) ? data as ReportedCostRow[] : [];
 }
 
 export function reportedCostsByKey(
-  rows: Array<{ bucket: string; source: string; model: string; pricing_tier: string | null; total_cost_usd: string | number }>,
+  rows: ReportedCostRow[],
   useBucket: boolean,
-): Map<string, number> {
-  const result = new Map<string, number>();
+): Map<string, ReportedCostRow> {
+  const result = new Map<string, ReportedCostRow>();
   for (const row of rows) {
     const key = componentKey(useBucket ? row.bucket : "", row.source, row.model, row.pricing_tier);
-    result.set(key, (result.get(key) || 0) + num(row.total_cost_usd));
+    const existing = result.get(key);
+    if (!existing) {
+      result.set(key, { ...row });
+      continue;
+    }
+    existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
+    for (const column of [
+      "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
+      "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
+      "unreported_reasoning_output_tokens",
+    ] as const) {
+      (existing as any)[column] = num(existing[column]) + num(row[column]);
+    }
   }
   return result;
+}
+
+export function reportedOrEstimated(
+  row: any,
+  key: string,
+  reported: Map<string, ReportedCostRow>,
+  deps: PricingDeps,
+): number {
+  const entry = reported.get(key);
+  return entry ? reportedCostForRow(row, entry, deps) : deps.computeRowCost(row);
+}
+
+/** Reported cost plus the token-based estimate for rows that reported none. */
+export function reportedCostForRow(row: any, entry: ReportedCostRow, deps: PricingDeps): number {
+  let cost = num(entry.reported_cost_usd);
+  const unreportedTotal = num(entry.unreported_total_tokens);
+  if (unreportedTotal > 0) {
+    cost += deps.computeRowCost({
+      ...row,
+      total_tokens: unreportedTotal,
+      input_tokens: num(entry.unreported_input_tokens),
+      output_tokens: num(entry.unreported_output_tokens),
+      cached_input_tokens: num(entry.unreported_cached_input_tokens),
+      cache_creation_input_tokens: num(entry.unreported_cache_creation_input_tokens),
+      reasoning_output_tokens: num(entry.unreported_reasoning_output_tokens),
+      total_cost_usd: 0,
+    });
+  }
+  return cost;
 }
 
 export function componentKey(
@@ -125,42 +180,68 @@ export async function fetchAccountPricingComponents(
  * false when the service cap is lower than the request, so advance by the
  * number of rows actually returned and stop only on an empty page.
  */
+export interface TraeEvidenceRow {
+  user_id: string;
+  edition: string;
+  model: string;
+  hits: number;
+  volume: number;
+}
+
+/**
+ * Shared by the account endpoints and the leaderboard refresh. Stable order,
+ * advance by the rows actually returned, stop only on an empty page, reject
+ * duplicate full keys, and keep a bounded page count.
+ */
+export async function readTraeEvidenceRowsForUsers(
+  client: Client,
+  userIds: string[],
+): Promise<TraeEvidenceRow[]> {
+  const unique = [...new Set(userIds)].filter(Boolean);
+  const rows: TraeEvidenceRow[] = [];
+  const seen = new Set<string>();
+  const requestedPageSize = 1000;
+  const maxPagesPerBatch = 1000;
+  for (let batchStart = 0; batchStart < unique.length; batchStart += 50) {
+    const ids = unique.slice(batchStart, batchStart + 50);
+    let offset = 0;
+    for (let page = 0; page < maxPagesPerBatch; page += 1) {
+      const { data, error } = await client.database
+        .from("tokentracker_account_trae_evidence")
+        .select("user_id, edition, model, hits, volume")
+        .in("user_id", ids)
+        .order("user_id", { ascending: true })
+        .order("edition", { ascending: true })
+        .order("model", { ascending: true })
+        .range(offset, offset + requestedPageSize - 1);
+      if (error) throw new Error(error.message || "TRAE evidence read failed");
+      const batch = Array.isArray(data) ? data : [];
+      if (!batch.length) break;
+      for (const row of batch) {
+        const key = `${String(row.user_id)}\u001f${String(row.edition)}\u001f${String(row.model)}`;
+        if (seen.has(key)) throw new Error(`duplicate TRAE evidence row for ${key}`);
+        seen.add(key);
+        rows.push({
+          user_id: String(row.user_id || ""),
+          edition: String(row.edition || ""),
+          model: String(row.model || ""),
+          hits: Number(row.hits) || 0,
+          volume: Number(row.volume) || 0,
+        });
+      }
+      // A sub-1000 service cap never reaches the next page if we jump by 1000.
+      offset += batch.length;
+    }
+  }
+  return rows;
+}
+
 export async function readTraeEvidenceRows(
   client: Client,
   userId: string,
 ): Promise<Array<{ edition: string; model: string; hits: number; volume: number }>> {
-  const rows: Array<{ edition: string; model: string; hits: number; volume: number }> = [];
-  const seen = new Set<string>();
-  const requestedPageSize = 1000;
-  const maxPages = 1000;
-  let offset = 0;
-  for (let page = 0; page < maxPages; page += 1) {
-    const { data, error } = await client.database
-      .from("tokentracker_account_trae_evidence")
-      .select("edition, model, hits, volume")
-      .eq("user_id", userId)
-      .order("edition", { ascending: true })
-      .order("model", { ascending: true })
-      .range(offset, offset + requestedPageSize - 1);
-    if (error) throw new Error(error.message || "TRAE evidence read failed");
-    const batch = Array.isArray(data) ? data : [];
-    if (!batch.length) return rows;
-    for (const row of batch) {
-      const key = `${String(row.edition)}\u001f${String(row.model)}`;
-      if (seen.has(key)) throw new Error(`duplicate TRAE evidence row for ${key}`);
-      seen.add(key);
-      rows.push({
-        edition: String(row.edition || ""),
-        model: String(row.model || ""),
-        hits: Number(row.hits) || 0,
-        volume: Number(row.volume) || 0,
-      });
-    }
-    // Advance by actual rows: a service with a sub-1000 cap can never reach
-    // the next page using the requested offset if we jump by 1000 blindly.
-    offset += batch.length;
-  }
-  throw new Error("TRAE evidence pagination exceeded its bounded page count");
+  const rows = await readTraeEvidenceRowsForUsers(client, [userId]);
+  return rows.map(({ user_id: _userId, ...row }) => row);
 }
 
 export function componentsByKey(rows: AccountPricingComponent[]): Map<string, AccountPricingComponent> {
@@ -246,13 +327,30 @@ function num(value: unknown): number {
   return Number(value) || 0;
 }
 
+/** A positive component with no main-aggregate row would be silently dropped. */
+export function assertComponentsCovered(
+  mainKeys: Set<string>,
+  components: Map<string, AccountPricingComponent>,
+  useBucket = true,
+): void {
+  for (const [key, component] of components) {
+    if (num(component.total_tokens) <= 0) continue;
+    const normalized = useBucket
+      ? key
+      : componentKey("", component.source, component.model, component.pricing_tier);
+    if (!mainKeys.has(normalized)) {
+      throw new Error(`account aggregate is missing positive pricing component ${key}`);
+    }
+  }
+}
+
 /** Fail closed when a positive TRAE row has no matching account component. */
 export function componentCostForRow(
   row: any,
   evidence: TraeEvidenceState,
   components: Map<string, AccountPricingComponent>,
   deps: PricingDeps,
-  options: { useBucket?: boolean } = {},
+  options: { useBucket?: boolean; checkTotalTokens?: boolean } = {},
 ): number {
   const key = componentKey(
     options.useBucket === false ? "" : row.bucket,

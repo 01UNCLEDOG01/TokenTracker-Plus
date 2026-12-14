@@ -2,7 +2,7 @@
 
 日期：2026-12-13 至 2026-12-14
 基线：`6cfad46af5e86826da2ec855f32b807245b39ace`（W5-R1 正式结项）
-状态：**W5-R2 CANDIDATE READY FOR BUSINESS REVIEW**
+状态：已被 [28-W5R2R-remediation.md](./28-W5R2R-remediation.md) 取代；本文件保留首轮候选证据。
 
 ## 1. 改动范围
 

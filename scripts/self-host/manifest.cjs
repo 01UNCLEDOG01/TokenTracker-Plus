@@ -212,6 +212,10 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // account pages' own hour-grain canonical rows so the 50% gate and
     // Math.min clamp are applied before any day/month rollup.
     {id:"42-account-pricing-components",sql:read("migrations/20261213210000_account-pricing-components.sql")},
+    // W5-R2-R: canonical rows before located/grouped SUM, shared by account
+    // aggregation and pricing components. Keeps the original hour_start and
+    // therefore the per-row 50% gate, Math.min clamp and pricing tier.
+    {id:"43-account-canonical-pricing",sql:read("migrations/20261213220000_account-canonical-pricing.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

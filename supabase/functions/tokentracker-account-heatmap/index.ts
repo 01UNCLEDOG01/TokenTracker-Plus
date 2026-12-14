@@ -5,7 +5,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, componentKey } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1131,11 +1131,15 @@ async function fetchDayCosts(
         fromIso, toIso, trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
       }), true);
       const deps = { computeRowCost, getRowPricing };
+      const dims = decodeDailyCostDims(data);
+      const mainKeys = new Set(dims.map(([day, source, model, tier]) =>
+        componentKey(day, source, model, tier)));
+      assertComponentsCovered(mainKeys, components, true);
       const byDay = new Map<string, number>();
       // Row construction mirrors the daily endpoint's dim loop byte for byte:
       // computeRowCost is linear in every token column, so summing the dims per
       // day gives exactly the total the per-day rows did.
-      for (const [day, source, model, tier, i, o, cr, cw, rs, ob] of decodeDailyCostDims(data)) {
+      for (const [day, source, model, tier, i, o, cr, cw, rs, ob] of dims) {
         const row = {
           bucket: day,
           source: source as string,
@@ -1155,7 +1159,7 @@ async function fetchDayCosts(
         const cost = sourceLower === "trae" || sourceLower === "trae-cn"
           ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
           : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-            ? (reported.get(reportedKey) ?? computeRowCost(row))
+            ? reportedOrEstimated(row, reportedKey, reported, deps)
             : computeRowCost(row);
         byDay.set(day, (byDay.get(day) || 0) + cost);
       }
