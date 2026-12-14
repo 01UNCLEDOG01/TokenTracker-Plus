@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 19:26（Asia/Shanghai）
-状态：**W6 CLOSED-HISTORY CANDIDATE READY FOR BUSINESS REVIEW**。代码冻结于 `d45b2d9d8803abbb07955614b672a7812a2a52da`（step 48 冷热历史兼容与最终收口），保留 `P0-A`/`P0-B`/`L02`、W8 生产补偿移交及生产未知项；未推 `main`、未部署生产、未进入 W7。验收证据见 [33-W6-close-evidence.md](./33-W6-close-evidence.md)。
+最后更新：2026-12-14 21:55（Asia/Shanghai）
+状态：**W7 CANDIDATE READY FOR BUSINESS REVIEW**。代码冻结于 `f60986463f80ef4745f15c399bc860910f372f8b`（step 49 可靠性治理：已解决 `P0-A`、`P0-B`、`L02` 及 `W7-D` 隔离/删改护栏，合并最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`）；保留 W8 生产专项门禁。未推 `main`、未部署生产、未进入 W8。验收证据见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -10,7 +10,7 @@
 授权边界：
 
 - 只使用隔离工作树/分支；不推 `main`，不部署生产，不改正式版本号，不打包客户端。
-- 不修改已安装迁移（step38 及以前）；step39–48 为未发布候选。
+- 不修改已安装迁移（step38 及以前）；step39–49 为未发布候选。
 - 公开档案只用合成/脱敏数据；原始证据留在本地受控目录。
 - 不删除当前工作树、分支或审查历史；不 force-push。
 
@@ -23,8 +23,10 @@
 | 交接基线 HEAD | `3434c202405b088a3ba1c5196c2fa44fee5ad241`（前序 W6 候选代码 `88598f8a1865b1074800aeb56ad9c9085fd8ae7c`） |
 | W6-R 代码冻结 | `a79a1b376cc36624d38af1a315b7e32ce07e2d68`（文档 `bebfabde1140b62c79ae8511892de734d82a50d9`） |
 | W6-CLOSE 冻结 SHA | `d45b2d9d8803abbb07955614b672a7812a2a52da`（step 48 冷热读写、归档校验、擦除兼容、报告成本双向门禁与确定性 V07） |
-| W6-CLOSE 文档 SHA | 见 [33-W6-close-evidence.md](./33-W6-close-evidence.md) 所在后续文档提交 |
-| 同期观测 `origin/main` | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，未合入、未动 |
+| W6-CLOSE 文档 SHA | `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6` |
+| W7 代码冻结 SHA | `f60986463f80ef4745f15c399bc860910f372f8b`（step 49：`P0-A`、`P0-B`、`L02`、W7-D、W7-E 全门禁 + 25 Edge 函数/manifest/init 同步） |
+| W7 文档 SHA | 见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md) 所在后续文档提交 |
+| 已合入 `origin/main` 基线 | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`（含成就阈值版本化 `1893f6051` 及文档收尾） |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。
 
@@ -104,6 +106,18 @@
 - **继续保留阻塞与未知项**：`P0-A`、`P0-B`、`L02`；生产历史覆盖、生产查询计划、`db-max-rows` UNKNOWN；未推 `main`、未部署生产、未进入 W7。
 - 详见 [32-W6R-remediation-evidence.md](./32-W6R-remediation-evidence.md) 与 [31-W6R-handoff.md](./31-W6R-handoff.md)。
 
+## 5D. W7 集成可靠性治理（完成候选，待 Business 审查）
+
+- **W7 代码冻结 SHA**：`f60986463f80ef4745f15c399bc860910f372f8b`（已合入最新 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，step `<= 38` 零差异）。
+- **已解决阻塞**：
+  - `P0-A`（W7-A）：64 槽单调 `accounting_epoch` + `read_seq` 版本令牌、有界重试（`MAX_ATTEMPTS = 3`）及 `runConsistentAccountRead` 覆盖 `refresh` 与全部 7 个账号/详情 Edge 接口。
+  - `P0-B`（W7-B）：私有 `tokentracker_leaderboard_snapshot_staging` + `leaderboard_publish_snapshot_generation`（事务内 `pg_advisory_xact_lock`、epoch/水位校验、实时隐私/删除复核、单事务周期替换）。
+  - `L02`（W7-C）：自托管 `local-backend.cjs` 通过 `account_cluster_pricing_payload` + `summaryClusterCost` 对激活 `machine_cluster_id` 一次计价、部分/全失败 fail closed 拒绝回退零值、单事务水位提交；[test/w7-reliability.test.js](../../../test/w7-reliability.test.js) 启动真实后端子进程验证。
+  - `W7-D`：`tokentracker_leaderboard_pricing_user_days_v1` `(user_id, day)` 隔离防交叉污染、逐自然键 committed archive payload 删除证明、`cloud_erase_user_usage`/`cloud_reset_device_usage` 日锁与防复活护栏。
+- **全门禁验证（冻结代码态）**：`npm run dashboard:build` + Vitest 12 文件 `187 passed`；`w7-reliability` `4/4`；`w6-close-cold-hot` `4/4`；契约回归批 `55/55`；全量 Node 套件 `5300` tests / `163` suites / `5258` pass / `0` fail / `42` skipped（`BASELINE MATCH: no new failures`）；`build-functions --check` 25 函数；`validate-fast` 11/11。
+- **移交 W8 生产专项**：实际历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01` 精确迁移补偿核验、`M02` 实际 cron 核验、正式价格版本、汇率来源、同截点最终金额对账。
+- 详见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)。
+
 ## 6. force 与 force_refresh 字段错误
 
 正式字段只有 `force_refresh`：
@@ -120,11 +134,10 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 - 当前只用六项 Token 覆盖校验；`cache_observed_input_tokens` 变化不会被覆盖校验识别（R01/C03-C）。
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
 - 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
-- W5-R2-R 状态：两个 P0 完整保留，未删除、未降级；规范行函数与分量 RPC 均为只读/无状态，未改变快照发布边界，不妨碍后续版本一致性/原子发布修复。
+- W5-R2-R 状态：两个 P0 当时保留；至 **W7（step 49 / `f60986463`）**，`P0-A`、`P0-B` 与 `L02` 均已实施修复并通过真实隔离/子进程故障注入验收（详见 [34-W7-reliability-evidence.md](./34-W7-reliability-evidence.md)）。
 - L01：排行榜权威报告成本混合计价，W6-A0 已修复并有真实 refresh 反例。
-- L02：独立自托管机器簇重复计价/部分失败保护，保留 W7 发布阻塞；本轮未重构自托管排名结构。
-- W6 状态：历史分量/组合读取/重建工具为候选；生产历史覆盖、查询计划、db-max-rows 仍 UNKNOWN/BLOCKED。
-- 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；本轮不引入全站大锁，不全面重写快照发布架构。
+- L02：自托管机器簇统一计价与失败保护，**W7-C 已解决**。
+- 剩余移交 W8 生产验证项：生产历史覆盖率、生产 PostgreSQL 查询计划、`db-max-rows`、`M01` 生产补偿核验、`M02` 生产 cron 核验、正式价格版本、汇率来源、同截点最终金额对账。
 
 ## 8. 后续安排
 
