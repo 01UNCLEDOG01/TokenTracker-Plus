@@ -45,7 +45,8 @@
 | W5-R2 | 账号/详情/自托管统一计价 | 完成候选，待 Business 审查 | [26 入口调查](./26-W5R2-R2A-entry-audit.md) [27 验收证据](./27-W5R2-acceptance.md) |
 | W5-R2-R | R01–R07 定向整改 | 完成最终候选，待 Business 审查 | [28 整改证据](./28-W5R2R-remediation.md) |
 | W6 | 历史 rollup、迁移及 cron 治理 | 完成候选，待 Business 审查 | [29 调查设计](./29-W6-audit-and-design.md) [30 证据](./30-W6-remediation-evidence.md) |
-| W6-R | 历史分量集成收口与护栏修复 | 完成候选，待 Business 审查 | [31 交接](./31-W6R-handoff.md) [32 W6-R 验收证据](./32-W6R-remediation-evidence.md) |
+| W6-R | 历史分量集成收口与护栏修复 | Business 已审（`a79a1b37`） | [31 交接](./31-W6R-handoff.md) [32 W6-R 验收证据](./32-W6R-remediation-evidence.md) |
+| W6-CLOSE | 冷热历史兼容与最终收口 | 完成候选，待 Business 审查 | [33 W6-CLOSE 验收证据](./33-W6-close-evidence.md) |
 | W7 | 完整测试与门禁 | 待批准进入 | — |
 | W8 | 验收标准核对 | 待开始 | — |
 | W9 | 冻结候选与 Draft PR | 待开始 | — |
@@ -57,7 +58,7 @@
 
 ## 当前状态
 
-**W6-R CANDIDATE READY FOR BUSINESS REVIEW**。W6-R 代码候选冻结于 `a79a1b376cc36624d38af1a315b7e32ce07e2d68`（含 step 47 历史分量集成与 `backend-hot-path-guardrails` 适配，详见 [32-W6R-remediation-evidence.md](./32-W6R-remediation-evidence.md)）；`P0-A`/`P0-B`/`L02` 正式发布阻塞与生产未知项继续保留；未推 `main`、未部署生产、未进入 W7。
+**W6 CLOSED-HISTORY CANDIDATE READY FOR BUSINESS REVIEW**。W6-CLOSE 代码候选冻结于 `d45b2d9d8803abbb07955614b672a7812a2a52da`（含 step 48 冷热历史读写与归档校验、擦除兼容性、`grok`/`cline`/`qoder` 双向报告成本门禁与确定性 `V07`，详见 [33-W6-close-evidence.md](./33-W6-close-evidence.md)）；`reconcile-ledger` 生产补偿核验移交 W8，`P0-A`/`P0-B`/`L02` 正式发布阻塞与生产未知项继续保留；未推 `main`、未部署生产、未进入 W7。
 
 设备覆盖校验前移到快照写入前，账号分量反向覆盖检查；夹具支持 1000 行分页与 DELETE；真实 refresh E2E 验证账号/设备金额与重复刷新。定向 79/79、回归 62/62、安装器 22/22、validate 11/11。C01 失败注入、C02 51 用户/多页、C03 历史部分覆盖/失败路径/month/total/并发修订仍未验证；原子发布未实现。
 

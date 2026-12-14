@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 14:35（Asia/Shanghai）
-状态：**W6-R 整改完成待审查（W6-R READY FOR BUSINESS REVIEW）**。代码冻结于 `a79a1b376cc36624d38af1a315b7e32ce07e2d68`，保留 `P0-A`/`P0-B`/`L02` 及生产未知项，未推 `main`、未部署生产、未进入 W7。验收证据见 [32-W6R-remediation-evidence.md](./32-W6R-remediation-evidence.md)。
+最后更新：2026-12-14 19:26（Asia/Shanghai）
+状态：**W6 CLOSED-HISTORY CANDIDATE READY FOR BUSINESS REVIEW**。代码冻结于 `d45b2d9d8803abbb07955614b672a7812a2a52da`（step 48 冷热历史兼容与最终收口），保留 `P0-A`/`P0-B`/`L02`、W8 生产补偿移交及生产未知项；未推 `main`、未部署生产、未进入 W7。验收证据见 [33-W6-close-evidence.md](./33-W6-close-evidence.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -10,7 +10,7 @@
 授权边界：
 
 - 只使用隔离工作树/分支；不推 `main`，不部署生产，不改正式版本号，不打包客户端。
-- 不修改已安装迁移（step38 及以前）；step39–47 为未发布候选。
+- 不修改已安装迁移（step38 及以前）；step39–48 为未发布候选。
 - 公开档案只用合成/脱敏数据；原始证据留在本地受控目录。
 - 不删除当前工作树、分支或审查历史；不 force-push。
 
@@ -21,8 +21,9 @@
 | 工作树 | `D:/TokenTrackerPlus/worktrees/tt-lb-02` |
 | 分支 | `fix/leaderboard-accounting-parity` |
 | 交接基线 HEAD | `3434c202405b088a3ba1c5196c2fa44fee5ad241`（前序 W6 候选代码 `88598f8a1865b1074800aeb56ad9c9085fd8ae7c`） |
-| 研发冻结 SHA | `a79a1b376cc36624d38af1a315b7e32ce07e2d68`（W6-R step 47 + refresh 集成 + rebuild/reconcile + guardrails 修复） |
-| 文档交接 SHA | 见 `32-W6R-remediation-evidence.md` 所在后续文档提交 |
+| W6-R 代码冻结 | `a79a1b376cc36624d38af1a315b7e32ce07e2d68`（文档 `bebfabde1140b62c79ae8511892de734d82a50d9`） |
+| W6-CLOSE 冻结 SHA | `d45b2d9d8803abbb07955614b672a7812a2a52da`（step 48 冷热读写、归档校验、擦除兼容、报告成本双向门禁与确定性 V07） |
+| W6-CLOSE 文档 SHA | 见 [33-W6-close-evidence.md](./33-W6-close-evidence.md) 所在后续文档提交 |
 | 同期观测 `origin/main` | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，未合入、未动 |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。
