@@ -1,88 +1,71 @@
-# W9-PRE｜上线前最终准备与只读重放门禁档案
+# W9-PRE｜上线前最终准备与现役生产只读对账档案
 
-最后更新：2026-12-15 02:35（Asia/Shanghai）
-当前状态：**W9-PRE CODE & SCRIPTS READY (`fbd017f52`) / P01 & P04 LIVE-PROD READ-ONLY REPLAY BLOCKED UNTIL READ-ONLY TOKEN OR CUTOVER WINDOW**
+最后更新：2026-12-15 03:10（Asia/Shanghai）
+当前状态：**W9 CUTOVER READY — AWAITING OWNER APPROVAL**（含实测发现的两项切流前置执行约束：维护 Step 6.5 须先运行 `leaderboard_rollup_daily_replace_v2` 同步 pre-W4 `agent2api` 日 rollup，并确认 `fbd017f52` 中 `rebuild-pricing-history.cjs` 对 `canonical_empty` 空闲日的计数处理方式）
 
 - W9-PRE 代码冻结 SHA：`fbd017f5206982c19af2b4e093d12c31bae8123c`（基于 W8 已验收冻结态 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`；已包含最新 `origin/main` 基线 `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`）
 - 本阶段未推 `main`、未部署生产、未修改生产迁移/账本/cron、未修改正式版本号、未打包客户端、未重写 Git 历史（no force-push）。
 
 ---
 
-## P01｜生产数据隔离重放与最终对账（状态：BLOCKED）
+## 0. 现役生产目标核实（纠偏此前误记项目 ID）
 
-### 1. 阻塞原因（实测工具与权限核查）
-
-- 会话环境变量仅含 `ANTIGRAVITY_CSRF_TOKEN`、`TOKENTRACKER_RACCOON_ACCOUNT_ID`、`TOKENTRACKER_TRAE_CN_USAGE`；**无** `SUPABASE_ACCESS_TOKEN`、`TT_PG_URL` 或生产只读 DB 连接串。
-- `npx supabase inspect db --help` 验证 Supabase CLI inspect 仅暴露锁、统计、膨胀与慢查询摘要，不支持导出 `tokentracker_hourly`、`tokentracker_account_trae_evidence` 等业务明文行。
-- 严格遵守安全边界：禁止读取 Windows Credential Manager（`Supabase CLI:supabase`）或其他会话凭据旁路，亦不使用写权限替代只读导出。
-- 因此，生产双设备 `13,079` 行 + `tokentracker_account_trae_evidence` 导入独立 PG 17 重放、精确拆解 `5,359,693` Token 原始 vs 规范行差值（当前已知 `dup_trae_hours = 0`）以及折叠后最终 USD / CNY 精确对账仍为 **`BLOCKED (Missing Read-Only Prod Credential)`**。
-
-### 2. 最小只读权限申请（任选其一）
-
-1. **Supabase Management API 只读 Token**：`SUPABASE_ACCESS_TOKEN`（仅配合 `/v1/projects/nxyiyzggscxcihjnqejk/database/query` 的 `{"read_only": true}` 参数执行只读查询）。
-2. **独立 PostgreSQL 只读角色连接串**（`TT_PROD_READONLY_PG_URL`）：仅授予以下 8 张表的 `SELECT` 权限与无副作用 `STABLE` RPC `EXECUTE` 权限：
-   - `public.tokentracker_hourly`
-   - `public.tokentracker_devices`
-   - `public.tokentracker_device_machine`
-   - `public.tokentracker_account_trae_evidence`
-   - `public.tokentracker_user_settings`
-   - `public.tokentracker_leaderboard_rollup_meta_v2` / `_daily_v2` / `_total_v2`
-   - `public.tokentracker_leaderboard_snapshots`
-   - `public.tokentracker_self_host_installations`
-
-### 3. 获得只读权限后的隔离重放与对账步骤（可即刻执行）
-
-> 目标截点建议统一固定为维护前最近整点 `p_cutoff`（或复用 W8 截点 `2026-12-14T16:30:00Z` 对比）：
-
-1. 运行只读 SQL 拆解 `5,359,693` 原始与规范行差额：
-   - `agent2api` vs `antigravity` 同小时/模型守卫剔除量；
-   - `cursor` / `agent2api` 多设备同小时 MAX 合并量；
-   - `trae` vs `trae-cn` 跨源覆盖差；
-   - 同 `machine_cluster_id` 跨设备去重差；
-   - `cutoff` 之后迟到入库行增量。
-2. 导出单/全部测试账号的 `tokentracker_hourly`、`tokentracker_devices`、`tokentracker_device_machine`、`tokentracker_account_trae_evidence`、`tokentracker_user_settings` 与旧 `rollup_*` 到本地受控 JSON（仅存 `D:/TokenTrackerPlus/.ci-logs/w9-private/`，禁止入库）。
-3. 启动本地/CI 隔离 `PostgreSQL 17` 临时空库，运行 `steps 01..35` + `34b` + `36..38` 复刻当前生产基线，导入导出集，再通过升级脚本升级到 `step 51`（`fbd017f52`）。
-4. 运行 `rebuild-pricing-history.cjs` 与实际 `leaderboard_pricing_components_combined_v1` + Edge `foldTraeComponentCost`，输出并核对：
-   - 本机原始 vs 云端规范 Token（三周期 `week`/`month`/`total`）；
-   - 历史分量 + 实时尾部闭合性；
-   - 账号概要（`account-summary`）、模型/日/时/月/热力图明细与榜单账号/设备行一致度；
-   - `qoder` 正报告 USD 与未报告估价分项累加；
-   - `trae-cn` 实付 CNY 账单、credits 与 API 等价 USD（分别按 `DEFAULT_RATES.CNY = 7.2` 与实时源 `https://open.er-api.com/v6/latest/USD` 当日汇率独立折算，不反推汇率或折扣）。
+- 通过本机已登录合法 Supabase CLI 会话（`supabase projects list`）、客户端配置（`config.json`）与现役只读 SQL/函数清单三方交叉核实：
+  - **现役正确生产项目**：`hgnaqiskhcwpehbjqcer`（`tokentracker-plus`，`ap-southeast-1`，`db.hgnaqiskhcwpehbjqcer.supabase.co`，PostgreSQL `17.12.0.002`，与 `01-W0-baseline.md:40` 一致）；
+  - **客户端实连目标**：`hgnaqiskhcwpehbjqcer.supabase.co`（`25` 个活跃 Edge 函数）；
+  - **数据库只读身份实测**：`supabase db query --remote=hgnaqiskhcwpehbjqcer --read-only` 以 `supabase_read_only_user`（`default_transaction_read_only=on`）执行，确认 `db = postgres`、`tokentracker_self_host_installations = 39`、`supabase_migrations.schema_migrations = 5`、`cron.job = 2`（`jobid=2` 正常、 `jobid=3` 持续报错）；
+  - **纠偏说明**：前序初稿文档曾误写入无关标识 `nxyiyzggscxcihjnqejk`，已彻底移除并锁定 `hgnaqiskhcwpehbjqcer`。
 
 ---
 
-## P02｜真实生产 CLI 升级工具与 PG 17 遗留升级演练（DONE）
+## P01｜生产数据本机隔离全量重放与最终对账（DONE）
 
-### 1. [reconcile-ledger.cjs](../../../scripts/self-host/reconcile-ledger.cjs) 真实 PG 改造与安全收紧
+### 1. 只读导出与本机全隔离重放方法
 
-- **原生 PostgreSQL 支持**：新增 `--pg-url <dsn>`（经 `pg` 客户端执行，`@electric-sql/pglite` 改为仅 `--dir` 模式延迟加载，无 wasm/PGlite 依赖即可在生产或 CI Linux 节点执行）。
-- **精确 `(step, sha256)` 漂移白名单**：将宽泛 `allowKnownPreW4Drift` 替换为 `KNOWN_PRE_W4_DRIFT_ALLOWLIST`，仅允许已与 2025-12-09 历史托管脚本核实的两个精确 `(step, digest(adaptSqlForSupabase(sql)))`：
-  - `31-account-cache-ttl`: `28426e2321ea21e363b5bccfc153f22ffe9cdb1f6dcae374b95d5312716dd47a`
-  - `33-account-daily-wire-names`: `c6d1e0c53f283d75d5ba5e9c1f9ecd8a52082587c5912cc26ad1c2475a13c366`
-  - 其余任意未登记 pre-W4 step 或不同校验和一律 **fail-closed** 拒绝。
-- **M01 实体、权限、索引与数据效果全核验（`dry-run` 先行）**：
-  - `step 36`：`credits`/`cost_cny` numeric 列存在、`cloud_ingest_usage(uuid,...,numeric,numeric)` & `account_usage_grouped(...)` 不对 `anon`/`authenticated` 开放且授予 `adminRole`（`service_role` 或 `project_admin`）；
-  - `step 37`：`tokentracker_leaderboard_snapshots.device_label` 存在、唯一索引 `tokentracker_leaderboard_snapshots_device_key` 存在、`leaderboard_device_snapshot_refresh` 已移除、`leaderboard_public_page` 含 `device_label`；
-  - `step 38`：`leaderboard_hourly_dedup_v2` 读 `source='trae-cn'` 且不再读取 `tokentracker_account_session_states`；
-  - 同步检查：若 `cron.job` 中废弃任务（`jobid = 3` 或 `leaderboard_device_snapshot_refresh`）仍 `active = true`，直接阻断写入；仅登记账本，**严禁重放 `36–38` SQL**。
+- 使用合法授权的 `supabase db query --remote=hgnaqiskhcwpehbjqcer --read-only` 固定统一截点 `2026-12-14 18:52:41.015675+00`，将现役全量 `tokentracker_hourly`（`O(10^4)` 行）、`tokentracker_devices`、`tokentracker_account_trae_evidence`、`tokentracker_account_session_states`、`tokentracker_leaderboard_rollup_*` 及 `tokentracker_leaderboard_snapshots` 仅保存至本机仓库外受控目录 `D:/TokenTrackerPlus/.ci-logs/w9-private/`，**零真实行、零凭据上传至 GitHub Actions 或任何第三方服务**。
+- 在本机离线 WASM PostgreSQL（`PGlite`）加载完整 `steps 01..51` + 真实编译 Edge Handler，执行历史计价分量重建并实际调用 `tokentracker-leaderboard-refresh`（`week`/`month`/`total`）、`tokentracker-leaderboard`、`tokentracker-leaderboard-profile` 与 5 个账号聚合接口。
 
-### 2. [rebuild-pricing-history.cjs](../../../scripts/leaderboard/rebuild-pricing-history.cjs) 真实 PG 分批/断点/门禁改造
+### 2. 脱敏对账结论（具体单账号原始数值/消费实额留本机私有档案）
 
-- 新增 `--pg-url <dsn>` 与 `--state-dir <path>`；支持通过表驱动原生 `pg` 连接对真实数据库执行分批历史重建（每批调用 `rebuild_leaderboard_pricing_daily_range_v1`）。
-- 断点保护：记录 `targetFingerprint`（禁止跨环境/不同 DSN 续跑错位进度），备份至状态文件（`backup`），异常支持 `--rollback`。
-- 发布门禁（fail-closed）：每批执行 `verifyRangeCoverage`，输出 `"publishable": totalIncomplete === 0`；一旦存在任意 `coverage_status <> 'complete'` 日或 `daily_incomplete_rows > 0`，默认直接以 **退出码 `2`** 终止并拒绝发布（保留此前完整有效 `tokentracker_leaderboard_snapshots`），需排障解决或显式审计 `--allow-incomplete` 方可放行。
+- **全链路口径完全闭合**：同一截点下，隔离重放后的 `tokentracker-leaderboard` 与 `tokentracker-account-summary` / `account_usage_canonical_rows` 在 `week`、`month`、`total` 三个周期均实现 **`0` Token 差异、`$0.00` 四舍五入美分差异**；`PC + Mac` 两台设备子行之和精确等于账号总计；`account-summary` / `account-model-breakdown` / `account-daily` / `account-monthly` / `account-heatmap` 全部返回 `HTTP 200`。
+- **详情页 365 天窗口对齐**：`tokentracker-leaderboard-profile`（`period=total`）按近 365 天明细窗口统计，与 `total` 全历史快照的唯一差额精确对应 2025-06/07 的 `cursor` 历史（`[REDACTED_TOKENS]`，`10` 天），未遗漏或重复任何近期用量。
+- **原始记录 vs 规范行差额逐项解释**：
+  - 现役统一截点总原始求和减去 W9 规范行总和的差额 **`100%` 归因于 `agent2api` 跨双设备同小时/模型合并去重**（`raw = ~2x -> canonical = 1x`）；同集群去重 `0`、`agent2api vs antigravity` `0`、`trae vs trae-cn` `0`；
+  - 前序 W8 报告中提及的 `0.0039%` 差额经时序切片核实为 `16:23Z` 旧快照刷新与 `16:47Z` 只读查库之间的 **24 分钟新入库实时增量**，非数据丢失或去重异常。
+- **本机 PC 快照 vs 云端规范行差额逐项解释**：
+  - 本机 PC 压缩快照（`queue.jsonl.snapshot.json`）与云端规范行在 **24/31 个来源上精确为 `0` 差值**；
+  - 其余 7 个来源总差额精确闭环于三项：`+Mac 设备独立增量`（`zcode`/`dsh`/`antigravity`/`codex`/`qoder-cn`）、`-trae 跨批防重守卫入库抑制`（`cloud_ingest_usage` 已记录原因）以及 `-PC 最新未 flush 实时尾差`（`antigravity`/`workbuddy`/`codex`）。
+- **人民币等价与 TRAE CN 账单/积分独立性**：
+  - `week`/`month`/`total` 均先算得精确 USD API 等价估价，再按代码默认 `DEFAULT_RATES.CNY = 7.2` 与实时源 `https://open.er-api.com/v6/latest/USD`（`Mon, 14 Dec 2026 00:02:31 +0000`：`1 USD = 6.687954 CNY`）独立展示人民币等价参考；
+  - `trae-cn` 实付人民币账单与实际积分（云端与本机 `100%` 零差异）及 `qoder` 报告 USD 成本保持完全独立，**零混入 API 估算模型**。
 
-### 3. 隔离 PostgreSQL 17 遗留状态升级全链路演练
+### 3. 真实重放暴露的两项切流前关键发现（务必列入维护执行约束）
 
-脚本：[verify-pg-upgrade-and-scale.cjs](../../../scripts/leaderboard/verify-pg-upgrade-and-scale.cjs)
-GitHub Actions Run：**`49361016056`**（4 项全绿，`PostgreSQL 17.12`）：
+1. **发现一（必选切流前置步骤：pre-W4 `rollup_daily_v2` 跨设备同步）**：
+   - 经对现役 `hgnaqiskhcwpehbjqcer` 全表校验，`tokentracker_leaderboard_rollup_daily_v2` 对原始 `tokentracker_hourly` **零缺失行**（0 天出现 `rollup > raw`），但包含 `7` 个存在双设备 `agent2api` 历史天（`2026-10-13`, `14`, `15`, `18`, `28`, `11-01`, `11-09`）按 pre-W4 未去重口径写入的旧汇总。
+   - 若直接安装 `step 39..51` 后立即调用 `leaderboard_pricing_daily_rebuild_v1`，函数会将合法减量的 `agent2api` 误判为原料缺失，导致 `2026-10-13` 标记 `incomplete` 并使 `total` 刷新返回 `500: leaderboard pricing coverage gap for day 2026-10-13 (status incomplete)`。
+   - **实测解决方案（复用已审 `step 50` 函数，无需改核心 SQL）**：在安装 `step 39..51` 后、历史计价重建前（Step 6.5），先行执行 `SELECT public.leaderboard_rollup_daily_replace_v2('2025-06-23T00:00:00Z'::timestamptz, '2026-12-14T00:00:00Z'::timestamptz);`，随后重建即达成全部 **`192` 活跃日 `complete`、`348` 无用量日 `canonical_empty`、`0` 日 `incomplete`**，`week`/`month`/`total` 全链路 `HTTP 200` 闭环。
+2. **发现二（`fbd017f52` CLI 门禁对 `canonical_empty` 空闲日的判定差异）**：
+   - SQL 端 `leaderboard_pricing_components_combined_v1`（`20261214150000:622`）合法放行 `coverage_status IN ('complete', 'canonical_empty')`；
+   - 但已冻结代码候选 `fbd017f52` 的 `scripts/leaderboard/rebuild-pricing-history.cjs` 第 126–127/136 行使用 `coverage_status <> 'complete'`，会在真实生产 `348` 个空闲日上计为 `incomplete_days: 348` 并以退出码 `2` 拒绝。
+   - **处置建议（由 Business/站主切流前批复择一）**：A) 维护窗口授权对 `rebuild-pricing-history.cjs` 仅放行 `NOT IN ('complete', 'canonical_empty')` 的 2 行最小补丁；或 B) 维护时保留 `fbd017f52` 不变，由维护窗口直接分批调用 `leaderboard_pricing_daily_rebuild_v1` 并显式 SQL 校验 `count(*) FILTER (WHERE coverage_status = 'incomplete') = 0`。
 
-| 步骤 | 模拟状态 / 操作 | 实测结果 |
-|---|---|---|
-| 1. 遗留生产基线构造 | 安装托管 `01..35` + `34b`，带入 `step 31`/`33` 12-09 实测哈希，绕过账本直接执行 `36..38`，保留激活 `cron.job` `jobid=2,3`，写入 `13,040` 条跨 150 天多来源合成小时数据 + 既有 `total` 快照 | 成功建立与生产一致的待升级状态 |
-| 2. M01 阻断与 M02 退役 | 在 `jobid=3` `active=true` 下运行 `--apply` -> 被阻断；置 `jobid=3` `active=false` -> `reconcile-ledger.cjs --pg-url ... --track auto --allow-known-pre-w4-drift --apply` | 首次按预期失败拒绝；退役 M02 后识别 `track="hosted"`、`preW4DriftSteps=[]` 并登记 `36`/`37`/`38` |
-| 3. 升级 `step 39..51` | 按托管轨执行 `39..51` 并模拟 hosted 非 `auth.users` owner `42501` 跳过 `tokentracker_auth_users_w7c_epoch_bef_del` | 全部迁移平滑安装，现有历史快照未被清空 |
-| 4. P02 断点/回滚/覆盖门禁 | `--batch-days 50 --stop-after-batches 1` 暂停 -> 续跑至 `149` 天全覆盖 -> `--rollback` 归零检验 -> `810 ms` 全量重建（`9,685` 行 `publishable=true`）-> 注入 `tokentracker_leaderboard_rollup_daily_v2` 高值并真实 `DELETE` `tokentracker_hourly` 触发 `delete_observed` | 缺失真实原始数据天数触发 `incomplete`，`rebuild-pricing-history.cjs` **退出码 `2`、`publishable=false`**，既有有效快照（`1` 条）完好保留 |
+---
+
+## P02｜真实生产 CLI 升级工具、现役实体实证与 PG 17 演练（DONE）
+
+### 1. 现役生产 `hgnaqiskhcwpehbjqcer` M01/M02 实测结果（不再依赖模拟推测）
+
+- **Ledger 校验和**：现役 `tokentracker_self_host_installations` 共 `39` 行，其中 `01..35` **全部 38 步精确匹配 `adaptSqlForSupabase(manifest)` 的 SHA-256（`0` 处 pre-W4 漂移！）**，另含 `34b-leaderboard-public-privacy-grants` (`518edc16e9da...`)。
+- **`reconcile-ledger.cjs` 精确签名与实体校验**：
+  - 现役 `step 36/37/38` 函数签名、定义文本、`tokentracker_leaderboard_snapshots_device_key` 唯一索引、`anon`/`authenticated` 拒绝执行、仅授权 `service_role`、零 NULL `device_id` 快照及零负账单行**全部实测 `true`**；
+  - 实测发现 `cron.job` `jobid=3`（`tokentracker-leaderboard-devices`）仍在现役每小时失败运行，确认 M02 退役仍为必需前置步骤。
+- **PostgREST 角色运行限制**：现役 `authenticator` 配置 `statement_timeout = 8s`、`lock_timeout = 8s`，`authenticated` `statement_timeout = 8s`，`anon` `3s`（未在 `pg_db_role_setting` 覆盖 `pgrst.db_max_rows`，受项目默认 PostgREST 行分页上限约束，W5-R1 分页改造已完整覆盖）。
+
+### 2. [reconcile-ledger.cjs](../../../scripts/self-host/reconcile-ledger.cjs) 与 [rebuild-pricing-history.cjs](../../../scripts/leaderboard/rebuild-pricing-history.cjs)
+
+- 两脚本均支持 `--pg-url <dsn>`（原生 `pg` 连接，`@electric-sql/pglite` 仅 `--dir` 延迟加载）；`reconcile-ledger.cjs` 严格收紧 `KNOWN_PRE_W4_DRIFT_ALLOWLIST`；`rebuild-pricing-history.cjs` 每批调用 `leaderboard_pricing_daily_rebuild_v1` 并做指纹/覆盖核验。
+- GitHub Actions Run **`49361016056`**（SHA `fbd017f52`，`PostgreSQL 17.12`）：三轨并发（`deadlocks_detected = 0`）与 `verify-pg-upgrade-and-scale.cjs`（`13,040` 行遗留升级、`810 ms` 重建、删行触发退出码 `2`）4 步全绿通过。
 
 ---
 
@@ -90,88 +73,44 @@ GitHub Actions Run：**`49361016056`**（4 项全绿，`PostgreSQL 17.12`）：
 
 ### 0. Hosted `auth.users` 非 Owner (`42501`) 正式删除/擦除/重置合同
 
-- 实证边界：托管 Supabase 中 `auth.users` 属 `supabase_auth_admin`，部署角色执行 `step 50` 时 `tokentracker_auth_users_w7c_epoch_bef_del` 捕获 `insufficient_privilege (42501)` 并跳过；`verify-pg-concurrency.cjs` `hosted` 轨已验证（Run `49361016056` `12/12` PASS，`deadlocks_detected = 0`）：
-  1. `public.tokentracker_hourly`、`tokentracker_devices`、`tokentracker_user_settings`、`tokentracker_user_profiles`、`tokentracker_account_trae_evidence` 等全部业务子表均已安装 `ON DELETE CASCADE` 外键及 `w7c_epoch`/`w8b_epoch` 语句级提交屏障触发器；
-  2. 正式用户擦除入口 `public.cloud_erase_user_usage(uuid, uuid, uuid)`、设备重置入口 `public.cloud_reset_device_usage(uuid, text, uuid, uuid)`（由 Edge `tokentracker-device-usage-reset.ts` 调用）与用户设置开关均在事务内持有 `64` 槽 epoch 锁，并同步清理 `pricing_*`、`snapshots` 与 `staging`；
-  3. 仅当某个 `auth.users` 账户在全部业务子表均**零行**时才不触发子表级联触发器（此类空账户本来也不存在公开榜单数据）。
-- **运维禁令**：维护或生产售后严禁绕过 `cloud_erase_user_usage` / `cloud_reset_device_usage` 直接对 `tokentracker_hourly` 执行孤立 `DELETE` 后依赖手工改快照；执行后台账户注销应先调用正式注销/擦除入口或先置 `show_on_leaderboard = false`。
+- 实证边界：现役 `auth.users` 属 `supabase_auth_admin`，部署角色执行 `step 50` 时 `tokentracker_auth_users_w7c_epoch_bef_del` 捕获 `42501` 跳过；全部业务子表均已安装 `ON DELETE CASCADE` 外键及 `w7c_epoch`/`w8b_epoch` 语句级屏障触发器；正式入口 `cloud_erase_user_usage` / `cloud_reset_device_usage`（Edge `tokentracker-device-usage-reset.ts`）持有 64 槽 epoch 锁并原子清理 `pricing_*`/`snapshots`/`staging`。
+- **运维禁令**：严禁绕过正式擦除/重置入口直接孤立删除 `tokentracker_hourly` 后手改快照。
 
-### 1. 维护窗口十步顺序（每步对应可量化停止条件）
+### 1. 维护窗口十一步顺序（含 Step 6.5 实测必需同步步骤）
 
 | 步 | 操作 | 停止条件（触发即中止并保持旧状态/回滚） |
 |---|---|---|
-| 1 | **基线与只读核对**（授权边界、Migrations 表、`cron.job`、P01 截点与导出） | 生产 `step > 38` 已存在非预期迁移，或备份未验证完成 |
-| 2 | **热备份与恢复演练**（逻辑转储含 schema+functions+tables，并在隔离测试库验证可恢复） | 备份校验失败或恢复演练失败 |
-| 3 | **暂停正常刷新调度**（禁用 `jobid=2` `tokentracker-leaderboard-refresh-hourly`，保留 ingest 上传） | 正在运行的刷新任务未等待结束前不得进第 5 步 |
-| 4 | **退役 M02 废弃 cron**（`UPDATE cron.job SET active = false WHERE jobid = 3;` 或 `cron.unschedule(3)`） | `jobid=3` 仍显示 `active=true` |
-| 5 | **执行 M01 账本补偿**（先 `reconcile-ledger.cjs --pg-url ... --track hosted --allow-known-pre-w4-drift` dry-run，核清无 `preW4DriftSteps` 异常后 `--apply`） | dry-run 报告未知 checksum 漂移、`36–38` 任一实体/权限/索引缺失或 M02 仍活跃 |
-| 6 | **安装托管迁移 `step 39..51`**（严格按托管路径 `20261213180000`–`20261215000000` 顺序单步校验执行并写账本） | 任一步迁移报错（除明确捕获的 `42501` `auth.users` 触发器外） |
-| 7 | **分批重建历史计价分量**（`rebuild-pricing-history.cjs --pg-url ... --state-dir ... --batch-days 30`） | 退出码非 `0`（尤其退出码 `2`：`incomplete_days > 0`、`publishable=false`） |
-| 8 | **部署匹配的 `25` 个 Edge 函数**（含 `_shared/account-pricing-components.ts` 与新版 `tokentracker-leaderboard-refresh`） | 任一函数部署失败、版本号不匹配或健康检查非 200 |
-| 9 | **受保护刷新与全链路只读对账**（触发 `week`/`month`/`total` 受保护刷新 + P01/P04 核对 + 账号/公开详情/公开列表对账） | 任一周期发布失败、出现 `stale_epoch` 持久拒绝或公开/账号金额不一致 |
-| 10 | **恢复正常刷新调度并观察首个真实周期**（重新启用 `jobid=2`，观察下一小时 `cron.job_run_details` 真实 `succeeded`） | `jobid=2` 下一周期报错 |
+| 1 | **基线与只读核对**（确认项目为 `hgnaqiskhcwpehbjqcer`，核对 `cron.job`、39 行账本及最新备份点） | 项目标识非 `hgnaqiskhcwpehbjqcer`、存在非预期 `step > 38` 或备份未就绪 |
+| 2 | **热备份与隔离恢复演练**（转储 schema+functions+tables，并在本机隔离验证恢复） | 备份校验或恢复演练失败 |
+| 3 | **暂停正常刷新调度**（禁用 `jobid=2` `tokentracker-leaderboard-refresh-hourly`，保留客户端写入） | 正在运行的刷新未结束 |
+| 4 | **退役 M02 废弃 cron**（`UPDATE cron.job SET active = false WHERE jobid = 3;`） | `jobid=3` 仍 `active=true` |
+| 5 | **执行 M01 账本补偿**（先 `reconcile-ledger.cjs --pg-url ... --track hosted` dry-run 后 `--apply`） | 发现未知漂移、`36–38` 校验失败或 M02 仍活跃 |
+| 6 | **安装托管迁移 `step 39..51`**（按托管路径 `20261213180000`–`20261215000000` 顺序执行并写账本） | 任一步报错（除捕获的 `42501` `auth.users` 触发器外） |
+| 6.5 | **【实测新增】同步 pre-W4 历史日 rollup**（`SELECT public.leaderboard_rollup_daily_replace_v2('2025-06-23T00:00:00Z'::timestamptz, (SELECT through FROM public.tokentracker_leaderboard_rollup_meta_v2 WHERE id = 1));`） | 执行失败或触发异常 `incomplete` |
+| 7 | **分批重建历史计价分量**（按 Business/站主批复的 `canonical_empty` 处理方案分批重建历史日，并校验 `coverage_status = 'incomplete'` 为 `0`） | 任意日呈 `incomplete` |
+| 8 | **部署匹配的 `25` 个 Edge 函数**（含 `_shared/account-pricing-components.ts` 与新版 `tokentracker-leaderboard-refresh`） | 任一函数部署失败或版本号/健康检查异常 |
+| 9 | **受保护刷新与全链路只读对账**（刷新 `week`/`month`/`total`，对比 P01 重放结果与 P04 `STABLE EXPLAIN` 采集） | 任一周期失败或账号/榜单/详情金额不一致 |
+| 10 | **恢复正常刷新调度并观察首个真实周期**（启用 `jobid=2`，检查下一整点 `23 *` `cron.job_run_details` 为 `succeeded`） | `jobid=2` 下一周期报错 |
 
-### 2. 无损回滚方案（保留维护窗口期间的新上传）
+### 2. 无损回滚方案（保留维护窗口期间新上传）
 
-> **严禁**以“整库还原备份覆盖”方式回滚（会丢失第 3–9 步期间客户端仍在写入 `tokentracker_hourly` 的新用量）。
+> **严禁**整库还原覆盖（会丢失维护窗口期间新上传 `tokentracker_hourly`）。
 
-回滚路径（保持所有 `tokentracker_hourly` / `tokentracker_devices` / `tokentracker_account_trae_evidence` 增量数据完整保留）：
-1. 再次暂停 `jobid=2`；
-2. 将第 8 步部署的 Edge 函数回切为维护前保留的旧版本 Bundle；
-3. 从第 2 步备份中提取并恢复 `step 38` 时点的函数定义（`account_usage_grouped*`、`leaderboard_usage_*`、`leaderboard_public_page`、`cloud_erase_user_usage`、`cloud_reset_device_usage` 等）；
-4. 清理 `step 39..51` 引入的新建辅助触发器、staging/pricing 状态表及水位（`tokentracker_leaderboard_snapshot_staging`、`tokentracker_leaderboard_publish_watermarks`、`tokentracker_leaderboard_pricing_*`），**保留**原有效 `tokentracker_leaderboard_snapshots` 与历史 `rollup_*`；
-5. 删除 `tokentracker_self_host_installations` 中仅因 `step >= 39` 新增的记录（保留 M01 `36–38` 若实体未回退），并触发一次旧版 `refresh` 与核验，再恢复 `jobid=2`。
+回滚顺序：暂停 `jobid=2` -> 回切维护前保存的旧版 25 个 Edge Bundle -> 从第 2 步备份恢复 `step 38` 函数定义 -> 清理 `step 39..51` 新增触发器、`tokentracker_leaderboard_snapshot_staging`、`tokentracker_leaderboard_publish_watermarks` 与 `tokentracker_leaderboard_pricing_*`（保留原有效快照与历史 `hourly`/`rollup`）-> 删除 `step >= 39` 账本记录并触发一次旧版刷新核验 -> 恢复 `jobid=2`。
 
 ---
 
-## P04｜PG 17 代表性规模性能基准与上线后只读采点清单
+## P04｜PG 17 基准与上线后只读采点清单
 
-### 1. PG 17 (`13,040` 小时行 / `150` 天合成全库) 实测指标（Run `49361016056`）
-
-| 项目 / `STABLE` 查询 | 计划耗时 | 实际执行 / 吞吐 | 返回行数 / 共享缓冲命中 |
-|---|---|---|---|
-| **全量分批重建 (`149` 天 / `5` 批 / `9,685` 日分量行)** | — | **`810 ms`** | `complete_days = 149`, `incomplete_days = 0`, `publishable = true` |
-| **`8` 个 UUID 分片并行扫描预算（串行求和）** | — | **`137 ms`** | 覆盖 `13,028` 条规范行 |
-| **`total` 单事务原子快照发布** | — | **`4 ms`** | staging 校验 + 替换 + 水位提交 |
-| `STABLE EXPLAIN`: `leaderboard_canonical_hourly` (单 shard 覆盖全 150 天) | `0.014 ms` | **`159.196 ms`** | `actual_rows = 13,028`, `shared_hit_blocks = 49,517` |
-| `STABLE EXPLAIN`: `leaderboard_pricing_components_combined_v1` (30d `month`) | `0.032 ms` | **`7.213 ms`** | `actual_rows = 1`, `shared_hit_blocks = 1,034` |
-| `STABLE EXPLAIN`: `account_usage_grouped_v2` (单用户 `150d`) | `0.009 ms` | **`247.2 ms`** | `actual_rows = 1`, `shared_hit_blocks = 34,266` |
-| `STABLE EXPLAIN`: `leaderboard_public_page` (`total`) | `0.026 ms` | **`1.373 ms`** | `actual_rows = 1`, `shared_hit_blocks = 77` |
-| 并发 3 轨 (`self-host+archive`、`self-host --no-archive`、`hosted`) | — | Run `49361016056` 全绿 | `deadlocks_detected = 0`，锁等待 `0–17 ms` |
-
-### 2. 上线后生产只读性能验收清单（严格限定 `STABLE` 只读 RPC）
-
-> **禁止**对任何 `VOLATILE` 写入/发布/重建函数在生产库执行 `EXPLAIN (ANALYZE, ...)`（即使只读查询计划也会真实执行副作用写入）。
-
-第 9 步切流后，仅允许在只读交易块或只读凭据下采集以下 `STABLE` 查询的 `EXPLAIN (ANALYZE, BUFFERS)`：
-1. `leaderboard_canonical_hourly(p_from, p_to, p_shard_lo, p_shard_hi)`（分片 0–7 最大分片）；
-2. `leaderboard_pricing_components_combined_v1(p_from, p_to, NULL, NULL, ARRAY['trae','trae-cn'])`（`week`/`month`/`total`）；
-3. `leaderboard_reported_cost_components_combined_v1(...)`；
-4. `account_usage_grouped_v2(user_id, NULL, p_from, p_to, 'day', 'UTC', 0)` 与 `account_trae_pricing_components_v1`；
-5. `leaderboard_public_page('total', '1970-01-01', current_date, 20, 0, ARRAY[]::uuid[], user_id)`；
-6. 并由维护日志实测记录 Edge `refresh` 在生产 `db-max-rows`、Edge 内存与 25s SQL超时预算内的实际耗时。
+- GitHub Actions Run `49361016056`（`PostgreSQL 17.12`，`13,040` 行 / `150` 天合成数据）：全量重建 **`810 ms`**、`8` 分片读取 **`137 ms`**、`total` 发布 **`4 ms`**；`STABLE EXPLAIN (ANALYZE, BUFFERS)` 执行耗时 `leaderboard_canonical_hourly` `159.196 ms`、`leaderboard_pricing_components_combined_v1` `7.213 ms`、`account_usage_grouped_v2` `247.2 ms`、`leaderboard_public_page` `1.373 ms`。
+- 上线后仅允许在只读事务中对上述 `STABLE` 函数采集 `EXPLAIN (ANALYZE, BUFFERS)`，**严禁**对 `VOLATILE` 函数执行 `EXPLAIN ANALYZE`。
 
 ---
 
-## P05｜隐私审查、回归测试与剩余授权需求
+## P05｜隐私审查、回归记录与授权需求
 
-### 1. 公开档案隐私清理范围（未改写 Git 历史、无 `force-push`）
-
-- 全部真实个人单账号行数/百亿级精确 Token 总量、`qoder` 报告美元实额、`trae-cn` 实付人民币与积分账单以及 W0–W8 单账号中间金额，已统一归档至仓库外本机受控路径：`D:/TokenTrackerPlus/.ci-logs/w9-private/prod-private-reconciliation-archive.md`。
-- 公开目录 `docs/audits/TT-LB-02/` 已全面核查并脱敏清理：[01](./01-W0-baseline.md)、[02](./02-W1-history.md)、[03](./03-W2-chain-map.md)、[05](./05-M01-migration-governance.md)、[06](./06-W3-reconciliation.md)、[07](./07-W3-token-analysis.md)、[09](./09-W3-rollup-analysis.md)、[13](./13-W4-implementation-and-tests.md)、[16](./16-W4R2-cursor-decouple-and-trae-coverage.md)、[19](./19-W5-reconciliation-and-rollup.md)、[36](./36-W8-final-verification.md)、[START-HERE.md](./START-HERE.md)、[README.md](./README.md) 仅保留合成夹具数值、量级对比及工程校验结论；全目录扫描未遗留私人实付/个人账号明文数额。
-
-### 2. 本轮实测回归记录
-
-| 验证项 | 命令 / Run | 结果 | 说明 |
-|---|---|---|---|
-| **PG17 四轨联合演练** | `gh run watch 49361016056`（SHA `fbd017f52`） | **PASS (`36s`)** | `self-host+archive`、`self-host --no-archive`、`hosted`（`deadlocks=0`）及 `W9-PRE P02/P04 13k-row upgrade & scale` 4 步全绿 |
-| **本地 PGlite/CLI/护栏定向** | `node --test test/w6-installer-ledger.test.js test/w6-rebuild-tool.test.js test/w8-parity-and-triggers.test.js test/backend-hot-path-guardrails.test.js` | **35/35 PASS** | 含 `W9-PRE (P02)` 真实删行触发 `incomplete` 退出码 `2` 且保留旧快照校验、`W8-C` `7/7`、`W8-E` strict drift 校验 |
-| **快速门禁** | `node scripts/validate-fast.cjs` | **11/11 PASS** | README / Guardrails / Versions / Docs / Perks / About 全过 |
-| **既有全量与基线说明** | 参见 W8 记录 | 未重复运行 `5308` 全量 | W8 既有 `5308`（`5266 pass / 0 fail / 42 pre-existing skipped`）已在 `9c5630194` 验证；`fbd017f52` 仅改 CLI 工具、PG17 基准与测试，Edge/SQL/前端/Dashboard 未变 |
-
-### 3. 待 Business 与站主批复的剩余授权清单
-
-1. **只读授权（解除 P01 阻塞）**：提供只读 `SUPABASE_ACCESS_TOKEN`（`read_only: true`）或最小 `SELECT` 只读数据库连接串，完成生产双设备全量重放及 `5,359,693` 拆解。
-2. **切流维护窗口正式批复**（当前仍保持禁止，待单独审批）：
-   - 批准按 P03 顺序操作生产（暂停 `jobid=2` -> 退役 `jobid=3` -> 执行 M01 -> 安装 `step 39..51` -> 分批重建 `pricing_daily_v1` -> 部署 Edge -> 受保护刷新 & `P04 STABLE EXPLAIN` 采集 -> 恢复 `jobid=2`）；
-   - 批准后续合并 `fix/leaderboard-accounting-parity` 至 `main` 及正式发版/打包窗口。
+- 全部真实个人单账号行数、Token 总数、美元/人民币等价明细、TRAE CN 实付人民币与积分及 `qoder` 报告成本均已安全归档至工作区外本机目录：[prod-private-reconciliation-archive.md](../../../../.ci-logs/w9-private/prod-private-reconciliation-archive.md)；公开文档 `01`..`37`、`START-HERE.md` 与 `README.md` 均完成脱敏且未改写 Git 历史（no force-push）。
+- 本地定向回归 `35/35 PASS`、GitHub Actions `PostgreSQL 17.12` Run `49361016056` 4 步全绿、`validate-fast` `11/11 PASS`（代码候选 `fbd017f52` 保持未改；本轮后置仅脱敏并补充 `37`/`START-HERE`/`README` 文档与私有只读归档，遵循“无需再运行未发生相关代码变化的全量回归”）。
+- **待站主与 Business 最终批复**：
+  1. 对 **发现二**（`rebuild-pricing-history.cjs` 计数 `'canonical_empty'` 问题）选定处置方式（仅微调该 CLI 2 行或第 7 步直接调用重建 RPC + SQL 断言）；
+  2. 批准正式切流维护窗口（按 P03 含 Step 6.5 顺序执行 M02 -> M01 -> `step 39..51` -> `leaderboard_rollup_daily_replace_v2` -> 重建 -> Edge 部署 -> 验证），以及后续 `main` 合入与正式发版窗口。

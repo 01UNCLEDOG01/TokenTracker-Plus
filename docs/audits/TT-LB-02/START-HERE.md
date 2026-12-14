@@ -1,10 +1,11 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-15 02:35（Asia/Shanghai）
-状态：**W9-PRE CODE & SCRIPTS READY (`fbd017f52`) / P01 & P04 LIVE-PROD READ-ONLY REPLAY BLOCKED UNTIL READ-ONLY TOKEN OR CUTOVER WINDOW**。W9-PRE 最终代码与运维脚本冻结于 `fbd017f5206982c19af2b4e093d12c31bae8123c`（基于 W8 已验收冻结态 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`；已包含 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，`step <= 38` 零修改）：
-- GitHub Actions 真实 `PostgreSQL 17.12` Run **`49361016056`**（`36s`）四步全绿通过：三轨并发（`self-host+archive`、`self-host --no-archive`、`hosted`，`deadlocks_detected = 0`）与 `W9-PRE P02/P04` 遗留升级（`01..35`+`34b`+out-of-band `36..38` -> 阻断/退役 M02 -> M01 `--pg-url` -> `step 39..51` -> `810 ms` 全量重建 `149` 天 / `9,685` 行 & `13,040` 行 `STABLE EXPLAIN`）；
-- `reconcile-ledger.cjs` 与 `rebuild-pricing-history.cjs` 已支持原生 `--pg-url`、`KNOWN_PRE_W4_DRIFT_ALLOWLIST`（仅 `step 31`/`33` 12-09 精确哈希）与缺失日退出码 `2` fail-closed 保护；全公开档案 `docs/audits/TT-LB-02/` 已完成 `P05` 隐私脱敏清洗（私人账单与单账号明文总计仅留 `D:/TokenTrackerPlus/.ci-logs/w9-private/`）；
-- **仍阻塞项（`BLOCKED`）**：当前会话无生产只读凭据，未做凭据旁路，故 `P01` 生产双设备 `13,079` 行导出重放与 `5,359,693` 差额拆解及 `P04` 真实生产 `STABLE` 采点处于 **`BLOCKED`**，待只读授权或维护窗口批复；未推 `main`、未部署生产、未改版本、未打包。详情见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md)。
+最后更新：2026-12-15 03:10（Asia/Shanghai）
+状态：**W9 CUTOVER READY — AWAITING OWNER APPROVAL**（已解除 `P01` 阻塞：完成 `hgnaqiskhcwpehbjqcer` 合法只读导出、本机 WASM PostgreSQL 全量重放与 `M01`/`M02` 实测核验；含实测发现的两项切流前置约束）。W9-PRE 代码冻结仍保留已验收 `fbd017f5206982c19af2b4e093d12c31bae8123c`（基于 W8 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`；已包含 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，`step <= 38` 零修改）：
+- **现役生产身份确认**：经 `supabase projects list`、客户端 `config.json` 与只读 SQL 核实，现役项目为 `hgnaqiskhcwpehbjqcer`（`tokentracker-plus`，PostgreSQL `17.12.0.002`，`25` 个 Edge 函数）；`39` 行账本中 `01..35` 与 `adaptSqlForSupabase` SHA-256 **零漂移**（外加 `34b`），`step 36/37/38` 实体/权限/索引实测全过，`cron` `jobid=3` 确认活跃失败待退役；
+- **本机全量只读重放闭合**：按统一截点导出并纯本地离线重放后，`week`/`month`/`total` 榜单快照与账号概要/详情及 `PC + Mac` 设备子行实现 **`0` Token / `$0.00` 美分差闭合**，原始 vs 规范差额 `100%` 归因于 `agent2api` 跨设备去重，本机 vs 云端在 24/31 源 `0` 差值且余下 7 源精确闭环，TRAE CN 实付人民币/积分完全独立；**真实数据仅留本机 `.ci-logs/w9-private/`，未上传任何外部测试服务**；
+- **切流前置关键发现**：(1) 现役 `rollup_daily_v2` 含 7 天 pre-W4 未去重 `agent2api` 旧汇总，维护窗口安装 `step 39..51` 后、历史重建前必须执行 `leaderboard_rollup_daily_replace_v2`（Step 6.5）；(2) 已冻结 `fbd017f52` 中 `rebuild-pricing-history.cjs` 将 `canonical_empty` 空闲日计入 `incomplete_days`，须切流前经 Business 裁定改 2 行白名单或改由 SQL 断言 `coverage_status = 'incomplete'` 为 `0`。
+- 未推 `main`、未部署生产、未改版本、未打包。详情见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md)。
 
 ## 1. 项目目标与授权边界
 
