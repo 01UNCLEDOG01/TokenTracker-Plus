@@ -295,11 +295,16 @@ async function main() {
     assert.equal(fullReb.status, 0, fullReb.stderr || fullReb.stdout);
     const rebuildMs = Date.now() - fullReb0;
 
-    // Verify P02 incomplete coverage fails closed (exit 2) and leaves prior valid snapshot intact
+    // Verify P02 incomplete coverage fails closed (exit 2) via real missing-raw trigger and preserves prior valid snapshot
     await client.query(
-      `INSERT INTO public.tokentracker_leaderboard_pricing_user_days_v1(user_id, day, coverage_status, delete_observed)
-       VALUES ($1, $2::date, 'incomplete', true)
-       ON CONFLICT (user_id, day) DO UPDATE SET coverage_status='incomplete', delete_observed=true`,
+      `INSERT INTO public.tokentracker_leaderboard_rollup_daily_v2
+        (user_id, source, model, pricing_tier, day, total_tokens, input_tokens)
+       VALUES ($1, 'codex', 'gpt-5', 'peak', $2::date, 999999999, 999999999)
+       ON CONFLICT (user_id, source, model, pricing_tier, day) DO UPDATE SET total_tokens = 999999999, input_tokens = 999999999`,
+      [primaryUser, dayIso(-10)],
+    );
+    await client.query(
+      "DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND hour_start >= $2::date::timestamptz AND hour_start < ($2::date + 1)::timestamptz AND source='codex'",
       [primaryUser, dayIso(-10)],
     );
     const incRun = runCli(REBUILD_CLI, [
@@ -315,8 +320,16 @@ async function main() {
       "incomplete rebuild refusal must preserve prior valid snapshot",
     );
     await client.query(
+      "DELETE FROM public.tokentracker_leaderboard_rollup_daily_v2 WHERE user_id=$1 AND day=$2::date",
+      [primaryUser, dayIso(-10)],
+    );
+    await client.query(
       "DELETE FROM public.tokentracker_leaderboard_pricing_user_days_v1 WHERE user_id=$1 AND day=$2::date",
       [primaryUser, dayIso(-10)],
+    );
+    await client.query(
+      "DELETE FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1::date",
+      [dayIso(-10)],
     );
     const cleanInc = runCli(REBUILD_CLI, [
       "--pg-url", url, "--state-dir", stateDir,
@@ -353,7 +366,7 @@ async function main() {
       await explainStable(
         client,
         "account_usage_grouped_v2(primaryUser,150d)",
-        "SELECT * FROM public.account_usage_grouped_v2($1::uuid, NULL, $2::timestamptz, $3::timestamptz, 'day', 'UTC', NULL)",
+        "SELECT * FROM public.account_usage_grouped_v2($1::uuid, NULL, $2::timestamptz, $3::timestamptz, 'day', 'UTC', 0)",
         [primaryUser, `${startDay}T00:00:00Z`, `${dayIso(1)}T00:00:00Z`],
       ),
       await explainStable(
@@ -377,7 +390,7 @@ async function main() {
       [genId, tailDay, primaryUser],
     );
     const pubRes = (await client.query(
-      "SELECT public.leaderboard_publish_snapshot_generation($1,'total','1970-01-01'::date,$2::date,clock_timestamp(),1,1,$3,$4) AS res",
+      "SELECT public.leaderboard_publish_snapshot_generation($1,'total','1970-01-01'::date,$2::date,clock_timestamp(),1,0,$3,$4) AS res",
       [genId, tailDay, tok.epoch, Number(tok.read_seq)],
     )).rows[0].res;
     const publishMs = Date.now() - tPub0;
