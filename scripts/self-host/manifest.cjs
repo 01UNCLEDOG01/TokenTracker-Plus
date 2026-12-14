@@ -240,6 +240,9 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // while suppressing zero-row/no-op/telemetry churn (C01/C04), and scoped
     // unowned account pricing parity (C03).
     {id:"50-leaderboard-w7-close",sql:read("migrations/20261214200000_leaderboard-w7-close.sql")},
+    // W8-B: track updated_at, archive_revision, and devices.created_at in
+    // accounting epoch triggers while keeping zero-row/no-op suppression intact.
+    {id:"51-leaderboard-w8-parity-and-triggers",sql:read("migrations/20261215000000_leaderboard-w8-parity-and-triggers.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

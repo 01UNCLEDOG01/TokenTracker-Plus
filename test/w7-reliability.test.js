@@ -528,15 +528,21 @@ test("W7-C.4 (L02): real local-backend dedupes machine clusters without double c
 
     db = new PGlite(dir); await db.waitReady;
     const weekRows = (await db.query(
-      "SELECT device_id, total_tokens, estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY total_tokens DESC",
+      "SELECT device_id, total_tokens, estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY total_tokens DESC, device_id ASC",
     )).rows;
-    assert.equal(weekRows.length, 2, "only 2 active clusters (revoked device excluded)");
-    assert.equal(weekRows[0].device_id, c1ClusterId);
-    assert.equal(Number(weekRows[0].total_tokens), 1000000, "duplicate machine_cluster + shadowed trae MUST dedupe to 1M tokens");
-    assert.ok(Math.abs(Number(weekRows[0].estimated_cost_usd) - expC1Cost) < 0.005,
-      `Cluster 1 cost ${weekRows[0].estimated_cost_usd} != ${expC1Cost} (double-count bug would be 2x!)`);
-    assert.equal(Number(weekRows[1].total_tokens), 500000);
-    assert.ok(Math.abs(Number(weekRows[1].estimated_cost_usd) - expC2Cost) < 0.005);
+    assert.equal(weekRows.length, 3, "1 canonical account row ('') + 2 active cluster sub-rows (revoked device excluded)");
+    const acctRow = weekRows.find((r) => r.device_id === "");
+    const clusterRows = weekRows.filter((r) => r.device_id !== "");
+    assert.ok(acctRow, JSON.stringify(weekRows));
+    assert.equal(Number(acctRow.total_tokens), 1500000);
+    assert.ok(Math.abs(Number(acctRow.estimated_cost_usd) - (expC1Cost + expC2Cost)) < 0.005);
+    assert.equal(clusterRows.length, 2, JSON.stringify(weekRows));
+    assert.equal(clusterRows[0].device_id, c1ClusterId);
+    assert.equal(Number(clusterRows[0].total_tokens), 1000000, "duplicate machine_cluster + shadowed trae MUST dedupe to 1M tokens");
+    assert.ok(Math.abs(Number(clusterRows[0].estimated_cost_usd) - expC1Cost) < 0.005,
+      `Cluster 1 cost ${clusterRows[0].estimated_cost_usd} != ${expC1Cost} (double-count bug would be 2x!)`);
+    assert.equal(Number(clusterRows[1].total_tokens), 500000);
+    assert.ok(Math.abs(Number(clusterRows[1].estimated_cost_usd) - expC2Cost) < 0.005);
 
     // Inject partial cluster RPC failure (cluster 2 fails, cluster 1 succeeds) -> MUST abort & preserve prior snapshots!
     await db.exec(`
@@ -563,7 +569,7 @@ test("W7-C.4 (L02): real local-backend dedupes machine clusters without double c
 
     db = new PGlite(dir); await db.waitReady;
     const afterPartial = (await db.query(
-      "SELECT device_id, total_tokens, estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY total_tokens DESC",
+      "SELECT device_id, total_tokens, estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY total_tokens DESC, device_id ASC",
     )).rows;
     assert.deepEqual(afterPartial, weekRows, "partial pricing failure must preserve complete prior snapshots with zero fallback");
 

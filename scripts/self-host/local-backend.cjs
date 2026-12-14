@@ -625,18 +625,6 @@ async function main() {
         bucket[column] += tokens;
         if (grain.model) bucket.models[grain.model] = (bucket.models[grain.model] || 0) + tokens;
       };
-      const addBucket = (target, src) => {
-        target.total_tokens += Number(src.total_tokens) || 0;
-        target.input_tokens += Number(src.input_tokens) || 0;
-        target.output_tokens += Number(src.output_tokens) || 0;
-        target.cached_input_tokens += Number(src.cached_input_tokens) || 0;
-        target.conversations += Number(src.conversations) || 0;
-        target.cost += Number(src.cost) || 0;
-        for (const column of PROVIDER_COLUMNS) target[column] += Number(src[column]) || 0;
-        for (const [m, t] of Object.entries(src.models || {})) {
-          target.models[m] = (target.models[m] || 0) + (Number(t) || 0);
-        }
-      };
 
       const totalAggByUser = new Map();
       const SNAPSHOT_KEY_COLUMNS = ["period", "from_day", "to_day", "user_id", "device_id"];
@@ -758,11 +746,6 @@ async function main() {
               toDay,
               "&cluster_id=" + encodeURIComponent(clusterId),
             );
-            const summaryUnownedCost = async (fromDay, toDay) => fetchSummaryCost(
-              fromDay,
-              toDay,
-              "&scope=unowned",
-            );
             const hasEpochDrifted = async () => {
               const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
               return Boolean(midTok && String(midTok.epoch || "") !== expectedEpoch);
@@ -825,8 +808,27 @@ async function main() {
               if (Number(agg.total_tokens) === 0) continue;
 
               const accountName = isAnonymous ? "Anonymous" : fallbackName;
+              // W8-C: ALWAYS emit the canonical full-account row (device_id = '')
+              // containing all active clusters + legal unowned deviceless usage,
+              // matching leaderboard_public_page, tokentracker-leaderboard, and
+              // tokentracker-leaderboard-profile without dropping anonymous users
+              // or undercounting mixed-ownership accounts.
+              const accountCost = await summaryCost(fromDay, toDay, null);
+              if (accountCost === null) {
+                if (await hasEpochDrifted()) {
+                  versionDriftDetected = true;
+                  break;
+                }
+                throw new Error("Account pricing failed for user " + user.id + " period " + period);
+              }
+              userPeriodRows.push([period, fromDay, toDay, user.id, "",
+                accountName, chosenAvatar, agg.total_tokens, accountCost,
+                agg.input_tokens, agg.output_tokens, agg.cached_input_tokens,
+                agg.conversations, agg.models,
+                ...PROVIDER_COLUMNS.map((column) => agg[column]),
+                ""]);
+
               if (deviceRowsRaw.length >= 2) {
-                const activeClusterIds = new Set(deviceRowsRaw.map((d) => d.dev_id));
                 for (const device of deviceRowsRaw) {
                   const bucket = deviceBuckets.get(device.dev_id);
                   if (!bucket || Number(bucket.total_tokens) === 0) continue;
@@ -851,45 +853,6 @@ async function main() {
                     isAnonymous ? "" : deviceLabel]);
                 }
                 if (versionDriftDetected) break;
-                // C03: when >=2 active clusters exist alongside unowned account-level
-                // usage (e.g. cursor/agent2api uploaded only by revoked devices),
-                // emit a compatible unowned account row so totals equal owned + unowned
-                // without fabricating device ownership or double counting.
-                const unownedBucket = emptyBucket();
-                for (const [devId, bucket] of deviceBuckets.entries()) {
-                  if (!activeClusterIds.has(devId)) addBucket(unownedBucket, bucket);
-                }
-                if (Number(unownedBucket.total_tokens) > 0) {
-                  const unownedCost = await summaryUnownedCost(fromDay, toDay);
-                  if (unownedCost === null) {
-                    if (await hasEpochDrifted()) {
-                      versionDriftDetected = true;
-                      break;
-                    }
-                    throw new Error("Unowned account pricing failed for user " + user.id + " period " + period);
-                  }
-                  userPeriodRows.push([period, fromDay, toDay, user.id, "",
-                    accountName, chosenAvatar, unownedBucket.total_tokens, unownedCost,
-                    unownedBucket.input_tokens, unownedBucket.output_tokens, unownedBucket.cached_input_tokens,
-                    unownedBucket.conversations, unownedBucket.models,
-                    ...PROVIDER_COLUMNS.map((column) => unownedBucket[column]),
-                    ""]);
-                }
-              } else {
-                const accountCost = await summaryCost(fromDay, toDay, null);
-                if (accountCost === null) {
-                  if (await hasEpochDrifted()) {
-                    versionDriftDetected = true;
-                    break;
-                  }
-                  throw new Error("Account pricing failed for user " + user.id + " period " + period);
-                }
-                userPeriodRows.push([period, fromDay, toDay, user.id, "",
-                  accountName, chosenAvatar, agg.total_tokens, accountCost,
-                  agg.input_tokens, agg.output_tokens, agg.cached_input_tokens,
-                  agg.conversations, agg.models,
-                  ...PROVIDER_COLUMNS.map((column) => agg[column]),
-                  ""]);
               }
             }
             if (versionDriftDetected) break;
@@ -922,6 +885,14 @@ async function main() {
           publishedCount = 0;
           for (const { period, fromDay, toDay, rows } of periodCollections.values()) {
             rows.sort((a, b) => Number(b[7]) - Number(a[7]));
+            const accountRankByUser = new Map();
+            let acctRank = 0;
+            for (const r of rows) {
+              if (r[4] === "" && !accountRankByUser.has(r[3])) {
+                acctRank += 1;
+                accountRankByUser.set(r[3], acctRank);
+              }
+            }
             try {
               await db.transaction(async (tx) => {
                 await tx.query(
@@ -988,7 +959,7 @@ async function main() {
                     isAnonymous: lp.leaderboard_anonymous === true,
                   };
                   if (privacy.isAnonymous && row[4] !== "") continue; // Never leak device rows for anon
-                  const rank = index + 1;
+                  const rank = accountRankByUser.get(row[3]) || (index + 1);
                   const finalName = privacy.isAnonymous ? "Anonymous" : row[5];
                   const finalAvatar = privacy.isAnonymous ? null : row[6];
                   const finalLabel = privacy.isAnonymous ? "" : (row[14 + PROVIDER_COLUMNS.length] || "");

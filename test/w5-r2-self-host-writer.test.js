@@ -39,6 +39,14 @@ async function waitHealth(port, child) {
   throw new Error("backend health timeout");
 }
 
+async function waitRefresh(getLog) {
+  for (let i = 0; i < 120; i += 1) {
+    if (/leaderboard snapshots? refreshed|leaderboard snapshot refresh failed/.test(getLog())) return;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error("leaderboard refresh timeout: " + getLog());
+}
+
 async function stop(child) {
   if (child.exitCode !== null) return;
   child.kill("SIGTERM");
@@ -88,7 +96,7 @@ test("R05 single device: real writer writes one account snapshot", { timeout: 18
     await stop(running.child);
     running = startBackend(dir, port);
     await waitHealth(port, running.child);
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await waitRefresh(running.log);
     await stop(running.child);
 
     __setTraeFoldStateForTest({ byModel: { [MODEL]: { hits: 900, volume: 1000 } }, recognizedRate: 0.9, edition: "trae-cn" });
@@ -158,7 +166,7 @@ test("R05: real refreshSelfHostLeaderboard writes deduped account/device costs",
     // Boot again: the real writer refreshes snapshots at startup.
     running = startBackend(dir, port);
     await waitHealth(port, running.child);
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await waitRefresh(running.log);
     await stop(running.child);
 
     __setTraeFoldStateForTest({ byModel: { [MODEL]: { hits: 900, volume: 1000 } }, recognizedRate: 0.9, edition: "trae-cn" });
@@ -180,17 +188,18 @@ test("R05: real refreshSelfHostLeaderboard writes deduped account/device costs",
        FROM tokentracker_leaderboard_snapshots
        WHERE period='week' ORDER BY device_id`)).rows;
     await db.close();
-    assert.equal(rows.length, 2, JSON.stringify(rows));
+    assert.equal(rows.length, 3, JSON.stringify(rows));
+    const acct = rows.find((row) => !row.device_id);
+    assert.ok(acct, JSON.stringify(rows));
+    assert.equal(Number(acct.total_tokens), 2000000);
+    assert.ok(Math.abs(Number(acct.estimated_cost_usd) - expected) < 0.01,
+      `account row cost ${acct.estimated_cost_usd} != per-row reference ${expected}`);
     const devices = rows.filter((row) => row.device_id);
     assert.equal(devices.length, 2, JSON.stringify(rows));
     assert.equal(devices.reduce((sum, row) => sum + Number(row.total_tokens), 0), 2000000);
     const deviceSum = devices.reduce((sum, row) => sum + Number(row.estimated_cost_usd), 0);
     assert.ok(Math.abs(deviceSum - expected) < 0.01,
       `device sum ${deviceSum} != per-row reference ${expected}`);
-    // The retained self-host structure writes device rows (no account row)
-    // when an account has two devices; this is the documented structural
-    // difference, not a pricing fallback.
-    assert.equal(rows.some((row) => !row.device_id), false, JSON.stringify(rows));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

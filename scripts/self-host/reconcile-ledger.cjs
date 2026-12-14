@@ -15,6 +15,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { PGlite } = require("@electric-sql/pglite");
 const manifest = require("./manifest.cjs");
+const { adaptSqlForSupabase } = require("../supabase/build-migrations.cjs");
 
 const LEGACY_OUT_OF_BAND_IDS = [
   "36-trae-cn-bill-credits",
@@ -94,8 +95,18 @@ async function verifyStep37Artifacts(tx) {
   const pageDef = (await tx.query(
     "SELECT pg_get_functiondef('public.leaderboard_public_page(text,date,date,integer,integer,uuid[],uuid)'::regprocedure) AS def",
   )).rows[0].def;
-  if (!pageDef.includes("device_label") || !pageDef.includes("'devices'")) {
-    return { ok: false, reason: "step37 leaderboard_public_page lacks device_label/devices nesting" };
+  if (!pageDef.includes("device_label") || !pageDef.includes("'devices'") || !pageDef.includes("device_id = ''")) {
+    return { ok: false, reason: "step37 leaderboard_public_page lacks account-first/device_label/devices nesting" };
+  }
+
+  const idx = (await tx.query(`
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = 'public'
+      AND tablename = 'tokentracker_leaderboard_snapshots'
+      AND indexname = 'tokentracker_leaderboard_snapshots_device_key'
+  `)).rows;
+  if (idx.length !== 1) {
+    return { ok: false, reason: "step37 missing tokentracker_leaderboard_snapshots_device_key unique index" };
   }
   return { ok: true };
 }
@@ -125,7 +136,10 @@ const VERIFIERS = {
   "38-leaderboard-trae-cn-hourly-source": verifyStep38Artifacts,
 };
 
-async function reconcileLegacySteps(db, { apply = false, stepIds = LEGACY_OUT_OF_BAND_IDS } = {}) {
+async function reconcileLegacySteps(
+  db,
+  { apply = false, stepIds = LEGACY_OUT_OF_BAND_IDS, track = "auto", allowKnownPreW4Drift = false } = {},
+) {
   const allSteps = manifest.steps();
   const byId = new Map(allSteps.map((s) => [s.id, s]));
   for (const id of stepIds) {
@@ -148,13 +162,24 @@ async function reconcileLegacySteps(db, { apply = false, stepIds = LEGACY_OUT_OF
     )).rows;
     const installedMap = new Map(installed.map((r) => [r.step, r.checksum]));
 
-    // Fail closed if any already-registered step checksum mismatches manifest.
+    const resolvedTrack = track === "auto"
+      ? (installedMap.has("34b-leaderboard-public-privacy-grants") ? "hosted" : "self-host")
+      : track;
+    const stepSqlForTrack = (sql) => (resolvedTrack === "hosted" ? adaptSqlForSupabase(sql) : sql);
+
+    // Fail closed if any already-registered step checksum mismatches the active track's manifest.
+    const preW4DriftSteps = [];
     for (const [stepId, recordedChecksum] of installedMap) {
       const def = byId.get(stepId);
       if (!def) continue;
-      const expected = digest(def.sql);
-      if (recordedChecksum !== expected) {
-        throw new Error(`Installed step checksum mismatch for ${stepId}`);
+      const expected = digest(stepSqlForTrack(def.sql));
+      const selfHostDigest = digest(def.sql);
+      if (recordedChecksum !== expected && !(resolvedTrack === "hosted" && recordedChecksum === selfHostDigest)) {
+        if (allowKnownPreW4Drift && /^(0[1-9]|1[0-9]|2[0-9]|3[0-5]|2026)/.test(stepId)) {
+          preW4DriftSteps.push(stepId);
+        } else {
+          throw new Error(`Installed step checksum mismatch for ${stepId}`);
+        }
       }
     }
 
@@ -162,10 +187,26 @@ async function reconcileLegacySteps(db, { apply = false, stepIds = LEGACY_OUT_OF
       throw new Error("Prerequisite step 35-claims-revision is not registered in ledger");
     }
 
+    // Check M02 prerequisite (dead jobid=3 SQL cron retired before ledger compensation).
+    let activeObsoleteCron = false;
+    const hasCron = (await tx.query("SELECT to_regclass('cron.job') IS NOT NULL AS ok")).rows[0]?.ok;
+    if (hasCron) {
+      const cronRes = (await tx.query(`
+        SELECT count(*)::int AS cnt
+        FROM cron.job
+        WHERE active IS TRUE
+          AND command ILIKE '%leaderboard_device_snapshot_refresh%'
+      `)).rows[0];
+      activeObsoleteCron = Number(cronRes?.cnt || 0) > 0;
+    }
+    if (apply && activeObsoleteCron) {
+      throw new Error("Refusing ledger compensation while obsolete leaderboard_device_snapshot_refresh cron is active (retire M02 first)");
+    }
+
     const plan = [];
     for (const id of stepIds) {
       const step = byId.get(id);
-      const expectedChecksum = digest(step.sql);
+      const expectedChecksum = digest(stepSqlForTrack(step.sql));
       if (installedMap.has(id)) {
         plan.push({ step: id, status: "already_registered", checksum: expectedChecksum });
         continue;
@@ -183,7 +224,13 @@ async function reconcileLegacySteps(db, { apply = false, stepIds = LEGACY_OUT_OF
       }
     }
 
-    return { applied: Boolean(apply), steps: plan };
+    return {
+      applied: Boolean(apply),
+      track: resolvedTrack,
+      activeObsoleteCron,
+      preW4DriftSteps,
+      steps: plan,
+    };
   });
 }
 

@@ -443,19 +443,21 @@ test("C03: real local-backend accounts mixed active-clusters + unowned revoked c
     const mixedWeek = (await db.query(
       "SELECT device_id, total_tokens, cursor_tokens, agent2api_tokens, estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY device_id",
     )).rows;
-    assert.equal(mixedWeek.length, 3, "must store c1 + c2 + unowned('') without dropping deviceless history or faking owner");
-    const unownedRow = mixedWeek.find((r) => r.device_id === "");
+    assert.equal(mixedWeek.length, 3, "must store canonical account row('') + c1 + c2 without dropping deviceless history or faking owner");
+    const acctMixedRow = mixedWeek.find((r) => r.device_id === "");
     const c1Row = mixedWeek.find((r) => r.device_id === c1.data.device_id);
     const c2Row = mixedWeek.find((r) => r.device_id === c2.data.device_id);
-    assert.ok(unownedRow && c1Row && c2Row);
-    assert.equal(Number(unownedRow.total_tokens), 500000);
-    assert.equal(Number(unownedRow.cursor_tokens), 300000);
-    assert.equal(Number(unownedRow.agent2api_tokens), 200000);
-    assert.ok(Math.abs(Number(unownedRow.estimated_cost_usd) - expUnownedCost) < 0.005);
-    assert.equal(mixedWeek.reduce((s, r) => s + Number(r.total_tokens), 0), 1400000);
-    const snapTotalCost = mixedWeek.reduce((s, r) => s + Number(r.estimated_cost_usd), 0);
-    assert.ok(Math.abs(snapTotalCost - Number(summaryJson.totals.total_cost_usd)) < 0.005,
-      `snapshot total cost ${snapTotalCost} must equal full account cost ${summaryJson.totals.total_cost_usd}`);
+    assert.ok(acctMixedRow && c1Row && c2Row);
+    assert.equal(Number(acctMixedRow.total_tokens), 1400000, "canonical account row must hold c1 + c2 + unowned(500k) = 1.4M");
+    assert.equal(Number(acctMixedRow.cursor_tokens), 300000);
+    assert.equal(Number(acctMixedRow.agent2api_tokens), 200000);
+    assert.ok(Math.abs(Number(acctMixedRow.estimated_cost_usd) - Number(summaryJson.totals.total_cost_usd)) < 0.005,
+      `account row cost ${acctMixedRow.estimated_cost_usd} must equal full account cost ${summaryJson.totals.total_cost_usd}`);
+    assert.equal(Number(c1Row.total_tokens), 500000);
+    assert.equal(Number(c2Row.total_tokens), 400000);
+    const snapClusterSum = Number(c1Row.estimated_cost_usd) + Number(c2Row.estimated_cost_usd);
+    assert.ok(Math.abs((snapClusterSum + expUnownedCost) - Number(acctMixedRow.estimated_cost_usd)) < 0.005,
+      `clusters(${snapClusterSum}) + unowned(${expUnownedCost}) must equal canonical account(${acctMixedRow.estimated_cost_usd})`);
 
     // 2) Inject ALL cluster/unowned pricing RPC failures -> must abort & preserve complete mixed snapshots
     await db.exec(`
@@ -511,10 +513,14 @@ test("C03: real local-backend accounts mixed active-clusters + unowned revoked c
     const sharedRows = (await db.query(
       "SELECT device_id, total_tokens, cursor_tokens, agent2api_tokens FROM public.tokentracker_leaderboard_snapshots WHERE period='week' ORDER BY device_id",
     )).rows;
-    assert.equal(sharedRows.length, 2, "owned cursor/agent2api removes unowned row");
-    assert.equal(sharedRows.reduce((s, r) => s + Number(r.total_tokens), 0), 1400000, "shared source across two clusters must dedupe to 1x");
-    const c1Shared = sharedRows.find((r) => r.device_id === c1.data.device_id);
-    const c2Shared = sharedRows.find((r) => r.device_id === c2.data.device_id);
+    assert.equal(sharedRows.length, 3, "canonical account row('') + 2 active cluster sub-rows");
+    const sharedAcct = sharedRows.find((r) => r.device_id === "");
+    const sharedDevices = sharedRows.filter((r) => r.device_id !== "");
+    assert.ok(sharedAcct);
+    assert.equal(Number(sharedAcct.total_tokens), 1400000);
+    assert.equal(sharedDevices.reduce((s, r) => s + Number(r.total_tokens), 0), 1400000, "shared source across two clusters must dedupe to 1x");
+    const c1Shared = sharedDevices.find((r) => r.device_id === c1.data.device_id);
+    const c2Shared = sharedDevices.find((r) => r.device_id === c2.data.device_id);
     assert.equal(Number(c1Shared.cursor_tokens) + Number(c2Shared.cursor_tokens), 300000);
 
     // Revoke c1 -> cursor & agent2api ownership transfers cleanly to active c2!
@@ -569,9 +575,10 @@ test("C04: no-op/zero-row/session telemetry updates do not bump epoch & multi-us
     );
 
     // 1. Verify no-op, zero-row, metadata-only, and session telemetry updates cause ZERO epoch bumps
+    // (W8-B tracks tokentracker_hourly.updated_at & archive_revision as winner tie-breakers, so created_at is the non-tie-break metadata column)
     const epBaseline = await readEpoch(instance.db);
     await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1", [randomUUID()]); // 0-row delete
-    await instance.db.query("UPDATE public.tokentracker_hourly SET updated_at=clock_timestamp() WHERE user_id=$1", [users[0].owner]); // timestamp-only
+    await instance.db.query("UPDATE public.tokentracker_hourly SET created_at=clock_timestamp() WHERE user_id=$1", [users[0].owner]); // non-tiebreak timestamp-only
     await insertHourly(instance, users[0].owner, users[0].device, { day: today, hour: "08:00", source: "codex", model: "gpt-5", input: 100000 }); // identical upsert
     await instance.db.query("UPDATE public.tokentracker_devices SET platform='win32', machine_id=$1 WHERE id=$2", [randomUUID(), users[0].device]); // device metadata
     await instance.db.query("UPDATE public.tokentracker_leaderboard_rollup_meta_v2 SET rebuilt_at=clock_timestamp() WHERE id=1"); // rebuilt_at-only
