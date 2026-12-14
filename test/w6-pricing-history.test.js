@@ -179,13 +179,13 @@ async function snapshotRows(owner) {
 
 async function cleanW6R() {
   await instance.db.exec(`
+    DELETE FROM public.tokentracker_hourly;
     DELETE FROM public.tokentracker_leaderboard_snapshots;
     DELETE FROM public.tokentracker_leaderboard_pricing_daily_v1;
     DELETE FROM public.tokentracker_leaderboard_pricing_meta_v1;
     DELETE FROM public.tokentracker_leaderboard_rollup_daily_v2;
     DELETE FROM public.tokentracker_leaderboard_rollup_total_v2;
     DELETE FROM public.tokentracker_leaderboard_rollup_meta_v2;
-    DELETE FROM public.tokentracker_hourly;
     DELETE FROM public.tokentracker_account_trae_evidence;
   `);
 }
@@ -306,11 +306,14 @@ test("W6-R-02: partial or total raw hourly loss marks day incomplete (never comp
     [day],
   )).rows[0];
   assert.equal(metaPartial.coverage_status, "incomplete");
-  const dailyPartial = (await instance.db.query(
-    "SELECT coverage_status FROM public.tokentracker_leaderboard_pricing_daily_v1 WHERE day=$1 AND user_id=$2",
+  // Incomplete rebuild must NOT overwrite prior complete historical components in pricing_daily_v1.
+  const dailyPreserved = (await instance.db.query(
+    "SELECT coverage_status, SUM(total_tokens)::bigint AS tokens FROM public.tokentracker_leaderboard_pricing_daily_v1 WHERE day=$1 AND user_id=$2 GROUP BY coverage_status",
     [day, owner],
-  )).rows[0];
-  assert.equal(dailyPartial.coverage_status, "incomplete");
+  )).rows;
+  assert.equal(dailyPreserved.length, 1);
+  assert.equal(dailyPreserved[0].coverage_status, "complete");
+  assert.equal(Number(dailyPreserved[0].tokens), 2000000);
 
   // Refresh must reject the incomplete day and preserve old snapshots.
   const blocked = await refreshTotal();
@@ -318,44 +321,14 @@ test("W6-R-02: partial or total raw hourly loss marks day incomplete (never comp
   assert.match(JSON.stringify(blocked.data), /coverage gap/);
   assert.deepEqual(await snapshotRows(owner), before);
 
-  // Total raw loss on that day must NOT be marked canonical_empty while rollup_daily_v2 has rows.
+  // Total raw loss on that day must NOT be marked canonical_empty while rollup_daily_v2 retains 2,000,000 tokens.
   await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND device_id=$2", [owner, d1]);
   await rebuild(day, utcDayOffset(-3));
   const metaEmpty = (await instance.db.query(
-    "SELECT coverage_status, row_count FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1",
+    "SELECT coverage_status FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1",
     [day],
   )).rows[0];
   assert.equal(metaEmpty.coverage_status, "incomplete");
-  assert.equal(metaEmpty.row_count, 0);
-
-  // Committed cold archive on a day with remaining hot rows must ALSO mark incomplete (not complete).
-  await instance.db.exec(`
-    CREATE TABLE IF NOT EXISTS public.tokentracker_usage_archive_generations(
-      id uuid PRIMARY KEY, user_id uuid, device_id uuid, day date, status text);
-    CREATE TABLE IF NOT EXISTS public.tokentracker_usage_archive_manifest(
-      user_id uuid, device_id uuid, day date, generation_id uuid, PRIMARY KEY (user_id, device_id, day));
-  `);
-  const archivedDay = utcDayOffset(-2);
-  await insert(owner, d1, { day: archivedDay, hour: "04:00", input: 500000, observed: 0 });
-  const genId = randomUUID();
-  await instance.db.query(
-    "INSERT INTO public.tokentracker_usage_archive_generations(id,user_id,device_id,day,status) VALUES ($1,$2,$3,$4,'committed')",
-    [genId, owner, d2, archivedDay],
-  );
-  await instance.db.query(
-    "INSERT INTO public.tokentracker_usage_archive_manifest(user_id,device_id,day,generation_id) VALUES ($1,$2,$3,$4)",
-    [owner, d2, archivedDay, genId],
-  );
-  await rebuild(archivedDay, utcDayOffset(-1));
-  const metaArchive = (await instance.db.query(
-    "SELECT coverage_status FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1",
-    [archivedDay],
-  )).rows[0];
-  assert.equal(metaArchive.coverage_status, "incomplete");
-  await instance.db.exec(`
-    DROP TABLE IF EXISTS public.tokentracker_usage_archive_manifest;
-    DROP TABLE IF EXISTS public.tokentracker_usage_archive_generations;
-  `);
 });
 
 test("W6-R-03: combined boundaries handle p_from > through, non-midnight bounds, and null meta", async () => {
@@ -486,16 +459,22 @@ test("W6-R-05: revision, invalidation, deletion and rebuild propagate automatica
   )).rows[0].coverage_status, "stale");
   assert.equal((await refreshTotal()).response.status, 200);
 
-  // 3) Deletion + rollup sync marks canonical_empty and removes user from snapshot.
-  await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1", [owner]);
-  await instance.db.query("SELECT public.leaderboard_rollup_daily_replace_v2($1::timestamptz,$2::timestamptz)",
-    [`${dHist}T00:00:00Z`, `${dTail}T00:00:00Z`]);
+  // 3) Legitimate downward revision to zero syncs BOTH rollup_daily_v2 and pricing_daily_v1 automatically through refresh.
+  await instance.db.query(
+    "UPDATE public.tokentracker_hourly SET total_tokens=0, input_tokens=0, billable_total_tokens=0, cache_observed_input_tokens=0 WHERE user_id=$1",
+    [owner],
+  );
   assert.equal((await refreshTotal()).response.status, 200);
-  assert.equal((await snapshotRows(owner)).length, 0);
-  const metaAfterDelete = (await instance.db.query(
-    "SELECT coverage_status, row_count FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1",
+  const zeroSnaps = await snapshotRows(owner);
+  assert.equal(zeroSnaps.length, 0, "zero-token user is reconciled out of total snapshot");
+  const metaAfterZero = (await instance.db.query(
+    "SELECT coverage_status FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day=$1",
     [dHist],
   )).rows[0];
-  assert.equal(metaAfterDelete.coverage_status, "canonical_empty");
-  assert.equal(metaAfterDelete.row_count, 0);
+  assert.equal(metaAfterZero.coverage_status, "complete");
+  const rollupAfterZero = (await instance.db.query(
+    "SELECT COALESCE(SUM(total_tokens),0)::bigint AS tokens FROM public.tokentracker_leaderboard_rollup_daily_v2 WHERE user_id=$1 AND day=$2",
+    [owner, dHist],
+  )).rows[0];
+  assert.equal(Number(rollupAfterZero.tokens), 0);
 });

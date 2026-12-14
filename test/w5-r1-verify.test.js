@@ -324,6 +324,9 @@ test("V07 | 51 users, real second evidence page, distinct evidence and edition i
   const dbCount = await instance.db.query("SELECT count(*)::int AS n FROM public.tokentracker_account_trae_evidence WHERE user_id=ANY($1)", [users.map((u) => u.owner)]);
   assert.equal(totalRead, dbCount.rows[0].n, "no evidence row lost or duplicated across pages");
 
+  const expectedIsolation = foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 900)
+    + foldedCost({ model: "glm-5.2", source: "trae", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 100, "trae");
+
   // The sorted tail lives on page 2; its priced evidence must still drive cost.
   const tailIds = [...new Set((secondPage.rows || []).map((row) => row.user_id))];
   assert.ok(tailIds.length > 0, "second page must contain identifiable users");
@@ -333,7 +336,9 @@ test("V07 | 51 users, real second evidence page, distinct evidence and edition i
     if (!entry) continue;
     const snap = allSnaps.get(`${userId}|`);
     assert.ok(snap, `second-page user ${userId} must have a fresh account snapshot`);
-    const expected = foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, entry.hits);
+    const expected = userId === isolation.owner
+      ? expectedIsolation
+      : foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, entry.hits);
     assert.ok(Math.abs(Number(snap.estimated_cost_usd) - expected) < 0.01,
       `second-page evidence must price user ${userId} (hits=${entry.hits}): ${snap.estimated_cost_usd} != ${expected}`);
   }
@@ -344,8 +349,6 @@ test("V07 | 51 users, real second evidence page, distinct evidence and edition i
   const lowCost = Number(allSnaps.get(`${low.owner}|`).estimated_cost_usd);
   assert.ok(lowCost > highCost, "different users' evidence must yield distinguishable amounts");
 
-  const expectedIsolation = foldedCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 900)
-    + foldedCost({ model: "glm-5.2", source: "trae", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 }, 100, "trae");
   const isolationSnap = allSnaps.get(`${isolation.owner}|`);
   assert.ok(Math.abs(Number(isolationSnap.estimated_cost_usd) - expectedIsolation) < 0.01,
     `TRAE and TRAE CN evidence must stay separate: ${isolationSnap.estimated_cost_usd} != ${expectedIsolation}`);

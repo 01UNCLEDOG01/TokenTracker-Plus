@@ -54,6 +54,12 @@ export interface ReportedCostRow {
   model: string;
   pricing_tier: string | null;
   reported_cost_usd?: string | number | null;
+  reported_total_tokens?: string | number | null;
+  reported_input_tokens?: string | number | null;
+  reported_output_tokens?: string | number | null;
+  reported_cached_input_tokens?: string | number | null;
+  reported_cache_creation_input_tokens?: string | number | null;
+  reported_reasoning_output_tokens?: string | number | null;
   unreported_total_tokens?: string | number | null;
   unreported_input_tokens?: string | number | null;
   unreported_output_tokens?: string | number | null;
@@ -61,6 +67,15 @@ export interface ReportedCostRow {
   unreported_cache_creation_input_tokens?: string | number | null;
   unreported_reasoning_output_tokens?: string | number | null;
 }
+
+const REPORTED_SUM_COLUMNS = [
+  "reported_total_tokens", "reported_input_tokens", "reported_output_tokens",
+  "reported_cached_input_tokens", "reported_cache_creation_input_tokens",
+  "reported_reasoning_output_tokens",
+  "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
+  "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
+  "unreported_reasoning_output_tokens",
+] as const;
 
 export async function fetchAccountReportedCosts(
   client: Client,
@@ -100,15 +115,47 @@ export function reportedCostsByKey(
       continue;
     }
     existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
-    for (const column of [
-      "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
-      "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
-      "unreported_reasoning_output_tokens",
-    ] as const) {
+    for (const column of REPORTED_SUM_COLUMNS) {
       (existing as any)[column] = num(existing[column]) + num(row[column]);
     }
   }
   return result;
+}
+
+export function reportedCoverageMatches(
+  row: any,
+  entry: ReportedCostRow,
+  options: { checkTotalTokens?: boolean } = {},
+): boolean {
+  if (num(entry.reported_cost_usd) < 0) return false;
+  for (const column of TOKEN_COLUMNS) {
+    if (column === "total_tokens" && options.checkTotalTokens === false) continue;
+    const rep = num((entry as any)[`reported_${column}`]);
+    const unrep = num((entry as any)[`unreported_${column}`]);
+    if (rep < 0 || unrep < 0) return false;
+    if (rep + unrep !== num((row as any)[column])) return false;
+  }
+  return true;
+}
+
+/** Fail closed when an authoritative reported component is present without a main row. */
+export function assertReportedComponentsCovered(
+  mainKeys: Set<string>,
+  reported: Map<string, ReportedCostRow>,
+  useBucket = true,
+): void {
+  for (const [key, entry] of reported) {
+    const positive = num(entry.reported_cost_usd) > 0
+      || num(entry.reported_total_tokens) > 0
+      || num(entry.unreported_total_tokens) > 0;
+    if (!positive) continue;
+    const normalized = useBucket
+      ? key
+      : componentKey("", entry.source, entry.model, entry.pricing_tier);
+    if (!mainKeys.has(normalized)) {
+      throw new Error(`account aggregate is missing authoritative reported component ${key}`);
+    }
+  }
 }
 
 export function reportedOrEstimated(
@@ -116,9 +163,22 @@ export function reportedOrEstimated(
   key: string,
   reported: Map<string, ReportedCostRow>,
   deps: PricingDeps,
+  options: { checkTotalTokens?: boolean } = {},
 ): number {
   const entry = reported.get(key);
-  return entry ? reportedCostForRow(row, entry, deps) : deps.computeRowCost(row);
+  if (!entry) {
+    const hasPositiveTokens = TOKEN_COLUMNS.some((column) =>
+      !(column === "total_tokens" && options.checkTotalTokens === false) && num(row?.[column]) > 0,
+    );
+    if (hasPositiveTokens) {
+      throw new Error(`missing account reported cost component for ${key}`);
+    }
+    return deps.computeRowCost(row);
+  }
+  if (!reportedCoverageMatches(row, entry, options)) {
+    throw new Error(`account reported cost component token mismatch for ${key}`);
+  }
+  return reportedCostForRow(row, entry, deps);
 }
 
 /** Reported cost plus the token-based estimate for rows that reported none. */

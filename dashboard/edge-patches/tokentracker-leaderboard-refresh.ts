@@ -1087,6 +1087,24 @@ function coverageMatches(row: HourlyRow, coverage: ComponentCoverage): boolean {
   return true;
 }
 
+function rowHasPositiveTokens(row: HourlyRow): boolean {
+  for (const key of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"] as const) {
+    if ((Number((row as any)[key]) || 0) > 0) return true;
+  }
+  return false;
+}
+
+function reportedCoverageMatches(row: HourlyRow, entry: ReportedCostRow): boolean {
+  if ((Number(entry.reported_cost_usd) || 0) < 0) return false;
+  for (const key of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"] as const) {
+    const rep = Number((entry as any)[`reported_${key}`]) || 0;
+    const unrep = Number((entry as any)[`unreported_${key}`]) || 0;
+    if (rep < 0 || unrep < 0) return false;
+    if (rep + unrep !== (Number((row as any)[key]) || 0)) return false;
+  }
+  return true;
+}
+
 function buildEvidenceState(rows: Array<{ user_id: string; edition: string; model: string; hits: number; volume: number }>): Map<string, TraeEvidenceState> {
   const byUser = new Map<string, TraeEvidenceState>();
   for (const row of rows) {
@@ -1163,17 +1181,21 @@ function pricingComponentKeys(row: { user_id: string; source: string; model: str
 function buildReportedCostMaps(rows: ReportedCostRow[]) {
   const account = new Map<string, ReportedCostRow>();
   const device = new Map<string, ReportedCostRow>();
+  const sumColumns = [
+    "reported_total_tokens", "reported_input_tokens", "reported_output_tokens",
+    "reported_cached_input_tokens", "reported_cache_creation_input_tokens",
+    "reported_reasoning_output_tokens",
+    "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
+    "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
+    "unreported_reasoning_output_tokens",
+  ] as const;
   for (const row of rows as any[]) {
     const keys = pricingComponentKeys(row, row.device_id || undefined);
     const existing = account.get(keys.account);
     if (!existing) account.set(keys.account, { ...row });
     else {
       existing.reported_cost_usd = Number(existing.reported_cost_usd || 0) + Number(row.reported_cost_usd || 0);
-      for (const column of [
-        "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
-        "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
-        "unreported_reasoning_output_tokens",
-      ] as const) {
+      for (const column of sumColumns) {
         (existing as any)[column] = Number(existing[column] || 0) + Number(row[column] || 0);
       }
     }
@@ -1182,11 +1204,7 @@ function buildReportedCostMaps(rows: ReportedCostRow[]) {
       if (!deviceExisting) device.set(keys.device, { ...row });
       else {
         deviceExisting.reported_cost_usd = Number(deviceExisting.reported_cost_usd || 0) + Number(row.reported_cost_usd || 0);
-        for (const column of [
-          "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
-          "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
-          "unreported_reasoning_output_tokens",
-        ] as const) {
+        for (const column of sumColumns) {
           (deviceExisting as any)[column] = Number(deviceExisting[column] || 0) + Number(row[column] || 0);
         }
       }
@@ -1869,6 +1887,7 @@ export default async function (req: Request): Promise<Response> {
     let reportedCosts = { account: new Map<string, ReportedCostRow>(), device: new Map<string, ReportedCostRow>() };
     let traeEvidenceError: string | null = null;
     let traeMissingComponents = 0;
+    let reportedMissingComponents = 0;
     try {
       const components: Array<Record<string, any>> = [];
       if (period === "total") {
@@ -1942,6 +1961,7 @@ export default async function (req: Request): Promise<Response> {
 
     const aggMap = new Map<string, UserAgg>();
     const seenAccountComponents = new Set<string>();
+    const seenAccountReported = new Set<string>();
     for (const row of grouped) {
       let agg = aggMap.get(row.user_id);
       if (!agg) {
@@ -1964,6 +1984,13 @@ export default async function (req: Request): Promise<Response> {
       }
       const reportedEntry = reportedCosts.account.get(componentKey);
       const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(String(row.source || "").toLowerCase());
+      if (authoritative) {
+        seenAccountReported.add(componentKey);
+        if ((rowHasPositiveTokens(row) && (!reportedEntry || !reportedCoverageMatches(row, reportedEntry)))
+            || (reportedEntry && !reportedCoverageMatches(row, reportedEntry))) {
+          reportedMissingComponents += 1;
+        }
+      }
       agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
         ? component.cost
         : authoritative && reportedEntry
@@ -1993,6 +2020,31 @@ export default async function (req: Request): Promise<Response> {
         error: "TRAE pricing components do not cover the account aggregate",
         stage: "trae_pricing_components_coverage",
         missing: traeMissingComponents,
+      }, 500);
+    }
+
+    for (const [key, entry] of reportedCosts.account) {
+      const positive = Number(entry.reported_cost_usd || 0) > 0
+        || Number(entry.reported_total_tokens || 0) > 0
+        || Number(entry.unreported_total_tokens || 0) > 0;
+      if (positive && !seenAccountReported.has(key)) {
+        reportedMissingComponents += 1;
+      }
+    }
+    if (reportedMissingComponents > 0) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        stage: "reported_cost_components_coverage",
+        missing_components: reportedMissingComponents,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({
+        error: "Reported cost components do not cover the account aggregate",
+        stage: "reported_cost_components_coverage",
+        missing: reportedMissingComponents,
       }, 500);
     }
 
@@ -2153,16 +2205,34 @@ export default async function (req: Request): Promise<Response> {
         gateRows.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
       }
       const seenDeviceKeys = new Set<string>();
+      const seenDeviceReported = new Set<string>();
       let deviceCoverageFailure = 0;
+      let deviceReportedFailure = 0;
       for (const row of gateRows) {
-        if (row.source !== "trae" && row.source !== "trae-cn") continue;
-        const key = pricingComponentKeys(row, row.device_id).device;
-        const component = key ? componentCosts.device.get(key) : undefined;
-        if (key) seenDeviceKeys.add(key);
-        if (!key || !component || !coverageMatches(row, component)) deviceCoverageFailure += 1;
+        const srcLower = String(row.source || "").toLowerCase();
+        if (srcLower === "trae" || srcLower === "trae-cn") {
+          const key = pricingComponentKeys(row, row.device_id).device;
+          const component = key ? componentCosts.device.get(key) : undefined;
+          if (key) seenDeviceKeys.add(key);
+          if (!key || !component || !coverageMatches(row, component)) deviceCoverageFailure += 1;
+        } else if (SOURCES_WITH_AUTHORITATIVE_COST.has(srcLower)) {
+          const key = pricingComponentKeys(row, row.device_id).device;
+          const rep = key ? reportedCosts.device.get(key) : undefined;
+          if (key) seenDeviceReported.add(key);
+          if (!key || (rowHasPositiveTokens(row) && (!rep || !reportedCoverageMatches(row, rep)))
+              || (rep && !reportedCoverageMatches(row, rep))) {
+            deviceReportedFailure += 1;
+          }
+        }
       }
       for (const [key, component] of componentCosts.device) {
         if (Number(component.total_tokens) > 0 && !seenDeviceKeys.has(key)) deviceCoverageFailure += 1;
+      }
+      for (const [key, entry] of reportedCosts.device) {
+        const positive = Number(entry.reported_cost_usd || 0) > 0
+          || Number(entry.reported_total_tokens || 0) > 0
+          || Number(entry.unreported_total_tokens || 0) > 0;
+        if (positive && !seenDeviceReported.has(key)) deviceReportedFailure += 1;
       }
       if (deviceCoverageFailure > 0) {
         logRefreshEvent({
@@ -2178,6 +2248,22 @@ export default async function (req: Request): Promise<Response> {
           error: "TRAE pricing components do not cover device aggregates",
           stage: "trae_device_components_coverage",
           missing: deviceCoverageFailure,
+        }, 500);
+      }
+      if (deviceReportedFailure > 0) {
+        logRefreshEvent({
+          event: "period_error",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          stage: "reported_device_components_coverage",
+          missing: deviceReportedFailure,
+          duration_ms: Date.now() - periodStartedAt,
+        });
+        return json({
+          error: "Reported cost components do not cover device aggregates",
+          stage: "reported_device_components_coverage",
+          missing: deviceReportedFailure,
         }, 500);
       }
       prefetchedDeviceRows = gateRows;

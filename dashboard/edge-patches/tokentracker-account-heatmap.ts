@@ -5,7 +5,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1165,6 +1165,7 @@ async function fetchDayCosts(
       const mainKeys = new Set(dims.map(([day, source, model, tier]) =>
         componentKey(day, source, model, tier)));
       assertComponentsCovered(mainKeys, components, true);
+      assertReportedComponentsCovered(mainKeys, reported, true);
       const byDay = new Map<string, number>();
       // Row construction mirrors the daily endpoint's dim loop byte for byte:
       // computeRowCost is linear in every token column, so summing the dims per
@@ -1189,7 +1190,7 @@ async function fetchDayCosts(
         const cost = sourceLower === "trae" || sourceLower === "trae-cn"
           ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
           : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-            ? reportedOrEstimated(row, reportedKey, reported, deps)
+            ? reportedOrEstimated(row, reportedKey, reported, deps, { checkTotalTokens: false })
             : computeRowCost(row);
         byDay.set(day, (byDay.get(day) || 0) + cost);
       }

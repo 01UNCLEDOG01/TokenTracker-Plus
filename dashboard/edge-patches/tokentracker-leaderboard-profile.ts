@@ -19,7 +19,7 @@
  * MUST be mirrored to refresh.ts and src/lib/local-api.js.
  */
 import { createClient } from "npm:@insforge/sdk";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1437,6 +1437,7 @@ export default async function (req: Request): Promise<Response> {
   const mainKeys = new Set(groupedRows.map((row) =>
     componentKey(row.bucket, row.source, row.model, row.pricing_tier)));
   assertComponentsCovered(mainKeys, components, true);
+  assertReportedComponentsCovered(mainKeys, reported, true);
 
   // ── Aggregate into the modal's shape. Two parallel passes:
   //   - period-scoped: totals/by_provider/best_day/favorite_model/active_days/streak/daily_trend
@@ -1467,7 +1468,7 @@ export default async function (req: Request): Promise<Response> {
     const cost = sourceLower === "trae" || sourceLower === "trae-cn"
       ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? reportedOrEstimated(row, reportedKey, reported, deps)
+        ? reportedOrEstimated(row, reportedKey, reported, deps, { checkTotalTokens: false })
         : computeRowCost(row);
     if (day >= heatmapStartDay && day < heatmapEndDay) {
       heatmapByDay.set(day, (heatmapByDay.get(day) || 0) + tokens);

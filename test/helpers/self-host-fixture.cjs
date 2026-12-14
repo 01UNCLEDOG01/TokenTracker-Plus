@@ -9,7 +9,7 @@ const {build}=require("esbuild");
 const {PGlite}=require("@electric-sql/pglite");
 const {install}=require("../../scripts/self-host/install.cjs");
 const {buildFunctions}=require("../../scripts/self-host/build-functions.cjs");
-const {privateFunctions}=require("../../scripts/self-host/manifest.cjs");
+const {privateFunctions,steps:manifestSteps,read:manifestRead}=require("../../scripts/self-host/manifest.cjs");
 const root=path.resolve(__dirname,"../..");
 const identifier=value=>{if(!/^[a-z_][a-z0-9_]*$/i.test(value.trim()))throw Error("Unsupported SQL identifier");return '"'+value.trim()+'"';};
 async function platform() {
@@ -21,8 +21,19 @@ async function platform() {
     GRANT SELECT(id) ON auth.users TO project_admin;`);
   return db;
 }
-async function fixture() {
-  const db=await platform();await install(db);await install(db);
+async function fixture(options={}) {
+  const db=await platform();
+  if(options&&options.withArchive) {
+    const allSteps=manifestSteps();
+    const preIds=["01-private-baseline","02-account-sessions","03-device-identity","04-private-aggregation","04b-deepseek-time-priced-patterns","04c-self-host-public-face","04d-public-views-revoke","04e-achievement-badges","04f-user-settings-name","20261003120000_cloud-subscriptions","20261004120000_cloud-machine-access","10-self-hosted-policy","11-token-environment-validation","19-account-badges"];
+    for(const s of allSteps.filter(x=>preIds.includes(x.id)))await db.exec(s.sql);
+    await db.exec(manifestRead("supabase/migrations/20261209000700_tokentracker_leaderboard_refresh_rpcs.sql").replace(/\bservice_role\b/g,"project_admin"));
+    await db.exec(manifestRead("migrations/20260904083630_add-single-scan-account-usage-candidate.sql").replaceAll("account_usage_grouped_single_scan_candidate","account_usage_grouped"));
+    await db.exec(manifestRead("migrations/20261005120000_cloud-usage-archive.sql"));
+    for(const s of allSteps.filter(x=>!preIds.includes(x.id)))await db.exec(s.sql);
+  } else {
+    await install(db);await install(db);
+  }
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),"tokentracker-self-host-"));
   const manifest=await buildFunctions(directory);
   const sdk=path.join(path.dirname(require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]})),"index.mjs");
@@ -239,10 +250,13 @@ async function fixture() {
       "supabase/migrations/20261213180000_leaderboard_canonical_usage.sql",
       "supabase/migrations/20261213190000_leaderboard_trae_coverage_and_cursor.sql",
       "supabase/migrations/20261213200000_leaderboard_pricing_components.sql",
+      "supabase/migrations/20261213210000_account_pricing_components.sql",
+      "supabase/migrations/20261213220000_account_canonical_pricing.sql",
       "supabase/migrations/20261214120000_leaderboard_reported_costs.sql",
       "supabase/migrations/20261214130000_leaderboard_total_cut.sql",
       "supabase/migrations/20261214140000_leaderboard_pricing_history.sql",
       "supabase/migrations/20261214150000_leaderboard_pricing_history_integration.sql",
+      "supabase/migrations/20261214160000_leaderboard_cold_hot_close.sql",
     ];
     for(const file of files)await db.exec(await fs.readFile(path.join(root,file),"utf8"));
     await db.exec("GRANT USAGE ON SCHEMA public TO project_admin, service_role; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin;");

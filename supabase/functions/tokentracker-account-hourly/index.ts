@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "../_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1184,15 +1184,16 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     fromIso: rangeStart, toIso: rangeEnd,
     trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
   }));
-  const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+  const reported = reportedCostsByKey((await fetchAccountReportedCosts(client, {
     userId, deviceId: requestedDeviceId,
     fromIso: rangeStart, toIso: rangeEnd,
     trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
-  }), true);
+  })).filter((row) => row.bucket.slice(0, 10) === day), true);
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(rows.filter((row) => row.bucket.slice(0, 10) === day)
     .map((row) => componentKey(row.bucket, row.source, row.model, row.pricing_tier)));
   assertComponentsCovered(mainKeys, components, true);
+  assertReportedComponentsCovered(mainKeys, reported, true);
 
   const byHour = new Map<string, {
     hour: string;
