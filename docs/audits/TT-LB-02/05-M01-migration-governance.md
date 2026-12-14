@@ -58,7 +58,7 @@
 |---|---|---|
 | `leaderboard_hourly_dedup_v2` 仍读会话状态 | false | `pg_get_functiondef ~* 'account_session_states'` |
 | 含 `source='trae-cn'` 小时分支 | true | 同上 |
-| 排行榜总量恢复到 1,353.66 亿 | 是 | 只读快照 |
+| 排行榜总量恢复至 step 38 预期水平（`O(10^11)` 量级） | 是 | 只读快照 |
 | 跨设备独立用量被 MAX 合并 | 是（缺陷） | W2 疑点 1 |
 
 **分类：实际生效（登记缺失；引入 D1 缺陷）。**

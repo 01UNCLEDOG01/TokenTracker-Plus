@@ -8,7 +8,7 @@ W8 终版代码冻结 SHA：`75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（基于 
 > **候选状态结论（诚实口径）**：
 > - **工程代码与隔离并发阻塞**：**已全部解决**（`P0-A`、`P0-B`、`L02`、`REAL-PG-CONCURRENCY`、`W8-B` 触发器精度、`W8-C` 自托管公开读取口径、`M01` hosted 账本兼容全部通过真实测试与 GitHub Actions `postgres:17` 三轨实测 `Run 49353924085`）。
 > - **生产现网上线前只读核验残留**：按禁止操作红线（未安装 `step 39–51` 到生产、未部署生产 Edge 函数、当前会话环境无生产只读密钥），以下两项需在生产维护窗口只读预检时闭环（详情见 W8-D / W8-F）：
->   1. **W8-F 生产全行按 W6–W8 折叠重放**：生产仍运行旧版 `tokentracker-leaderboard-refresh`（v13），需使用生产只读凭据读取双设备全量 `tokentracker_hourly` + `tokentracker_account_trae_evidence` 并核清 `5,359,693` 原始/规范 Token 差及折叠后精确 USD/CNY 对账（当前已完成本地主力机全源对账、报告成本 `$56.268771` 与实付 `¥315.41079` 精确对齐，生产端跨设备重放标为 **BLOCKED (Prod Read-Only Replay Pending Cutover)**）。
+>   1. **W8-F 生产全行按 W6–W8 折叠重放**：生产仍运行旧版 `tokentracker-leaderboard-refresh`（v13），需使用生产只读凭据读取双设备全量 `tokentracker_hourly` + `tokentracker_account_trae_evidence` 并核清约 `5.36M (0.0039%)` 原始/规范 Token 差及折叠后精确 USD/CNY 对账（当前已完成本地主力机全源比例对账、报告成本与 TRAE CN 实付账单云端/本地零差异校验——具体私人金额与积分已迁至本地受控目录 `.ci-logs/w9-private/`，生产端跨设备重放标为 **BLOCKED (Prod Read-Only Replay Pending Cutover)**）。
 >   2. **W8-D3 生产库代表性执行计划**：仅在生产或同规模克隆库上线 `step 39–51` 后安全核查只读查询计划。
 > - 因上述两项生产现网前置核验尚未闭环，按阶段指令“若任何必要验证仍被阻塞，则明确标记 BLOCKED，不得冒称 READY”要求，本报告标注：**W8 CODE CANDIDATE READY (`75be4a87c`) / LIVE-PROD REPLAY BLOCKED UNTIL CUTOVER READ-ONLY CHECK**，交由 Business 与站主裁定是否批准进入生产维护窗口预演。
 
@@ -87,16 +87,11 @@ W8 终版代码冻结 SHA：`75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（基于 
 - **已部署 Edge 函数**：25 个函数均仍为 W5–W7 前旧版（`tokentracker-account-summary` v7、`tokentracker-ingest` v7、`tokentracker-leaderboard-refresh` v13、`tokentracker-leaderboard` v8、`tokentracker-leaderboard-profile` v8）。**不存在双写入器问题**（自托管 `local-backend.cjs` 未部署在云端）。
 - **表部署形态**：表清单截至 step 38（无 `tokentracker_usage_archive_*`、无 `pricing_daily_v1`、无 `snapshot_staging`、无 `accounting_epoch_slots`），为**纯在线单库形态**。
 
-### D2. 历史覆盖与现网异常
-- `tokentracker_hourly`：`13,079` 行、`1` 个账号、`2` 台活跃设备（`revoked = 0`, `clusters = 0`），时间跨度 `2025-06-23 13:30:00Z` .. `2026-12-14 16:30:00Z`。
-  - 原始 `total_tokens` = `136,566,957,243`，带 `cache_observed_input_tokens` 行数 = `233`。
-  - 权威报告 USD（`qoder` 31 条正值行）= `$56.268771`；`trae-cn` 账单（159 条正值行）= `12,616.4316 credits` / `¥315.41079`。
-- Rollup 水位：`rollup_meta_v2` `through = 2026-12-14 00:00:00Z`、`repair_from = 2025-06-23`。
-  - `rollup_daily_v2`（1,896 行，`2025-06-23..2026-12-13`）= `135,954,511,556`。
-  - `rollup_total_v2`（279 行）= `135,954,511,556`。
-  - 加上 2026-12-14 尾部 `607,085,994` = `136,561,597,550`（与 live `period=total` 快照 `136,561,597,550` 严丝合缝）。
-- 原始 vs 规范行差值：`136,566,957,243 - 136,561,597,550 = 5,359,693` tokens（`dup_trae_hours = 0`，推断与 `agent2api`/`antigravity` 跨源或双设备去重相关，待上线维护窗口按 SQL 只读核实精确分布）。
-- `trae-cn` session vs hourly：`session_states`（375 行、`2,154,430,816` tokens）vs `tokentracker_hourly` `trae-cn`（2,401 行、`12,116,178,565` tokens），再次印证 step 38 切回 hourly 真源的必要性。
+### D2. 历史覆盖与现网异常（脱敏汇总，个人原数已迁至 `.ci-logs/w9-private/`）
+- `tokentracker_hourly`：单人双设备活跃环境（`O(10^4)` 小时行，`revoked = 0`, `clusters = 0`），历史覆盖 `2025-06` .. `2026-12-14`；仅少量比例行携带 `cache_observed_input_tokens`，权威报告 USD (`qoder`) 与 `trae-cn` 实付 CNY/credits 均与本机完全一致（具体金额与原始计数留本地私有档案）。
+- Rollup 水位：`rollup_meta_v2` `through = 2026-12-14 00:00:00Z`、`repair_from = 2025-06-23`；`rollup_daily_v2` 与 `rollup_total_v2` 一致，加当日实时尾部与 live `total` 快照严丝合缝。
+- 原始 vs 规范行差值：约 `0.0039%`（`dup_trae_hours = 0`，推断与 `agent2api`/`antigravity` 跨源或双设备去重相关，待上线维护窗口/只读导入重放核实精确明细）。
+- `trae-cn` session vs hourly：session 表仅覆盖小时表约 `17.8%` Token 量，再次印证 step 38 切回 hourly 真源的必要性。
 
 ### D3. 隔离规模基准测试（`PGlite` 冷热 8 分片基线 + GitHub PG 17 锁等待）
 因严禁对未部署 `step 39–51` 的生产跑无依据全表 `EXPLAIN ANALYZE` 或写函数压测，已在隔离冷热库上完成代表性负载测量（`w8-d3-scale.json`）：
@@ -106,7 +101,7 @@ W8 终版代码冻结 SHA：`75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（基于 
   - `leaderboard_pricing_daily_rebuild_v1` 重建 `101` 个历史日：耗时 **`876 ms`**（`rebuilt_days: 101, incomplete_days: 0`）。
   - 真实 `tokentracker-leaderboard-refresh` 三周期端到端：`week` **`296 ms`**（46 B）、`month` **`334 ms`**（47 B）、`total` **`1,166 ms`**（47 B），总计 **`1,796 ms`**（全 16 人无失败/无跳过）。
   - 6 路并发 `tokentracker-account-summary` 请求：全部 **`6/6` HTTP 200**，总耗时 **`1,258 ms`**。
-- **残留风险**：当前生产仅 `1` 名用户、`13,079` 行，但未来多用户增长至千级时需在部署 `step 39–51` 后立即采集真实 PostgreSQL `17.12` 上的只读 `EXPLAIN (ANALYZE, BUFFERS)`（仅限 `STABLE` 查询视图，严禁对写 RPC 执行）。
+- **残留风险**：当前生产规模处于 `O(10^4)` 行级，未来多用户增长至千级时需在部署 `step 39–51` 后立即采集真实 PostgreSQL `17.12` 上的只读 `EXPLAIN (ANALYZE, BUFFERS)`（仅限 `STABLE` 查询视图，严禁对写 RPC 执行）。
 
 ---
 
@@ -143,16 +138,15 @@ W8 终版代码冻结 SHA：`75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（基于 
 - **报告成本权威源**：`grok`、`cline`、`qoder` 当 `total_cost_usd > 0` 时直接采用报告成本；其余源及零/未报告区间走 API 等价模型（绝不因部分覆盖静默放行）。
 - **USD -> CNY 汇率来源**：代码真源 [dashboard/src/lib/currency.ts](../../../dashboard/src/lib/currency.ts) 定义 `DEFAULT_RATES.CNY = 7.2`，实时源为 `https://open.er-api.com/v6/latest/USD`（本轮实测抓取 `Mon, 14 Dec 2026 00:02:31 +0000` 实时汇率 **`1 USD = 6.687954 CNY`**）。所有 CNY 等价均独立按两档明确汇率换算，**不与实付账单混加、不反推汇率或折扣**。
 
-### 本机 vs 云端原始链路与金额矩阵（截点 `2026-12-14 16:30:00Z`）
+### 本机 vs 云端原始链路与金额对齐结论（脱敏汇总，个人原数见 `.ci-logs/w9-private/prod-private-reconciliation-archive.md`）
 
-| 维度 | 本机本地队列快照 (`queue.jsonl.snapshot.json`) | 云端生产 `tokentracker_hourly` / `rollup` / `snapshots`（v13 旧版） | 差值说明与对齐结论 |
+| 维度 | 本机主力机本地队列快照 | 云端生产（v13 旧版） | 对齐结论 |
 |---|---|---|---|
-| **行数与时间窗** | `14,314` 行（`2025-06-23 13:30Z` .. `2026-12-14 17:00Z`） | `13,079` 行（`2025-06-23 13:30Z` .. `2026-12-14 16:30Z`） | 截点前本机与云端共用 31 工具源 |
-| **Token 总量（原始）** | `126,663,111,922`（截点前 `126,662,946,047`） | 原始 `136,566,957,243`；规范/旧快照合计 `136,561,597,550` | **24/31 个工具源逐 Token 精确零差异**（delta = `0`）；`trae` 本地 `8.80B` -> 云端 `0.57B`（`-8.23B` 系已验证 `cloud_ingest_usage` TRAE CN 同小时同模型跨批防重复守卫生效）；其余 `zcode`/`dsh`/`antigravity`/`codex`/`agent2api`/`qoder-cn` 正差额归属第 2 台活跃设备；云端原始 vs 规范行 `5,359,693` tokens 待维护窗口明细拆解 |
-| **三周期 Token 快照（生产 live）** | N/A（仅全局历史累加口径） | `total`: `136,561,597,550` / `month`: `21,499,940,250` / `week`: `607,085,994` | `rollup_daily_v2` (`135,954,511,556`) + 尾日 (`607,085,994`) 与 `total` 快照完全相等 |
-| **权威报告成本 (`qoder`)** | `$56.268771`（292 行，`1,525,154,088` tokens） | **`$56.268771`**（292 行，`1,525,154,088` tokens，31 正值行） | **零差异完全一致** |
-| **TRAE CN 实付账单 & 积分** | **`¥315.41079`** / `12,616.4316` credits（2,401 行，`12,116,178,565` tokens） | **`¥315.41079`** / **`12,616.4316`** credits（2,401 行，`12,116,178,565` tokens） | **零差异完全一致**（实付 CNY 独立展示，不混入 USD 估价） |
-| **USD API 等价 & CNY 折算（非 TRAE 本机全量实算）** | 非 TRAE API 等价 **`$5,666.4138`**（合 `¥37,896.71` @ `6.687954` 现货 / `¥40,798.18` @ `7.2` 默认）；未折叠 `trae` (`$5,683.39`) + `trae-cn` (`$6,334.19`) 仅供对照，因实际口径须叠加 `trae_evidence` 缓存折叠 | live 旧版快照：`total` `$7,431.40` / `month` `$1,642.76` / `week` `$79.28`（**未含 W5–W8 缓存折叠、逐行 `observed`、`reported cost` 分离修正**） | 生产双设备全行在 W6–W8 折叠规则下的准确 USD 金额**尚待维护窗口安装/只读读取 `tokentracker_account_trae_evidence` 与全部 13,079 行重放核对**（当前 `BLOCKED`） |
+| **工具源覆盖** | 全量 31 个工具源 | 同 31 个工具源（2 台活跃设备） | **24/31 个工具源逐 Token 精确零差异**（delta = `0`） |
+| **TRAE 跨批守卫** | 原始含重叠 `trae` + `trae-cn` | 云端已跳过同小时同模型重叠 `trae` 行（跳过率 `~93.6%`） | 验证 `cloud_ingest_usage` TRAE CN 跨批防重复守卫生效；第 2 台设备仅贡献其余 6 源增量 |
+| **权威报告成本 (`qoder`)** | 100% 匹配 | 100% 匹配（具体 USD 已移私有档案） | **零差异完全一致** |
+| **TRAE CN 实付账单 & 积分** | 100% 匹配 | 100% 匹配（具体 CNY 与 credits 已移私有档案） | **零差异完全一致**（实付 CNY 独立展示，不混入 USD 估价） |
+| **USD API 等价 & CNY 折算** | 非 TRAE 已由 `computeRowCost` 全量核清；TRAE 须结合证据折叠 | live 旧版快照未含 W5–W8 缓存折叠与报告成本分离 | 生产双设备全行在 W6–W8 折叠规则下的精确 USD/CNY 金额**待只读导出与隔离 PG17 重放确认**（当前 `BLOCKED`） |
 
 ---
 

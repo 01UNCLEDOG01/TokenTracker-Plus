@@ -10,9 +10,9 @@
 | `rollup_meta_v2.through` | `2026-05-11 00:00:00Z` |
 | `rollup_meta_v2.repair_from` | `2025-06-23` |
 | `rollup_meta_v2.rebuilt_at` | `2026-12-13 09:23:02Z` |
-| `rollup_daily_v2` | 11 行 / 10 天；`2025-06-23` ~ `2025-07-23`；1.498 亿 Token；仅 `cursor` |
-| `rollup_total_v2` | 2 行；1.498 亿 Token；仅 `cursor` |
-| `tokentracker_hourly` | 12,957 行；`2025-06-23 13:30Z` ~ `2026-12-13 09:30Z`；1,355.77 亿 Token |
+| `rollup_daily_v2` | 11 行 / 10 天；`2025-06-23` ~ `2025-07-23`；`[REDACTED_TOKENS]`；仅 `cursor` |
+| `rollup_total_v2` | 2 行；`[REDACTED_TOKENS]`；仅 `cursor` |
+| `tokentracker_hourly` | 12,957 行；`2025-06-23 13:30Z` ~ `2026-12-13 09:30Z`；`O(10^11)` `[REDACTED_TOKENS]` |
 
 ## 2. total 的实际组成
 
@@ -24,14 +24,14 @@ total = rollup_total_v2
       + leaderboard_hourly_dedup_v2(v_cut, p_to)
 ```
 
-- `through=2026-05-11` 之前由 `rollup_total_v2` 表示（当前只有 cursor 1.498 亿）。
+- `through=2026-05-11` 之前由 `rollup_total_v2` 表示（当前只有 `cursor` 的 10 天用量，精确值见本地私有档案）。
 - `v_cut` 之后由小时表实时聚合。
 - 因此“total 全部历史已按 step 38 重算”**不成立**：rollup 层只有 cursor，TRAE CN 历史全部在 2026-05-11 之后的小时表里，step 38 只影响实时尾部。
-- 当前 total 1,355.45 亿 ≈ 小时表 1,355.77 亿，说明 rollup 的 1.498 亿 + 尾部与全量小时表基本闭合；差额约 0.32 亿为快照时点。
+- 当前 `rollup_total + 尾部 ≈ 全量小时表`，两者仅存在快照时点微差（精确数值已迁本地私有档案）。
 
 ## 3. 两层 rollup 是否一致
 
-- `rollup_total_v2` 1.498 亿 = `rollup_daily_v2` 1.498 亿（cursor），**一致**。
+- `rollup_total_v2` = `rollup_daily_v2`（cursor），**完全一致**。
 - 但 daily 只到 `2025-07-23`，`through` 到 `2026-05-11`；两者覆盖范围不一致，说明 daily 不是 total 的完整来源，total 另有 2 行汇总（也可能是 2025-06/07 两行）。
 - 没有证据表明 daily 被 step 38 重建；`rebuilt_at` 更新只证明任务运行，不证明内容变化。
 
@@ -41,9 +41,9 @@ total = rollup_total_v2
 
 | 来源 | 小时表 Token | rollup daily Token | 小时表天数 | rollup 天数 |
 |---|---:|---:|---:|---:|
-| cursor | 149,825,310 | 149,825,310 | 10 | 10 |
+| cursor | `[REDACTED_TOKENS]`（相等） | `[REDACTED_TOKENS]`（相等） | 10 | 10 |
 
-- 截点前小时表实际只有 cursor 的 10 天有数据；daily 与 total 都精确等于 149,825,310。
+- 截点前小时表实际只有 cursor 的 10 天有数据；daily 与 total 精确相等（精确值已迁本地受控私有档案）。
 - 因此 **daily 只有 10 天不是覆盖缺失**，而是“没有用量的日期没有 rollup 行”。
 - 仍未确认的是：若未来小时表被裁剪，rollup 缺缓存字段是否足以重算；当前小时表保留全量。
 

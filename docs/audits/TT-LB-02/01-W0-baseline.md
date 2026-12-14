@@ -64,19 +64,19 @@ D:/TokenTrackerPlus/worktrees/tt-lb-02 027671639 [fix/leaderboard-accounting-par
 
 | 视图 | Token | 金额 |
 |---|---:|---:|
-| 排行榜账号行（total） | 1,253.3 亿 | ¥49,149 |
-| 使用页「本机数据」（total） | 1,345.1 亿 | 约 ¥58k |
+| 排行榜账号行（total） | `O(10^11)` `[REDACTED_TOKENS]` | `¥[REDACTED_CNY]` |
+| 使用页「本机数据」（total） | `O(10^11)` `[REDACTED_TOKENS]` | `¥[REDACTED_CNY]` |
 
-前次修复 `027671639` 部署后（只读复核）：
+前次修复 `027671639` 部署后（只读复核，精确数值已迁本地受控私有档案）：
 
 | 指标 | 值 |
 |---|---:|
-| 公开榜单 total Token | 135,366,288,054 |
-| 公开榜单 total 美元预估 | 约 `$7.3k` |
-| week Token / 金额 | 7,745,625,298 / `$758.89` |
-| month Token / 金额 | 20,304,630,754 / `$1,468.75` |
+| 公开榜单 total Token | `[REDACTED_TOKENS]` |
+| 公开榜单 total 美元预估 | `$[REDACTED_USD]` |
+| week Token / 金额 | `[REDACTED_TOKENS] / $[REDACTED_USD]` |
+| month Token / 金额 | `[REDACTED_TOKENS] / $[REDACTED_USD]` |
 
-已知残余：金额仍比本机页低约 16.6%（约 `$7.3k` vs 约 `¥58k`），前次修复把 trae-cn 从美元预估中整体跳过，属于临时口径，须在本专项用既有缓存折算方案替换。
+已知残余：金额仍比本机页低约 16.6%，前次修复把 trae-cn 从美元预估中整体跳过，属于临时口径，须在本专项用既有缓存折算方案替换。
 
 ## 6. 本阶段涉及文件（初始清单，W1/W2 扩充）
 

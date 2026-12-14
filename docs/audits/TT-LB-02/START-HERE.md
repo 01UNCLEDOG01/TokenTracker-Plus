@@ -1,9 +1,10 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-15 02:00（Asia/Shanghai）
-状态：**W8 CODE CANDIDATE READY (`75be4a87c`) / LIVE-PROD REPLAY BLOCKED UNTIL CUTOVER READ-ONLY CHECK**。W8 代码冻结于 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51 + PG 17 三轨并发实测 + `W8-C` 自托管全账号公开读取 + `M01` hosted 账本工具，已包含 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，`step <= 38` 零修改）：
-- GitHub Actions 真实 `PostgreSQL 17.12` 三轨并发（`self-host+archive` 12/12、`self-host --no-archive` 11/11、`hosted` 12/12，`deadlocks_detected = 0`）已于 Run `49353924085` 全绿通过，`P0-A`、`P0-B`、`L02`、`REAL-PG-CONCURRENCY`、`W8-B`、`W8-C` 均已解决；
-- 因未获生产部署与只读环境变量授权，`W8-F` 生产双设备全行按 W6–W8 折叠重放与 `W8-D3` 生产执行计划待维护窗口只读确认（已先完成生产 `13,079` 行汇总核对、本机主力机全源比对与独立 CNY/USD 汇率口径）。未推 `main`、未部署生产、未改版本、未打包。详情见 [36-W8-final-verification.md](./36-W8-final-verification.md)。
+最后更新：2026-12-15 02:35（Asia/Shanghai）
+状态：**W9-PRE CODE & SCRIPTS READY (`fbd017f52`) / P01 & P04 LIVE-PROD READ-ONLY REPLAY BLOCKED UNTIL READ-ONLY TOKEN OR CUTOVER WINDOW**。W9-PRE 最终代码与运维脚本冻结于 `fbd017f5206982c19af2b4e093d12c31bae8123c`（基于 W8 已验收冻结态 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`；已包含 `origin/main` `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`，`step <= 38` 零修改）：
+- GitHub Actions 真实 `PostgreSQL 17.12` Run **`49361016056`**（`36s`）四步全绿通过：三轨并发（`self-host+archive`、`self-host --no-archive`、`hosted`，`deadlocks_detected = 0`）与 `W9-PRE P02/P04` 遗留升级（`01..35`+`34b`+out-of-band `36..38` -> 阻断/退役 M02 -> M01 `--pg-url` -> `step 39..51` -> `810 ms` 全量重建 `149` 天 / `9,685` 行 & `13,040` 行 `STABLE EXPLAIN`）；
+- `reconcile-ledger.cjs` 与 `rebuild-pricing-history.cjs` 已支持原生 `--pg-url`、`KNOWN_PRE_W4_DRIFT_ALLOWLIST`（仅 `step 31`/`33` 12-09 精确哈希）与缺失日退出码 `2` fail-closed 保护；全公开档案 `docs/audits/TT-LB-02/` 已完成 `P05` 隐私脱敏清洗（私人账单与单账号明文总计仅留 `D:/TokenTrackerPlus/.ci-logs/w9-private/`）；
+- **仍阻塞项（`BLOCKED`）**：当前会话无生产只读凭据，未做凭据旁路，故 `P01` 生产双设备 `13,079` 行导出重放与 `5,359,693` 差额拆解及 `P04` 真实生产 `STABLE` 采点处于 **`BLOCKED`**，待只读授权或维护窗口批复；未推 `main`、未部署生产、未改版本、未打包。详情见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md)。
 
 ## 1. 项目目标与授权边界
 
@@ -31,7 +32,9 @@
 | W7-CLOSE 终版代码冻结 SHA | `cbd4d3c7474623a472a08f3a880328f09266c4f7`（step 50：64 槽 `FOR SHARE` 提交屏障、过渡表触发器、全路径触发、混合无主归属及 `verify-pg-concurrency.cjs`） |
 | W7-CLOSE 终版文档 SHA | `812bda4eb281a4e80eae5e957c073f804f2ad67a`（[35-W7-close-evidence.md](./35-W7-close-evidence.md)） |
 | W8 代码冻结 SHA | `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51 触发器精度、`W8-C` 自托管 `device_id=''` 全账号读取、`M01` hosted 账本与 `.github/workflows/w8-pg-concurrency.yml`；全量 `5308` Node 测于前置代码态 `9c5630194`） |
-| W8 文档 SHA | 见 [36-W8-final-verification.md](./36-W8-final-verification.md) 所在文档提交 |
+| W8 文档 SHA | `44474595e1ad2dffb4ccea6820b77ddc5f5c3bf8`（[36-W8-final-verification.md](./36-W8-final-verification.md)） |
+| W9-PRE 最终代码冻结 SHA | `fbd017f5206982c19af2b4e093d12c31bae8123c`（`--pg-url` 生产升级工具、精确 `31/33` 漂移白名单、PG 17 遗留升级/重建/13,040 行 `STABLE EXPLAIN` 演练、`P05` 与 Run `49361016056`） |
+| W9-PRE 最终文档 SHA | 见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md) 所在文档提交 |
 | 已合入 `origin/main` 基线 | `bfcdb2d2fc9d2cc77b90fbe993b3805cfa0721cb`（含成就阈值版本化 `1893f6051` 及文档收尾） |
 
 > 注意：文档交接 SHA 与研发冻结 SHA 必须分别报告，不得混写。

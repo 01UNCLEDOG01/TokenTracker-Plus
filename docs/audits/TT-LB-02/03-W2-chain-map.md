@@ -41,7 +41,7 @@
 - `leaderboard_usage_compact_by_device` 的 `cfg.account_sources = ['cursor','trae-cn']`，设备支路 `NOT (h.source = ANY(cfg.account_sources))`（`migrations/20261213120000...:131` 起）。
 - 结果：设备子行完全不含 trae-cn，即使该行来自某台设备的本地库（`tokentracker_hourly.device_id` 有值）。
 - 官方 API 账号级快照确实不可归属到设备；但本地库行是可归属的。当前实现把两类一起排除了。
-- 公开接口实测：total 有 2 台设备子行，但 trae-cn Token 只出现在账号行；设备行之和加不回账号行（差约 99.6 亿量级，需 W3 精确核对）。
+- 公开接口实测：total 有 2 台设备子行，但 trae-cn Token 只出现在账号行；设备行之和加不回账号行（差额对应全量 trae-cn 账号级历史，精确值已迁本地受控私有档案）。
 
 ### 疑点 4：排行榜是否遗漏后续新增的跨来源去重？
 

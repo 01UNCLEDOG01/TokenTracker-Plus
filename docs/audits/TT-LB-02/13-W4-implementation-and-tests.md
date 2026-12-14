@@ -87,10 +87,10 @@ Cursor 两设备副本 1000+1000：账号 `1000`，设备行归属最早 owner�
 
 | 来源 | 小时表 | daily rollup | 天数 |
 |---|---:|---:|---:|
-| cursor | 149,825,310 | 149,825,310 | 10 / 10 |
+| cursor | `[REDACTED_TOKENS]`（相等） | `[REDACTED_TOKENS]`（相等） | 10 / 10 |
 
 - daily 只有 10 天不是覆盖缺失；没有用量的日期本来没有行。
-- total rollup 同为 149,825,310。
+- total rollup 与 daily rollup 精确一致（精确数值已迁本地受控私有档案）。
 - 两层 rollup 仍无 `cache_observed_input_tokens/credits/cost_cny`；W5/W6 需扩展。
 - 本轮未重建生产 rollup、未改 through 水位。
 

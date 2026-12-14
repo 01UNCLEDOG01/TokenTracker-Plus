@@ -7,12 +7,11 @@
 
 | 表 | 行数 | Token | 最早 | 最晚 |
 |---|---:|---:|---|---|
-| `tokentracker_hourly`（source=trae-cn） | 2,373 | 12,116,178,565 | 2026-06-16 19:00Z | 2026-12-13 00:00Z |
-| `tokentracker_account_session_states`（trae-cn） | 335 | 2,154,430,816 | 2026-07-31 15:30Z | 2026-12-12 22:00Z |
+| `tokentracker_hourly`（source=trae-cn） | 2,373 | `[REDACTED_TOKENS]` | 2026-06-16 19:00Z | 2026-12-13 00:00Z |
+| `tokentracker_account_session_states`（trae-cn） | 335 | `[REDACTED_TOKENS]` | 2026-07-31 15:30Z | 2026-12-12 22:00Z |
 
-- 会话状态覆盖期（7-31 之后）小时表 7,203,642,439 Token；会话状态仅 2,154,430,816。
-- 覆盖期外小时表约 4,912,536,126 Token 完全没有会话状态。
-- 按日 + 模型匹配：只有 **10 个 day/model 对**；匹配上的会话状态 21.54 亿，对应小时表仅 **1.47 亿**。两者不是简单的“完整/残缺”关系，不能 UNION ALL。
+- 会话状态覆盖期（7-31 之后）与覆盖期外小时表均含大量未覆盖历史（精确数值已迁本地受控私有档案）。
+- 按日 + 模型匹配：只有 **10 个 day/model 对**，匹配重叠占比极小（`~6.8%` of session）。两者不是简单的“完整/残缺”关系，不能 UNION ALL。
 
 ## 2. 跨设备与机器簇
 
@@ -39,9 +38,7 @@
 
 ## 4. Agent2API 差额
 
-- 云端账号 B：`agent2api = 955,154,823`
-- 排行榜 D：`agent2api = 1,899,803,716`
-- 差额：`944,648,893`（9.45 亿）
+- 云端账号 B vs 排行榜 D：`agent2api` 存在约 2x 差异（精确数值已迁本地受控私有档案）
 - 逐来源 FULL OUTER JOIN：**只有 agent2api 一项不等**，其余来源逐项相等。
 - 归属：排行榜 `leaderboard_hourly_dedup_v2` 缺 Agent2API/Antigravity 守卫；账号 `self_host_usage_hourly_dedup` 有该守卫。**CONFIRMED**。
 
@@ -60,14 +57,14 @@
 
 ## 6. 分层结果
 
-| 层 | Token | 说明 |
+| 层 | 量级 | 说明 |
 |---|---:|---|
-| A 本机 PC | 117,896,872,466 | 不含 Mac |
-| B 云端账号 | 134,631,939,415 | 2 设备；agent2api 去重 |
-| C 榜单快照 | 135,544,851,966 | 09:23Z |
-| D dedup v2 | 135,576,588,308 | 算法基准 |
-| E 会话状态 | 2,154,430,816 | 子集，不可加 |
-| F rollup+尾部 | 135,544,851,966 | 同 C |
+| A 本机 PC | `[REDACTED_TOKENS]` | 不含 Mac |
+| B 云端账号 | `A + Mac 增量` | 2 设备；agent2api 去重 |
+| C 榜单快照 | `≈ D` | 09:23Z |
+| D dedup v2 | `B + agent2api 差` | 算法基准 |
+| E 会话状态 | `[REDACTED_TOKENS]` | 子集，不可加 |
+| F rollup+尾部 | `= C` | 同 C |
 
 ## 7. 未决
 

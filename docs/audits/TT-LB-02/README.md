@@ -49,8 +49,9 @@
 | W6-CLOSE | 冷热历史兼容与最终收口 | Business 已审结项（`d45b2d9d`） | [33 W6-CLOSE 验收证据](./33-W6-close-evidence.md) |
 | W7 | 集成可靠性治理与全门禁 | Business 已审（`f6098646`） | [34 W7 验收证据](./34-W7-reliability-evidence.md) |
 | W7-CLOSE | 最终并发事务收口与全门禁 | Business 已审（`cbd4d3c7` / `812bda4e`） | [35 W7-CLOSE 验收证据](./35-W7-close-evidence.md) |
-| W8 | PG17 并发、触发器精度、自托管对账、只读/M01 治理 | 代码就绪 (`75be4a87c`)，生产重放/计划待切流窗口只读核验 | [36 W8 最终验证](./36-W8-final-verification.md) |
-| W9 | 冻结候选与 Draft PR | 待 Business/站主裁定 | — |
+| W8 | PG17 并发、触发器精度、自托管对账、只读/M01 治理 | Business 已验收（`75be4a87c` / `44474595e`） | [36 W8 最终验证](./36-W8-final-verification.md) |
+| W9-PRE | `--pg-url` 真实工具、PG17 遗留升级/规模演练、十步维护/回滚清单、`P05` 脱敏 | 代码/脚本就绪（`fbd017f52`）；**P01/P04 生产只读重放 BLOCKED** | [37 W9-PRE 上线前准备](./37-W9-pre-cutover-readiness.md) |
+| W9 | 切流维护窗口执行、生产只读采点与结项 | 待 Business/站主最终授权 | — |
 
 ## 附属记录
 
@@ -59,7 +60,7 @@
 
 ## 当前状态
 
-**W8 CODE CANDIDATE READY (`75be4a87c`) / LIVE-PROD REPLAY BLOCKED UNTIL CUTOVER READ-ONLY CHECK**。W8 代码冻结于 `75be4a87cc8aa1b9c2a9a4497eed71d95b8fa0ee`（step 51：`updated_at`/`archive_revision`/`devices.created_at` 触发器精度修复；`W8-C` 自托管 `device_id=''` canonical 全账号读取；`M01` `reconcile-ledger.cjs` hosted 适配与 M02 阻断；GitHub Actions `PostgreSQL 17.12` Run `49353924085` 三轨全绿 `deadlocks=0`），详见 [36-W8-final-verification.md](./36-W8-final-verification.md)。全量 `5308` Node 测试于 `9c5630194` 零新增失败（`5266` pass / `0` fail / `42` skipped），`W8` 定向 `4/4` 与 `validate-fast` `11/11` 于终版 `75be4a87c` 通过；待生产维护窗口执行只读行级折叠重放与执行计划采点，未推 `main`、未部署生产、未改版本、未打包。
+**W9-PRE CODE & SCRIPTS READY (`fbd017f52`) / P01 & P04 LIVE-PROD READ-ONLY REPLAY BLOCKED UNTIL READ-ONLY TOKEN OR CUTOVER WINDOW**。W9-PRE 代码冻结于 `fbd017f5206982c19af2b4e093d12c31bae8123c`（基于 Business 已验收的 W8 冻结 `75be4a87c` / `44474595e`：`reconcile-ledger.cjs` 与 `rebuild-pricing-history.cjs` 支持真实 `--pg-url`、`KNOWN_PRE_W4_DRIFT_ALLOWLIST` 收紧、`verify-pg-upgrade-and-scale.cjs` 在 GitHub Actions `PostgreSQL 17.12` Run `49361016056` 四步全绿通过、`P03` 维护/无损回滚与 hosted `auth.users` 合同及 `P05` 全量脱敏完成），详见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md)。本地定向回归 `35/35` 与 `validate-fast` `11/11` 于终版 `fbd017f52` 通过（W8 既有 `5308` 全量于 `9c5630194` `5266 pass / 0 fail / 42 skipped`）；因缺少生产只读凭据，`P01` 生产双设备导入重放与 `P04` 生产 `STABLE EXPLAIN` 仍标记 **`BLOCKED`**，待站主/Business 授权。未推 `main`、未部署生产、未改版本、未打包。
 
 前序阶段：W7（代码 `f60986463f80ef4745f15c399bc860910f372f8b`，文档 `aec946abaec233123259b7b69fbd1feb34586338`）及 W6-CLOSE（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`）已由 Business 审查通过。
 

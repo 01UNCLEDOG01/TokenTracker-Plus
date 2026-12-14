@@ -41,10 +41,10 @@
 
 ### A5 335 行与 2,373 行的含义（只读生产证据）
 
-- `tokentracker_account_session_states`：335 行 / 21.5 亿 Token，最早 `2026-07-31 15:30Z`，最晚 `2026-12-12 22:00Z`。
-- `tokentracker_hourly`（`source='trae-cn'`）：2,373 行 / 121.2 亿 Token，最早 `2026-06-16 19:00Z`，最晚 `2026-12-13 00:00Z`。
+- `tokentracker_account_session_states`：335 行 / `[REDACTED_TOKENS]`，最早 `2026-07-31 15:30Z`，最晚 `2026-12-12 22:00Z`。
+- `tokentracker_hourly`（`source='trae-cn'`）：2,373 行 / `[REDACTED_TOKENS]`，最早 `2026-06-16 19:00Z`，最晚 `2026-12-13 00:00Z`。
 - 小时表按 `(user, hour, model)` 去重后仍 2,373 行，说明**不是同一批数据的重复行**，而是会话状态表覆盖不全。
-- 会话状态覆盖期内（7-31 之后）小时表有 72.0 亿，会话状态仍只有 21.5 亿；覆盖期外的小时表 49.1 亿完全没有会话状态。
+- 会话状态覆盖期内（7-31 之后）与覆盖期外的小时表均有大量未覆盖历史（精确 Token 拆解已迁至本地受控私有档案）。
 - **判断**：335 行是“有稳定 session_id 的官方会话观测”；2,373 行是“官方 API + 本地库 + 旧客户端”的桶级历史。两者不是同一粒度的完整/残缺关系，不能简单 UNION ALL，也不能把小时表全部当 MAX 快照。
 
 ## B. 缓存估价链路
@@ -70,7 +70,7 @@ rollout 桶 v5 cache_observed_input_tokens
 - 账号折算：`dashboard/edge-patches/tokentracker-account-summary.ts:1223`（`foldTraeRowCost`），调用 `:1240` 附近。
 - 详情折算：`dashboard/edge-patches/tokentracker-leaderboard-profile.ts:966`，证据读取 `:916`。
 
-生产证据池实测（只读）：`trae-cn` 9 个模型，`volume=2,070,265,461`，`hits=1,999,755,630`，命中率约 96.6%。
+生产证据池实测（只读）：`trae-cn` 9 个模型，命中率约 96.6%（精确 `volume`/`hits` 已迁本地受控私有档案）。
 
 ### B2 排行榜刷新链路（缺失）
 
@@ -88,7 +88,7 @@ leaderboard_usage_compact / total_shard
 - refresh 计价：`dashboard/edge-patches/tokentracker-leaderboard-refresh.ts:900`（`computeRowCost`），聚合循环 `:1601`；全文件无 `foldTraeRowCost`、无 `tokentracker_account_trae_evidence` 读取。
 - 对比：`tokentracker-leaderboard-profile.ts` 有 fold 与证据读取，所以**同一产品的榜单列表与详情使用了不同金额语义**。
 
-**结论 B：排行榜在 compact wire 丢了 `cache_observed_input_tokens`，refresh 又没有读取证据池，因此无法应用 2026-11-15 的缓存折算。这是约 $6,500 虚增的直接原因，不是价格表本身的问题。**
+**结论 B：排行榜在 compact wire 丢了 `cache_observed_input_tokens`，refresh 又没有读取证据池，因此无法应用 2026-11-15 的缓存折算。这是大额美元估价虚增（精确值已迁本地受控私有档案）的直接原因，不是价格表本身的问题。**
 
 ## C. 账单与积分裁定
 
