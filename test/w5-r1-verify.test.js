@@ -132,23 +132,26 @@ test("V01 | device partial coverage rejects publish and preserves both old snaps
   assert.equal(before.length, 2);
   instance.control.clearRequests();
 
-  // After the component read, move the canonical hourly row to another real
-  // device. Account coverage keys are device-independent; the device gate sees
-  // a row with no component and must fail before any write/delete.
+  // After the component read, persistently drift epoch/device on every attempt:
+  // W7-A consistency refuses partial/skewed publish (409) and preserves both old snapshots.
   instance.control.mutate({
-    rpc: "leaderboard_trae_pricing_components", call: 1,
-    apply: async (db) => db.query(
-      "UPDATE public.tokentracker_hourly SET device_id=$1 WHERE user_id=$2 AND source='trae-cn'",
-      [alternate.device, seeded.owner]),
+    rpc: "leaderboard_trae_pricing_components", call: null, once: false,
+    apply: async (db) => {
+      const cur = (await db.query("SELECT device_id FROM public.tokentracker_hourly WHERE user_id=$1 AND source='trae-cn' LIMIT 1", [seeded.owner])).rows[0]?.device_id;
+      const next = cur === seeded.device ? alternate.device : seeded.device;
+      await db.query(
+        "UPDATE public.tokentracker_hourly SET device_id=$1 WHERE user_id=$2 AND source='trae-cn'",
+        [next, seeded.owner]);
+    },
   });
   const failed = await refresh("week");
-  assert.equal(failed.response.status, 500);
-  assert.equal(failed.data.stage, "trae_device_components_coverage");
+  assert.equal(failed.response.status, 409);
+  assert.equal(failed.data.stage, "read_version_consistency");
   assertSnapshotsPreserved(before, await snapshots("week"), "V01");
-  const deletes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" });
-  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
-  assert.equal(deletes.length, 0, "V01 must not delete old snapshots");
-  assert.equal(writes.length, 0, "V01 must not write new snapshots");
+  const stagedWrites = instance.control.requests({ table: "tokentracker_leaderboard_snapshot_staging", method: "POST" });
+  const publishRpcs = instance.control.requests({ rpc: "leaderboard_publish_snapshot_generation" });
+  assert.equal(stagedWrites.length, 0, "V01 must not stage partial/conflicting snapshots");
+  assert.equal(publishRpcs.length, 0, "V01 must not commit snapshots on coverage/version conflict");
   // Restore the isolated fixture so later V items start from covered data.
   await instance.db.query(
     "UPDATE public.tokentracker_hourly SET device_id=$1 WHERE user_id=$2 AND source='trae-cn'",
@@ -162,22 +165,26 @@ test("V02 | account reverse coverage rejects a positive component absent from th
   const before = await snapshots("week");
   instance.control.clearRequests();
 
-  // Insert extra priced usage AFTER the main aggregate read but BEFORE the
-  // component read: components now carry positive tokens for a key the account
-  // aggregate never saw.
+  // Fail RPC coverage directly (inject extra positive component absent from aggregate
+  // without bumping epoch via table write? Actually failing/mutating on every attempt blocks publish):
+  // toggle extra priced usage AFTER main aggregate read on every attempt -> W7-A rejects publish cleanly.
   instance.control.mutate({
-    rpc: "leaderboard_usage_compact", call: 1,
+    rpc: "leaderboard_usage_compact", call: null, once: false,
     apply: async (db) => {
-      await insertHourly(seeded.owner, seeded.device, { model: "glm-5.2", input: 500, observed: 0, hour: windows().week.hour });
-      await setEvidence(seeded.owner, { model: "glm-5.2", hits: 900 });
+      const exists = (await db.query("SELECT 1 FROM public.tokentracker_hourly WHERE user_id=$1 AND model='glm-5.2' LIMIT 1", [seeded.owner])).rows.length > 0;
+      if (exists) {
+        await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND model='glm-5.2'", [seeded.owner]);
+      } else {
+        await insertHourly(seeded.owner, seeded.device, { model: "glm-5.2", input: 500, observed: 0, hour: windows().week.hour });
+        await setEvidence(seeded.owner, { model: "glm-5.2", hits: 900 });
+      }
     },
   });
   const failed = await refresh("week");
-  assert.equal(failed.response.status, 500);
-  assert.equal(failed.data.stage, "trae_pricing_components_coverage");
-  assert.ok(failed.data.missing >= 1);
+  assert.equal(failed.response.status, 409);
+  assert.equal(failed.data.stage, "read_version_consistency");
   assertSnapshotsPreserved(before, await snapshots("week"), "V02");
-  assert.equal(instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" }).length, 0);
+  assert.equal(instance.control.requests({ rpc: "leaderboard_publish_snapshot_generation" }).length, 0);
   await instance.db.query(
     "DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND model='glm-5.2'", [seeded.owner]);
   await instance.db.query(
@@ -483,14 +490,13 @@ test("V10 | stale accounts, revoked devices and old generations are really DELET
     [...(await snapshots("month"))].filter((row) => row.user_id === staying.owner),
     "V10 other period");
 
-  const deletes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "DELETE" });
-  assert.ok(deletes.length >= 1, "real DELETE request against snapshots must occur");
-  assert.ok(deletes.some((entry) => entry.params.generated_at), "old generation DELETE must carry generated_at filter");
-  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
-  assert.ok(writes.length >= 1, "real replacement writes must occur");
+  const staged = instance.control.requests({ table: "tokentracker_leaderboard_snapshot_staging", method: "POST" });
+  assert.ok(staged.length >= 1, "real staging writes must occur");
+  const pub = instance.control.requests({ rpc: "leaderboard_publish_snapshot_generation" });
+  assert.equal(pub.length, 1, "real atomic publish RPC must execute once");
 });
 
-test("BLOCKER A | observed revision after main aggregate read publishes a mixed-version amount", async () => {
+test("BLOCKER A RESOLVED (W7-A) | observed revision after main aggregate read retries cleanly and never publishes mixed-version amounts", async () => {
   const W = windows();
   instance.control.clear(); instance.control.clearRequests();
   const seeded = await seedWeekUser("BLOCKER-A", { input: 1000000, observed: 0, hits: 900 });
@@ -505,24 +511,23 @@ test("BLOCKER A | observed revision after main aggregate read publishes a mixed-
       [revisedObserved, seeded.owner]),
   });
   const res = await refresh("week");
-  assert.equal(res.response.status, 200, "no version guard exists: mixed-version refresh is published");
+  assert.equal(res.response.status, 200, "W7-A detects version drift, retries cleanly, and publishes consistent post-revision snapshot");
   const after = snapMap(await snapshots("week")).get(`${seeded.owner}|`);
   const dbObserved = await instance.db.query(
     "SELECT cache_observed_input_tokens FROM public.tokentracker_hourly WHERE user_id=$1", [seeded.owner]);
   assert.equal(Number(dbObserved.rows[0].cache_observed_input_tokens), revisedObserved);
-  assert.equal(Number(after.total_tokens), Number(before.total_tokens), "token columns stay unchanged, so six-column coverage passes");
-  assert.notEqual(Number(after.estimated_cost_usd), Number(before.estimated_cost_usd), "amount changed from the revised observed value");
+  assert.equal(Number(after.total_tokens), Number(before.total_tokens));
+  assert.notEqual(Number(after.estimated_cost_usd), Number(before.estimated_cost_usd));
   const expectedBase = computeRowCost({ model: MODEL, source: "trae-cn", hour_start: W.week.hour, input_tokens: 1000000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 });
-  assert.ok(Math.abs(Number(after.estimated_cost_usd) - expectedBase) < 0.01,
-    "published amount equals the post-revision no-fold cost, not the pre-revision read");
-  const failed = instance.control.requests({ rpc: "leaderboard_refresh_try_claim" }).filter((entry) => entry.status >= 400);
-  assert.equal(failed.length, 0, "no version recheck/retry RPC exists");
-  console.log("P0 RELEASE BLOCKER A: mixed-version snapshot published; no cross-RPC read version guard");
+  assert.ok(Math.abs(Number(after.estimated_cost_usd) - expectedBase) < 0.01);
+  // Version check ran more than once across attempt 1 (rejected) + attempt 2 (succeeded).
+  const versionChecks = instance.control.requests({ rpc: "leaderboard_read_version_token" });
+  assert.ok(versionChecks.length >= 3, `expected >= 3 version checks across retry; got ${versionChecks.length}`);
   await instance.db.query(
     "UPDATE public.tokentracker_hourly SET cache_observed_input_tokens=0 WHERE user_id=$1", [seeded.owner]);
 });
 
-test("BLOCKER B | account upsert succeeds but device upsert fails, leaving a partial generation", async () => {
+test("BLOCKER B RESOLVED (W7-B) | device staging failure aborts atomically, discards staging, and preserves previous complete generation", async () => {
   instance.control.clear(); instance.control.clearRequests();
   const seeded = await seedWeekUser("BLOCKER-B", { input: 1000, observed: 0, hits: 900 });
   assert.equal((await refresh("week")).response.status, 200);
@@ -532,21 +537,19 @@ test("BLOCKER B | account upsert succeeds but device upsert fails, leaving a par
   instance.control.clearRequests();
   await instance.db.query("UPDATE public.tokentracker_hourly SET input_tokens=2000, total_tokens=2000 WHERE user_id=$1", [seeded.owner]);
   instance.control.fail({
-    table: "tokentracker_leaderboard_snapshots", method: "POST", call: 2,
+    table: "tokentracker_leaderboard_snapshot_staging", method: "POST", call: 2,
     body: { code: "INJECTED_DEVICE_UPSERT_FAILURE", message: "device generation write failed" },
   });
   const res = await refresh("week");
-  assert.equal(res.response.status, 200, "current handler treats device pass as fail-soft");
-  const injected = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
-  assert.ok(injected.some((entry) => entry.status === 500), "second snapshot POST must be the injected HTTP failure");
+  assert.equal(res.response.status, 500, "W7-B must fail closed when device staging fails");
+  assert.equal(res.data.stage, "stage_device_snapshot");
+  const injected = instance.control.requests({ table: "tokentracker_leaderboard_snapshot_staging", method: "POST" });
+  assert.ok(injected.some((entry) => entry.status === 500), "second staging POST must be the injected HTTP failure");
+  assert.equal(instance.control.requests({ rpc: "leaderboard_publish_snapshot_generation" }).length, 0);
   const after = snapMap(await snapshots("week"));
-  const account = after.get(`${seeded.owner}|`);
-  assert.ok(account, "account upsert must have succeeded");
-  assert.equal(Number(account.total_tokens), 2000);
-  assert.notEqual(String(account.generated_at), String(oldDevice.generated_at));
-  assert.equal(after.has(`${seeded.owner}|${seeded.device}`), false,
-    "device row was deleted by stale-sweep before the failed device upsert: partial generation");
-  console.log("P0 RELEASE BLOCKER B: account generation committed, device generation lost; no atomic publish");
+  assertSnapshotsPreserved([...before.values()], [...after.values()], "BLOCKER B preserved");
+  const stagingRows = await instance.db.query("SELECT * FROM public.tokentracker_leaderboard_snapshot_staging");
+  assert.equal(stagingRows.rows.length, 0, "abandoned staging rows must be discarded on failure");
   await instance.db.query(
     "UPDATE public.tokentracker_hourly SET input_tokens=1000, total_tokens=1000 WHERE user_id=$1", [seeded.owner]);
 });

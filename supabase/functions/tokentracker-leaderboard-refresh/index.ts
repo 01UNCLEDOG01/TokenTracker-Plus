@@ -25,6 +25,42 @@ function logRefreshEvent(event: Record<string, unknown>) {
   console.log(JSON.stringify({ scope: "leaderboard-refresh", ...event }));
 }
 
+const MAX_CONSISTENCY_ATTEMPTS = 3;
+
+type LeaderboardVersionToken = {
+  epoch: string;
+  read_seq: number;
+};
+
+async function readLeaderboardVersionToken(
+  client: any,
+  includeSeq = false,
+): Promise<LeaderboardVersionToken> {
+  const { data, error } = await client.database.rpc(
+    "leaderboard_read_version_token",
+    { p_include_seq: includeSeq },
+  );
+  if (error) throw new Error(error.message);
+  const raw = Array.isArray(data) ? data[0] : data;
+  const epoch = raw && typeof raw === "object" ? String((raw as Record<string, unknown>).epoch ?? "") : "";
+  const readSeq = raw && typeof raw === "object" ? Number((raw as Record<string, unknown>).read_seq ?? 0) : 0;
+  if (!epoch) throw new Error("leaderboard_read_version_token returned empty epoch");
+  return {
+    epoch,
+    read_seq: Number.isFinite(readSeq) ? readSeq : 0,
+  };
+}
+
+async function discardStagedGeneration(client: any, generationId: string): Promise<void> {
+  try {
+    await client.database.rpc("leaderboard_discard_staged_generation", {
+      p_generation_id: generationId,
+    });
+  } catch {
+    // Best-effort cleanup; aged staging rows are also swept on subsequent publishes.
+  }
+}
+
 function b64urlToBytes(s: string): Uint8Array<ArrayBuffer> {
   const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
   const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
@@ -1765,29 +1801,55 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }
     }
 
-    // W6-R: keep historical daily pricing components synced with closed days
-    // and automatically repair invalidated/revised closed days within a bounded
-    // 7-day budget before combined pricing components are read.
-    const { error: pricingAdvanceErr } = await client.database.rpc(
-      "leaderboard_pricing_daily_advance_v1",
-      { p_from: rangeStart, p_to: rangeEnd, p_max_days: 7 },
-    );
-    if (pricingAdvanceErr) {
-      logRefreshEvent({
-        event: "period_error",
-        request_id: requestId,
-        source: requestSource,
-        period,
-        from_day,
-        to_day,
-        stage: "pricing_history_advance",
-        error: pricingAdvanceErr.message,
-        duration_ms: Date.now() - periodStartedAt,
-      });
-      return json({ error: pricingAdvanceErr.message, stage: "pricing_history_advance" }, 500);
-    }
+    let periodPublished = false;
+    for (let attempt = 1; attempt <= MAX_CONSISTENCY_ATTEMPTS; attempt++) {
+      const generationId = crypto.randomUUID();
+      const attemptStartedAt = Math.max(periodStartedAt, Date.now());
 
-    const __t0 = Date.now();
+      // W6-R: keep historical daily pricing components synced with closed days
+      // and automatically repair invalidated/revised closed days within a bounded
+      // 7-day budget before combined pricing components are read.
+      const { error: pricingAdvanceErr } = await client.database.rpc(
+        "leaderboard_pricing_daily_advance_v1",
+        { p_from: rangeStart, p_to: rangeEnd, p_max_days: 7 },
+      );
+      if (pricingAdvanceErr) {
+        logRefreshEvent({
+          event: "period_error",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          from_day,
+          to_day,
+          attempt,
+          stage: "pricing_history_advance",
+          error: pricingAdvanceErr.message,
+          duration_ms: Date.now() - periodStartedAt,
+        });
+        return json({ error: pricingAdvanceErr.message, stage: "pricing_history_advance" }, 500);
+      }
+
+      let epochStart: LeaderboardVersionToken;
+      try {
+        epochStart = await readLeaderboardVersionToken(client, true);
+      } catch (tokenErr) {
+        const msg = tokenErr instanceof Error ? tokenErr.message : String(tokenErr);
+        logRefreshEvent({
+          event: "period_error",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          from_day,
+          to_day,
+          attempt,
+          stage: "read_version_token",
+          error: msg,
+          duration_ms: Date.now() - periodStartedAt,
+        });
+        return json({ error: msg, stage: "read_version_token" }, 500);
+      }
+
+      const __t0 = Date.now();
     let groupedData: unknown;
     let rpcErr: { message: string } | null = null;
     if (period === "total") {
@@ -1973,6 +2035,29 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }
     }
     if (traeMissingComponents > 0) {
+      let epochMid: LeaderboardVersionToken | null = null;
+      try {
+        epochMid = await readLeaderboardVersionToken(client, false);
+      } catch {
+        epochMid = null;
+      }
+      if (epochMid && epochMid.epoch !== epochStart.epoch) {
+        logRefreshEvent({
+          event: "period_version_conflict",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          attempt,
+          stage: "trae_pricing_components_coverage",
+          expected_epoch: epochStart.epoch,
+          current_epoch: epochMid.epoch,
+        });
+        if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+        return json({
+          error: "Consistent accounting snapshot unavailable after retries",
+          stage: "read_version_consistency",
+        }, 409);
+      }
       logRefreshEvent({
         event: "period_error",
         request_id: requestId,
@@ -1998,6 +2083,29 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }
     }
     if (reportedMissingComponents > 0) {
+      let epochMid: LeaderboardVersionToken | null = null;
+      try {
+        epochMid = await readLeaderboardVersionToken(client, false);
+      } catch {
+        epochMid = null;
+      }
+      if (epochMid && epochMid.epoch !== epochStart.epoch) {
+        logRefreshEvent({
+          event: "period_version_conflict",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          attempt,
+          stage: "reported_cost_components_coverage",
+          expected_epoch: epochStart.epoch,
+          current_epoch: epochMid.epoch,
+        });
+        if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+        return json({
+          error: "Consistent accounting snapshot unavailable after retries",
+          stage: "read_version_consistency",
+        }, 409);
+      }
       logRefreshEvent({
         event: "period_error",
         request_id: requestId,
@@ -2068,15 +2176,49 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     }
 
     if (aggMap.size === 0) {
-      // The snapshot is a materialized replacement, not an append-only log.
-      // If every user disappeared (for example, all were soft-excluded), clear
-      // the previous window rather than leaving an old leaderboard visible.
-      const { error: deleteErr } = await client.database
-        .from("tokentracker_leaderboard_snapshots")
-        .delete()
-        .eq("period", period)
-        .eq("from_day", from_day)
-        .eq("to_day", to_day);
+      let epochEnd: LeaderboardVersionToken;
+      try {
+        epochEnd = await readLeaderboardVersionToken(client, false);
+      } catch (tokenErr) {
+        return json({
+          error: tokenErr instanceof Error ? tokenErr.message : String(tokenErr),
+          stage: "read_version_token",
+        }, 500);
+      }
+      if (epochEnd.epoch !== epochStart.epoch) {
+        logRefreshEvent({
+          event: "period_version_conflict",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          attempt,
+          stage: "pre_publish_empty",
+          expected_epoch: epochStart.epoch,
+          current_epoch: epochEnd.epoch,
+        });
+        if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+        return json({
+          error: "Consistent accounting snapshot unavailable after retries",
+          stage: "read_version_consistency",
+        }, 409);
+      }
+      // Atomic window clear via publish RPC (preserves version & watermark guarantees).
+      const emptyGeneratedAt = new Date(attemptStartedAt).toISOString();
+      const { data: publishData, error: deleteErr } = await client.database.rpc(
+        "leaderboard_publish_snapshot_generation",
+        {
+          p_generation_id: generationId,
+          p_period: period,
+          p_from_day: from_day,
+          p_to_day: to_day,
+          p_generated_at: emptyGeneratedAt,
+          p_expected_account_count: 0,
+          p_expected_device_count: 0,
+          p_expected_epoch: epochStart.epoch,
+          p_read_seq: epochStart.read_seq,
+          p_blocked_user_ids: Array.from(BLOCKED_LEADERBOARD_USER_IDS),
+        },
+      );
       if (deleteErr) {
         logRefreshEvent({
           event: "period_error",
@@ -2085,11 +2227,33 @@ async function __supabaseHandler(req: Request): Promise<Response> {
           period,
           from_day,
           to_day,
+          attempt,
           stage: "delete_empty_snapshot",
           error: deleteErr.message,
           duration_ms: Date.now() - periodStartedAt,
         });
         return json({ error: deleteErr.message }, 500);
+      }
+      const pub = (Array.isArray(publishData) ? publishData[0] : publishData) as Record<string, unknown> | null;
+      if (pub?.published !== true) {
+        const reason = String(pub?.reason ?? "rejected");
+        logRefreshEvent({
+          event: "period_version_conflict",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          attempt,
+          stage: "publish_empty_snapshot",
+          reason,
+        });
+        if (reason === "version_mismatch" && attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+        return json({
+          error: reason === "stale_generation"
+            ? "Snapshot generation superseded by a newer publish"
+            : "Consistent accounting snapshot unavailable",
+          stage: "publish_snapshot_generation",
+          reason,
+        }, 409);
       }
       results[period] = { upserted: 0 };
       logRefreshEvent({
@@ -2107,7 +2271,8 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         skipped: false,
         duration_ms: Date.now() - periodStartedAt,
       });
-      continue;
+      periodPublished = true;
+      break;
     }
 
     // Fetch settings, profile and snapshot fallback in one database call.
@@ -2201,6 +2366,29 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         if (positive && !seenDeviceReported.has(key)) deviceReportedFailure += 1;
       }
       if (deviceCoverageFailure > 0) {
+        let epochMid: LeaderboardVersionToken | null = null;
+        try {
+          epochMid = await readLeaderboardVersionToken(client, false);
+        } catch {
+          epochMid = null;
+        }
+        if (epochMid && epochMid.epoch !== epochStart.epoch) {
+          logRefreshEvent({
+            event: "period_version_conflict",
+            request_id: requestId,
+            source: requestSource,
+            period,
+            attempt,
+            stage: "trae_device_components_coverage",
+            expected_epoch: epochStart.epoch,
+            current_epoch: epochMid.epoch,
+          });
+          if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+          return json({
+            error: "Consistent accounting snapshot unavailable after retries",
+            stage: "read_version_consistency",
+          }, 409);
+        }
         logRefreshEvent({
           event: "period_error",
           request_id: requestId,
@@ -2217,6 +2405,29 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         }, 500);
       }
       if (deviceReportedFailure > 0) {
+        let epochMid: LeaderboardVersionToken | null = null;
+        try {
+          epochMid = await readLeaderboardVersionToken(client, false);
+        } catch {
+          epochMid = null;
+        }
+        if (epochMid && epochMid.epoch !== epochStart.epoch) {
+          logRefreshEvent({
+            event: "period_version_conflict",
+            request_id: requestId,
+            source: requestSource,
+            period,
+            attempt,
+            stage: "reported_device_components_coverage",
+            expected_epoch: epochStart.epoch,
+            current_epoch: epochMid.epoch,
+          });
+          if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+          return json({
+            error: "Consistent accounting snapshot unavailable after retries",
+            stage: "read_version_consistency",
+          }, 409);
+        }
         logRefreshEvent({
           event: "period_error",
           request_id: requestId,
@@ -2235,12 +2446,41 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       prefetchedDeviceRows = gateRows;
     }
 
+    // W7-A: confirm accounting epoch remained unchanged across all read RPCs
+    // before staging rows. A mid-read revision retries cleanly up to the limit.
+    let epochEnd: LeaderboardVersionToken;
+    try {
+      epochEnd = await readLeaderboardVersionToken(client, false);
+    } catch (tokenErr) {
+      return json({
+        error: tokenErr instanceof Error ? tokenErr.message : String(tokenErr),
+        stage: "read_version_token",
+      }, 500);
+    }
+    if (epochEnd.epoch !== epochStart.epoch) {
+      logRefreshEvent({
+        event: "period_version_conflict",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        attempt,
+        stage: "pre_stage",
+        expected_epoch: epochStart.epoch,
+        current_epoch: epochEnd.epoch,
+      });
+      if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+      return json({
+        error: "Consistent accounting snapshot unavailable after retries",
+        stage: "read_version_consistency",
+      }, 409);
+    }
+
     // --- Rank users by total_tokens DESC ---
     const sorted = Array.from(aggMap.entries()).sort((a, b) => b[1].total_tokens - a[1].total_tokens);
 
-    // Bind the snapshot to its read generation so a completed device reset
-    // can reject a delayed writer that aggregated the previous history.
-    const generatedAt = new Date(periodStartedAt).toISOString();
+    // Bind the snapshot generation to its read sequence & epoch so a delayed
+    // writer or a torn generation cannot overwrite live snapshots.
+    const generatedAt = new Date(attemptStartedAt).toISOString();
     const upsertRows = sorted.map(([userId, agg], idx) => {
       const metadata = metadataMap.get(userId);
       const isPublic = metadata?.leaderboard_public ?? false;
@@ -2255,6 +2495,8 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         : null;
 
       return {
+        generation_id: generationId,
+        is_device_row: false,
         user_id: userId,
         period,
         from_day,
@@ -2282,8 +2524,9 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         agent2api_tokens: agg.agent2api_tokens,
         other_tokens: agg.other_tokens,
         // The unique key gained device_id when per-device rows landed; this
-        // writer only ever emits account-level rows.
+        // collection holds account-level rows.
         device_id: "",
+        device_label: "",
         total_tokens: agg.total_tokens,
         estimated_cost_usd: Math.round(agg.estimated_cost_usd * 100) / 100,
         display_name: displayName,
@@ -2294,87 +2537,14 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       };
     });
 
-    // Upsert in batches of 200
-    for (let i = 0; i < upsertRows.length; i += 200) {
-      const batch = upsertRows.slice(i, i + 200);
-      const { error: upsertErr } = await client.database
-        .from("tokentracker_leaderboard_snapshots")
-        .upsert(batch, { onConflict: "user_id,period,from_day,to_day,device_id" });
-
-      if (upsertErr) {
-        logRefreshEvent({
-          event: "period_error",
-          request_id: requestId,
-          source: requestSource,
-          period,
-          from_day,
-          to_day,
-          stage: "upsert_snapshot",
-          error: upsertErr.message,
-          scanned_rows: scannedRows,
-          pages_fetched: pageCount,
-          deduped_buckets: grouped.length,
-          aggregated_users: aggMap.size,
-          duration_ms: Date.now() - periodStartedAt,
-        });
-        return json({ error: upsertErr.message }, 500);
-      }
-    }
-
-    // Reconcile the materialized snapshot only after every replacement row is
-    // durable. Upsert alone cannot remove users that disappeared from aggMap
-    // (blocked accounts, anti-cheat exclusions, or accounts with no remaining
-    // usage), which previously left stale ranks visible indefinitely. Using
-    // generated_at as the generation marker avoids a delete-before-insert gap:
-    // if any upsert fails, the old complete snapshot remains available.
-    const { error: staleDeleteErr } = await client.database
-      .from("tokentracker_leaderboard_snapshots")
-      .delete()
-      .eq("period", period)
-      .eq("from_day", from_day)
-      .eq("to_day", to_day)
-      .lt("generated_at", generatedAt);
-    if (staleDeleteErr) {
-      logRefreshEvent({
-        event: "period_error",
-        request_id: requestId,
-        source: requestSource,
-        period,
-        from_day,
-        to_day,
-        stage: "delete_stale_snapshot",
-        error: staleDeleteErr.message,
-        scanned_rows: scannedRows,
-        pages_fetched: pageCount,
-        deduped_buckets: grouped.length,
-        aggregated_users: aggMap.size,
-        duration_ms: Date.now() - periodStartedAt,
-      });
-      return json({ error: staleDeleteErr.message }, 500);
-    }
-
-    // --- Device expansion pass (站主 2026-12-13) ---
-    // Device sub-rows priced through the SAME computeRowCost mirror as account
-    // rows, so an account row and its devices finally agree. The retired SQL
-    // cron (20261212120000) summed hourly total_cost_usd, which is ≈0 outside
-    // a few provider-reported sources — the ¥48,549 vs ¥377/¥0.00 mismatch.
-    // Aggregation semantics come from leaderboard_usage_compact_by_device,
-    // which mirrors the account machine branch (cluster dedup, revoked
-    // devices excluded, cursor/trae-cn account-level sources excluded).
-    //
-    // Placement: AFTER the stale delete above, which already pruned every row
-    // of this window older than this generation — including the previous
-    // generation's device rows — so vanished devices are pruned for free and
-    // this pass only upserts what still exists. Fail-soft by design: a device
-    // pass failure costs the expandable UI, never the account rows.
+    // Build and verify device sub-rows BEFORE writing any staged rows so an
+    // incomplete generation fails closed before touching staging or snapshots.
     const deviceStartedAt = Date.now();
+    let deviceRowsRaw: DeviceUsageRow[] = [];
+    let deviceUpsertRows: Array<Record<string, unknown>> = [];
     try {
-      const deviceRowsRaw: DeviceUsageRow[] = prefetchedDeviceRows ?? [];
+      deviceRowsRaw = prefetchedDeviceRows ?? [];
       if (!prefetchedDeviceRows && period === "total") {
-        // Same shard rhythm as the account pass: eight disjoint UUID ranges,
-        // two at a time, keep every response bounded. The device scan cannot
-        // ride the rollup (no device dimension there), so it walks the full
-        // hourly history — the known ≈98% coverage boundary.
         for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
           const shardBatch = await Promise.all(
             TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
@@ -2438,16 +2608,16 @@ async function __supabaseHandler(req: Request): Promise<Response> {
             : computeRowCost(row);
       }
 
-      const deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {
+      deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {
         const accountRow = accountRowByUser.get(entry.userId)!;
         const agg = entry.agg;
         return {
+          generation_id: generationId,
+          is_device_row: true,
           user_id: entry.userId,
           period,
           from_day,
           to_day,
-          // Informational only: the reader ranks account rows exclusively and
-          // hands devices to the UI as an ordered sub-array.
           rank: accountRow.rank,
           gpt_tokens: agg.gpt_tokens,
           claude_tokens: agg.claude_tokens,
@@ -2481,35 +2651,142 @@ async function __supabaseHandler(req: Request): Promise<Response> {
           generated_at: generatedAt,
         };
       });
-
-      for (let i = 0; i < deviceUpsertRows.length; i += 200) {
-        const batch = deviceUpsertRows.slice(i, i + 200);
-        const { error: deviceUpsertErr } = await client.database
-          .from("tokentracker_leaderboard_snapshots")
-          .upsert(batch, { onConflict: "user_id,period,from_day,to_day,device_id" });
-        if (deviceUpsertErr) throw new Error(deviceUpsertErr.message);
-      }
-
-      logRefreshEvent({
-        event: "device_rows_completed",
-        request_id: requestId,
-        period,
-        from_day,
-        to_day,
-        device_rows: deviceUpsertRows.length,
-        device_scan_groups: deviceRowsRaw.length,
-        duration_ms: Date.now() - deviceStartedAt,
-      });
     } catch (deviceErr) {
+      const msg = deviceErr instanceof Error ? deviceErr.message : String(deviceErr);
       logRefreshEvent({
         event: "device_rows_failed",
         request_id: requestId,
         period,
         from_day,
         to_day,
-        error: deviceErr instanceof Error ? deviceErr.message : String(deviceErr),
+        attempt,
+        error: msg,
         duration_ms: Date.now() - deviceStartedAt,
       });
+      return json({ error: msg, stage: "device_rows_build" }, 500);
+    }
+
+    // Stage account + device rows into private staging in batches of 200.
+    for (let i = 0; i < upsertRows.length; i += 200) {
+      const batch = upsertRows.slice(i, i + 200);
+      const { error: upsertErr } = await client.database
+        .from("tokentracker_leaderboard_snapshot_staging")
+        .upsert(batch, { onConflict: "generation_id,user_id,device_id" });
+
+      if (upsertErr) {
+        await discardStagedGeneration(client, generationId);
+        logRefreshEvent({
+          event: "period_error",
+          request_id: requestId,
+          source: requestSource,
+          period,
+          from_day,
+          to_day,
+          attempt,
+          stage: "stage_account_snapshot",
+          error: upsertErr.message,
+          scanned_rows: scannedRows,
+          pages_fetched: pageCount,
+          deduped_buckets: grouped.length,
+          aggregated_users: aggMap.size,
+          duration_ms: Date.now() - periodStartedAt,
+        });
+        return json({ error: upsertErr.message, stage: "stage_account_snapshot" }, 500);
+      }
+    }
+
+    for (let i = 0; i < deviceUpsertRows.length; i += 200) {
+      const batch = deviceUpsertRows.slice(i, i + 200);
+      const { error: deviceUpsertErr } = await client.database
+        .from("tokentracker_leaderboard_snapshot_staging")
+        .upsert(batch, { onConflict: "generation_id,user_id,device_id" });
+
+      if (deviceUpsertErr) {
+        await discardStagedGeneration(client, generationId);
+        logRefreshEvent({
+          event: "device_rows_failed",
+          request_id: requestId,
+          period,
+          from_day,
+          to_day,
+          attempt,
+          stage: "stage_device_snapshot",
+          error: deviceUpsertErr.message,
+          duration_ms: Date.now() - deviceStartedAt,
+        });
+        return json({ error: deviceUpsertErr.message, stage: "stage_device_snapshot" }, 500);
+      }
+    }
+
+    logRefreshEvent({
+      event: "device_rows_completed",
+      request_id: requestId,
+      period,
+      from_day,
+      to_day,
+      device_rows: deviceUpsertRows.length,
+      device_scan_groups: deviceRowsRaw.length,
+      duration_ms: Date.now() - deviceStartedAt,
+    });
+
+    // Atomically swap account + device snapshots inside a single database
+    // transaction after re-verifying read_seq, watermark, and epoch.
+    const { data: publishData, error: publishErr } = await client.database.rpc(
+      "leaderboard_publish_snapshot_generation",
+      {
+        p_generation_id: generationId,
+        p_period: period,
+        p_from_day: from_day,
+        p_to_day: to_day,
+        p_generated_at: generatedAt,
+        p_expected_account_count: upsertRows.length,
+        p_expected_device_count: deviceUpsertRows.length,
+        p_expected_epoch: epochStart.epoch,
+        p_read_seq: epochStart.read_seq,
+        p_blocked_user_ids: Array.from(BLOCKED_LEADERBOARD_USER_IDS),
+      },
+    );
+    if (publishErr) {
+      await discardStagedGeneration(client, generationId);
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        from_day,
+        to_day,
+        attempt,
+        stage: "publish_snapshot_generation",
+        error: publishErr.message,
+        scanned_rows: scannedRows,
+        pages_fetched: pageCount,
+        deduped_buckets: grouped.length,
+        aggregated_users: aggMap.size,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({ error: publishErr.message, stage: "publish_snapshot_generation" }, 500);
+    }
+
+    const publishResult = (Array.isArray(publishData) ? publishData[0] : publishData) as Record<string, unknown> | null;
+    if (publishResult?.published !== true) {
+      const reason = String(publishResult?.reason ?? "rejected");
+      logRefreshEvent({
+        event: "period_version_conflict",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        attempt,
+        stage: "publish_snapshot_generation",
+        reason,
+      });
+      if (reason === "version_mismatch" && attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+      return json({
+        error: reason === "stale_generation"
+          ? "Snapshot generation superseded by a newer publish"
+          : "Consistent accounting snapshot unavailable",
+        stage: "publish_snapshot_generation",
+        reason,
+      }, 409);
     }
 
     results[period] = { upserted: upsertRows.length };
@@ -2525,14 +2802,22 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       deduped_buckets: grouped.length,
       aggregated_users: aggMap.size,
       upserted: upsertRows.length,
+      device_upserted: deviceUpsertRows.length,
       skipped: false,
-      // Stage timing — the 'total' period runs the whole-history RPC, whose
-      // duration approaches the edge's 30s execution budget; track rpc_ms so a
-      // creep toward the ceiling is visible before it starts failing again.
       rpc_ms: __tAfterRpc - __t0,
       fetch_ms: __tAfterFetch - __tAfterRpc,
       duration_ms: Date.now() - periodStartedAt,
     });
+    periodPublished = true;
+    break;
+    }
+
+    if (!periodPublished) {
+      return json({
+        error: "Consistent accounting snapshot unavailable after retries",
+        stage: "read_version_consistency",
+      }, 409);
+    }
   }
 
   logRefreshEvent({

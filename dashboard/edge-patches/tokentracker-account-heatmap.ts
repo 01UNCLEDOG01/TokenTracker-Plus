@@ -5,7 +5,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -948,11 +948,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1131,8 +1132,9 @@ async function fetchDayCosts(
   rangeTo: string,
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<Map<string, number>> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = dayCostCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.value;
   const existing = dayCostInFlight.get(cacheKey);
@@ -1150,7 +1152,7 @@ async function fetchDayCosts(
         p_range_to: rangeTo,
       });
       if (error) throw new Error(error.message);
-      const evidence = await fetchTraeEvidence(client, userId);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
       const components = componentsByKey(await fetchAccountPricingComponents(client, {
         userId, deviceId: requestedDeviceId,
         fromIso, toIso,
@@ -1237,8 +1239,9 @@ async function fetchHeatmapCompact(
   rangeTo: string,
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<CompactDay[]> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = compactCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.days;
   const existing = compactInFlight.get(cacheKey);
@@ -1345,21 +1348,15 @@ export default async function (req: Request): Promise<Response> {
   const rangeEnd = nextDay.toISOString();
 
   let compactDays: CompactDay[];
+  let costByDay: Map<string, number>;
   try {
-    compactDays = await fetchHeatmapCompact(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes);
+    ({ value: { compactDays, costByDay } } = await runConsistentAccountRead(client, async (epoch) => {
+      const days = await fetchHeatmapCompact(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
+      const costs = await fetchDayCosts(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
+      return { compactDays: days, costByDay: costs };
+    }));
   } catch (e) {
     return json({ error: (e as Error).message }, 500);
-  }
-
-  // Day cost is priced at read time from the daily wire's cost_dims (the price
-  // table lives on the edge — see the pricing block above). Any failure keeps
-  // the stored SUM slot as the fallback in the cells below; the endpoint never
-  // 500s over the pricing pass.
-  let costByDay: Map<string, number> | null = null;
-  try {
-    costByDay = await fetchDayCosts(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes);
-  } catch {
-    costByDay = null;
   }
 
   const byDay = new Map<string, { total_tokens: number; billable_total_tokens: number; models: Record<string, number>; cost: number }>();

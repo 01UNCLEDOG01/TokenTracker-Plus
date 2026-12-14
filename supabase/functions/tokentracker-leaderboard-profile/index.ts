@@ -19,7 +19,7 @@
  * MUST be mirrored to refresh.ts and src/lib/local-api.js.
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -872,11 +872,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1374,35 +1375,44 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const scanStartIso = `${addCalendarDays(scanStartDay, -1)}T00:00:00Z`;
   const scanEndIso = `${addCalendarDays(scanEndDay, 1)}T00:00:00Z`;
 
-  let groupedRows: GroupedRow[];
+  let profileBundle: {
+    groupedRows: GroupedRow[];
+    components: ReturnType<typeof componentsByKey>;
+    reported: ReturnType<typeof reportedCostsByKey>;
+    evidence: TraeEvidenceState;
+  };
   try {
-    groupedRows = await fetchDailyGroupedRows(
-      client,
-      userId,
-      scanStartIso,
-      scanEndIso,
-      timeZone,
-      timeZoneOffsetMinutes,
-      effectiveDeviceId,
-    );
-  } catch {
+    ({ value: profileBundle } = await runConsistentAccountRead(client, async (epoch) => {
+      const groupedRows = await fetchDailyGroupedRows(
+        client,
+        userId,
+        scanStartIso,
+        scanEndIso,
+        timeZone,
+        timeZoneOffsetMinutes,
+        effectiveDeviceId,
+      );
+      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+        userId,
+        deviceId: effectiveDeviceId,
+        fromIso: scanStartIso,
+        toIso: scanEndIso,
+        trunc: "day",
+        tz: timeZone,
+        offsetMinutes: timeZoneOffsetMinutes,
+      }));
+      const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+        userId, deviceId: effectiveDeviceId,
+        fromIso: scanStartIso, toIso: scanEndIso,
+        trunc: "day", tz: timeZone, offsetMinutes: timeZoneOffsetMinutes,
+      }), true);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      return { groupedRows, components, reported, evidence };
+    }));
+  } catch (_e) {
     return json({ error: "Failed to fetch profile" }, 500);
   }
-
-  const components = componentsByKey(await fetchAccountPricingComponents(client, {
-    userId,
-    deviceId: effectiveDeviceId,
-    fromIso: scanStartIso,
-    toIso: scanEndIso,
-    trunc: "day",
-    tz: timeZone,
-    offsetMinutes: timeZoneOffsetMinutes,
-  }));
-  const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
-    userId, deviceId: effectiveDeviceId,
-    fromIso: scanStartIso, toIso: scanEndIso,
-    trunc: "day", tz: timeZone, offsetMinutes: timeZoneOffsetMinutes,
-  }), true);
+  const { groupedRows, components, reported, evidence } = profileBundle;
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(groupedRows.map((row) =>
     componentKey(row.bucket, row.source, row.model, row.pricing_tier)));
@@ -1423,11 +1433,6 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const modelBreakdown = new Map<string, Record<string, number | string>>();
   let periodTotalTokens = 0;
   let periodTotalCost = 0;
-
-  // TRAE rows fold with the uploaded evidence pools (owner report 2026-11-15:
-  // the ceiling-priced trae-cn share was $6,003 of a $10,292 account total).
-  // Missing evidence keeps the ceiling — never fail the request over it.
-  const evidence = await fetchTraeEvidence(client, userId);
 
   for (const row of groupedRows) {
     const day = String(row.bucket || "");

@@ -31,7 +31,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -988,8 +988,9 @@ async function fetchCompactSummary(
   rangeTo: string,
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<CompactSummary> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = compactCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.value;
   const existing = compactInFlight.get(cacheKey);
@@ -1122,11 +1123,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1301,6 +1303,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const requestedDeviceId = rawDeviceId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawDeviceId)
     ? rawDeviceId
     : null;
+  const clusterId = (url.searchParams.get("cluster_id") || "").trim() || null;
 
   // Range for requested [from, to]; widen ±1 day to capture TZ-shifted
   // edge hours for non-UTC callers.
@@ -1310,6 +1313,70 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   nextDay.setUTCDate(nextDay.getUTCDate() + 2);
   const rangeStart = startDate.toISOString();
   const rangeEnd = nextDay.toISOString();
+
+  if (clusterId) {
+    try {
+      const { value: clusterResult } = await runConsistentAccountRead(client, async (epoch) => {
+        const { data: payload, error: clusterErr } = await client.database.rpc("account_cluster_pricing_payload", {
+          p_user_id: userId,
+          p_cluster_id: clusterId,
+          p_from: rangeStart,
+          p_to: rangeEnd,
+          p_tz: tz,
+          p_offset_min: tzOffsetMinutes,
+        });
+        if (clusterErr) throw new Error(clusterErr.message);
+        const evidence = await fetchTraeEvidence(client, userId, epoch);
+        return { payload: (payload || {}) as { dims?: any[]; components?: any[]; reported?: any[] }, evidence };
+      });
+      const rawDims = Array.isArray(clusterResult.payload.dims) ? clusterResult.payload.dims : [];
+      const dimsInRange = rawDims.filter((r) => String(r.bucket || "") >= from && String(r.bucket || "") <= to);
+      const foldedDims = new Map<string, any>();
+      for (const r of dimsInRange) {
+        const k = componentKey("", r.source, r.model, r.pricing_tier);
+        const ex = foldedDims.get(k);
+        if (!ex) {
+          foldedDims.set(k, { ...r, bucket: "" });
+        } else {
+          for (const col of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens", "cache_observed_input_tokens", "conversations"]) {
+            ex[col] = (Number(ex[col]) || 0) + (Number(r[col]) || 0);
+          }
+          ex.total_cost_usd = (Number(ex.total_cost_usd) || 0) + (Number(r.total_cost_usd) || 0);
+        }
+      }
+      const components = componentsByDim(componentsInRange(
+        Array.isArray(clusterResult.payload.components) ? clusterResult.payload.components : [], from, to));
+      const reported = reportedCostsByKey(componentsInRange(
+        Array.isArray(clusterResult.payload.reported) ? clusterResult.payload.reported : [], from, to), false);
+      const deps = { computeRowCost, getRowPricing };
+      const mainKeys = new Set(foldedDims.keys());
+      assertComponentsCovered(mainKeys, components, false);
+      assertReportedComponentsCovered(mainKeys, reported, false);
+      let clusterCost = 0;
+      let clusterTokens = 0;
+      for (const row of foldedDims.values()) {
+        clusterTokens += Number(row.total_tokens) || 0;
+        const source = String(row.source || "").toLowerCase();
+        const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
+        clusterCost += source === "trae" || source === "trae-cn"
+          ? componentCostForRow({ bucket: "", ...row }, clusterResult.evidence, components, deps, { useBucket: false, checkTotalTokens: false })
+          : AUTHORITATIVE_COST_SOURCES.has(source)
+            ? reportedOrEstimated(row, dimKey, reported, deps, { checkTotalTokens: false })
+            : computeRowCost(row);
+      }
+      return json({
+        from,
+        to,
+        cluster_id: clusterId,
+        totals: {
+          total_tokens: clusterTokens,
+          total_cost_usd: clusterCost.toFixed(6),
+        },
+      });
+    } catch (e) {
+      return json({ error: (e as Error).message }, 500);
+    }
+  }
 
   // Anchor rolling windows to the caller's local "today" (matches daily
   // buckets which are keyed by local day via zonedDayKey).
@@ -1321,44 +1388,45 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   // Widen ±1 UTC day around the local-day boundary for query safety.
   const rollingStartDate = new Date(`${(thirtyAgoStr < from ? thirtyAgoStr : from)}T00:00:00Z`);
   rollingStartDate.setUTCDate(rollingStartDate.getUTCDate() - 1);
-  const rollingEndDate = new Date(todayUtcMidnight);
+  const rollingEndAnchor = to > todayStr ? new Date(`${to}T00:00:00Z`) : todayUtcMidnight;
+  const rollingEndDate = new Date(rollingEndAnchor);
   rollingEndDate.setUTCDate(rollingEndDate.getUTCDate() + 2);
   const rollingStart = rollingStartDate.toISOString();
   const rollingEndNext = rollingEndDate;
 
-  let compact: CompactSummary;
-  try {
-    compact = await fetchCompactSummary(client, userId, requestedDeviceId, rollingStart, rollingEndNext.toISOString(), from, to, tz, tzOffsetMinutes);
-  } catch (e) {
-    return json({ error: (e as Error).message }, 500);
-  }
-
-  // Postgres already summed [from, to]; only the pricing stays here, because the
-  // model price table lives in this file (and its four siblings) and must not be
-  // duplicated into SQL as a sixth copy.
-  const rt = compact.range_totals;
-  const num = (key: string) => Number(rt[key]) || 0;
-  // TRAE rows fold with the uploaded evidence pools (owner report 2026-11-15:
-  // the ceiling-priced trae-cn share was $6,003 of a $10,292 total). Missing
-  // evidence keeps the ceiling — never fail the request over it.
-  const evidence = await fetchTraeEvidence(client, userId);
-  // W5-R2: account pages consume the same restricted per-hour components as
-  // the leaderboard, so the 50% gate and Math.min clamp stay at row grain.
-  const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
-    userId,
-    deviceId: requestedDeviceId,
-    fromIso: rollingStart,
-    toIso: rollingEndNext.toISOString(),
-    trunc: "day",
-    tz,
-    offsetMinutes: tzOffsetMinutes,
-  }), from, to));
   const reportedParams = {
     userId, deviceId: requestedDeviceId, fromIso: rollingStart,
     toIso: rollingEndNext.toISOString(), trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
   };
-  const reported = reportedCostsByKey(
-    componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
+  let readBundle: {
+    compact: CompactSummary;
+    evidence: TraeEvidenceState;
+    components: ReturnType<typeof componentsByDim>;
+    reported: ReturnType<typeof reportedCostsByKey>;
+  };
+  try {
+    ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
+      const compact = await fetchCompactSummary(client, userId, requestedDeviceId, rollingStart, rollingEndNext.toISOString(), from, to, tz, tzOffsetMinutes, epoch);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
+        userId,
+        deviceId: requestedDeviceId,
+        fromIso: rollingStart,
+        toIso: rollingEndNext.toISOString(),
+        trunc: "day",
+        tz,
+        offsetMinutes: tzOffsetMinutes,
+      }), from, to));
+      const reported = reportedCostsByKey(
+        componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
+      return { compact, evidence, components, reported };
+    }));
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+  const { compact, evidence, components, reported } = readBundle;
+  const rt = compact.range_totals;
+  const num = (key: string) => Number(rt[key]) || 0;
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(compact.cost_dims.map((dim) => componentKey("", dim[0], dim[1], dim[2])));
   assertComponentsCovered(mainKeys, components, false);

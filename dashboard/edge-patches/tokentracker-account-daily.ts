@@ -4,7 +4,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1032,11 +1032,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1139,8 +1140,9 @@ async function fetchCompactDaily(
   rangeTo: string,
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<CompactDaily> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = compactCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.value;
   const existing = compactInFlight.get(cacheKey);
@@ -1283,12 +1285,34 @@ export default async function (req: Request): Promise<Response> {
   const rangeStart = startDate.toISOString();
   const rangeEnd = endDate.toISOString();
 
-  let compact: CompactDaily;
+  const componentTo = new Date(`${to}T00:00:00Z`);
+  componentTo.setUTCDate(componentTo.getUTCDate() + 1);
+  let readBundle: {
+    compact: CompactDaily;
+    evidence: TraeEvidenceState;
+    components: ReturnType<typeof componentsByKey>;
+    reported: ReturnType<typeof reportedCostsByKey>;
+  };
   try {
-    compact = await fetchCompactDaily(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes);
+    ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
+      const compact = await fetchCompactDaily(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
+        trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
+      }));
+      const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
+        trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
+      }), true);
+      return { compact, evidence, components, reported };
+    }));
   } catch (e) {
     return json({ error: (e as Error).message }, 500);
   }
+  const { compact, evidence, components, reported } = readBundle;
 
   const byDay = new Map<string, {
     day: string;
@@ -1335,19 +1359,6 @@ export default async function (req: Request): Promise<Response> {
   // TRAE rows fold with the uploaded evidence pools (owner report 2026-11-15:
   // the ceiling-priced trae-cn share was $6,003 of a $10,292 account total).
   // Missing evidence keeps the ceiling — never fail the request over it.
-  const evidence = await fetchTraeEvidence(client, userId);
-  const componentTo = new Date(`${to}T00:00:00Z`);
-  componentTo.setUTCDate(componentTo.getUTCDate() + 1);
-  const components = componentsByKey(await fetchAccountPricingComponents(client, {
-    userId, deviceId: requestedDeviceId,
-    fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
-    trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
-  }));
-  const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
-    userId, deviceId: requestedDeviceId,
-    fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
-    trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
-  }), true);
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(compact.cost_dims.map(([day, source, model, tier]) =>
     componentKey(day, source, model, tier)));

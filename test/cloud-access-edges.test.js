@@ -46,11 +46,15 @@ for(const name of ['summary','daily','hourly','monthly','heatmap','model-breakdo
 
 test('membership expiry is checked before an account-summary cache hit',async t=>{
   let allowed=true;const calls=[];
-  await environment(t,{database:{rpc:async(name)=>{
-    calls.push(name);
-    return {data:name==='cloud_account_access'?{ok:allowed,code:'cloud_read_only_expired',status:402,available_from:null}
-      :{cost_dims:[],day_rollup:[],range_totals:{}},error:null};
-  }}});
+  await environment(t,{database:{
+    from:()=>{const q={select:()=>q,eq:()=>q,in:()=>q,order:()=>q,range:async()=>({data:[],error:null})};return q;},
+    rpc:async(name)=>{
+      calls.push(name);
+      if(name==='leaderboard_read_version_token')return {data:{epoch:'fixture-epoch',read_seq:1},error:null};
+      if(name==='account_trae_pricing_components'||name==='account_reported_cost_components')return {data:[],error:null};
+      return {data:name==='cloud_account_access'?{ok:allowed,code:'cloud_read_only_expired',status:402,available_from:null}
+        :{cost_dims:[],day_rollup:[],range_totals:{}},error:null};
+    }}});
   const handler=await load('tokentracker-account-summary');
   const req=()=>new Request('https://cloud.invalid/account?from=2026-10-04&to=2026-10-04',{headers:{Authorization:'Bearer '+jwt()}});
   assert.equal((await handler(req())).status,200);allowed=false;

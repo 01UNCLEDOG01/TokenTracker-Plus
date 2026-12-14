@@ -101,8 +101,10 @@ test("hosted refresh writes the same fork provider columns as the self-host writ
     assert.ok(matches(refreshEdge), `hosted refresh must map ${source} → ${column}`);
     assert.ok(refreshEdge.includes(`${column}: agg.${column}`), `hosted refresh must write ${column}`);
   }
-  // Both writers key on device_id now that the unique index includes it.
-  assert.ok(refreshEdge.includes('onConflict: "user_id,period,from_day,to_day,device_id"'));
+  // Hosted refresh stages account and device rows keyed on (generation_id, user_id, device_id)
+  // before leaderboard_publish_snapshot_generation commits them to tokentracker_leaderboard_snapshots.
+  assert.ok(refreshEdge.includes('onConflict: "generation_id,user_id,device_id"'));
+  assert.ok(refreshEdge.includes("leaderboard_publish_snapshot_generation"));
   assert.ok(refreshEdge.includes('device_id: ""'));
 });
 
@@ -120,14 +122,15 @@ test("provider column list is declared where the row writer can see it", () => {
 
 test("per-device rows are priced per device, not with the account total", () => {
   // Cost comes from the account-summary bundle (raw hourly rows carry zeros);
-  // without the device filter every device row showed the same account cost.
+  // without the cluster/device filter every device row showed the same account cost.
   assert.match(writer, /const summaryCost = async \(fromDay, toDay, deviceId\)/);
   assert.match(writer, /"&device_id=" \+ encodeURIComponent\(deviceId\)/);
-  // A machine cluster can hold several device_ids; each is priced and summed,
-  // otherwise a clustered machine silently falls back to a zero stored cost.
-  assert.match(writer, /const clusterDeviceIds = \(await db\.query\(/);
-  assert.match(writer, /const cost = await summaryCost\(fromDay, toDay, clusterDevice\.id\)/);
-  assert.match(writer, /deviceCost = \(deviceCost \?\? 0\) \+ cost/);
+  // L02: a machine cluster can hold several device_ids; each cluster must be
+  // priced canonically ONCE via cluster_id (no double-counting sum) and fail closed.
+  assert.match(writer, /const summaryClusterCost = async \(fromDay, toDay, clusterId\)/);
+  assert.match(writer, /"&cluster_id=" \+ encodeURIComponent\(clusterId\)/);
+  assert.match(writer, /const clusterCost = await summaryClusterCost\(fromDay, toDay, device\.dev_id\)/);
+  assert.doesNotMatch(writer, /deviceCost = \(deviceCost \?\? 0\) \+ cost/);
   assert.ok(!writer.includes("costByPeriod"), "the account-wide cost map must not price device rows");
 });
 

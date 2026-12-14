@@ -425,61 +425,89 @@ test("C04: authoritative reported cost (grok/cline/qoder) enforces bidirectional
     assert.ok(Math.abs(Number(before.get("").estimated_cost_usd) - expectedCost) < 0.01);
     assert.ok(Math.abs(Number(before.get(u.device).estimated_cost_usd) - expectedCost) < 0.01);
 
-    // 1) Missing reportedEntry for qoder -> MUST fail closed (NOT fall back to computeRowCost!) & preserve snapshots.
+    // 1) Missing reportedEntry for qoder under persistent read skew (epoch drifts across all attempts):
+    //    MUST fail closed (409 read_version_consistency) & preserve snapshots!
     instance.control.clear();
+    let c04Tick = 0;
     instance.control.mutate({
       rpc: "leaderboard_usage_compact_total_shard",
-      call: 8,
-      apply: async (db) => {
-        await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+      call: null,
+      once: false,
+      apply: async (db, { request }) => {
+        if (String(request?.body?.p_user_from || "").toLowerCase() !== "e0000000-0000-0000-0000-000000000000") return;
+        c04Tick += 1;
+        if (c04Tick % 2 === 1) {
+          await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+        } else {
+          await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
+        }
       },
     });
     const missingRep = await refresh(instance, "total");
-    assert.equal(missingRep.response.status, 500);
-    assert.equal(missingRep.data.stage, "reported_cost_components_coverage");
+    assert.equal(missingRep.response.status, 409);
+    assert.equal(missingRep.data.stage, "read_version_consistency");
     assert.deepEqual(await snapMap(instance, u.owner, "total"), before);
 
-    // Restore qoder row and clear invalidation via refresh.
+    // Ensure qoder row is restored and clear invalidation via refresh.
+    instance.control.clear();
+    await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
     await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
     assert.equal((await refresh(instance, "total")).response.status, 200);
 
     // 2) Partial mismatch: same (cline, gpt-6) entry exists with positive reported_cost_usd,
-    //    but an unreported cline row arrives AFTER main aggregate (reverse/token mismatch)!
+    //    but an unreported cline row alternates AFTER main aggregate across retries -> fail closed & preserve!
     instance.control.clear();
+    let clineTick = 0;
     instance.control.mutate({
       rpc: "leaderboard_usage_compact_total_shard",
-      call: 8,
-      apply: async (db) => {
-        await db.query(`INSERT INTO public.tokentracker_hourly
-          (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
-           cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
-           billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens)
-          VALUES ($1,$2,$3,'cline','gpt-6',250000,0,0,0,0,250000,250000,1,0,0)`,
-        [u.owner, u.device, `${dTail}T06:00:00Z`]);
+      call: null,
+      once: false,
+      apply: async (db, { request }) => {
+        if (String(request?.body?.p_user_from || "").toLowerCase() !== "e0000000-0000-0000-0000-000000000000") return;
+        clineTick += 1;
+        if (clineTick % 2 === 1) {
+          await db.query(`INSERT INTO public.tokentracker_hourly
+            (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+             cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+             billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens)
+            VALUES ($1,$2,$3,'cline','gpt-6',250000,0,0,0,0,250000,250000,1,0,0)`,
+          [u.owner, u.device, `${dTail}T06:00:00Z`]);
+        } else {
+          await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND hour_start=$2", [u.owner, `${dTail}T06:00:00Z`]);
+        }
       },
     });
     const partialRep = await refresh(instance, "total");
-    assert.equal(partialRep.response.status, 500);
-    assert.equal(partialRep.data.stage, "reported_cost_components_coverage");
+    assert.equal(partialRep.response.status, 409);
+    assert.equal(partialRep.data.stage, "read_version_consistency");
     assert.deepEqual(await snapMap(instance, u.owner, "total"), before);
+    instance.control.clear();
     await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND hour_start=$2", [u.owner, `${dTail}T06:00:00Z`]);
     assert.equal((await refresh(instance, "total")).response.status, 200);
 
-    // 3) Device gate: inject extra reported component only seen by device pass after account pass!
-    // Drop qoder BEFORE account, wait: device gate runs AFTER account pass and checks gateRows vs componentCosts/reportedCosts.
-    // Mutate after account pass (leaderboard_reported_cost_components last shard) -> delete qoder row so device gateRows misses qoder while reportedCosts.device still has qoder!
+    // 3) Device gate: persistent skew between reported costs & device gate fails closed & preserves!
     instance.control.clear();
+    let devTick = 0;
     instance.control.mutate({
       rpc: "leaderboard_reported_cost_components",
-      call: 8,
-      apply: async (db) => {
-        await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+      call: null,
+      once: false,
+      apply: async (db, { request }) => {
+        if (String(request?.body?.p_user_from || "").toLowerCase() !== "e0000000-0000-0000-0000-000000000000") return;
+        devTick += 1;
+        if (devTick % 2 === 1) {
+          await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+        } else {
+          await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
+        }
       },
     });
     const deviceGateFail = await refresh(instance, "total");
-    assert.equal(deviceGateFail.response.status, 500);
-    assert.equal(deviceGateFail.data.stage, "reported_device_components_coverage");
+    assert.equal(deviceGateFail.response.status, 409);
+    assert.equal(deviceGateFail.data.stage, "read_version_consistency");
     assert.deepEqual(await snapMap(instance, u.owner, "total"), before);
+    instance.control.clear();
+    await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
     await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
     assert.equal((await refresh(instance, "total")).response.status, 200);
 
@@ -489,26 +517,41 @@ test("C04: authoritative reported cost (grok/cline/qoder) enforces bidirectional
     const accOutage = await instance.request("tokentracker-account-summary", undefined, u.owner, { from: dHist, to: dTail, tz: "UTC" });
     assert.equal(accOutage.response.status, 500);
 
+    let accTick = 0;
     instance.control.clear();
     instance.control.mutate({
       rpc: "account_summary_wire",
-      call: 1,
+      call: null,
+      once: false,
       apply: async (db) => {
-        await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+        accTick += 1;
+        if (accTick % 2 === 1) {
+          await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
+        } else {
+          await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
+        }
       },
     });
     const accMismatch = await instance.request("tokentracker-account-summary", undefined, u.owner, { from: dHist, to: dTail, tz: "Asia/Shanghai" });
     assert.equal(accMismatch.response.status, 500);
 
-    // Reverse mismatch on profile (reported row exists without main aggregate row -> fail closed 500).
+    // Reverse mismatch on profile (persistent mutation across retries -> fail closed 500).
+    await instance.db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND source='qoder'", [u.owner]);
     await insertHourly(instance, u.owner, u.device, { day: dTail, hour: "05:00", source: "qoder", model: "gpt-6", input: 500000, reported: 0 });
     await setPublicAndEvidence(instance, u.owner, 900);
+    let profTick = 0;
     instance.control.clear();
     instance.control.mutate({
       rpc: "account_usage_grouped_cached",
-      call: 1,
+      call: null,
+      once: false,
       apply: async (db) => {
-        await db.query("INSERT INTO public.tokentracker_hourly (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens) VALUES ($1,$2,$3,'cline','gpt-6',123456,0,0,0,0,123456,123456,1,0.12,0)", [u.owner, u.device, `${dTail}T07:00:00Z`]);
+        profTick += 1;
+        if (profTick % 2 === 1) {
+          await db.query("INSERT INTO public.tokentracker_hourly (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens) VALUES ($1,$2,$3,'cline','gpt-6',123456,0,0,0,0,123456,123456,1,0.12,0)", [u.owner, u.device, `${dTail}T07:00:00Z`]);
+        } else {
+          await db.query("DELETE FROM public.tokentracker_hourly WHERE user_id=$1 AND hour_start=$2 AND source='cline'", [u.owner, `${dTail}T07:00:00Z`]);
+        }
       },
     });
     const profMismatch = await instance.request("tokentracker-leaderboard-profile", undefined, u.owner, { period: "total", user_id: u.owner, tz: "Asia/Tokyo" });

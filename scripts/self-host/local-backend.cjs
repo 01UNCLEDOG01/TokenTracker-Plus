@@ -569,96 +569,42 @@ async function main() {
       let topTotal = null;
       // The settings UI writes the chosen identity into user_settings /
       // user_profiles; the hostname is only the last-resort fallback.
-      for (const user of snapshotUsers) {
-      const profileRow = (await db.query(
-        "SELECT COALESCE(us.display_name, up.display_name) AS display_name, up.avatar_url AS avatar_url,"
-        + " COALESCE(us.leaderboard_public, true) AS leaderboard_public,"
-        + " COALESCE(us.leaderboard_anonymous, false) AS leaderboard_anonymous"
-        + " FROM tokentracker_user_settings us"
-        + " LEFT JOIN tokentracker_user_profiles up ON up.user_id = us.user_id"
-        + " WHERE us.user_id = $1 LIMIT 1",
-        [user.id],
-      )).rows[0] || {};
-      const fallbackName = profileRow.display_name
-        || String(user.email || "").split("@")[0] || "local";
-      // Privacy flags are read live on every refresh. Anonymous mode must not
-      // leak the chosen name through a device label either.
-      const isPublic = profileRow.leaderboard_public !== false;
-      const isAnonymous = profileRow.leaderboard_anonymous === true;
-      const chosenAvatar = isAnonymous ? null : (profileRow.avatar_url || null);
-      privacyByUser.set(user.id, { isPublic, isAnonymous });
-      await db.query(
-        "INSERT INTO tokentracker_user_profiles (user_id, display_name, avatar_url) VALUES ($1, $2, $3) "
-        + "ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name,"
-        + " avatar_url = COALESCE(EXCLUDED.avatar_url, tokentracker_user_profiles.avatar_url)",
-        [user.id, fallbackName, chosenAvatar],
-      );
-      await db.query(
-        "INSERT INTO tokentracker_user_settings (user_id) VALUES ($1) "
-        + "ON CONFLICT (user_id) DO NOTHING",
-        [user.id],
-      );
-      const now = new Date();
       const dayOf = (d) => d.toISOString().slice(0, 10);
+      const now = new Date();
       const weekFrom = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
       weekFrom.setUTCDate(weekFrom.getUTCDate() - ((weekFrom.getUTCDay() + 6) % 7));
-      // ISO 8601 Monday-start week, matching tokentracker-leaderboard.ts.
-      // "total" starts at the account's earliest ingested day (the snapshot
-      // row needs a concrete from_day, and the reader orders by it).
-      const earliest = (await db.query(
-        "SELECT COALESCE(MIN(hour_start)::date::text, to_char(now(), 'YYYY-MM-DD')) AS d"
-        + " FROM tokentracker_hourly WHERE user_id = $1",
-        [user.id],
-      )).rows[0].d;
-      // The reader matches the FULL window the refresh pipeline writes:
-      // Monday→Sunday for weeks, the whole UTC month for months.
       const weekTo = new Date(weekFrom);
       weekTo.setUTCDate(weekTo.getUTCDate() + 6);
+      const monthFrom = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
       const monthTo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0));
-      const periods = [
-        ["week", dayOf(weekFrom), dayOf(weekTo)],
-        ["month", dayOf(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))), dayOf(monthTo)],
-        ["total", earliest, dayOf(now)],
-      ];
-      // Real costs live in the account-summary handler (its bundle embeds the
-      // pricing tables; the raw hourly rows store zeros). Best effort: a
-      // failed call leaves the period cost at the stored sum. Called with a
-      // device_id it prices that device alone — without the filter every
-      // per-device row carried the account total.
-      const mintForCost = createTokenMinter(secret);
-      const summaryCost = async (fromDay, toDay, deviceId) => {
-        try {
-          const query = "/functions/tokentracker-account-summary?from=" + fromDay + "&to=" + toDay
-            + (deviceId ? "&device_id=" + encodeURIComponent(deviceId) : "");
-          const res = await handlers["tokentracker-account-summary"](new Request("http://local" + query, {
-            headers: { authorization: "Bearer " + mintForCost(user.id, "authenticated", 3600) },
-          }));
-          if (res.status !== 200) return null;
-          const payload = await res.json();
-          const cost = Number(payload?.totals?.total_cost_usd);
-          return Number.isFinite(cost) ? cost : null;
-        } catch (_e) {
-          return null;
-        }
-      };
 
-      // 按设备拆行（站主 2026-11-12）：一个账号有 ≥2 台设备且有产出时，
-      // 排行榜按设备各出一行（各自排名）；单设备账号保持账号级一行。
-      const deviceRowsRaw = (await db.query(
-        "SELECT COALESCE(dm.machine_cluster_id, h.device_id::text) AS dev_id,"
-        + " MAX(d.device_name) AS device_name, SUM(h.total_tokens)::bigint AS tokens"
-        + " FROM tokentracker_hourly h"
-        + " LEFT JOIN tokentracker_device_machine dm ON dm.device_id = h.device_id"
-        + " LEFT JOIN tokentracker_devices d ON d.id = h.device_id"
-        + " WHERE h.user_id = $1"
-        + " GROUP BY COALESCE(dm.machine_cluster_id, h.device_id::text)"
-        + " HAVING SUM(h.total_tokens) > 0"
-        + " ORDER BY tokens DESC",
-        [user.id],
-      )).rows;
-      // source → snapshot column, mirroring SOURCE_COLUMN_MAP in
-      // tokentracker-leaderboard-refresh.ts. Anything unmapped (or NULL) lands
-      // in other_tokens, so the provider columns always add up to the total.
+      // Keep user profile/settings row creation outside the consistent-read epoch
+      // window so idempotent initialization never invalidates the epoch itself.
+      const fallbackNameByUser = new Map();
+      for (const user of snapshotUsers) {
+        const initProfile = (await db.query(
+          "SELECT COALESCE(us.display_name, up.display_name) AS display_name, up.avatar_url AS avatar_url,"
+          + " COALESCE(us.leaderboard_anonymous, false) AS leaderboard_anonymous"
+          + " FROM tokentracker_user_settings us"
+          + " LEFT JOIN tokentracker_user_profiles up ON up.user_id = us.user_id"
+          + " WHERE us.user_id = $1 LIMIT 1",
+          [user.id],
+        )).rows[0] || {};
+        const fallbackName = initProfile.display_name
+          || String(user.email || "").split("@")[0] || "local";
+        fallbackNameByUser.set(user.id, fallbackName);
+        const initAvatar = initProfile.leaderboard_anonymous === true ? null : (initProfile.avatar_url || null);
+        await db.query(
+          "INSERT INTO tokentracker_user_profiles (user_id, display_name, avatar_url) VALUES ($1, $2, $3)"
+          + " ON CONFLICT (user_id) DO NOTHING",
+          [user.id, fallbackName, initAvatar],
+        );
+        await db.query(
+          "INSERT INTO tokentracker_user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
+          [user.id],
+        );
+      }
+
       const emptyBucket = () => {
         const bucket = {
           total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0,
@@ -680,109 +626,380 @@ async function main() {
         if (grain.model) bucket.models[grain.model] = (bucket.models[grain.model] || 0) + tokens;
       };
 
-      let totalAgg = null;
-      const periodRows = [];
+      const totalAggByUser = new Map();
+      const SNAPSHOT_KEY_COLUMNS = ["period", "from_day", "to_day", "user_id", "device_id"];
+      const insertColumns = [
+        ...SNAPSHOT_KEY_COLUMNS, "rank", "display_name", "avatar_url", "total_tokens",
+        "estimated_cost_usd", "input_tokens", "output_tokens", "cached_input_tokens",
+        "conversation_count", "models", ...PROVIDER_COLUMNS, "is_public", "device_label",
+      ];
+      const insertPlaceholders = insertColumns.map((_, index) => "$" + (index + 1)).join(",");
+      const insertUpdates = insertColumns
+        .filter((column) => !SNAPSHOT_KEY_COLUMNS.includes(column))
+        .map((column) => column + " = EXCLUDED." + column)
+        .join(", ");
+
       // Snapshot ownership (站主 2026-12-13): an instance that also runs the
       // tokentracker-leaderboard-refresh edge function must NOT keep a second
-      // local writer — the two disagree on dedup (this scan has no pricing
-      // table, the edge prices every grain) and the account row would flip
-      // between two token counts every 10 minutes. The edge is the sole
-      // snapshot writer there; this writer keeps profiles and badges only.
-      // Default stays ON for self-host installs that run no edge cron.
+      // local writer — the two disagree on timing/ownership and overwrite each
+      // other. Default stays ON for self-host installs that run no edge cron.
       if (process.env.TOKENTRACKER_LOCAL_BACKEND_LEADERBOARD_SNAPSHOTS === "0") {
-        // Badges still run below and trendsetter needs the model-breadth
-        // number the snapshot scan used to produce, so keep one cheap query.
-        totalAgg = { models: (await db.query(
-          "SELECT COALESCE(jsonb_object_agg(DISTINCT model, 0), '{}'::jsonb) AS models"
-          + " FROM public.self_host_usage_hourly_dedup($1)"
-          + " WHERE model IS NOT NULL AND hour_start >= '1970-01-01'",
-          [user.id],
-        )).rows[0]?.models || {} };
+        for (const user of snapshotUsers) {
+          totalAggByUser.set(user.id, {
+            models: (await db.query(
+              "SELECT COALESCE(jsonb_object_agg(DISTINCT model, 0), '{}'::jsonb) AS models"
+              + " FROM public.self_host_usage_hourly_dedup($1)"
+              + " WHERE model IS NOT NULL AND hour_start >= '1970-01-01'",
+              [user.id],
+            )).rows[0]?.models || {},
+            total_tokens: 0,
+          });
+        }
       } else {
-      for (const [period, fromDay, toDay] of periods) {
-        const fromIso = period === "total"
-          ? "1970-01-01T00:00:00Z"
-          : new Date(fromDay + "T00:00:00Z").toISOString();
-        const toIso = new Date(toDay + "T23:59:59.999Z").toISOString();
-        // One scan, grouped down to (device cluster, source, model): totals,
-        // per-provider splits and the models map are all folded from it in JS,
-        // so a device row and an account row are computed by the same code.
-        const grainRows = (await db.query(
-          "SELECT dev_id, source, model,"
-          + " COALESCE(SUM(total_tokens),0)::bigint AS total_tokens,"
-          + " COALESCE(SUM(input_tokens),0)::bigint AS input_tokens,"
-          + " COALESCE(SUM(output_tokens),0)::bigint AS output_tokens,"
-          + " COALESCE(SUM(cached_input_tokens),0)::bigint AS cached_input_tokens,"
-          + " COALESCE(SUM(conversations),0)::bigint AS conversations,"
-          + " COALESCE(SUM(total_cost_usd),0)::numeric AS estimated_cost_usd"
-          + " FROM public.self_host_usage_hourly_dedup($1)"
-          + " WHERE hour_start >= $2 AND hour_start <= $3"
-          + " GROUP BY dev_id, source, model",
-          [user.id, fromIso, toIso],
-        )).rows;
-        const deviceBuckets = new Map();
-        const accountBucket = emptyBucket();
-        for (const grain of grainRows) {
-          const devId = grain.dev_id;
-          if (!deviceBuckets.has(devId)) deviceBuckets.set(devId, emptyBucket());
-          addGrain(deviceBuckets.get(devId), grain);
-          addGrain(accountBucket, grain);
-        }
-        const agg = accountBucket;
-        if (period === "total") totalAgg = agg;
-        // 零用量账号不写快照（避免空账号占榜，device2 事故）。
-        if (period === "total" && Number(agg.total_tokens) === 0) { periodRows.length = 0; break; }
-        const accountName = isAnonymous ? "Anonymous" : fallbackName;
-        if (deviceRowsRaw.length >= 2) {
-          for (const device of deviceRowsRaw) {
-            const bucket = deviceBuckets.get(device.dev_id);
-            if (!bucket || Number(bucket.total_tokens) === 0) continue;
-            // 逐设备真实花费（站主 2026-11-12 追问「两台设备花费为什么一样」）：
-            // hourly.total_cost_usd 恒为 0（价格表只活在函数包里），而账号级金额
-            // 也不能拿来填每台设备。改为一台设备一次 account-summary（带
-            // device_id，价格口径与账号总账同一份）；一台机器簇可能由多个
-            // device_id 组成，要逐个求和；全部失败才退回 hourly 的求和值。
-            let deviceCost = null;
-            const clusterDeviceIds = (await db.query(
-              "SELECT DISTINCT h.device_id::text AS id"
-              + " FROM tokentracker_hourly h"
-              + " LEFT JOIN tokentracker_device_machine dm ON dm.device_id = h.device_id"
-              + " WHERE h.user_id = $1 AND h.hour_start >= $2 AND h.hour_start <= $3"
-              + "   AND COALESCE(dm.machine_cluster_id, h.device_id::text) = $4",
-              [user.id, fromIso, toIso, device.dev_id],
-            )).rows;
-            for (const clusterDevice of clusterDeviceIds) {
-              const cost = await summaryCost(fromDay, toDay, clusterDevice.id);
-              if (cost !== null) deviceCost = (deviceCost ?? 0) + cost;
-            }
-            const deviceLabel = device.device_name || String(device.dev_id || "").slice(0, 8);
-            // Anonymous rows carry no device suffix: it is a stable machine
-            // identifier next to a pseudonymous rank.
-            const rowName = isAnonymous ? "Anonymous" : accountName + " · " + deviceLabel;
-            periodRows.push([period, fromDay, toDay, user.id, device.dev_id,
-              rowName,
-              chosenAvatar, bucket.total_tokens,
-              deviceCost !== null ? deviceCost : bucket.cost,
-              bucket.input_tokens, bucket.output_tokens, bucket.cached_input_tokens,
-              bucket.conversations, bucket.models,
-              ...PROVIDER_COLUMNS.map((column) => bucket[column])]);
+        const MAX_CONSISTENCY_ATTEMPTS = 3;
+        const mintForCost = createTokenMinter(secret);
+        let publishedCount = 0;
+        let snapshotPublished = false;
+
+        for (let attempt = 1; attempt <= MAX_CONSISTENCY_ATTEMPTS; attempt += 1) {
+          const generationId = randomUUID();
+          const attemptGeneratedAt = new Date().toISOString();
+          const tokStart = (await db.query(
+            "SELECT public.leaderboard_read_version_token(true) AS tok",
+          )).rows[0]?.tok || {};
+          const expectedEpoch = String(tokStart.epoch || "");
+          const readSeq = Number(tokStart.read_seq || 0);
+          if (!expectedEpoch) {
+            throw new Error("leaderboard_read_version_token returned empty epoch");
           }
-        } else {
-          const accountCost = await summaryCost(fromDay, toDay, null);
-          periodRows.push([period, fromDay, toDay, user.id, "",
-            accountName,
-            chosenAvatar, agg.total_tokens, accountCost !== null ? accountCost : agg.cost,
-            agg.input_tokens, agg.output_tokens, agg.cached_input_tokens,
-            agg.conversations, agg.models,
-            ...PROVIDER_COLUMNS.map((column) => agg[column])]);
+
+          let earliestGlobal = null;
+          const userInputs = [];
+          for (const user of snapshotUsers) {
+            const profileRow = (await db.query(
+              "SELECT COALESCE(us.display_name, up.display_name) AS display_name, up.avatar_url AS avatar_url,"
+              + " COALESCE(us.leaderboard_public, true) AS leaderboard_public,"
+              + " COALESCE(us.leaderboard_anonymous, false) AS leaderboard_anonymous"
+              + " FROM tokentracker_user_settings us"
+              + " LEFT JOIN tokentracker_user_profiles up ON up.user_id = us.user_id"
+              + " WHERE us.user_id = $1 LIMIT 1",
+              [user.id],
+            )).rows[0] || {};
+            const fallbackName = profileRow.display_name || fallbackNameByUser.get(user.id) || "local";
+            const isPublic = profileRow.leaderboard_public !== false;
+            const isAnonymous = profileRow.leaderboard_anonymous === true;
+            const chosenAvatar = isAnonymous ? null : (profileRow.avatar_url || null);
+            privacyByUser.set(user.id, { isPublic, isAnonymous });
+
+            const userEarliest = (await db.query(
+              "SELECT MIN(hour_start)::date::text AS d FROM public.self_host_usage_hourly_dedup($1)",
+              [user.id],
+            )).rows[0]?.d;
+            if (userEarliest && (!earliestGlobal || userEarliest < earliestGlobal)) {
+              earliestGlobal = userEarliest;
+            }
+            userInputs.push({ user, fallbackName, isPublic, isAnonymous, chosenAvatar });
+          }
+
+          const totalFromDay = earliestGlobal || dayOf(now);
+          const periods = [
+            ["week", dayOf(weekFrom), dayOf(weekTo)],
+            ["month", dayOf(monthFrom), dayOf(monthTo)],
+            ["total", totalFromDay, dayOf(now)],
+          ];
+
+          const periodCollections = new Map();
+          for (const [period, fromDay, toDay] of periods) {
+            periodCollections.set(period, { period, fromDay, toDay, rows: [] });
+          }
+
+          let versionDriftDetected = false;
+          totalAggByUser.clear();
+          topUser = null;
+          topTotal = null;
+
+          for (const entry of userInputs) {
+            const { user, fallbackName, isAnonymous, chosenAvatar } = entry;
+            const fetchSummaryCost = async (fromDay, toDay, scopeQuery) => {
+              try {
+                if (!handlers["tokentracker-account-summary"]) return null;
+                const query = "/functions/tokentracker-account-summary?from=" + fromDay + "&to=" + toDay
+                  + "&tz=UTC" + scopeQuery;
+                const res = await handlers["tokentracker-account-summary"](new Request("http://local" + query, {
+                  headers: { authorization: "Bearer " + mintForCost(user.id, "authenticated", 3600) },
+                }));
+                if (res.status !== 200) return null;
+                const payload = await res.json();
+                const cost = Number(payload?.totals?.total_cost_usd);
+                return Number.isFinite(cost) ? cost : null;
+              } catch (_e) {
+                return null;
+              }
+            };
+            const summaryCost = async (fromDay, toDay, deviceId) => fetchSummaryCost(
+              fromDay,
+              toDay,
+              deviceId ? "&device_id=" + encodeURIComponent(deviceId) : "",
+            );
+            const summaryClusterCost = async (fromDay, toDay, clusterId) => fetchSummaryCost(
+              fromDay,
+              toDay,
+              "&cluster_id=" + encodeURIComponent(clusterId),
+            );
+
+            // Active clusters only (revoked devices excluded for machine sources,
+            // canonical cold+hot rows via self_host_usage_hourly_dedup).
+            const deviceRowsRaw = (await db.query(
+              "WITH dedup AS ("
+              + " SELECT dev_id, SUM(total_tokens)::bigint AS tokens"
+              + " FROM public.self_host_usage_hourly_dedup($1)"
+              + " GROUP BY dev_id"
+              + " HAVING SUM(total_tokens) > 0"
+              + "), active_clusters AS ("
+              + " SELECT COALESCE(dm.machine_cluster_id, d.id::text) AS cluster_id,"
+              + " MAX(d.device_name) AS device_name"
+              + " FROM public.tokentracker_devices d"
+              + " LEFT JOIN public.tokentracker_device_machine dm ON dm.device_id = d.id"
+              + " WHERE d.user_id = $1 AND d.revoked_at IS NULL"
+              + " GROUP BY COALESCE(dm.machine_cluster_id, d.id::text)"
+              + ")"
+              + " SELECT dedup.dev_id, ac.device_name, dedup.tokens"
+              + " FROM dedup"
+              + " JOIN active_clusters ac ON ac.cluster_id = dedup.dev_id"
+              + " ORDER BY dedup.tokens DESC",
+              [user.id],
+            )).rows;
+
+            const userPeriodRows = [];
+            let userTotalAgg = emptyBucket();
+            for (const [period, fromDay, toDay] of periods) {
+              const fromIso = period === "total"
+                ? "1970-01-01T00:00:00Z"
+                : new Date(fromDay + "T00:00:00Z").toISOString();
+              const toIso = new Date(toDay + "T23:59:59.999Z").toISOString();
+              const grainRows = (await db.query(
+                "SELECT dev_id, source, model,"
+                + " COALESCE(SUM(total_tokens),0)::bigint AS total_tokens,"
+                + " COALESCE(SUM(input_tokens),0)::bigint AS input_tokens,"
+                + " COALESCE(SUM(output_tokens),0)::bigint AS output_tokens,"
+                + " COALESCE(SUM(cached_input_tokens),0)::bigint AS cached_input_tokens,"
+                + " COALESCE(SUM(conversations),0)::bigint AS conversations,"
+                + " COALESCE(SUM(total_cost_usd),0)::numeric AS estimated_cost_usd"
+                + " FROM public.self_host_usage_hourly_dedup($1)"
+                + " WHERE hour_start >= $2 AND hour_start <= $3"
+                + " GROUP BY dev_id, source, model",
+                [user.id, fromIso, toIso],
+              )).rows;
+
+              const deviceBuckets = new Map();
+              const accountBucket = emptyBucket();
+              for (const grain of grainRows) {
+                const devId = grain.dev_id;
+                if (!deviceBuckets.has(devId)) deviceBuckets.set(devId, emptyBucket());
+                addGrain(deviceBuckets.get(devId), grain);
+                addGrain(accountBucket, grain);
+              }
+              const agg = accountBucket;
+              if (period === "total") userTotalAgg = agg;
+              if (Number(agg.total_tokens) === 0) continue;
+
+              const accountName = isAnonymous ? "Anonymous" : fallbackName;
+              if (deviceRowsRaw.length >= 2) {
+                for (const device of deviceRowsRaw) {
+                  const bucket = deviceBuckets.get(device.dev_id);
+                  if (!bucket || Number(bucket.total_tokens) === 0) continue;
+                  // L02: price each machine cluster ONCE canonically instead of
+                  // summing device_ids inside the same cluster, and fail closed
+                  // if summaryCost cannot supply a verified amount.
+                  const clusterCost = await summaryClusterCost(fromDay, toDay, device.dev_id);
+                  if (clusterCost === null) {
+                    const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
+                    if (midTok && String(midTok.epoch || "") !== expectedEpoch) {
+                      versionDriftDetected = true;
+                      break;
+                    }
+                    throw new Error("Cluster pricing failed for user " + user.id + " cluster " + device.dev_id + " period " + period);
+                  }
+                  const deviceLabel = device.device_name || String(device.dev_id || "").slice(0, 8);
+                  const rowName = isAnonymous ? "Anonymous" : accountName + " · " + deviceLabel;
+                  userPeriodRows.push([period, fromDay, toDay, user.id, device.dev_id,
+                    rowName, chosenAvatar, bucket.total_tokens, clusterCost,
+                    bucket.input_tokens, bucket.output_tokens, bucket.cached_input_tokens,
+                    bucket.conversations, bucket.models,
+                    ...PROVIDER_COLUMNS.map((column) => bucket[column]),
+                    isAnonymous ? "" : deviceLabel]);
+                }
+                if (versionDriftDetected) break;
+              } else {
+                const accountCost = await summaryCost(fromDay, toDay, null);
+                if (accountCost === null) {
+                  const midTok = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
+                  if (midTok && String(midTok.epoch || "") !== expectedEpoch) {
+                    versionDriftDetected = true;
+                    break;
+                  }
+                  throw new Error("Account pricing failed for user " + user.id + " period " + period);
+                }
+                userPeriodRows.push([period, fromDay, toDay, user.id, "",
+                  accountName, chosenAvatar, agg.total_tokens, accountCost,
+                  agg.input_tokens, agg.output_tokens, agg.cached_input_tokens,
+                  agg.conversations, agg.models,
+                  ...PROVIDER_COLUMNS.map((column) => agg[column]),
+                  ""]);
+              }
+            }
+            if (versionDriftDetected) break;
+
+            if (Number(userTotalAgg.total_tokens) > 0) {
+              for (const row of userPeriodRows) {
+                periodCollections.get(row[0]).rows.push(row);
+              }
+            }
+            totalAggByUser.set(user.id, userTotalAgg);
+            if (!topUser || Number(userTotalAgg.total_tokens) > Number(topTotal || 0)) {
+              topUser = user;
+              topTotal = Number(userTotalAgg.total_tokens);
+            }
+          }
+
+          if (versionDriftDetected) {
+            if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+            throw new Error("Consistent self-host read unavailable after retries");
+          }
+
+          const tokEnd = (await db.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
+          if (!tokEnd || String(tokEnd.epoch || "") !== expectedEpoch) {
+            if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+            throw new Error("Consistent self-host read drifted before commit");
+          }
+
+          // Atomic single-transaction publish per period (W7-B + L02 parity).
+          let retryCommitConflict = false;
+          publishedCount = 0;
+          for (const { period, fromDay, toDay, rows } of periodCollections.values()) {
+            rows.sort((a, b) => Number(b[7]) - Number(a[7]));
+            try {
+              await db.transaction(async (tx) => {
+                await tx.query(
+                  "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                  ["leaderboard-publish:" + period + ":" + fromDay + ":" + toDay],
+                );
+                const txTok = (await tx.query("SELECT public.leaderboard_read_version_token(false) AS tok")).rows[0]?.tok;
+                if (!txTok || String(txTok.epoch || "") !== expectedEpoch) {
+                  const err = new Error("version_mismatch");
+                  err.code = "W7_VERSION_MISMATCH";
+                  throw err;
+                }
+                const wm = (await tx.query(
+                  "SELECT last_generated_at, last_read_seq FROM tokentracker_leaderboard_publish_watermarks"
+                  + " WHERE period = $1 AND from_day = $2 AND to_day = $3",
+                  [period, fromDay, toDay],
+                )).rows[0];
+                if (wm) {
+                  const lastSeq = Number(wm.last_read_seq || 0);
+                  const lastAt = Date.parse(wm.last_generated_at);
+                  const curAt = Date.parse(attemptGeneratedAt);
+                  if (curAt < lastAt || (readSeq > 0 && lastSeq > 0 && readSeq <= lastSeq)) {
+                    const err = new Error("stale_generation");
+                    err.code = "W7_STALE_GENERATION";
+                    throw err;
+                  }
+                }
+
+                // Re-verify live auth & consent inside commit tx so late deletion
+                // or privacy opt-out cannot be undone by an in-flight refresh.
+                const candidateUserIds = [...new Set(rows.map((r) => r[3]))];
+                const livePrivacy = new Map();
+                if (candidateUserIds.length > 0) {
+                  const liveRows = (await tx.query(
+                    "SELECT u.id::text AS id,"
+                    + " COALESCE(us.leaderboard_public, true) AS leaderboard_public,"
+                    + " COALESCE(us.leaderboard_anonymous, false) AS leaderboard_anonymous,"
+                    + " up.avatar_url"
+                    + " FROM auth.users u"
+                    + " LEFT JOIN tokentracker_user_settings us ON us.user_id = u.id"
+                    + " LEFT JOIN tokentracker_user_profiles up ON up.user_id = u.id"
+                    + " WHERE u.id = ANY($1::uuid[])",
+                    [candidateUserIds],
+                  )).rows;
+                  for (const lr of liveRows) livePrivacy.set(lr.id, lr);
+                }
+
+                if (period === "total") {
+                  await tx.query("DELETE FROM tokentracker_leaderboard_snapshots WHERE period = $1", [period]);
+                } else {
+                  await tx.query(
+                    "DELETE FROM tokentracker_leaderboard_snapshots WHERE period = $1 AND from_day = $2 AND to_day = $3",
+                    [period, fromDay, toDay],
+                  );
+                }
+
+                let inserted = 0;
+                for (let index = 0; index < rows.length; index += 1) {
+                  const row = rows[index];
+                  const lp = livePrivacy.get(row[3]);
+                  if (!lp) continue; // User deleted before commit
+                  const privacy = {
+                    isPublic: lp.leaderboard_public !== false,
+                    isAnonymous: lp.leaderboard_anonymous === true,
+                  };
+                  if (privacy.isAnonymous && row[4] !== "") continue; // Never leak device rows for anon
+                  const rank = index + 1;
+                  const finalName = privacy.isAnonymous ? "Anonymous" : row[5];
+                  const finalAvatar = privacy.isAnonymous ? null : row[6];
+                  const finalLabel = privacy.isAnonymous ? "" : (row[14 + PROVIDER_COLUMNS.length] || "");
+                  await tx.query(
+                    "INSERT INTO tokentracker_leaderboard_snapshots"
+                    + " (" + insertColumns.join(", ") + ", generated_at)"
+                    + " VALUES (" + insertPlaceholders + ", now())"
+                    + " ON CONFLICT (period, from_day, to_day, user_id, device_id) DO UPDATE SET"
+                    + " " + insertUpdates + ", generated_at = now()",
+                    [row[0], row[1], row[2], row[3], row[4], rank, finalName, finalAvatar, row[7],
+                      row[8], row[9], row[10], row[11], row[12], row[13],
+                      ...row.slice(14, 14 + PROVIDER_COLUMNS.length), privacy.isPublic, finalLabel],
+                  );
+                  inserted += 1;
+                }
+                await tx.query("DELETE FROM tokentracker_leaderboard_snapshots WHERE total_tokens = 0");
+                await tx.query(
+                  "INSERT INTO tokentracker_leaderboard_publish_watermarks"
+                  + " (period, from_day, to_day, last_generated_at, last_read_seq, last_generation_id, published_at)"
+                  + " VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())"
+                  + " ON CONFLICT (period, from_day, to_day) DO UPDATE SET"
+                  + " last_generated_at = EXCLUDED.last_generated_at,"
+                  + " last_read_seq = EXCLUDED.last_read_seq,"
+                  + " last_generation_id = EXCLUDED.last_generation_id,"
+                  + " published_at = clock_timestamp()",
+                  [period, fromDay, toDay, attemptGeneratedAt, readSeq, generationId],
+                );
+                publishedCount += inserted;
+              });
+            } catch (txErr) {
+              if (txErr && txErr.code === "W7_VERSION_MISMATCH") {
+                retryCommitConflict = true;
+                break;
+              }
+              throw txErr;
+            }
+          }
+
+          if (retryCommitConflict) {
+            if (attempt < MAX_CONSISTENCY_ATTEMPTS) continue;
+            throw new Error("Commit blocked by persistent concurrent mutation");
+          }
+
+          collected.length = 0;
+          snapshotPublished = true;
+          break;
         }
-      }
+
+        if (snapshotPublished) {
+          process.stdout.write("[local-backend] leaderboard snapshots refreshed (" + publishedCount + " rows)\n");
+        }
       } // end snapshot branch (TOKENTRACKER_LOCAL_BACKEND_LEADERBOARD_SNAPSHOTS)
-      collected.push(...periodRows);
-      if (!topUser || Number(totalAgg.total_tokens) > topTotal) {
-        topUser = user;
-        topTotal = Number(totalAgg.total_tokens);
-      }
+
+      for (const user of snapshotUsers) {
+        const totalAgg = totalAggByUser.get(user.id) || emptyBucket();
       // Award every catalog badge from the same deduplicated hourly data the
       // snapshots use. Thresholds come from tokentracker_badge_catalog; the
       // metrics mirror the local replay semantics (CLOUD_PARITY_BADGE_
@@ -915,57 +1132,8 @@ async function main() {
           [badgeUser, badgeId, tier, metric, achievedAt],
         );
       }
-      } // per-user snapshot loop
+      } // per-user badge loop
 
-      // Rank per period by total_tokens and write every collected row.
-      const SNAPSHOT_KEY_COLUMNS = ["period", "from_day", "to_day", "user_id", "device_id"];
-      const insertColumns = [
-        ...SNAPSHOT_KEY_COLUMNS, "rank", "display_name", "avatar_url", "total_tokens",
-        "estimated_cost_usd", "input_tokens", "output_tokens", "cached_input_tokens",
-        "conversation_count", "models", ...PROVIDER_COLUMNS, "is_public",
-      ];
-      const insertPlaceholders = insertColumns.map((_, index) => "$" + (index + 1)).join(",");
-      const insertUpdates = insertColumns
-        .filter((column) => !SNAPSHOT_KEY_COLUMNS.includes(column))
-        .map((column) => column + " = EXCLUDED." + column)
-        .join(", ");
-      const byPeriod = new Map();
-      for (const row of collected) {
-        const list = byPeriod.get(row[0]) || [];
-        list.push(row);
-        byPeriod.set(row[0], list);
-      }
-      for (const rows of byPeriod.values()) {
-        // row[7] is total_tokens; row[6] is the avatar URL (sorting by it made
-        // rank order depend on insertion order whenever avatars matched).
-        rows.sort((a, b) => Number(b[7]) - Number(a[7]));
-        for (let index = 0; index < rows.length; index += 1) {
-          const row = rows[index];
-          const rank = index + 1;
-          // Live consent for this account, captured at the top of the refresh.
-          const privacy = privacyByUser.get(row[3]) || { isPublic: false };
-          // Built from PROVIDER_COLUMNS so adding a provider column is a
-          // one-line change instead of a placeholder recount.
-          await db.query(
-            "INSERT INTO tokentracker_leaderboard_snapshots"
-            + " (" + insertColumns.join(", ") + ", generated_at)"
-            + " VALUES (" + insertPlaceholders + ", now())"
-            + " ON CONFLICT (period, from_day, to_day, user_id, device_id) DO UPDATE SET"
-            + " " + insertUpdates + ", generated_at = now()",
-            [row[0], row[1], row[2], row[3], row[4], rank, row[5], row[6], row[7],
-              row[8], row[9], row[10], row[11], row[12], row[13],
-              ...row.slice(14, 14 + PROVIDER_COLUMNS.length), privacy.isPublic],
-          );
-        }
-      }
-      // 清理陈旧行：零用量快照不留。账号行不再按设备行存在与否回收
-      // （站主 2026-12-13）：此前这段 cleanup 会把 refresh 边缘函数每小时
-      // 写的账号行删掉，榜单在「有账号行/没账号行」之间闪烁，且设备行
-      // （无价格表，成本≈0）与账号行并存时同账号出现三个互相矛盾的金额。
-      // 账号行现在恒存在；设备行由 refresh 的设备支路用同一价格路径重写，
-      // 或在本写器独占的实例上继续按设备拆行（成本退回 hourly 求和的旧行为）。
-      await db.query("DELETE FROM tokentracker_leaderboard_snapshots WHERE total_tokens = 0");
-      process.stdout.write("[local-backend] leaderboard snapshots refreshed (" + collected.length + " rows)\n");
     } catch (error) {
       process.stdout.write("[local-backend] leaderboard snapshot refresh failed: "
         + (error && error.message ? error.message : String(error)) + "\n");

@@ -20,12 +20,13 @@ test("tokentracker-account-hourly carries the per-bucket cost dimension", () => 
     "GroupedRow interface must declare total_cost_usd"
   );
   assert.ok(
-    hourlySource.includes("bucket.total_cost_usd += foldTraeRowCost("),
-    "hourly aggregation loop must accumulate total_cost_usd via foldTraeRowCost"
+    hourlySource.includes("bucket.total_cost_usd += sourceLower === \"trae\" || sourceLower === \"trae-cn\"")
+      && hourlySource.includes("componentCostForRow("),
+    "hourly aggregation loop must accumulate total_cost_usd via componentCostForRow"
   );
   assert.ok(
-    hourlySource.includes("const evidence = await fetchTraeEvidence(client, userId);"),
-    "handler must load the Trae cache-fold evidence before the bucket loop"
+    hourlySource.includes("const evidence = await fetchTraeEvidence(client, userId, epoch);"),
+    "handler must load the Trae cache-fold evidence inside consistent read"
   );
 });
 

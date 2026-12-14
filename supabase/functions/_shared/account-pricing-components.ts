@@ -438,3 +438,38 @@ export function componentCostForRow(
     deps,
   );
 }
+
+/** Read the monotonic accounting epoch (and optional read sequence) for cross-RPC consistency. */
+export async function fetchAccountingEpoch(
+  client: Client,
+  includeSeq = false,
+): Promise<{ epoch: string; read_seq: number }> {
+  const { data, error } = await client.database.rpc("leaderboard_read_version_token", {
+    p_include_seq: includeSeq,
+  });
+  if (error) throw new Error(error.message || "accounting version read failed");
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { epoch?: string | null; read_seq?: number | string | null }
+    | null;
+  const epoch = typeof row?.epoch === "string" && row.epoch.length > 0 ? row.epoch : "";
+  if (!epoch) throw new Error("missing accounting version epoch");
+  const readSeq = Number(row?.read_seq ?? 0);
+  return { epoch, read_seq: Number.isFinite(readSeq) ? readSeq : 0 };
+}
+
+/** Execute multi-RPC account reads inside a bounded consistent epoch check (P0-A). */
+export async function runConsistentAccountRead<T>(
+  client: Client,
+  load: (epoch: string) => Promise<T>,
+  maxAttempts = 3,
+): Promise<{ epoch: string; value: T }> {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const { epoch: before } = await fetchAccountingEpoch(client, false);
+    const value = await load(before);
+    const { epoch: after } = await fetchAccountingEpoch(client, false);
+    if (before === after) {
+      return { epoch: before, value };
+    }
+  }
+  throw new Error("accounting version changed across concurrent RPC reads");
+}

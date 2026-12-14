@@ -83,8 +83,10 @@ test("W5-R1: force_refresh bypasses throttle, executes real RPCs and never accum
   for (const rpc of ["leaderboard_usage_compact", "leaderboard_trae_pricing_components", "leaderboard_usage_compact_by_device"]) {
     assert.ok(rpcs.includes(rpc), `real refresh must call ${rpc}; got ${rpcs.join(",")}`);
   }
-  const writes = instance.control.requests({ table: "tokentracker_leaderboard_snapshots", method: "POST" });
-  assert.ok(writes.length >= 2, "must really write account and device snapshots");
+  const stagedWrites = instance.control.requests({ table: "tokentracker_leaderboard_snapshot_staging", method: "POST" });
+  const publishCalls = instance.control.requests({ rpc: "leaderboard_publish_snapshot_generation" });
+  assert.ok(stagedWrites.length >= 2, "must stage account and device snapshots before atomic publish");
+  assert.equal(publishCalls.length, 1, "must atomically commit staged snapshots once per period");
 
   const original = await instance.db.query(
     `SELECT estimated_cost_usd, total_tokens FROM public.tokentracker_leaderboard_snapshots

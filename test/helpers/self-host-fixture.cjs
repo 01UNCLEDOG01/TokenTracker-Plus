@@ -257,6 +257,7 @@ async function fixture(options={}) {
       "supabase/migrations/20261214140000_leaderboard_pricing_history.sql",
       "supabase/migrations/20261214150000_leaderboard_pricing_history_integration.sql",
       "supabase/migrations/20261214160000_leaderboard_cold_hot_close.sql",
+      "supabase/migrations/20261214180000_leaderboard_w7_reliability.sql",
     ];
     for(const file of files)await db.exec(await fs.readFile(path.join(root,file),"utf8"));
     await db.exec("GRANT USAGE ON SCHEMA public TO project_admin, service_role; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO project_admin; GRANT ALL ON ALL TABLES IN SCHEMA public TO project_admin;");

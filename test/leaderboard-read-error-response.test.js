@@ -54,6 +54,10 @@ function profileClient(failure) {
       return query({ data: { user_id: userId, rank: 1, leaderboard_public: true, leaderboard_anonymous: false }, error: null });
     },
     async rpc(name) {
+      if (name === "leaderboard_read_version_token") {
+        if (failure === "unknown") throw { toString() { assert.fail("Unknown errors must not be serialized"); } };
+        return { data: { epoch: "fixture-epoch", read_seq: 1 }, error: null };
+      }
       if (name === "user_badges_full") return failure === "badges"
         ? { data: null, error: { message: privateDetail } } : { data: [], error: null };
       if (name === "cloud_pro_badges") return { data: {}, error: null };

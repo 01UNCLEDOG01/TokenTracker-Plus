@@ -51,14 +51,31 @@ function loadEdge(endpoint, data, legacy = false) {
   const decoder = endpoint === "heatmap" ? "decodeHeatmapWire" : "decodeDailyWire";
   source += `\nexport { ${decoder} as decode };`;
   const code = transformSync(source, { loader: "ts", format: "cjs", target: "es2022" }).code;
+  const sharedSrc = fs.readFileSync(path.join(edgeDir, "_shared/account-pricing-components.ts"), "utf8");
+  const sharedCode = transformSync(sharedSrc, { loader: "ts", format: "cjs", target: "es2022" }).code;
+  const sharedMod = { exports: {} };
+  vm.runInNewContext(sharedCode, { module: sharedMod, exports: sharedMod.exports });
   const calls = [];
   const context = {
     module: { exports: {} }, exports: {}, Request, Response, URL, Headers,
     TextEncoder, TextDecoder, Uint8Array, atob, crypto: webcrypto,
+    require: (id) => {
+      if (id.includes("account-pricing-components")) return sharedMod.exports;
+      throw new Error("Unexpected require: " + id);
+    },
     Deno: { env: { get: (name) => ({ INSFORGE_BASE_URL: "https://test.invalid", INSFORGE_SERVICE_ROLE_KEY: "test-service-role", JWT_SECRET: "test-jwt-secret" })[name] } },
-    __createClient: () => ({ database: { rpc: async (name, args) => {
-      if (name === "cloud_account_access") return { data: { ok: true, available_from: null }, error: null };
-      calls.push({ name, args }); return { data, error: null }; } } }),
+    __createClient: () => ({ database: {
+      from: () => {
+        const q = { select: () => q, eq: () => q, in: () => q, order: () => q, range: async () => ({ data: [], error: null }) };
+        return q;
+      },
+      rpc: async (name, args) => {
+        if (name === "cloud_account_access") return { data: { ok: true, available_from: null }, error: null };
+        if (name === "leaderboard_read_version_token") return { data: { epoch: "wire-epoch", read_seq: 1 }, error: null };
+        if (name === "account_trae_pricing_components" || name === "account_reported_cost_components") return { data: [], error: null };
+        calls.push({ name, args }); return { data, error: null };
+      },
+    } }),
   };
   context.exports = context.module.exports;
   vm.runInNewContext(code, context);

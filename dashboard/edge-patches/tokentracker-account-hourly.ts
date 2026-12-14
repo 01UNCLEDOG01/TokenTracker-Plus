@@ -4,7 +4,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -874,11 +874,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1042,8 +1043,9 @@ async function fetchGroupedRows(
   trunc: "hour" | "day" | "month" | "none",
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<GroupedRow[]> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, trunc, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, trunc, tz, tzOffsetMinutes]);
   const cached = groupedRowsCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < GROUPED_ROWS_TTL_MS) return cached.rows;
   const existing = groupedRowsInFlight.get(cacheKey);
@@ -1199,26 +1201,32 @@ export default async function (req: Request): Promise<Response> {
   const rangeStart = start.toISOString();
   const rangeEnd = end.toISOString();
 
-  let rows: GroupedRow[];
+  let readBundle: {
+    rows: GroupedRow[];
+    evidence: TraeEvidenceState;
+    components: ReturnType<typeof componentsByKey>;
+    reported: ReturnType<typeof reportedCostsByKey>;
+  };
   try {
-    rows = await fetchGroupedRows(client, userId, requestedDeviceId, rangeStart, rangeEnd, "hour", tzCtx.timeZone, tzCtx.offsetMinutes);
+    ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
+      const rows = await fetchGroupedRows(client, userId, requestedDeviceId, rangeStart, rangeEnd, "hour", tzCtx.timeZone, tzCtx.offsetMinutes, epoch);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso: rangeStart, toIso: rangeEnd,
+        trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
+      }));
+      const reported = reportedCostsByKey((await fetchAccountReportedCosts(client, {
+        userId, deviceId: requestedDeviceId,
+        fromIso: rangeStart, toIso: rangeEnd,
+        trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
+      })).filter((row) => row.bucket.slice(0, 10) === day), true);
+      return { rows, evidence, components, reported };
+    }));
   } catch (e) {
     return json({ error: (e as Error).message }, 500);
   }
-
-  // Trae cache-fold evidence (same source as monthly): a failed read never
-  // fails the request — rows keep the ceiling cost.
-  const evidence = await fetchTraeEvidence(client, userId);
-  const components = componentsByKey(await fetchAccountPricingComponents(client, {
-    userId, deviceId: requestedDeviceId,
-    fromIso: rangeStart, toIso: rangeEnd,
-    trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
-  }));
-  const reported = reportedCostsByKey((await fetchAccountReportedCosts(client, {
-    userId, deviceId: requestedDeviceId,
-    fromIso: rangeStart, toIso: rangeEnd,
-    trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
-  })).filter((row) => row.bucket.slice(0, 10) === day), true);
+  const { rows, evidence, components, reported } = readBundle;
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(rows.filter((row) => row.bucket.slice(0, 10) === day)
     .map((row) => componentKey(row.bucket, row.source, row.model, row.pricing_tier)));

@@ -4,7 +4,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1056,11 +1056,12 @@ const evidenceInFlight = new Map<string, Promise<TraeEvidenceState>>();
 async function fetchTraeEvidence(
   client: ReturnType<typeof createClient>,
   userId: string,
+  epoch = "",
 ): Promise<TraeEvidenceState> {
   // The fold evidence is cached per account, so the key must carry the data
   // version as well: an upload that carries new evidence must be visible on
   // the very next read instead of waiting out the evidence TTL.
-  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${userId}`;
+  const evidenceKey = `${Number((globalThis as any)?.__ttAccountDataVersion || 0)}\0${epoch}\0${userId}`;
   const cached = evidenceCache.get(evidenceKey);
   if (cached && Date.now() - cached.fetchedAt < EVIDENCE_TTL_MS) return cached.value;
   const existing = evidenceInFlight.get(evidenceKey);
@@ -1195,8 +1196,9 @@ async function fetchCompactDims(
   rangeTo: string,
   tz: string | null,
   tzOffsetMinutes: number | null,
+  epoch = "",
 ): Promise<CompactDim[]> {
-  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes]);
   const cached = compactCache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.dims;
   const existing = compactInFlight.get(cacheKey);
@@ -1331,12 +1333,37 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   const rangeStart = startDate.toISOString();
   const rangeEnd = endDate.toISOString();
 
-  let dims: CompactDim[];
+  const reportedParams = {
+    userId, deviceId: requestedDeviceId, fromIso: rangeStart, toIso: rangeEnd,
+    trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
+  };
+  let readBundle: {
+    dims: CompactDim[];
+    evidence: TraeEvidenceState;
+    components: ReturnType<typeof componentsByDim>;
+    reported: ReturnType<typeof reportedCostsByKey>;
+  };
   try {
-    dims = await fetchCompactDims(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes);
-  } catch {
+    ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
+      const dims = await fetchCompactDims(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
+      const evidence = await fetchTraeEvidence(client, userId, epoch);
+      const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
+        userId,
+        deviceId: requestedDeviceId,
+        fromIso: rangeStart,
+        toIso: rangeEnd,
+        trunc: "day",
+        tz,
+        offsetMinutes: tzOffsetMinutes,
+      }), from, to));
+      const reported = reportedCostsByKey(
+        componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
+      return { dims, evidence, components, reported };
+    }));
+  } catch (_e) {
     return json({ error: "Failed to fetch model breakdown" }, 500);
   }
+  const { dims, evidence, components, reported } = readBundle;
 
   // The RPC bucketed each row to its local day (honoring tz / tz_offset_minutes)
   // and kept only the days in [from, to] — same inclusive semantics as the
@@ -1401,25 +1428,6 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   });
 
   const bySource = new Map<string, SourceAgg>();
-  // TRAE rows fold with the uploaded evidence pools (owner report 2026-11-15:
-  // the ceiling-priced trae-cn share was $6,003 of a $10,292 account total).
-  // Missing evidence keeps the ceiling — never fail the request over it.
-  const evidence = await fetchTraeEvidence(client, userId);
-  const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
-    userId,
-    deviceId: requestedDeviceId,
-    fromIso: rangeStart,
-    toIso: rangeEnd,
-    trunc: "day",
-    tz,
-    offsetMinutes: tzOffsetMinutes,
-  }), from, to));
-  const reportedParams = {
-    userId, deviceId: requestedDeviceId, fromIso: rangeStart, toIso: rangeEnd,
-    trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
-  };
-  const reported = reportedCostsByKey(
-    componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
   const deps = { computeRowCost, getRowPricing };
   const mainKeys = new Set(filtered.map((row) => componentKey("", row.source, row.model, row.pricing_tier)));
   assertComponentsCovered(mainKeys, components, false);

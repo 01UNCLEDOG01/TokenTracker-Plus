@@ -230,6 +230,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // revisions, preserve loss evidence, wire user erasure, and emit reported
     // token breakdown for bidirectional coverage gating.
     {id:"48-leaderboard-cold-hot-close",sql:read("migrations/20261214160000_leaderboard-cold-hot-close.sql")},
+    // W7: striped monotonic epoch + read version validation (P0-A), atomic
+    // staging/publish RPC (P0-B), self-host canonical + cluster pricing parity
+    // (L02), per-user revision/loss isolation, per-key archive proof, and
+    // erase/reset concurrency locks.
+    {id:"49-leaderboard-w7-reliability",sql:read("migrations/20261214180000_leaderboard-w7-reliability.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

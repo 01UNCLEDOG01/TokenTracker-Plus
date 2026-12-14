@@ -34,13 +34,20 @@ async function fixture(options = {}) {
   const context = vm.createContext({ module, exports: module.exports, Request, Response, Headers, URL,
     TextEncoder, TextDecoder, Uint8Array, CompressionStream: compression, crypto: webcrypto, atob,
     Deno: { env: { get: name => ({ JWT_SECRET: secret, INSFORGE_BASE_URL: "https://fixture.invalid", INSFORGE_SERVICE_ROLE_KEY: "fixture-admin" })[name] } },
-    __fixtureClient: { database: { rpc: async name => {
-      if (name === "cloud_account_access") return { data: { ok: true, available_from: null }, error: null };
-      assert.equal(name, "account_model_breakdown_wire");
-      if (options.error) return { data: null, error: { message: options.error } };
-      return { data: { source_names: ["codex"], model_names: models, pricing_tiers: [""],
-        dims: models.map((_, i) => [0, i, 0, 300, 100, 200, 0, 0, 0]) }, error: null };
-    } } } });
+    __fixtureClient: { database: {
+      from: () => {
+        const q = { select: () => q, eq: () => q, in: () => q, order: () => q, range: async () => ({ data: [], error: null }) };
+        return q;
+      },
+      rpc: async name => {
+        if (name === "cloud_account_access") return { data: { ok: true, available_from: null }, error: null };
+        if (name === "leaderboard_read_version_token") return { data: { epoch: "fixture-epoch", read_seq: 1 }, error: null };
+        if (name === "account_trae_pricing_components" || name === "account_reported_cost_components") return { data: [], error: null };
+        assert.equal(name, "account_model_breakdown_wire");
+        if (options.error) return { data: null, error: { message: options.error } };
+        return { data: { source_names: ["codex"], model_names: models, pricing_tiers: [""],
+          dims: models.map((_, i) => [0, i, 0, 300, 100, 200, 0, 0, 0]) }, error: null };
+      } } } });
   vm.runInContext(output.outputFiles[0].text, context);
   return module.exports;
 }
