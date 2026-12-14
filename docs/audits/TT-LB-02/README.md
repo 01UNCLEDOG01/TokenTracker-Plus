@@ -50,8 +50,8 @@
 | W7 | 集成可靠性治理与全门禁 | Business 已审（`f6098646`） | [34 W7 验收证据](./34-W7-reliability-evidence.md) |
 | W7-CLOSE | 最终并发事务收口与全门禁 | Business 已审（`cbd4d3c7` / `812bda4e`） | [35 W7-CLOSE 验收证据](./35-W7-close-evidence.md) |
 | W8 | PG17 并发、触发器精度、自托管对账、只读/M01 治理 | Business 已验收（`75be4a87c` / `44474595e`） | [36 W8 最终验证](./36-W8-final-verification.md) |
-| W9-PRE | `--pg-url` 工具、PG17 演练、`hgnaqiskhcwpehbjqcer` 生产只读全量重放、十一步维护清单 | **W9 CUTOVER READY — AWAITING OWNER APPROVAL**（`fbd017f52`） | [37 W9-PRE 上线前准备](./37-W9-pre-cutover-readiness.md) |
-| W9 | 切流维护窗口执行、生产只读采点与结项 | 待 Business/站主最终授权 | — |
+| W9-PRE | `--pg-url` 工具、PG17 演练、`hgnaqiskhcwpehbjqcer` 生产只读全量重放、十一步维护清单 | Business 已验收（`fbd017f52` / `b8061750c`） | [37 W9-PRE 上线前准备](./37-W9-pre-cutover-readiness.md) |
+| W9 | 切流维护窗口 Step A–J 执行、生产终态对账、`jobid=2` 定时实测与合入主线 | **W9 PRODUCTION CUTOVER ACCEPTANCE READY**（`8b04ef032`） | [38 W9 正式生产切流与最终验收](./38-W9-production-cutover.md) |
 
 ## 附属记录
 
@@ -60,7 +60,7 @@
 
 ## 当前状态
 
-**W9 CUTOVER READY — AWAITING OWNER APPROVAL**（代码冻结保持已审 `fbd017f5206982c19af2b4e093d12c31bae8123c`）。已通过合法只读会话核实生产项目为 `hgnaqiskhcwpehbjqcer`（`tokentracker-plus`，PG `17.12.0.002`，与客户端配置一致；纠偏前序误记 `nxyiyzggscxcihjnqejk`），实测 `39` 行账本零漂移、M01 实体全过、`jobid=3` 待退役；全量生产数据在本机离线 WASM PostgreSQL 重放后，榜单三周期与账号接口实现 `0` Token / `$0.00` 美分差闭合，本机与云端差额、原始 vs 规范差额及独立 TRAE CN 账单/积分全部核清，真实数据仅留本机 `.ci-logs/w9-private/`，且明确列出切流 Step 6.5 (`leaderboard_rollup_daily_replace_v2`) 与 `canonical_empty` 门禁待批事项，详见 [37-W9-pre-cutover-readiness.md](./37-W9-pre-cutover-readiness.md)。未推 `main`、未部署生产、未改版本、未打包。
+**W9 PRODUCTION CUTOVER ACCEPTANCE READY**（代码冻结 `8b04ef032279b9470413802563c013fdaf71058a`）。已完成现役生产项目 `hgnaqiskhcwpehbjqcer` 维护窗口 Step A–J 全流程切流（含备份与隔离恢复、`jobid=2` 暂停/恢复、废弃 `jobid=3` 可逆停用、`M01` `36..38` 账本补偿、逐步安装 `step 39..51` 共 `55` 行账本、Step 6.5 `18` 批 rollup 同步、正式历史重建 `540/540` 天 `incomplete=0`、全量 `25` Edge 函数部署、Step I 生产多维只读对账与 `2026-12-14T21:23Z` 真实定时 `jobid=2 runid=184` HTTP `200` 实测），详见证据档案 [38-W9-production-cutover.md](./38-W9-production-cutover.md)。正在正常合入最新 `main`（无 force-push）；桌面端正式版本号变更、安装包构建及 GitHub Release 仍待站主统一裁定。
 
 前序阶段：W7（代码 `f60986463f80ef4745f15c399bc860910f372f8b`，文档 `aec946abaec233123259b7b69fbd1feb34586338`）及 W6-CLOSE（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`）已由 Business 审查通过。
 
