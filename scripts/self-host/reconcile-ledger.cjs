@@ -21,6 +21,7 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const manifest = require("./manifest.cjs");
 const { adaptSqlForSupabase } = require("../supabase/build-migrations.cjs");
+const { openRemoteCliDb } = require("./remote-db-adapter.cjs");
 
 const LEGACY_OUT_OF_BAND_IDS = [
   "36-trae-cn-bill-credits",
@@ -375,6 +376,7 @@ function parseCliArgs(argv) {
   return {
     dir: arg("--dir"),
     pgUrl: arg("--pg-url") || process.env.TT_PG_URL || null,
+    remote: arg("--remote"),
     track: arg("--track") || "auto",
     allowKnownPreW4Drift: argv.includes("--allow-known-pre-w4-drift"),
     apply: argv.includes("--apply"),
@@ -383,14 +385,17 @@ function parseCliArgs(argv) {
 
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
-  if ((!opts.dir && !opts.pgUrl) || (opts.dir && opts.pgUrl)) {
+  const targetModes = [opts.dir, opts.pgUrl, opts.remote].filter(Boolean);
+  if (targetModes.length !== 1) {
     throw new Error(
-      "Usage: node scripts/self-host/reconcile-ledger.cjs (--dir <pglite-dir> | --pg-url <dsn>) [--track auto|hosted|self-host] [--allow-known-pre-w4-drift] [--apply]",
+      "Usage: node scripts/self-host/reconcile-ledger.cjs (--dir <pglite-dir> | --pg-url <dsn> | --remote <project-ref>) [--track auto|hosted|self-host] [--allow-known-pre-w4-drift] [--apply]",
     );
   }
   let db;
   if (opts.pgUrl) {
     db = await openPgAdapter(opts.pgUrl);
+  } else if (opts.remote) {
+    db = openRemoteCliDb(opts.remote);
   } else {
     if (!fs.existsSync(opts.dir)) {
       throw new Error(`missing --dir: ${opts.dir}`);

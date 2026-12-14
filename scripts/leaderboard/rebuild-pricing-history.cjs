@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const { openRemoteCliDb } = require("../self-host/remote-db-adapter.cjs");
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -82,7 +83,10 @@ function readJsonStrict(filePath, label) {
   }
 }
 
-async function openTargetDb({ dir, pgUrl }) {
+async function openTargetDb({ dir, pgUrl, remote }) {
+  if (remote) {
+    return openRemoteCliDb(remote);
+  }
   if (pgUrl) {
     let Client;
     try {
@@ -120,39 +124,97 @@ async function openTargetDb({ dir, pgUrl }) {
 }
 
 async function verifyRangeCoverage(db, fromDay, toDay) {
-  const meta = (await db.query(`
+  const row = (await db.query(`
+    WITH expected_days AS (
+      SELECT d::date AS day
+      FROM generate_series($1::date, ($2::date - interval '1 day')::date, interval '1 day') AS d
+    ),
+    daily_agg AS (
+      SELECT
+        day,
+        count(*)::int AS daily_rows,
+        COALESCE(SUM(total_tokens), 0)::bigint AS daily_tokens,
+        count(*) FILTER (WHERE coverage_status IS DISTINCT FROM 'complete')::int AS daily_incomplete_rows
+      FROM public.tokentracker_leaderboard_pricing_daily_v1
+      WHERE day >= $1::date AND day < $2::date
+      GROUP BY day
+    ),
+    canonical_agg AS (
+      SELECT
+        (hour_start AT TIME ZONE 'UTC')::date AS day,
+        count(*)::int AS canonical_rows
+      FROM public.leaderboard_canonical_hourly(
+        ($1::text || 'T00:00:00Z')::timestamptz,
+        ($2::text || 'T00:00:00Z')::timestamptz,
+        '00000000-0000-0000-0000-000000000000'::uuid,
+        'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid
+      )
+      GROUP BY 1
+    ),
+    audited AS (
+      SELECT
+        e.day,
+        m.coverage_status,
+        COALESCE(m.row_count, 0)::int AS meta_row_count,
+        COALESCE(da.daily_rows, 0)::int AS daily_rows,
+        COALESCE(da.daily_tokens, 0)::bigint AS daily_tokens,
+        COALESCE(da.daily_incomplete_rows, 0)::int AS daily_incomplete_rows,
+        COALESCE(ca.canonical_rows, 0)::int AS canonical_rows
+      FROM expected_days e
+      LEFT JOIN public.tokentracker_leaderboard_pricing_meta_v1 m ON m.day = e.day
+      LEFT JOIN daily_agg da ON da.day = e.day
+      LEFT JOIN canonical_agg ca ON ca.day = e.day
+    )
     SELECT
-      count(*)::int AS meta_days,
-      count(*) FILTER (WHERE coverage_status = 'complete')::int AS complete_days,
-      count(*) FILTER (WHERE coverage_status <> 'complete')::int AS incomplete_days,
-      COALESCE(SUM(row_count), 0)::bigint AS meta_row_sum
-    FROM public.tokentracker_leaderboard_pricing_meta_v1
-    WHERE day >= $1::date AND day < $2::date
-  `, [fromDay, toDay])).rows[0];
-  const daily = (await db.query(`
-    SELECT
-      count(*)::int AS daily_rows,
-      COALESCE(SUM(total_tokens), 0)::bigint AS daily_tokens,
-      count(*) FILTER (WHERE coverage_status <> 'complete')::int AS daily_incomplete_rows
-    FROM public.tokentracker_leaderboard_pricing_daily_v1
-    WHERE day >= $1::date AND day < $2::date
+      count(*)::int AS expected_days,
+      count(*) FILTER (WHERE coverage_status IS NOT NULL)::int AS meta_days,
+      count(*) FILTER (WHERE coverage_status = 'complete' AND daily_rows > 0 AND daily_incomplete_rows = 0)::int AS complete_days,
+      count(*) FILTER (
+        WHERE coverage_status = 'canonical_empty'
+          AND meta_row_count = 0
+          AND daily_rows = 0
+          AND canonical_rows = 0
+      )::int AS canonical_empty_days,
+      count(*) FILTER (
+        WHERE NOT COALESCE(
+          (coverage_status = 'complete' AND daily_rows > 0 AND daily_incomplete_rows = 0)
+          OR (coverage_status = 'canonical_empty' AND meta_row_count = 0 AND daily_rows = 0 AND canonical_rows = 0),
+          false
+        )
+      )::int AS incomplete_days,
+      count(*) FILTER (WHERE coverage_status IS NULL)::int AS missing_meta_days,
+      count(*) FILTER (
+        WHERE coverage_status = 'canonical_empty'
+          AND (meta_row_count <> 0 OR daily_rows <> 0 OR canonical_rows <> 0)
+      )::int AS spoofed_empty_days,
+      COALESCE(SUM(meta_row_count), 0)::bigint AS meta_row_sum,
+      COALESCE(SUM(daily_rows), 0)::int AS daily_rows,
+      COALESCE(SUM(daily_tokens), 0)::bigint AS daily_tokens,
+      COALESCE(SUM(daily_incomplete_rows), 0)::int AS daily_incomplete_rows
+    FROM audited
   `, [fromDay, toDay])).rows[0];
   return {
-    meta_days: Number(meta?.meta_days || 0),
-    complete_days: Number(meta?.complete_days || 0),
-    incomplete_days: Number(meta?.incomplete_days || 0),
-    meta_row_sum: Number(meta?.meta_row_sum || 0),
-    daily_rows: Number(daily?.daily_rows || 0),
-    daily_tokens: Number(daily?.daily_tokens || 0),
-    daily_incomplete_rows: Number(daily?.daily_incomplete_rows || 0),
+    expected_days: Number(row?.expected_days || 0),
+    meta_days: Number(row?.meta_days || 0),
+    complete_days: Number(row?.complete_days || 0),
+    canonical_empty_days: Number(row?.canonical_empty_days || 0),
+    incomplete_days: Number(row?.incomplete_days || 0),
+    missing_meta_days: Number(row?.missing_meta_days || 0),
+    spoofed_empty_days: Number(row?.spoofed_empty_days || 0),
+    meta_row_sum: Number(row?.meta_row_sum || 0),
+    daily_rows: Number(row?.daily_rows || 0),
+    daily_tokens: Number(row?.daily_tokens || 0),
+    daily_incomplete_rows: Number(row?.daily_incomplete_rows || 0),
   };
 }
 
 async function main() {
   const dir = arg("--dir");
   const pgUrl = arg("--pg-url") || process.env.TT_PG_URL || null;
-  if ((!dir && !pgUrl) || (dir && pgUrl)) {
-    throw new Error("Specify exactly one of --dir <pglite-dir> or --pg-url <dsn>");
+  const remote = arg("--remote");
+  const modes = [dir, pgUrl, remote].filter(Boolean);
+  if (modes.length !== 1) {
+    throw new Error("Specify exactly one of --dir <pglite-dir>, --pg-url <dsn>, or --remote <project-ref>");
   }
   if (dir && !fs.existsSync(dir)) {
     throw new Error(`invalid or missing --dir: ${dir}`);
@@ -160,7 +222,7 @@ async function main() {
   const explicitStateDir = arg("--state-dir");
   const stateDir = explicitStateDir
     ? path.resolve(explicitStateDir)
-    : (dir ? path.resolve(dir) : path.join(os.tmpdir(), `tt-pricing-rebuild-${targetFingerprint(pgUrl)}`));
+    : (dir ? path.resolve(dir) : path.join(os.tmpdir(), `tt-pricing-rebuild-${targetFingerprint(remote || pgUrl)}`));
   fs.mkdirSync(stateDir, { recursive: true });
 
   const rollback = process.argv.includes("--rollback");
@@ -190,7 +252,7 @@ async function main() {
       throw new Error("rebuild backup checksum mismatch");
     }
 
-    const db = await openTargetDb({ dir, pgUrl });
+    const db = await openTargetDb({ dir, pgUrl, remote });
     try {
       await db.query("BEGIN");
       try {
@@ -210,16 +272,28 @@ async function main() {
             [JSON.stringify(backup.meta)],
           );
         }
-        const restoredRows = Number((await db.query(
-          "SELECT count(*)::int AS n FROM public.tokentracker_leaderboard_pricing_daily_v1 WHERE day >= $1 AND day < $2",
-          [bFrom, bTo],
-        )).rows[0].n);
-        const restoredMeta = Number((await db.query(
-          "SELECT count(*)::int AS n FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day >= $1 AND day < $2",
-          [bFrom, bTo],
-        )).rows[0].n);
-        if (restoredRows !== backup.rows.length || restoredMeta !== backup.meta.length) {
-          throw new Error(`rollback row count mismatch (daily ${restoredRows}!=${backup.rows.length}, meta ${restoredMeta}!=${backup.meta.length})`);
+        if (db.mode === "remote") {
+          await db.query(`
+            DO $rb$ DECLARE v_r int; v_m int; BEGIN
+              SELECT count(*)::int INTO v_r FROM public.tokentracker_leaderboard_pricing_daily_v1 WHERE day >= $1::date AND day < $2::date;
+              SELECT count(*)::int INTO v_m FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day >= $1::date AND day < $2::date;
+              IF v_r <> $3 OR v_m <> $4 THEN
+                RAISE EXCEPTION 'rollback row count mismatch (daily %!=%, meta %!=%)', v_r, $3, v_m, $4;
+              END IF;
+            END $rb$
+          `, [bFrom, bTo, backup.rows.length, backup.meta.length]);
+        } else {
+          const restoredRows = Number((await db.query(
+            "SELECT count(*)::int AS n FROM public.tokentracker_leaderboard_pricing_daily_v1 WHERE day >= $1 AND day < $2",
+            [bFrom, bTo],
+          )).rows[0].n);
+          const restoredMeta = Number((await db.query(
+            "SELECT count(*)::int AS n FROM public.tokentracker_leaderboard_pricing_meta_v1 WHERE day >= $1 AND day < $2",
+            [bFrom, bTo],
+          )).rows[0].n);
+          if (restoredRows !== backup.rows.length || restoredMeta !== backup.meta.length) {
+            throw new Error(`rollback row count mismatch (daily ${restoredRows}!=${backup.rows.length}, meta ${restoredMeta}!=${backup.meta.length})`);
+          }
         }
         await db.query("COMMIT");
       } catch (txErr) {
@@ -249,7 +323,7 @@ async function main() {
     ? positiveInt(arg("--stop-after-batches"), "--stop-after-batches")
     : null;
 
-  const db = await openTargetDb({ dir, pgUrl });
+  const db = await openTargetDb({ dir, pgUrl, remote });
   try {
     const schemaCheck = (await db.query(`SELECT
       to_regclass('public.tokentracker_leaderboard_pricing_daily_v1') IS NOT NULL AS has_daily,

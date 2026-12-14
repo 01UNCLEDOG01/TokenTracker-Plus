@@ -1,0 +1,155 @@
+"use strict";
+
+// Sanctioned Supabase CLI remote database adapter (--remote <project-ref>).
+// Uses the user's already-authenticated Supabase CLI session via `supabase db query`
+// without reading OS credential vaults or passing plaintext tokens.
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { createHash, randomBytes } = require("node:crypto");
+const { spawnSync } = require("node:child_process");
+
+function resolveSupabaseBin() {
+  const candidates = [];
+  if (process.env.SUPABASE_BIN) candidates.push(process.env.SUPABASE_BIN);
+  const cmdName = process.platform === "win32" ? "supabase.exe" : "supabase";
+  candidates.push(cmdName);
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+    const npxRoot = path.join(process.env.LOCALAPPDATA, "npm-cache", "_npx");
+    if (fs.existsSync(npxRoot)) {
+      for (const dir of fs.readdirSync(npxRoot)) {
+        candidates.push(
+          path.join(npxRoot, dir, "node_modules", "@supabase", "cli-windows-x64", "bin", "supabase.exe"),
+        );
+      }
+    }
+  }
+  for (const bin of candidates) {
+    if (bin !== cmdName && !fs.existsSync(bin)) continue;
+    const res = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 10000 });
+    if (res.status === 0 && /^3\./.test((res.stdout || "").trim())) {
+      return bin;
+    }
+  }
+  throw new Error("Supabase CLI 3.x binary not found; install or set SUPABASE_BIN");
+}
+
+function dollarQuote(str) {
+  let tag = `tt_${randomBytes(4).toString("hex")}`;
+  while (str.includes(`$${tag}$`)) {
+    tag = `tt_${randomBytes(4).toString("hex")}`;
+  }
+  return `$${tag}$${str}$${tag}$`;
+}
+
+function formatLiteral(value) {
+  if (value === null || value === undefined) return "NULL";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error(`Non-finite numeric parameter: ${value}`);
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "'{}'";
+    return `ARRAY[${value.map(formatLiteral).join(",")}]`;
+  }
+  if (typeof value === "object") {
+    return `${dollarQuote(JSON.stringify(value))}::jsonb`;
+  }
+  return dollarQuote(String(value));
+}
+
+function bindSql(sql, params = []) {
+  if (!params || params.length === 0) return sql;
+  return sql.replace(/\$(\d+)\b/g, (full, idxRaw) => {
+    const idx = Number(idxRaw) - 1;
+    if (idx < 0 || idx >= params.length) {
+      throw new Error(`Missing SQL bind parameter ${full}`);
+    }
+    return formatLiteral(params[idx]);
+  });
+}
+
+function openRemoteCliDb(remoteRef) {
+  if (!/^[a-z0-9]{15,32}$/i.test(String(remoteRef || "").trim())) {
+    throw new Error(`Invalid Supabase project ref: ${remoteRef}`);
+  }
+  const ref = String(remoteRef).trim();
+  const bin = resolveSupabaseBin();
+  const fingerprint = createHash("sha256").update(`supabase:${ref}`).digest("hex").slice(0, 16);
+
+  function execRaw(sqlText, { readOnly = false } = {}) {
+    const tmpFile = path.join(os.tmpdir(), `tt-supa-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}.sql`);
+    fs.writeFileSync(tmpFile, sqlText, "utf8");
+    try {
+      const args = ["db", "query", `--remote=${ref}`, readOnly ? "--read-only" : "--yes", "-o", "json", "-f", tmpFile];
+      const res = spawnSync(bin, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 120000 });
+      if (res.status !== 0) {
+        throw new Error(`Supabase remote query failed (${res.status}): ${res.stderr || res.stdout}`);
+      }
+      const parsed = JSON.parse(res.stdout || "{}");
+      return { rows: Array.isArray(parsed.rows) ? parsed.rows : [] };
+    } finally {
+      fs.rmSync(tmpFile, { force: true });
+    }
+  }
+
+  let bufferedWrites = null;
+
+  const adapter = {
+    mode: "remote",
+    remoteRef: ref,
+    fingerprint,
+    async query(sql, params = []) {
+      const trimmed = sql.trim().replace(/;+\s*$/, "");
+      const upper = trimmed.toUpperCase();
+      if (upper === "BEGIN") {
+        bufferedWrites = [];
+        return { rows: [] };
+      }
+      if (upper === "ROLLBACK") {
+        bufferedWrites = null;
+        return { rows: [] };
+      }
+      if (upper === "COMMIT") {
+        const stmts = bufferedWrites || [];
+        bufferedWrites = null;
+        if (stmts.length === 0) return { rows: [] };
+        return execRaw(`BEGIN;\n${stmts.join(";\n")};\nCOMMIT;`, { readOnly: false });
+      }
+      const bound = bindSql(trimmed, params);
+      if (bufferedWrites !== null && /^(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|DO)\b/i.test(trimmed)) {
+        bufferedWrites.push(bound);
+        return { rows: [] };
+      }
+      const isSelectOnly = /^(SELECT|WITH)\b/i.test(trimmed)
+        && !/\b(leaderboard_pricing_daily_rebuild_v1|leaderboard_rollup_daily_replace_v2)\b/i.test(trimmed);
+      return execRaw(bound, { readOnly: isSelectOnly });
+    },
+    async transaction(fn) {
+      bufferedWrites = [];
+      try {
+        const result = await fn(adapter);
+        const stmts = bufferedWrites || [];
+        bufferedWrites = null;
+        if (stmts.length > 0) {
+          execRaw(`BEGIN;\n${stmts.join(";\n")};\nCOMMIT;`, { readOnly: false });
+        }
+        return result;
+      } catch (err) {
+        bufferedWrites = null;
+        throw err;
+      }
+    },
+    async close() {},
+  };
+  return adapter;
+}
+
+module.exports = {
+  resolveSupabaseBin,
+  formatLiteral,
+  bindSql,
+  openRemoteCliDb,
+};
