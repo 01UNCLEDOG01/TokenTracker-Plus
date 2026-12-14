@@ -269,6 +269,76 @@ test("R06: two users and two editions keep evidence and amounts isolated", async
   assert.notEqual(Number(a.data.totals.total_cost_usd), Number(b.data.totals.total_cost_usd));
 });
 
+test("W6-A0: leaderboard refresh prices reported + unreported rows separately", async () => {
+  await instance.installRefreshSchema();
+  const { owner, device } = await seed();
+  const second = await issueDevice(owner, "w6a0-second");
+  const today = new Date().toISOString().slice(0, 10);
+  const hour = `${today}T14:00:00Z`;
+  const insert = (deviceId, reported) => instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,$3,'grok','grok-4',1000000,0,0,0,0,1000000,1000000,1,$4,0,0,0)`,
+    [owner, deviceId, hour, reported]);
+  await insert(device, 1.25);
+  await insert(second, 0);
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
+     ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
+  const refresh = await instance.request("tokentracker-leaderboard-refresh",
+    { period: "week", force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+  assert.equal(refresh.response.status, 200, JSON.stringify(refresh.data));
+  const profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
+    { period: "week", user_id: owner });
+  assert.equal(profile.response.status, 200, JSON.stringify(profile.data));
+  assert.ok(Math.abs(Number(profile.data.totals.estimated_cost_usd) - 4.25) < 0.01,
+    `leaderboard detail ${profile.data.totals.estimated_cost_usd} != 4.25`);
+  const snapshots = (await instance.db.query(
+    `SELECT device_id,estimated_cost_usd FROM public.tokentracker_leaderboard_snapshots
+     WHERE user_id=$1 AND period='week' ORDER BY device_id`, [owner])).rows;
+  const account = snapshots.find((row) => !row.device_id);
+  const devices = snapshots.filter((row) => row.device_id);
+  assert.ok(account, JSON.stringify(snapshots));
+  assert.ok(Math.abs(Number(account.estimated_cost_usd) - 4.25) < 0.01,
+    `leaderboard account snapshot ${account.estimated_cost_usd} != 4.25`);
+  assert.equal(devices.length, 2, JSON.stringify(snapshots));
+  const amounts = devices.map((row) => Number(row.estimated_cost_usd)).sort((a, b) => a - b);
+  assert.ok(Math.abs(amounts[0] - 1.25) < 0.01, `reported device ${amounts[0]} != 1.25`);
+  assert.ok(Math.abs(amounts[1] - 3) < 0.01, `estimated device ${amounts[1]} != 3`);
+});
+
+test("W6-H13: week, month and total refresh all expose the same public detail amount", async () => {
+  await instance.installRefreshSchema();
+  const { owner, device } = await seed();
+  const second = await issueDevice(owner, "w6h13-second");
+  const today = new Date().toISOString().slice(0, 10);
+  const hour = `${today}T14:00:00Z`;
+  const insert = (deviceId, reported) => instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,$3,'grok','grok-4',1000000,0,0,0,0,1000000,1000000,1,$4,0,0,0)`,
+    [owner, deviceId, hour, reported]);
+  await insert(device, 1.25);
+  await insert(second, 0);
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
+     ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
+  for (const period of ["week", "month", "total"]) {
+    const refresh = await instance.request("tokentracker-leaderboard-refresh",
+      { period, force_refresh: true }, instance.env.INSFORGE_SERVICE_ROLE_KEY);
+    assert.equal(refresh.response.status, 200, `${period}: ${JSON.stringify(refresh.data)}`);
+    const profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
+      { period, user_id: owner });
+    assert.equal(profile.response.status, 200, `${period}: ${JSON.stringify(profile.data)}`);
+    assert.ok(Math.abs(Number(profile.data.totals.estimated_cost_usd) - 4.25) < 0.01,
+      `${period} detail ${profile.data.totals.estimated_cost_usd} != 4.25`);
+  }
+});
+
 test("R04 RED/GREEN: mixed reported and unreported rows in one authoritative dim", async () => {
   const { owner, device, dates } = await seed();
   const hour = `${dates.from}T14:00:00Z`;

@@ -4,7 +4,7 @@
  * 接受 POST，可选 body: { period: "week"|"month"|"total" }，不传则刷新全部三个。
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
-import { readTraeEvidenceRowsForUsers } from "../_shared/account-pricing-components.ts";
+import { readTraeEvidenceRowsForUsers, reportedCostForRow, type ReportedCostRow } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1081,6 +1081,35 @@ function buildEvidenceState(rows: Array<{ user_id: string; edition: string; mode
   return byUser;
 }
 
+async function fetchReportedCosts(
+  client: any,
+  period: string,
+  rangeStart: string,
+  rangeEnd: string,
+): Promise<ReportedCostRow[]> {
+  const rows: ReportedCostRow[] = [];
+  if (period === "total") {
+    for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
+      const batch = await Promise.all(
+        TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
+          client.database.rpc("leaderboard_reported_cost_components", {
+            p_from: rangeStart, p_to: rangeEnd, p_user_from: from, p_user_to: to,
+          })),
+      );
+      const failed = batch.find((x: any) => x.error);
+      if (failed?.error) throw new Error(failed.error.message);
+      for (const result of batch) if (Array.isArray(result.data)) rows.push(...result.data);
+    }
+  } else {
+    const result = await client.database.rpc("leaderboard_reported_cost_components", {
+      p_from: rangeStart, p_to: rangeEnd,
+    });
+    if (result.error) throw new Error(result.error.message);
+    if (Array.isArray(result.data)) rows.push(...result.data);
+  }
+  return rows;
+}
+
 async function fetchTraeEvidence(
   client: { database: { from: (table: string) => any } },
   userIds: string[],
@@ -1095,6 +1124,41 @@ function pricingComponentKeys(row: { user_id: string; source: string; model: str
     account: `${row.user_id}|${row.source}|${row.model}|${tier}`,
     device: deviceId ? `${row.user_id}|${deviceId}|${row.source}|${row.model}|${tier}` : null,
   };
+}
+
+function buildReportedCostMaps(rows: ReportedCostRow[]) {
+  const account = new Map<string, ReportedCostRow>();
+  const device = new Map<string, ReportedCostRow>();
+  for (const row of rows as any[]) {
+    const keys = pricingComponentKeys(row);
+    const existing = account.get(keys.account);
+    if (!existing) account.set(keys.account, { ...row });
+    else {
+      existing.reported_cost_usd = Number(existing.reported_cost_usd || 0) + Number(row.reported_cost_usd || 0);
+      for (const column of [
+        "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
+        "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
+        "unreported_reasoning_output_tokens",
+      ] as const) {
+        (existing as any)[column] = Number(existing[column] || 0) + Number(row[column] || 0);
+      }
+    }
+    if (keys.device) {
+      const deviceExisting = device.get(keys.device);
+      if (!deviceExisting) device.set(keys.device, { ...row });
+      else {
+        deviceExisting.reported_cost_usd = Number(deviceExisting.reported_cost_usd || 0) + Number(row.reported_cost_usd || 0);
+        for (const column of [
+          "unreported_total_tokens", "unreported_input_tokens", "unreported_output_tokens",
+          "unreported_cached_input_tokens", "unreported_cache_creation_input_tokens",
+          "unreported_reasoning_output_tokens",
+        ] as const) {
+          (deviceExisting as any)[column] = Number(deviceExisting[column] || 0) + Number(row[column] || 0);
+        }
+      }
+    }
+  }
+  return { account, device };
 }
 
 function buildComponentCostMaps(
@@ -1746,6 +1810,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     // failure degrades to the conservative (no-fold) estimate and is logged.
     let evidenceByUser = new Map<string, TraeEvidenceState>();
     let componentCosts = { account: new Map<string, ComponentCoverage>(), device: new Map<string, ComponentCoverage>() };
+    let reportedCosts = { account: new Map<string, ReportedCostRow>(), device: new Map<string, ReportedCostRow>() };
     let traeEvidenceError: string | null = null;
     let traeMissingComponents = 0;
     try {
@@ -1803,6 +1868,22 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       return json({ error: (componentErr as Error).message, stage: "trae_pricing_components" }, 500);
     }
 
+    try {
+      reportedCosts = buildReportedCostMaps(
+        await fetchReportedCosts(client, period, rangeStart, rangeEnd));
+    } catch (reportedErr) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        stage: "leaderboard_reported_cost_components",
+        error: (reportedErr as Error).message,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({ error: (reportedErr as Error).message, stage: "leaderboard_reported_cost_components" }, 500);
+    }
+
     const aggMap = new Map<string, UserAgg>();
     const seenAccountComponents = new Set<string>();
     for (const row of grouped) {
@@ -1825,9 +1906,13 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       if (isTrae && (!component || !coverageMatches(row, component))) {
         traeMissingComponents += 1;
       }
+      const reportedEntry = reportedCosts.account.get(componentKey);
+      const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(String(row.source || "").toLowerCase());
       agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
         ? component.cost
-        : computeRowCost(row);
+        : authoritative && reportedEntry
+          ? reportedCostForRow(row, reportedEntry, { computeRowCost, getRowPricing })
+          : computeRowCost(row);
     }
     for (const blockedUserId of BLOCKED_LEADERBOARD_USER_IDS) {
       aggMap.delete(blockedUserId);
@@ -2236,9 +2321,13 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         if (isTrae && (!component || !coverageMatches(row, component))) {
           traeMissingComponents += 1;
         }
+        const reportedEntry = componentKey ? reportedCosts.device.get(componentKey) : undefined;
+        const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(String(row.source || "").toLowerCase());
         entry.agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
           ? component.cost
-          : computeRowCost(row);
+          : authoritative && reportedEntry
+            ? reportedCostForRow(row, reportedEntry, { computeRowCost, getRowPricing })
+            : computeRowCost(row);
       }
 
       const deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {

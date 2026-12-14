@@ -356,6 +356,36 @@ test("R05-B: total shard passes its UUID range and does not include the other sh
   assert.equal(String(lowRows.reduce((sum, x) => sum + Number(x.total_tokens || 0), 0)), "1000");
 });
 
+test("W6-A RED: total shard must not read future total rollup when p_to < through", async () => {
+  await instance.db.exec(`
+    CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_meta_v2(
+      id integer PRIMARY KEY, through timestamptz, repair_from date, rebuilt_at timestamptz);
+    INSERT INTO public.tokentracker_leaderboard_rollup_meta_v2(id,through,repair_from,rebuilt_at)
+      VALUES (1,'2026-05-11T00:00:00Z','2025-06-23',now())
+      ON CONFLICT (id) DO UPDATE SET through=EXCLUDED.through;
+    CREATE TABLE IF NOT EXISTS public.tokentracker_leaderboard_rollup_total_v2(
+      user_id uuid, source text, model text, pricing_tier text, total_tokens bigint,
+      input_tokens bigint, output_tokens bigint, cached_input_tokens bigint,
+      cache_creation_input_tokens bigint, reasoning_output_tokens bigint);
+  `);
+  const owner = await instance.user();
+  const device = await issue(owner, "W6 cut");
+  await insertRow({ owner, device, source: "trae-cn", model: "glm-5.2", tokens: 1000, hour: "2026-05-01T10:00:00Z" });
+  await insertRow({ owner, device, source: "trae-cn", model: "glm-5.2", tokens: 1000, hour: "2026-05-10T12:00:00Z" });
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_leaderboard_rollup_total_v2
+     (user_id,source,model,pricing_tier,total_tokens,input_tokens,output_tokens,
+      cached_input_tokens,cache_creation_input_tokens,reasoning_output_tokens)
+     VALUES ($1,'trae-cn','glm-5.2','peak',2000,2000,0,0,0,0)`, [owner]);
+  const r = await instance.db.query(
+    `SELECT public.leaderboard_usage_grouped_total_shard('2026-05-10T00:00:00Z',$1,$2) AS j`,
+    [owner, "ffffffff-ffff-4fff-8fff-ffffffffffff"],
+  );
+  const rows = r.rows[0].j || [];
+  const total = rows.reduce((sum, row) => sum + Number(row.total_tokens || 0), 0);
+  assert.equal(total, 1000, `p_to before through must exclude future rows, got ${total}`);
+});
+
 test("R05-C: total shard body forwards the UUID range into canonical", () => {
   const sql = require("node:fs").readFileSync(
     require("node:path").join(__dirname, "..", "migrations/20261213180000_leaderboard-canonical-usage.sql"),

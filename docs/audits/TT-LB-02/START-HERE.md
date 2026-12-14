@@ -1,7 +1,7 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-14 11:10（Asia/Shanghai）
-状态：**W5-R2 FINAL CANDIDATE READY FOR BUSINESS REVIEW**。W5-R1 已结项；R01–R07 定向整改完成；两个 P0 完整保留。证据见 [28-W5R2R-remediation.md](./28-W5R2R-remediation.md)。不自动进入 W6。
+最后更新：2026-12-14 13:20（Asia/Shanghai）
+状态：**W6 CANDIDATE READY FOR BUSINESS REVIEW**。W5 已结项；W6-A0/A/B/C/D/E/F 已完成候选实现，G/H 证据见 [30-W6-remediation-evidence.md](./30-W6-remediation-evidence.md)。两个 P0 与 L02 保留，不自动进入 W7。
 
 ## 1. 项目目标与授权边界
 
@@ -10,7 +10,7 @@
 授权边界：
 
 - 只使用隔离工作树/分支；不推 `main`，不部署生产，不改正式版本号，不打包客户端。
-- 不修改已安装迁移（step38 及以前）；step39/40/41 为未发布候选。
+- 不修改已安装迁移（step38 及以前）；step39–46 为未发布候选。
 - 公开档案只用合成/脱敏数据；原始证据留在本地受控目录。
 - 不删除当前工作树、分支或审查历史；不 force-push。
 
@@ -86,6 +86,16 @@
 - 专项 19/19 PASS；全量回归 196/196 + 生成产物 4/4 + validate:fast 11/11。
 - 详见 [26 入口调查](./26-W5R2-R2A-entry-audit.md)、[27 首轮证据](./27-W5R2-acceptance.md)、[28 整改证据](./28-W5R2R-remediation.md)。
 
+## 5B. W6 历史计价治理（候选）
+
+- W6-A0/L01：step44 `leaderboard_reported_cost_components`；排行榜 refresh 账号/设备均使用 reported + unreported 分项，真实反例 $1.25+$3.00=$4.25。
+- W6-A：step45 修复 `p_to < through` 时 total shard 读未来 rollup；RED 2000→GREEN 1000。
+- W6-B/C：step46 独立历史分量表 `tokentracker_leaderboard_pricing_daily_v1` + meta；保存逐行 eligible、reported/unreported、credits/cost_cny；combined 读取历史+尾部，覆盖缺口拒绝发布。
+- W6-D：`scripts/leaderboard/rebuild-pricing-history.cjs` 分批/断点/幂等/回滚演练通过。
+- W6-E：ledger A/B/C/F 隔离演练通过；D 为 install 单事务回滚，未单独故障注入。
+- W6-F：旧 cron jobid=3 退役方案保留；安装器不会重建；本轮未操作生产 cron。
+- 详见 [29 调查设计](./29-W6-audit-and-design.md)、[30 证据](./30-W6-remediation-evidence.md)。
+
 ## 6. force 与 force_refresh 字段错误
 
 正式字段只有 `force_refresh`：
@@ -103,6 +113,9 @@ Business 裁定：只修复错误的测试调用，**不新增 `force` 别名**�
 - 账号 upsert 与设备 upsert 分批写入，非单事务；设备预检已前移到写入前，但后续写失败仍可能留下部分代次。
 - 结论：**未实现原子发布**；按 Business 正式合同必须建立真实反例并登记为 **P0 RELEASE BLOCKER**，移交 W6/W7 集成治理，不得宣称已解决。
 - W5-R2-R 状态：两个 P0 完整保留，未删除、未降级；规范行函数与分量 RPC 均为只读/无状态，未改变快照发布边界，不妨碍后续版本一致性/原子发布修复。
+- L01：排行榜权威报告成本混合计价，W6-A0 已修复并有真实 refresh 反例。
+- L02：独立自托管机器簇重复计价/部分失败保护，保留 W7 发布阻塞；本轮未重构自托管排名结构。
+- W6 状态：历史分量/组合读取/重建工具为候选；生产历史覆盖、查询计划、db-max-rows 仍 UNKNOWN/BLOCKED。
 - 最小方向：同一 DB 快照/读版本、bounded version recheck + retry，或先 staging 后原子切换；本轮不引入全站大锁，不全面重写快照发布架构。
 
 ## 8. 后续安排

@@ -216,6 +216,12 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // aggregation and pricing components. Keeps the original hour_start and
     // therefore the per-row 50% gate, Math.min clamp and pricing tier.
     {id:"43-account-canonical-pricing",sql:read("migrations/20261213220000_account-canonical-pricing.sql")},
+    // W6-A0: leaderboard reported/unreported split for authoritative sources.
+    {id:"44-leaderboard-reported-costs",sql:read("migrations/20261214120000_leaderboard-reported-costs.sql")},
+    // W6-A: historical total reads before through must not see future rollup.
+    {id:"45-leaderboard-total-cut",sql:read("migrations/20261214130000_leaderboard-total-cut.sql")},
+    // W6-B/C: additive historical pricing components + combined read.
+    {id:"46-leaderboard-pricing-history",sql:read("migrations/20261214140000_leaderboard-pricing-history.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

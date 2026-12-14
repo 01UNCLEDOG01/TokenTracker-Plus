@@ -8,8 +8,8 @@ const { transformSync } = require("esbuild");
 function fixture(client) {
   const source = fs.readFileSync(path.resolve(__dirname, "../dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"), "utf8")
     .replace('import { createClient } from "npm:@insforge/sdk";', "const createClient = () => __fixtureClient;")
-    .replace('import { readTraeEvidenceRowsForUsers } from "./_shared/account-pricing-components.ts";',
-      "const readTraeEvidenceRowsForUsers = async () => [];");
+    .replace(/import \{[^}]*readTraeEvidenceRowsForUsers[^}]*\} from "\.\/_shared\/account-pricing-components\.ts";/,
+      "const readTraeEvidenceRowsForUsers = async () => []; const reportedCostForRow = () => 0;");
   const compiled = transformSync(source, { loader: "ts", format: "cjs", target: "node20" }).code;
   const module = { exports: {} };
   const env = { INSFORGE_BASE_URL: "https://backend.test", INSFORGE_SERVICE_ROLE_KEY: "fixture-service",
