@@ -16,6 +16,7 @@
  */
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { isDocsPath } = require("./lib/ci-risk.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const DEFAULT_REPO = "01UNCLEDOG01/TokenTracker-Plus";
@@ -27,6 +28,30 @@ const DEFAULT_REQUIRED_CI_STEPS = Object.freeze({
     "Test suite on Windows",
     "Bundle and verify Windows review package",
     "Test suite with the bundled Windows Node runtime",
+  ]),
+});
+const SHARDED_REQUIRED_CI_JOBS = Object.freeze([
+  "Dashboard build, Vitest & gates",
+  "Ubuntu Node suite (1/2)",
+  "Ubuntu Node suite (2/2)",
+  "Windows package & .NET tests",
+  "Windows Node suite (1/2)",
+  "Windows Node suite (2/2)",
+  "Windows bundled Node suite (1/2)",
+  "Windows bundled Node suite (2/2)",
+  "CI Admission Summary",
+]);
+const SHARDED_REQUIRED_CI_STEPS = Object.freeze({
+  "Dashboard build, Vitest & gates": Object.freeze([
+    "Build and verify dashboard assets",
+    "Test dashboard surfaces",
+    "Validate fast gates and generated trees",
+  ]),
+  "Windows package & .NET tests": Object.freeze([
+    "Test Windows updater",
+    "Bundle and verify Windows review package",
+    "Compile Windows review installer",
+    "Upload Windows review artifacts",
   ]),
 });
 
@@ -136,19 +161,31 @@ async function verifyCiSuccessForSha(
   }
 
   let lastReason = "";
+  const isCustomJobFilter = requiredJobs !== DEFAULT_REQUIRED_CI_JOBS;
   for (const run of candidates) {
     const runId = run.id || run.databaseId;
     const jobs = await fetchJobsForRun(repo, runId, deps);
+    const usesShardedLayout =
+      !isCustomJobFilter &&
+      jobs.some(
+        (j) =>
+          j.name === "CI Admission Summary" ||
+          j.name === "Windows bundled Node suite (1/2)" ||
+          j.name === "Windows package & .NET tests",
+      );
+    const activeRequiredJobs = usesShardedLayout ? SHARDED_REQUIRED_CI_JOBS : requiredJobs;
+    const activeRequiredSteps = usesShardedLayout ? SHARDED_REQUIRED_CI_STEPS : requiredSteps;
+
     const missingOrBad = [];
     const matchedJobs = [];
-    for (const requiredName of requiredJobs) {
+    for (const requiredName of activeRequiredJobs) {
       const job = jobs.find((j) => j.name === requiredName);
       if (!job) {
         missingOrBad.push(`${requiredName}:missing`);
       } else if (job.status !== "completed" || job.conclusion !== "success") {
         missingOrBad.push(`${requiredName}:${job.status}/${job.conclusion}`);
       } else {
-        const expectedSteps = Array.isArray(requiredSteps?.[requiredName]) ? requiredSteps[requiredName] : [];
+        const expectedSteps = Array.isArray(activeRequiredSteps?.[requiredName]) ? activeRequiredSteps[requiredName] : [];
         const steps = Array.isArray(job.steps) ? job.steps : [];
         const verifiedSteps = [];
         for (const stepName of expectedSteps) {
@@ -171,6 +208,7 @@ async function verifyCiSuccessForSha(
         runId,
         url: run.html_url || run.url || run.htmlUrl || null,
         conclusion: run.conclusion,
+        layout: usesShardedLayout ? "sharded-v2" : "classic",
         jobs: matchedJobs,
       };
     }
@@ -178,6 +216,92 @@ async function verifyCiSuccessForSha(
   }
 
   throw new Error(`CI workflow (ci.yml) on ${sha} did not pass all required jobs/steps: ${lastReason}`);
+}
+
+async function verifyDocsGateForSha(repo, sha, deps = {}) {
+  const runs = await fetchCiRunsForCommit(repo, sha, deps);
+  const candidates = runs.filter(
+    (r) =>
+      String(r.head_sha || r.headSha || "") === sha &&
+      r.status === "completed" &&
+      r.conclusion === "success",
+  );
+  for (const run of candidates) {
+    const runId = run.id || run.databaseId;
+    const jobs = await fetchJobsForRun(repo, runId, deps);
+    const docsJob = jobs.find((j) => j.name === "Docs & fact gates");
+    if (docsJob && docsJob.status === "completed" && docsJob.conclusion === "success") {
+      return { runId, url: run.html_url || run.url || run.htmlUrl || null };
+    }
+  }
+  return null;
+}
+
+async function verifyCiEvidenceWithEquivalentTree({
+  repo,
+  targetSha,
+  requiredJobs = DEFAULT_REQUIRED_CI_JOBS,
+  requiredSteps = DEFAULT_REQUIRED_CI_STEPS,
+  git = defaultGit,
+  deps = {},
+} = {}) {
+  try {
+    const direct = await verifyCiSuccessForSha(repo, targetSha, { requiredJobs, requiredSteps, deps });
+    return { ...direct, reuseMode: "direct", verifiedSha: targetSha };
+  } catch (directError) {
+    let targetTree = null;
+    let ancestorsRaw = "";
+    try {
+      targetTree = git(["rev-parse", `${targetSha}^{tree}`]);
+      ancestorsRaw = git(["rev-list", "--first-parent", "-n", "8", targetSha]);
+    } catch {
+      throw directError;
+    }
+
+    const ancestors = ancestorsRaw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s && s !== targetSha);
+
+    for (const ancestorSha of ancestors) {
+      let equivalent = false;
+      let diffKind = "";
+      try {
+        const ancestorTree = git(["rev-parse", `${ancestorSha}^{tree}`]);
+        if (ancestorTree && targetTree && ancestorTree === targetTree) {
+          equivalent = true;
+          diffKind = "identical-tree";
+        } else {
+          const diffOut = git(["diff", "--name-only", `${ancestorSha}..${targetSha}`]);
+          const changed = diffOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          if (changed.length > 0 && changed.every(isDocsPath)) {
+            const targetDocsOk = await verifyDocsGateForSha(repo, targetSha, deps);
+            if (targetDocsOk) {
+              equivalent = true;
+              diffKind = "docs-only-delta";
+            }
+          }
+        }
+      } catch {
+        equivalent = false;
+      }
+
+      if (!equivalent) continue;
+
+      try {
+        const ancestorCi = await verifyCiSuccessForSha(repo, ancestorSha, { requiredJobs, requiredSteps, deps });
+        return {
+          ...ancestorCi,
+          reuseMode: diffKind,
+          verifiedSha: ancestorSha,
+        };
+      } catch {
+        // Keep checking only if an ancestor has verified full CI.
+      }
+    }
+
+    throw directError;
+  }
 }
 
 async function verifyReleaseTag({
@@ -228,7 +352,7 @@ async function verifyReleaseTag({
 
   let ci = null;
   if (requireCi) {
-    ci = await verifyCiSuccessForSha(repo, targetSha, { requiredJobs, requiredSteps, deps });
+    ci = await verifyCiEvidenceWithEquivalentTree({ repo, targetSha, requiredJobs, requiredSteps, git, deps });
   }
 
   return {
@@ -258,7 +382,11 @@ if (require.main === module) {
 module.exports = {
   DEFAULT_REQUIRED_CI_JOBS,
   DEFAULT_REQUIRED_CI_STEPS,
+  SHARDED_REQUIRED_CI_JOBS,
+  SHARDED_REQUIRED_CI_STEPS,
   verifyReleaseTag,
   verifyCiSuccessForSha,
+  verifyCiEvidenceWithEquivalentTree,
+  verifyDocsGateForSha,
   parseArgs,
 };

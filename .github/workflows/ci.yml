@@ -5,45 +5,83 @@ on:
     branches: [main]
   push:
     branches: [main]
-    # Docs-only pushes cannot break code; skip the ~18 min dual-OS gate for
-    # them. A push that touches code still runs everything.
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - ".gitignore"
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A main commit that changes package.json is the immutable npm candidate.
-  # Cancelling it lets a later, same-version commit publish code that never
-  # existed at the version bump SHA. Keep main runs; only supersede PR runs.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Never cancel main commits; supersede stale PR runs immediately.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  ci:
-    name: test + validate + build
+  detect:
+    name: Detect changed files & risk profile
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # Windows is the only shipped client (owner decision 2026-10-28); this
-    # ubuntu runner is not a Linux surface. It is the fast cross-platform gate
-    # for the Node CLI + dashboard suite and the validator chain (~4 min, free
-    # on a public repo), while windows-build below is the real packaging gate
-    # (~14 min). It used to carry `continue-on-error: true` to swallow
-    # inherited platform reds; those are now fixed or explicit `process.env.CI`
-    # skips (KI-055), so a red here is a real regression and must fail the
-    # workflow and mail the owner instead of hiding behind a green run badge.
+    timeout-minutes: 5
+    outputs:
+      profile: ${{ steps.classify.outputs.profile }}
+      is_docs_only: ${{ steps.classify.outputs.is_docs_only }}
+      detection_failed: ${{ steps.classify.outputs.detection_failed }}
+      run_docs_gate: ${{ steps.classify.outputs.run_docs_gate }}
+      run_ubuntu_dashboard: ${{ steps.classify.outputs.run_ubuntu_dashboard }}
+      run_ubuntu_node: ${{ steps.classify.outputs.run_ubuntu_node }}
+      run_windows_node: ${{ steps.classify.outputs.run_windows_node }}
+      run_windows_package: ${{ steps.classify.outputs.run_windows_package }}
+      run_windows_bundled_node: ${{ steps.classify.outputs.run_windows_bundled_node }}
+      shard_count: ${{ steps.classify.outputs.shard_count }}
+      has_macos_changes: ${{ steps.classify.outputs.has_macos_changes }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Fetch parent/base history needed for diff comparison; falls back to PR API / full on failure.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Classify changed files
+        id: classify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci-detect-changes.cjs
+
+  docs-gate:
+    name: Docs & fact gates
+    needs: [detect]
+    if: needs.detect.outputs.run_docs_gate == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          # Node 24 matches the maintainer's local toolchain. The test suite
-          # imports dashboard .ts files directly (native type stripping, Node
-          # 22.18+) and exercises undici 8 (needs webidl.markAsUncloneable), so
-          # Node 20 cannot run the suite even though the published CLI targets it.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run validators and fast fact tests
+        run: |
+          npm run validate:fast
+          node --test test/readme-sync.test.js test/validate-retros.test.js test/validate-fast.test.js test/product-facts.test.js
+
+  ubuntu-dashboard:
+    name: Dashboard build, Vitest & gates
+    needs: [detect]
+    if: needs.detect.outputs.run_ubuntu_dashboard == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
           node-version: 24
           cache: npm
           cache-dependency-path: |
@@ -51,20 +89,18 @@ jobs:
             dashboard/package-lock.json
 
       - name: Install root dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Install dashboard dependencies
-        run: npm ci --prefix dashboard
+        run: npm ci --prefix dashboard --no-audit --no-fund
 
-      # Build the dashboard up front: the local-runtime install test asserts the
-      # bundled dashboard/dist/index.html exists, and a fresh checkout has none.
       - name: Build and verify dashboard assets
+        env:
+          TOKENTRACKER_BUILD_PET: "1"
         run: |
           npm run dashboard:build
           npm run validate:dist
 
-      # Full dashboard Vitest + TypeScript + ESLint suite (runs in parallel with
-      # Windows build, upgrading frontend CI coverage from 12 files to 100%).
       # Keep step name "Test dashboard surfaces" for verify-release-tag.cjs parity.
       - name: Test dashboard surfaces
         run: |
@@ -72,24 +108,51 @@ jobs:
           npm --prefix dashboard run lint
           npm --prefix dashboard test
 
-      - name: Check Edge Functions generated tree
-        run: npm run check:edge-generated
-
-      - name: Check Supabase migrations generated tree
-        run: npm run check:migrations-generated
-      # Same checks as `npm run ci:local` (test + validate:fast), with the
-      # dashboard build hoisted above. validate:fast is the single-process
-      # runner for all 11 doc/copy/version/art/perks/guardrail validators.
-      - name: Test and validate
+      - name: Validate fast gates and generated trees
         run: |
-          npm test
+          npm run check:edge-generated
+          npm run check:migrations-generated
           npm run validate:fast
 
-  windows-build:
-    if: github.event.repository.private == false
-    name: Windows build
+  ubuntu-node-test:
+    name: Ubuntu Node suite (${{ matrix.shard }}/2)
+    needs: [detect]
+    if: needs.detect.outputs.run_ubuntu_node == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install dashboard dependencies
+        run: npm ci --prefix dashboard --no-audit --no-fund
+
+      - name: Build dashboard
+        run: npm run dashboard:build
+
+      - name: Run Ubuntu Node shard ${{ matrix.shard }}/2
+        run: node scripts/test-shard.cjs --shard ${{ matrix.shard }}/2 --concurrency 4 --timeout 120000
+
+  windows-package:
+    name: Windows package & .NET tests
+    if: github.event.repository.private == false && needs.detect.outputs.run_windows_package == 'true'
+    needs: [detect]
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -103,56 +166,41 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('TokenTrackerWin/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
 
       - name: Install Windows root dependencies
-        run: npm ci
-
-      # WAL fixtures launch the SQLite CLI in addition to Node's SQLite
-      # reader. Pin the official Windows tools and verify SQLite's published
-      # SHA3-256 before extraction; this is a test dependency only.
-      - name: Install SQLite for Windows test fixtures
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'sqlite-tools-win-x64-3540000.zip'
-          Invoke-WebRequest 'https://www.sqlite.org/2026/sqlite-tools-win-x64-3540000.zip' -OutFile $archive
-          $verify = @'
-          const fs = require('node:fs');
-          const crypto = require('node:crypto');
-          const bytes = fs.readFileSync(process.argv[1]);
-          if (bytes.length !== 6982216 || crypto.createHash('sha3-256').update(bytes).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');
-          '@
-          node -e $verify $archive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tools = Join-Path $env:RUNNER_TEMP 'tokentracker-sqlite-test-tools'
-          Expand-Archive -LiteralPath $archive -DestinationPath $tools
-          $tools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          & (Join-Path $tools 'sqlite3.exe') --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: npm ci --no-audit --no-fund
 
       - name: Test Windows updater
         run: dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj --configuration Release
 
-      # Build review artifacts before a release so package/installer failures
-      # are caught without publishing a tag or changing public assets.
       - name: Install Windows dashboard dependencies
         run: npm ci --prefix dashboard --no-audit --no-fund
-
-      - name: Validate Windows TypeScript and retrospective references
-        run: node --test test/dashboard-typescript-guardrails.test.js test/validate-retros.test.js
 
       - name: Build Windows dashboard with pet and quota
         env:
           TOKENTRACKER_BUILD_PET: "1"
         run: npm run dashboard:build
 
-      # Build first because local-runtime tests verify dashboard/dist. Keep
-      # the Windows suite equivalent to Linux/macOS rather than selecting
-      # only already-known native paths. POSIX-only fixtures report skips.
-      - name: Test suite on Windows
-        run: node --test --test-timeout=120000 --test-concurrency=4 test/*.test.js
+      - name: Cache Node.js 22.22.2 binary for EmbeddedServer
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}\ttnode-22.22.2
+          key: node-win-x64-22.22.2
 
       - name: Bundle and verify Windows review package
         shell: pwsh
+        env:
+          NODE_CACHE_DIR: ${{ runner.temp }}\ttnode-22.22.2
         run: |
           powershell -ExecutionPolicy Bypass -File TokenTrackerWin/scripts/bundle-node.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -163,15 +211,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path TokenTrackerWin/publish/* -DestinationPath TokenTracker-review-win-x64.zip
 
-      # The shipped runtime is Node22, while build tooling uses Node24. Test
-      # the actual bundled binary too so native fs/undici regressions cannot
-      # hide behind a successful run on a different Node major. Main pushes keep
-      # the full pass; PRs skip this second ~3 min pass and still get the ubuntu
-      # full suite plus this job's packaging gates.
-      - name: Test suite with the bundled Windows Node runtime
-        if: github.event_name == 'push'
-        run: .\TokenTrackerWin\publish\EmbeddedServer\node.exe --test --test-timeout=120000 --test-concurrency=4 test/*.test.js
-
       - name: Compile Windows review installer
         shell: pwsh
         run: |
@@ -180,6 +219,16 @@ jobs:
           $version = node -p "require('./package.json').version"
           & $iscc "/DMyAppVersion=$version" TokenTrackerWin/installer/TokenTracker.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows bundled runtime for downstream verification
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-publish-${{ github.event.pull_request.head.sha || github.sha }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            TokenTrackerWin/publish/EmbeddedServer/**
+            dashboard/dist/**
 
       - name: Upload Windows review artifacts
         uses: actions/upload-artifact@v7
@@ -191,3 +240,157 @@ jobs:
             TokenTracker-review-win-x64.zip
             TokenTrackerWin/installer/Output/TokenTracker-plus-Setup-v*.exe
             windows-package-manifest.json
+
+  windows-node-test:
+    name: Windows Node suite (${{ matrix.shard }}/2)
+    if: github.event.repository.private == false && needs.detect.outputs.run_windows_node == 'true'
+    needs: [detect]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
+
+      - name: Cache SQLite tools for Windows test fixtures
+        id: sqlite-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}\tokentracker-sqlite-test-tools
+          key: sqlite-tools-win-x64-3540000-8d1ccff8
+
+      - name: Install SQLite for Windows test fixtures
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'tokentracker-sqlite-test-tools'
+          if (-not (Test-Path (Join-Path $tools 'sqlite3.exe'))) {
+            $archive = Join-Path $env:RUNNER_TEMP 'sqlite-tools-win-x64-3540000.zip'
+            Invoke-WebRequest 'https://www.sqlite.org/2026/sqlite-tools-win-x64-3540000.zip' -OutFile $archive
+            $verify = @'
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const bytes = fs.readFileSync(process.argv[1]);
+            if (bytes.length !== 6982216 || crypto.createHash('sha3-256').update(bytes).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');
+            '@
+            node -e $verify $archive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
+          }
+          $tools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $tools 'sqlite3.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Windows root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Windows dashboard dependencies
+        run: npm ci --prefix dashboard --no-audit --no-fund
+
+      - name: Build Windows dashboard with pet and quota
+        env:
+          TOKENTRACKER_BUILD_PET: "1"
+        run: npm run dashboard:build
+
+      - name: Run Windows Node shard ${{ matrix.shard }}/2
+        run: node scripts/test-shard.cjs --shard ${{ matrix.shard }}/2 --concurrency 4 --timeout 120000
+
+  windows-bundled-node-test:
+    name: Windows bundled Node suite (${{ matrix.shard }}/2)
+    if: github.event.repository.private == false && needs.detect.outputs.run_windows_bundled_node == 'true'
+    needs: [detect, windows-package]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
+
+      - name: Download bundled Windows Node and built dashboard
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-publish-${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Cache SQLite tools for Windows test fixtures
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}\tokentracker-sqlite-test-tools
+          key: sqlite-tools-win-x64-3540000-8d1ccff8
+
+      - name: Install SQLite for Windows test fixtures
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'tokentracker-sqlite-test-tools'
+          if (-not (Test-Path (Join-Path $tools 'sqlite3.exe'))) {
+            $archive = Join-Path $env:RUNNER_TEMP 'sqlite-tools-win-x64-3540000.zip'
+            Invoke-WebRequest 'https://www.sqlite.org/2026/sqlite-tools-win-x64-3540000.zip' -OutFile $archive
+            $verify = @'
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const bytes = fs.readFileSync(process.argv[1]);
+            if (bytes.length !== 6982216 || crypto.createHash('sha3-256').update(bytes).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');
+            '@
+            node -e $verify $archive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
+          }
+          $tools | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $tools 'sqlite3.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install Windows root dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Windows dashboard dependencies
+        run: npm ci --prefix dashboard --no-audit --no-fund
+
+      - name: Run bundled Windows Node 22.22.2 shard ${{ matrix.shard }}/2
+        run: node scripts/test-shard.cjs --shard ${{ matrix.shard }}/2 --runtime TokenTrackerWin/publish/EmbeddedServer/node.exe --expect-node-version 22.22.2 --concurrency 4 --timeout 120000
+
+  ci-admission:
+    name: CI Admission Summary
+    needs: [detect, docs-gate, ubuntu-dashboard, ubuntu-node-test, windows-package, windows-node-test, windows-bundled-node-test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Verify required jobs did not skip or fail
+        env:
+          CI_PROFILE: ${{ needs.detect.outputs.profile }}
+          RUN_DOCS_GATE: ${{ needs.detect.outputs.run_docs_gate }}
+          RUN_UBUNTU_DASHBOARD: ${{ needs.detect.outputs.run_ubuntu_dashboard }}
+          RUN_UBUNTU_NODE: ${{ needs.detect.outputs.run_ubuntu_node }}
+          RUN_WINDOWS_NODE: ${{ needs.detect.outputs.run_windows_node }}
+          RUN_WINDOWS_PACKAGE: ${{ needs.detect.outputs.run_windows_package }}
+          RUN_WINDOWS_BUNDLED_NODE: ${{ needs.detect.outputs.run_windows_bundled_node }}
+          CI_NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/check-ci-admission.cjs
