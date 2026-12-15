@@ -17,9 +17,9 @@ const {
   LOCAL_BADGE_THRESHOLDS,
   CLOUD_PARITY_BADGE_THRESHOLDS,
   ALL_LOCAL_BADGE_THRESHOLDS,
-} = require("../../src/lib/badge-thresholds");
+} = require("../src/lib/badge-thresholds");
 
-const ROOT = path.resolve(__dirname, "..", "..");
+const ROOT = path.resolve(__dirname, "..");
 
 function parseSqlCatalog(sqlText) {
   const out = {};

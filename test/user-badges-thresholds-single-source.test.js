@@ -138,7 +138,7 @@ test("badge thresholds values agree across authority, local-api, and SQL catalog
     THRESHOLDS_VERSION,
     ALL_LOCAL_BADGE_THRESHOLDS,
   } = require("../src/lib/badge-thresholds");
-  const { parseSqlCatalog } = require("../scripts/ops/badge-threshold-audit.cjs");
+  const { parseSqlCatalog } = require("../scripts/badge-threshold-audit.cjs");
   const localApiSrc = read("src/lib/local-api.js");
   assert.match(THRESHOLDS_VERSION, /^ttplus-v\d+$/);
   assert.ok(
