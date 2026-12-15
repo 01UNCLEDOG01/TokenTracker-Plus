@@ -1,10 +1,11 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-15 20:15（Asia/Shanghai）
-状态：**TT-LB-02 CLOSED / V1.59.0 RELEASED**（已完成 `hgnaqiskhcwpehbjqcer` 生产切流验收、R01/R02 主线 CI 修复与适配器边界说明、`v1.59.0` tag/Release 正式发布；macOS universal 包明确交接 Mac 主机补传，`Latest` 暂保留在 `v1.58.0`）。
+最后更新：2026-12-15 22:15（Asia/Shanghai）
+状态：**TT-LB-02 CLOSED / V1.59.0 RELEASED（双平台发行完成）**（已完成 `hgnaqiskhcwpehbjqcer` 生产切流验收、R01/R02 主线 CI 修复与适配器边界说明、`v1.59.0` tag/Release 正式发布；macOS universal 双资产已由 Mac 会话补传完成，四资产齐，`Latest` 已翻至 `v1.59.0`，Business 已通过 macOS 发行验收）。
 - **正式代码载荷与 tag SHA**：`a93899ca3b6e9daa127a9c561992e0a9bbcc1604`（annotated tag **`v1.59.0`**；包含 `506c8c09a` R01/R02、`59ec6a9f5` `v1.59.0` RC 与 `CHANGELOG`、`a93899ca3` `self-host-fixture` 编译缓存优化）。
 - **CI / 安全门禁实绿**：CI Run **`49513000090`**（Linux `test + validate + build` 与 Windows `Windows build` 含 `EmbeddedServer` Node 22 全量测试、`TokenTracker-plus-Setup-v1.59.0.exe` 及审阅制品上传）全部通过；CodeQL Run **`49513000074`** 通过。
 - **官方 Windows 正式发行**：`release Windows` Run **`49536177196`** 基于 `refs/tags/v1.59.0` 构建并上传至 Release `483167610`（https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases/tag/v1.59.0 ）：`TokenTracker-Setup.exe`（`89,969,970 B` / `84a73d55…`）与 `TokenTracker-win-x64.zip`（`124,706,176 B` / `805e71d4…`），匿名 Page 200 & Range 206 验证通过。
+- **macOS 正式发行（Mac 会话，2026-12-15 完成）**：从同一 tag 干净工作树按既有链构建，verify `{sourceSha=a93899ca, matchedInputs 736, packageFiles 1106, node 22.22.2}`；`TokenTracker-plus-1.59.0.dmg`（`123,834,526 B` / `c7aa0009…`）与 `TokenTracker-plus-macos-universal-1.59.0.zip`（`105,366,623 B` / `7eb6301a…`）已上传，GitHub digest 与本地逐位一致；装机冒烟 10 端点 200 + 账号视图/排行榜/成就功能级验证通过；四资产齐后 `Latest` 已翻至 `v1.59.0`（匿名 `releases/latest` 实核）。
 - **生产与工作树收口**：切流后 15 小时只读复核（至 `runid=198` / `2026-12-15T11:23Z`）`jobid=2` 与三周期快照完全正常；原主工作树未提交 `AGENTS.md` 完好保留，生产恢复备份与私有对账档案留存本机 `.ci-logs/`；完整结项记录见 [39-v1.59.0-release-and-closeout.md](./39-v1.59.0-release-and-closeout.md)。
 
 ## 1. 项目目标与授权边界

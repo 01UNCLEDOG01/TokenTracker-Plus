@@ -52,7 +52,7 @@
 | W8 | PG17 并发、触发器精度、自托管对账、只读/M01 治理 | Business 已验收（`75be4a87c` / `44474595e`） | [36 W8 最终验证](./36-W8-final-verification.md) |
 | W9-PRE | `--pg-url` 工具、PG17 演练、`hgnaqiskhcwpehbjqcer` 生产只读全量重放、十一步维护清单 | Business 已验收（`fbd017f52` / `b8061750c`） | [37 W9-PRE 上线前准备](./37-W9-pre-cutover-readiness.md) |
 | W9 | 切流维护窗口 Step A–J 执行、生产终态对账、`jobid=2` 定时实测与合入主线 | Business 已验收（`56d4279c0`） | [38 W9 正式生产切流与最终验收](./38-W9-production-cutover.md) |
-| Release | R01/R02 主线 CI 修复、审阅验证、`v1.59.0` 正式发行与结项 | **TT-LB-02 CLOSED / V1.59.0 RELEASED**（`a93899ca3`） | [39 v1.59.0 正式发行与专项结项](./39-v1.59.0-release-and-closeout.md) |
+| Release | R01/R02 主线 CI 修复、审阅验证、`v1.59.0` 双平台正式发行与结项 | **TT-LB-02 CLOSED / V1.59.0 RELEASED（四资产齐，Latest=v1.59.0）**（`a93899ca3`） | [39 v1.59.0 正式发行与专项结项](./39-v1.59.0-release-and-closeout.md) |
 
 ## 附属记录
 
@@ -61,7 +61,7 @@
 
 ## 当前状态
 
-**TT-LB-02 CLOSED / V1.59.0 RELEASED**（tag `v1.59.0` = `a93899ca3b6e9daa127a9c561992e0a9bbcc1604`；CI `49513000090` 与 CodeQL `49513000074` 双绿；`release Windows` `49536177196` 已将 Windows 正式包发布至 Release `483167610`）。macOS universal 安装包仍待 Mac 主机端补传后翻转 `Latest`。详见 [39-v1.59.0-release-and-closeout.md](./39-v1.59.0-release-and-closeout.md)。
+**TT-LB-02 CLOSED / V1.59.0 RELEASED（双平台发行完成）**（tag `v1.59.0` = `a93899ca3b6e9daa127a9c561992e0a9bbcc1604`；CI `49513000090` 与 CodeQL `49513000074` 双绿；`release Windows` `49536177196` 已将 Windows 正式包发布至 Release `483167610`；macOS universal 双资产已由 Mac 会话从同一 tag 构建上传并完成装机功能验收，四资产齐备，`Latest = v1.59.0`，匿名下载 SHA 复核一致）。详见 [39-v1.59.0-release-and-closeout.md](./39-v1.59.0-release-and-closeout.md)。
 
 前序阶段：W7（代码 `f60986463f80ef4745f15c399bc860910f372f8b`，文档 `aec946abaec233123259b7b69fbd1feb34586338`）及 W6-CLOSE（代码 `d45b2d9d8803abbb07955614b672a7812a2a52da`，文档 `cd6b8199cb5f79d4f6945a4d4a18af775688a1f6`）已由 Business 审查通过。
 
