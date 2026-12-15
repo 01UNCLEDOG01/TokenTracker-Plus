@@ -20,8 +20,17 @@ const DEFAULT_OUT = path.join(MIGRATIONS_DIR, "20261209000000_tokentracker_init.
 const SUPPLEMENTAL_OUT = path.join(MIGRATIONS_DIR, "20261209000100_tokentracker_skills_and_community_tables.sql");
 const LEADERBOARD_OUT = path.join(MIGRATIONS_DIR, "20261209000700_tokentracker_leaderboard_refresh_rpcs.sql");
 
+const HISTORICAL_HOSTED_CRLF_CHECKSUMS = Object.freeze({
+  "39-leaderboard-canonical-usage": "c6ce56bf539579c30dc26b457c0237c3db93b9b580ad01afcbb77f5e98768965",
+  "41-leaderboard-trae-pricing-components": "5383ff69e35d955c5a4b18e7bcbb7d9098e6d29c3ede18378e08636d07972f74",
+});
+
+function normalizeLineEndings(sql) {
+  return String(sql).replace(/\r\n/g, "\n");
+}
+
 function digest(sql) {
-  return createHash("sha256").update(sql).digest("hex");
+  return createHash("sha256").update(normalizeLineEndings(sql)).digest("hex");
 }
 
 function literal(value) {
@@ -29,7 +38,21 @@ function literal(value) {
 }
 
 function adaptSqlForSupabase(sql) {
-  return String(sql).replace(/\bproject_admin\b/g, "service_role");
+  return normalizeLineEndings(sql).replace(/\bproject_admin\b/g, "service_role");
+}
+
+function acceptedChecksumsForStep(stepId, normalizedSql) {
+  const canonical = digest(normalizedSql);
+  const historicalCrlf = HISTORICAL_HOSTED_CRLF_CHECKSUMS[stepId];
+  if (historicalCrlf) {
+    const crlfDigest = createHash("sha256")
+      .update(normalizedSql.replace(/\n/g, "\r\n"))
+      .digest("hex");
+    if (crlfDigest === historicalCrlf) {
+      return [canonical, historicalCrlf];
+    }
+  }
+  return [canonical];
 }
 
 function buildSupabaseMigrationSql() {
@@ -79,15 +102,21 @@ function buildSupabaseMigrationSql() {
   ].join("\n");
 
   const blocks = steps.map((step) => {
-    const checksum = digest(step.sql);
+    const normalizedSql = normalizeLineEndings(step.sql);
+    const checksum = digest(normalizedSql);
+    const accepted = acceptedChecksumsForStep(step.id, normalizedSql);
+    const mismatchCondition =
+      accepted.length === 1
+        ? `v_checksum <> ${literal(accepted[0])}`
+        : `v_checksum NOT IN (${accepted.map(literal).join(", ")})`;
     return [
       `DO $install$ DECLARE v_checksum text; BEGIN`,
       `  SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = ${literal(step.id)};`,
-      `  IF FOUND AND v_checksum <> ${literal(checksum)} THEN`,
+      `  IF FOUND AND ${mismatchCondition} THEN`,
       `    RAISE EXCEPTION 'Installed step has changed: %', ${literal(step.id)};`,
       `  END IF;`,
       `  IF NOT FOUND THEN`,
-      `    EXECUTE ${literal(step.sql)};`,
+      `    EXECUTE ${literal(normalizedSql)};`,
       `    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES (${literal(step.id)}, ${literal(checksum)});`,
       `  END IF;`,
       `END $install$;`,
@@ -382,4 +411,12 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildSupabaseMigrationSql, buildSupabaseSupplementalSql, buildSupabaseLeaderboardSql, adaptSqlForSupabase };
+module.exports = {
+  HISTORICAL_HOSTED_CRLF_CHECKSUMS,
+  normalizeLineEndings,
+  acceptedChecksumsForStep,
+  buildSupabaseMigrationSql,
+  buildSupabaseSupplementalSql,
+  buildSupabaseLeaderboardSql,
+  adaptSqlForSupabase,
+};

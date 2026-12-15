@@ -20,7 +20,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const manifest = require("./manifest.cjs");
-const { adaptSqlForSupabase } = require("../supabase/build-migrations.cjs");
+const {
+  HISTORICAL_HOSTED_CRLF_CHECKSUMS,
+  normalizeLineEndings,
+  adaptSqlForSupabase,
+} = require("../supabase/build-migrations.cjs");
+const { HISTORICAL_SELF_HOST_CRLF_CHECKSUMS } = require("./install.cjs");
 const { openRemoteCliDb } = require("./remote-db-adapter.cjs");
 
 const LEGACY_OUT_OF_BAND_IDS = [
@@ -44,7 +49,17 @@ const KNOWN_PRE_W4_DRIFT_ALLOWLIST = new Map([
 ]);
 
 function digest(sql) {
-  return createHash("sha256").update(sql).digest("hex");
+  return createHash("sha256").update(normalizeLineEndings(sql)).digest("hex");
+}
+
+function matchesHistoricalCrlf(stepId, sqlText, resolvedTrack) {
+  const map = resolvedTrack === "hosted" ? HISTORICAL_HOSTED_CRLF_CHECKSUMS : HISTORICAL_SELF_HOST_CRLF_CHECKSUMS;
+  const historical = map[stepId];
+  if (!historical) return null;
+  const crlfDigest = createHash("sha256")
+    .update(normalizeLineEndings(sqlText).replace(/\n/g, "\r\n"))
+    .digest("hex");
+  return crlfDigest === historical ? historical : null;
 }
 
 function adminRoleForTrack(resolvedTrack) {
@@ -305,9 +320,17 @@ async function reconcileLegacySteps(
     for (const [stepId, recordedChecksum] of installedMap) {
       const def = byId.get(stepId);
       if (!def) continue;
-      const expected = digest(stepSqlForTrack(def.sql));
+      const trackSql = stepSqlForTrack(def.sql);
+      const expected = digest(trackSql);
       const selfHostDigest = digest(def.sql);
-      if (recordedChecksum !== expected && !(resolvedTrack === "hosted" && recordedChecksum === selfHostDigest)) {
+      const hostedCrlf = matchesHistoricalCrlf(stepId, trackSql, resolvedTrack);
+      const selfHostCrlf = resolvedTrack === "hosted" ? matchesHistoricalCrlf(stepId, def.sql, "self-host") : null;
+      const matchesExpected =
+        recordedChecksum === expected ||
+        (resolvedTrack === "hosted" && recordedChecksum === selfHostDigest) ||
+        (hostedCrlf && recordedChecksum === hostedCrlf) ||
+        (selfHostCrlf && recordedChecksum === selfHostCrlf);
+      if (!matchesExpected) {
         const allowSet = KNOWN_PRE_W4_DRIFT_ALLOWLIST.get(stepId);
         if (allowKnownPreW4Drift && resolvedTrack === "hosted" && allowSet && allowSet.has(recordedChecksum)) {
           preW4DriftSteps.push(stepId);
