@@ -5,7 +5,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const dist = path.resolve(process.argv[2] || "dashboard/dist");
+const ROOT = path.resolve(__dirname, "..");
+const distArg = process.argv[2];
+const dist = distArg
+  ? (path.isAbsolute(distArg) || fs.existsSync(path.resolve(distArg))
+      ? path.resolve(distArg)
+      : path.resolve(ROOT, distArg))
+  : path.join(ROOT, "dashboard/dist");
 const indexPath = path.join(dist, "index.html");
 if (!fs.existsSync(indexPath)) {
   console.error(`dist gate: missing ${indexPath}`);

@@ -1,4 +1,4 @@
-# Path-based PR auto-labeling (actions/labeler@v5).
+# Path-based PR auto-labeling (actions/labeler@v7).
 cli:
   - changed-files:
       - any-glob-to-any-file:
@@ -12,6 +12,10 @@ dashboard:
 windows:
   - changed-files:
       - any-glob-to-any-file: "TokenTrackerWin/**"
+
+macos:
+  - changed-files:
+      - any-glob-to-any-file: "TokenTrackerMac/**"
 
 ci:
   - changed-files:

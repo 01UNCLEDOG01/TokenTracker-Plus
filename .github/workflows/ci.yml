@@ -58,27 +58,19 @@ jobs:
 
       # Build the dashboard up front: the local-runtime install test asserts the
       # bundled dashboard/dist/index.html exists, and a fresh checkout has none.
-      - name: Build dashboard
-        run: npm run dashboard:build
+      - name: Build and verify dashboard assets
+        run: |
+          npm run dashboard:build
+          npm run validate:dist
 
-      # Dashboard vitest surfaces. Kept as ONE invocation: each `vitest run` pays a
-      # ~10 s startup, and three separate steps paid it three times. The bot
-      # renderer is here because its cross-host contracts live on the dashboard
-      # side (test/bot-parity.test.js only pins values, not rendering).
+      # Full dashboard Vitest + TypeScript + ESLint suite (runs in parallel with
+      # Windows build, upgrading frontend CI coverage from 12 files to 100%).
+      # Keep step name "Test dashboard surfaces" for verify-release-tag.cjs parity.
       - name: Test dashboard surfaces
-        run: >-
-          npm --prefix dashboard test --
-          src/pages/SkillsPage.test.jsx
-          src/hooks/use-limits-display-prefs.test.js
-          src/hooks/use-cloud-usage-sync.test.tsx
-          src/lib/cloud-sync-prefs.test.ts
-          src/ui/dashboard/views/DashboardView.test.jsx
-          src/ui/dashboard/components/__tests__/DataDetailsSpeed.test.jsx
-          src/ui/foundation/BotAnimated.test.jsx
-          src/lib/pets-api.test.js
-          src/pages/PerksPage.test.jsx
-          src/pages/PerksPage.account-isolation.test.jsx
-          src/lib/perks-claims.test.js
+        run: |
+          npm --prefix dashboard run typecheck
+          npm --prefix dashboard run lint
+          npm --prefix dashboard test
 
       - name: Check Edge Functions generated tree
         run: npm run check:edge-generated
@@ -87,10 +79,7 @@ jobs:
         run: npm run check:migrations-generated
       # Same checks as `npm run ci:local` (test + validate:fast), with the
       # dashboard build hoisted above. validate:fast is the single-process
-      # runner for all 11 doc/copy/version/art/perks validators (2026-11-20:
-      # converged from a hand-maintained 5-item list to the full fast set so
-      # the two lists cannot drift apart; the redundant architecture-guardrails
-      # rerun is already inside `npm test`).
+      # runner for all 11 doc/copy/version/art/perks/guardrail validators.
       - name: Test and validate
         run: |
           npm test

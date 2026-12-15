@@ -54,3 +54,9 @@ test("guardrails allow timestamp casts used with AT TIME ZONE", () => {
   const { errors } = runGuardrails({ root });
   assert.equal(errors.length, 0);
 });
+
+test("guardrails pass against the live repository tree", () => {
+  const repoRoot = path.resolve(__dirname, "..");
+  const { errors } = runGuardrails({ root: repoRoot });
+  assert.deepEqual(errors, []);
+});

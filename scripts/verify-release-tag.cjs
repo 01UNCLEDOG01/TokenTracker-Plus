@@ -91,7 +91,7 @@ async function fetchCiRunsForCommit(repo, sha, deps = {}) {
     "--workflow",
     "ci.yml",
     "--json",
-    "databaseId,status,conclusion,headSha,htmlUrl",
+    "databaseId,status,conclusion,headSha,url",
   ]);
   return JSON.parse(raw);
 }
@@ -169,7 +169,7 @@ async function verifyCiSuccessForSha(
     if (missingOrBad.length === 0) {
       return {
         runId,
-        url: run.html_url || run.htmlUrl || null,
+        url: run.html_url || run.url || run.htmlUrl || null,
         conclusion: run.conclusion,
         jobs: matchedJobs,
       };

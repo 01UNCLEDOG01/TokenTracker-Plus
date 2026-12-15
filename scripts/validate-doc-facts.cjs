@@ -13,6 +13,12 @@
  */
 const fs = require("fs");
 const path = require("path");
+const {
+  readBadgeIds,
+  readTitleEntries,
+  readPerksData,
+  readHeatmapQuantiles,
+} = require("./lib/product-facts.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -21,41 +27,14 @@ const fail = (msg) => errors.push(msg);
 
 // ── code truth ──────────────────────────────────────────────────────────────
 const zh = JSON.parse(read("dashboard/src/content/i18n/zh/dashboard.json"));
-const badgeCatalog = read("dashboard/src/ui/achievements/badge-catalog.js");
-const badgeIds = [...badgeCatalog.matchAll(/\{\s*id:\s*"([a-z0-9_]+)"/g)].map((m) => m[1]);
-const registry = read("dashboard/src/ui/achievements/title-registry.js");
-const titleIds = [...registry.matchAll(/\{\s*id:\s*"([a-z0-9_]+)",\s*difficulty:/g)].map((m) => m[1]);
-function readPerkCount() {
-  try {
-    const { PERK_PROVIDERS } = require(path.join(ROOT, "dashboard/src/data/perksData.js"));
-    if (Array.isArray(PERK_PROVIDERS)) return PERK_PROVIDERS.length;
-  } catch { /* fallback to bracket scan */ }
-  const source = read("dashboard/src/data/perksData.js");
-  const marker = "export const PERK_PROVIDERS = [";
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error("PERK_PROVIDERS not found in perksData.js");
-  const body = source.slice(start + "export const PERK_PROVIDERS = ".length);
-  let depth = 0;
-  let end = -1;
-  for (let i = 0; i < body.length; i += 1) {
-    if (body[i] === "[") depth += 1;
-    else if (body[i] === "]") {
-      depth -= 1;
-      if (depth === 0) { end = i; break; }
-    }
-  }
-  if (end < 0) throw new Error("PERK_PROVIDERS is not balanced in perksData.js");
-  return JSON.parse(body.slice(0, end + 1)).length;
-}
-const perkCount = readPerkCount();
+const badgeIds = readBadgeIds(ROOT);
+const titleEntries = readTitleEntries(ROOT);
+const titleIds = titleEntries.map((entry) => entry.id);
+const perkCount = readPerksData(ROOT).providers.length;
 const shortNameToId = new Map();
-for (const block of registry.match(/\{\s*id:\s*"[a-z0-9_]+",[\s\S]*?\n {2}\}/g) || []) {
-  const id = (block.match(/^\{\s*id:\s*"([a-z0-9_]+)"/) || [])[1];
-  if (!id) continue;
-  const short = (block.match(/shortName:\s*"([^"]+)"/) || [])[1];
-  const name = (block.match(/name:\s*"([^"]+)"/) || [])[1];
-  if (short) shortNameToId.set(short, id);
-  if (name) shortNameToId.set(name, id);
+for (const entry of titleEntries) {
+  if (entry.shortName) shortNameToId.set(entry.shortName, entry.id);
+  if (entry.name) shortNameToId.set(entry.name, entry.id);
 }
 
 // ── A. guide table vs copy ──────────────────────────────────────────────────
@@ -106,12 +85,7 @@ for (const rel of ["docs/getting-started.zh-CN.md", "docs/getting-started.zh-CN.
 }
 
 // ── C. heatmap quantile claims ──────────────────────────────────────────────
-const heat = read("dashboard/src/lib/activity-heatmap.ts");
-const codeQuantiles = [...heat.matchAll(/quantile\(\s*allValues\s*,\s*([\d.]+)\s*\)/g)]
-  .map((m) => Number(m[1]) * 100)
-  .filter((n) => Number.isFinite(n));
-const label = (n) => `P${String(Number(n.toFixed(1)))}`;
-const codeSet = new Set(codeQuantiles.map(label));
+const codeSet = new Set(readHeatmapQuantiles(ROOT));
 if (!codeSet.has("P98.5")) fail("activity-heatmap.ts 里没解析出预期的 6 个分位点，门禁判据失效");
 const docFiles = [...fs.readdirSync(ROOT).filter((f) => /^README.*\.md$/.test(f)), "docs/achievements-guide.md"];
 for (const rel of docFiles) {

@@ -25,55 +25,20 @@
 
 const fs = require("fs");
 const path = require("path");
+const {
+  readSupportedToolIds,
+  readLimitProviderIds,
+  readPerksData,
+  readBadgeIds,
+} = require("./lib/product-facts.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
-// ── 代码真值（与 validate-readme-stats / discovery-metadata 同源） ──────────
-function toolCountFromInit() {
-  const source = fs.readFileSync(path.join(ROOT, "src/commands/init.js"), "utf8");
-  const block = source.match(/const SUPPORTED_PROVIDERS = \[([\s\S]*?)\];/);
-  if (!block) throw new Error("SUPPORTED_PROVIDERS declaration not found in src/commands/init.js");
-  const names = [...block[1].matchAll(/^\s*"([^"]+)",?$/gm)].map((m) => m[1]);
-  return names.length;
-}
-
-function limitCountFromDashboard() {
-  const source = fs.readFileSync(path.join(ROOT, "dashboard/src/lib/limits-providers.js"), "utf8");
-  const block = source.match(/export const LIMIT_PROVIDER_IDS = \[([\s\S]*?)\];/);
-  if (!block) throw new Error("LIMIT_PROVIDER_IDS declaration not found");
-  return [...block[1].matchAll(/^\s*"([^"]+)",?$/gm)].length;
-}
-
-function perksCountFromData() {
-  // 与 validate-perks-data.cjs 逐字节同款解析（盲复刻差一个字符偏移会得到
-  // 「丢开头 [ 的对象流」，JSON.parse 的 946 报错会误导三轮——别改这个形状）：
-  // indexOf 的 marker 带尾 '['，但 slice 偏移量用**不带 '['** 的 marker 长度，
-  // 于是 body 以 '[' 本身开头，depth=0 起扫、终点的 ']' 正是数组闭合。
-  const source = fs.readFileSync(path.join(ROOT, "dashboard/src/data/perksData.js"), "utf8");
-  const marker = "export const PERK_PROVIDERS = [";
-  const start = source.indexOf(marker);
-  if (start < 0) throw new Error("PERK_PROVIDERS not found in perksData.js");
-  const body = source.slice(start + "export const PERK_PROVIDERS = ".length);
-  let depth = 0;
-  let end = -1;
-  for (let i = 0; i < body.length; i += 1) {
-    if (body[i] === "[") depth += 1;
-    else if (body[i] === "]") {
-      depth -= 1;
-      if (depth === 0) {
-        end = i;
-        break;
-      }
-    }
-  }
-  if (end < 0) throw new Error("PERK_PROVIDERS is not balanced in perksData.js");
-  return JSON.parse(body.slice(0, end + 1)).length;
-}
-
-function badgeCountFromCatalog() {
-  const source = fs.readFileSync(path.join(ROOT, "dashboard/src/ui/achievements/badge-catalog.js"), "utf8");
-  return [...source.matchAll(/id:\s*"([^"]+)"/g)].length;
-}
+// ── 代码真值（统一来源：scripts/lib/product-facts.cjs） ──────────────────────
+const toolCountFromInit = () => readSupportedToolIds(ROOT).length;
+const limitCountFromDashboard = () => readLimitProviderIds(ROOT).length;
+const perksCountFromData = () => readPerksData(ROOT).providers.length;
+const badgeCountFromCatalog = () => readBadgeIds(ROOT).length;
 
 // ── 本地硬校验（无网络依赖） ────────────────────────────────────────────────
 function checkLandingPage(toolCount) {
@@ -193,8 +158,9 @@ async function main() {
   }
   if (!failed) console.log("[ABOUT-GATE] local surfaces (landing page, package.json) in sync.");
 
-  const token = readToken();
-  const about = await fetchAbout(token);
+  const offline = process.env.TOKENTRACKER_ABOUT_OFFLINE === "1" || process.argv.includes("--offline");
+  const token = offline ? null : readToken();
+  const about = offline ? { degraded: "offline-mode" } : await fetchAbout(token);
   if (about.degraded) {
     // 断网/限流：WARN 放行——本地门禁不能被网络卡死（假红纪律）。
     console.warn(`[ABOUT-GATE] WARN GitHub About not checked (${about.degraded}${token ? "" : ", no token"}) — fix locally with: PATCH /repos/.../description`);

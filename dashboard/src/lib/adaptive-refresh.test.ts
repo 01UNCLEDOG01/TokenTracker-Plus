@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ADAPTIVE_REFRESH_DELAYS_MS, adaptiveRefreshDelay } from "./adaptive-refresh";
 

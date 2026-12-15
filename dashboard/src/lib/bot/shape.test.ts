@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { TAU } from './math'
 import { PROFILE_SAMPLES } from './profiles'

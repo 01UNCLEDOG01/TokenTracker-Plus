@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { comparePerks, getPerkSortKey } from "./perks-sort.mjs";
 import { PERK_PROVIDERS } from "./perksData.js";

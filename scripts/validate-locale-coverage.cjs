@@ -3,13 +3,13 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { parseCsv, readCopyRegistry: readSharedCopyRegistry } = require("./lib/copy-csv.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const COPY_PATH = path.join(ROOT, "dashboard", "src", "content", "copy.csv");
 const I18N_ROOT = path.join(ROOT, "dashboard", "src", "content", "i18n");
 const LOCALES = ["zh", "zh-TW"];
 const LOCALE_FILES = ["core.json", "dashboard.json", "marketing.json"];
-const REQUIRED_COLUMNS = ["key", "module", "page", "component", "slot", "text"];
 
 // These values are deliberately language-neutral: commands, URLs, product
 // and model names, protocol abbreviations, or formatting-only labels. Keep
@@ -150,71 +150,8 @@ const PRODUCT_TERMINOLOGY_GLOSSARY = [
 // localized as “仪表板” / “儀表板” rather than preserved in English.
 const UNLOCALIZED_UI_TERM_REGEX = /\bdashboard\b/i;
 
-function parseCsv(raw) {
-  const rows = [];
-  let row = [];
-  let field = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (raw[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ",") {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n") {
-      row.push(field);
-      field = "";
-      if (!row.every((cell) => String(cell).trim() === "")) rows.push(row);
-      row = [];
-    } else if (ch !== "\r") {
-      field += ch;
-    }
-  }
-
-  row.push(field);
-  if (!row.every((cell) => String(cell).trim() === "")) rows.push(row);
-  return rows;
-}
-
 function readCopyRegistry(copyPath = COPY_PATH) {
-  const rows = parseCsv(fs.readFileSync(copyPath, "utf8"));
-  const header = rows[0]?.map((cell) => String(cell).trim()) || [];
-  const missingColumns = REQUIRED_COLUMNS.filter((column) => !header.includes(column));
-  if (missingColumns.length) {
-    throw new Error(`Copy registry missing columns: ${missingColumns.join(", ")}`);
-  }
-
-  const index = Object.fromEntries(header.map((column, position) => [column, position]));
-  const records = rows.slice(1).flatMap((cells, rowIndex) => {
-    const key = String(cells[index.key] || "").trim();
-    if (!key) return [];
-    return [{
-      key,
-      module: String(cells[index.module] || "").trim(),
-      page: String(cells[index.page] || "").trim(),
-      text: String(cells[index.text] ?? "").trim(),
-      row: rowIndex + 2,
-    }];
-  });
-  if (!records.length) {
-    throw new Error(`Copy registry has no entries: ${copyPath}`);
-  }
-  return records;
+  return readSharedCopyRegistry(copyPath);
 }
 
 function readLocale(locale) {

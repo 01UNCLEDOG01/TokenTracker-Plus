@@ -1,103 +1,10 @@
 const fs = require("fs");
 const path = require("path");
+const { REQUIRED_COLUMNS, readCopyRegistry } = require("./lib/copy-csv.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const COPY_PATH = path.join(ROOT, "dashboard", "src", "content", "copy.csv");
 const SRC_ROOT = path.join(ROOT, "dashboard", "src");
-
-const REQUIRED_COLUMNS = ["key", "module", "page", "component", "slot", "text"];
-
-function parseCsv(raw) {
-  const rows = [];
-  let row = [];
-  let field = "";
-  let inQuotes = false;
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-
-    if (inQuotes) {
-      if (ch === '"') {
-        const next = raw[i + 1];
-        if (next === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        field += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-      continue;
-    }
-
-    if (ch === ",") {
-      row.push(field);
-      field = "";
-      continue;
-    }
-
-    if (ch === "\n") {
-      row.push(field);
-      field = "";
-      if (!row.every((cell) => String(cell).trim() === "")) {
-        rows.push(row);
-      }
-      row = [];
-      continue;
-    }
-
-    if (ch === "\r") {
-      continue;
-    }
-
-    field += ch;
-  }
-
-  row.push(field);
-  if (!row.every((cell) => String(cell).trim() === "")) {
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-function readRegistry() {
-  const raw = fs.readFileSync(COPY_PATH, "utf8");
-  const rows = parseCsv(raw || "");
-  if (!rows.length) {
-    throw new Error(`Copy registry is empty: ${COPY_PATH}`);
-  }
-
-  const header = rows[0].map((cell) => String(cell).trim());
-  const missing = REQUIRED_COLUMNS.filter((col) => !header.includes(col));
-  if (missing.length) {
-    throw new Error(`Copy registry missing columns: ${missing.join(", ")}`);
-  }
-
-  const idx = Object.fromEntries(header.map((col, index) => [col, index]));
-  const entries = [];
-  rows.slice(1).forEach((cells, rowIndex) => {
-    const record = {
-      key: String(cells[idx.key] || "").trim(),
-      module: String(cells[idx.module] || "").trim(),
-      page: String(cells[idx.page] || "").trim(),
-      component: String(cells[idx.component] || "").trim(),
-      slot: String(cells[idx.slot] || "").trim(),
-      text: String(cells[idx.text] ?? "").trim(),
-      row: rowIndex + 2,
-    };
-    if (!record.key) return;
-    entries.push(record);
-  });
-
-  return entries;
-}
 
 function walkFiles(dir, results = []) {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -131,7 +38,7 @@ function main() {
 
   let registry = [];
   try {
-    registry = readRegistry();
+    registry = readCopyRegistry(COPY_PATH, { allowEmpty: true });
   } catch (err) {
     console.error(err.message);
     process.exit(1);
