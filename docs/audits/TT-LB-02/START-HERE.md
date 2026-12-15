@@ -1,9 +1,11 @@
 # TT-LB-02 交接入口（START HERE）
 
-最后更新：2026-12-15 05:25（Asia/Shanghai）
-状态：**W9 PRODUCTION CUTOVER ACCEPTANCE READY**（已完成 `hgnaqiskhcwpehbjqcer` 正式维护窗口切流 Step A–J、真实生产接口对账及 `jobid=2` 次轮定时刷新 `runid=184` 实测；即将正常合入最新 `origin/main`，保留工作树及本地恢复备份，暂不动版本号/打包/Release）。W9 终版代码冻结 SHA：`8b04ef032279b9470413802563c013fdaf71058a`（含 `rebuild-pricing-history.cjs` `canonical_empty` 方案 A 修复 `d0d845c73` 与 `remote-db-adapter.cjs` 写入型 RPC 事务包装例外）：
-- **维护窗口 Step A–J 全绿闭环**：备份与本地 PGlite 恢复验证 -> 暂停 `jobid=2` -> 可逆停用废弃 `jobid=3`（M02 保留原配置）-> `M01` ledger 补偿 `36..38`（未启用 pre-W4 漂移放行、零重放）-> 逐步安装 `step 39..51`（共 `55` 行 ledger、`9` 受限 RPC、`56` 触发器）-> Step 6.5 `18` 批同步 pre-W4 `agent2api` 日 rollup（`0` 组误删/`0` mismatch）-> 正式分批重建 `540` 天历史（`192 complete + 348 verified canonical_empty`，`incomplete=0, publishable=true`）-> 全量 `--use-api` 部署 `25` 个活跃 Edge 函数（`refresh v14` 等）-> Step I 受保护刷新与多维只读对账 -> 恢复 `jobid=2` 并观测到 `2026-12-14T21:23:00Z` 真实调度 `runid=184 status='succeeded'`、`net._http_response id=117 status_code=200`。
-- **生产最终口径闭合**：切流后新快照彻底消除旧版设备总和缺口与 `agent2api` 跨设备重复，三周期 `tokentracker-leaderboard`、`tokentracker-leaderboard-profile`（含 365 天窗）、`account_usage_canonical_rows` 及 `account_usage_grouped_v2`（`day`/`hour`/`month`）与双设备明细实现 **`0` Token / `$0.00` 美分差闭合**，TRAE CN 账单/积分与 Qoder 报告成本独立准确；**真实数据与私人数值仅留本地 `.ci-logs/w9-private/` 与私人回执，已同步合入 `main`（无 force-push）**，待 Business 验收与站主裁定客户端发版及后续清理。详情见 [38-W9-production-cutover.md](./38-W9-production-cutover.md)。
+最后更新：2026-12-15 20:15（Asia/Shanghai）
+状态：**TT-LB-02 CLOSED / V1.59.0 RELEASED**（已完成 `hgnaqiskhcwpehbjqcer` 生产切流验收、R01/R02 主线 CI 修复与适配器边界说明、`v1.59.0` tag/Release 正式发布；macOS universal 包明确交接 Mac 主机补传，`Latest` 暂保留在 `v1.58.0`）。
+- **正式代码载荷与 tag SHA**：`a93899ca3b6e9daa127a9c561992e0a9bbcc1604`（annotated tag **`v1.59.0`**；包含 `506c8c09a` R01/R02、`59ec6a9f5` `v1.59.0` RC 与 `CHANGELOG`、`a93899ca3` `self-host-fixture` 编译缓存优化）。
+- **CI / 安全门禁实绿**：CI Run **`49513000090`**（Linux `test + validate + build` 与 Windows `Windows build` 含 `EmbeddedServer` Node 22 全量测试、`TokenTracker-plus-Setup-v1.59.0.exe` 及审阅制品上传）全部通过；CodeQL Run **`49513000074`** 通过。
+- **官方 Windows 正式发行**：`release Windows` Run **`49536177196`** 基于 `refs/tags/v1.59.0` 构建并上传至 Release `483167610`（https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases/tag/v1.59.0 ）：`TokenTracker-Setup.exe`（`89,969,970 B` / `84a73d55…`）与 `TokenTracker-win-x64.zip`（`124,706,176 B` / `805e71d4…`），匿名 Page 200 & Range 206 验证通过。
+- **生产与工作树收口**：切流后 15 小时只读复核（至 `runid=198` / `2026-12-15T11:23Z`）`jobid=2` 与三周期快照完全正常；原主工作树未提交 `AGENTS.md` 完好保留，生产恢复备份与私有对账档案留存本机 `.ci-logs/`；完整结项记录见 [39-v1.59.0-release-and-closeout.md](./39-v1.59.0-release-and-closeout.md)。
 
 ## 1. 项目目标与授权边界
 
