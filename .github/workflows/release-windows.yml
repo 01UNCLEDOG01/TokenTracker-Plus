@@ -44,6 +44,12 @@ jobs:
           # so don't persist the checkout token into local git config.
           persist-credentials: false
 
+      - name: Verify release tag and version binding
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node scripts/verify-release-tag.cjs --tag "v$env:VERSION" --expected-sha "${{ github.sha }}"
+
       - uses: actions/setup-node@v7
         with:
           # Node 24 matches ci.yml and the maintainer's toolchain: the dashboard
@@ -148,6 +154,20 @@ jobs:
           }
           Write-Host "All required files present."
 
+      - name: Verify Edge Functions generated tree parity
+        run: npm run check:edge-generated
+
+      - name: Validate built dashboard dist assets
+        shell: pwsh
+        run: node scripts/validate-dist-assets.cjs "$PWD/dashboard/dist"
+
+      - name: Verify Windows self-contained package integrity
+        shell: pwsh
+        run: node scripts/verify-windows-package.cjs "$PWD/TokenTrackerWin/publish" "$PWD/verify-windows-package.json"
+
+      - name: Run Windows .NET tests
+        run: dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj -c Release --no-restore
+
       # 5. Package the publish folder into a portable zip release asset.
       - name: Package zip
         shell: pwsh
@@ -202,6 +222,18 @@ jobs:
           $zip = "TokenTracker-win-x64.zip"
           Copy-Item $setupBuilt $setup -Force
           Copy-Item $zipBuilt $zip -Force
+          foreach ($asset in @($setup, $zip)) {
+            $len = (Get-Item $asset).Length
+            if ($len -lt 52428800) {
+              Write-Host "::error::$asset unexpectedly small ($len bytes < 50 MB)"
+              exit 1
+            }
+          }
+          $sums = "SHA256SUMS-windows-v$env:VERSION.txt"
+          @($setup, $zip) | ForEach-Object {
+            $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $_"
+          } | Set-Content -Path $sums -Encoding utf8
           $releaseJson = gh release view $tag --json isDraft 2>$null
           if ($LASTEXITCODE -ne 0) {
             # No macOS workflow creates the draft any more: this job owns it.
@@ -216,5 +248,5 @@ jobs:
             Write-Host "::error::Release $tag is already published. Published assets are immutable; bump the version instead."
             exit 1
           }
-          gh release upload $tag $zip $setup --clobber
+          gh release upload $tag $zip $setup $sums --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
