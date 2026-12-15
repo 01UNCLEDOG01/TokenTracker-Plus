@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      expected_sha:
+        description: "Optional accepted commit SHA that v<version> must resolve to"
+        required: false
+        type: string
+        default: ""
   # Reusable entry point kept for callers that want to wrap the Windows build.
   workflow_call:
     inputs:
@@ -24,6 +29,10 @@ on:
         required: false
         type: boolean
         default: false
+      expected_sha:
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   # Per-version group so the macOS-triggered call and a stray manual dispatch
@@ -36,6 +45,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,8 +58,14 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ inputs.version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/verify-release-tag.cjs --tag "v$env:VERSION" --expected-sha "${{ github.sha }}" --require-ci
+        run: |
+          $args = @("scripts/verify-release-tag.cjs", "--tag", "v$env:VERSION", "--require-ci")
+          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_SHA)) {
+            $args += @("--expected-sha", $env:EXPECTED_SHA.Trim())
+          }
+          node @args
 
       - uses: actions/setup-node@v7
         with:
@@ -125,7 +141,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('TokenTrackerWin/TokenTrackerWin.csproj') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('TokenTrackerWin/TokenTrackerWin.csproj', 'TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Publish app
@@ -167,7 +183,7 @@ jobs:
         run: node scripts/verify-windows-package.cjs "$PWD/TokenTrackerWin/publish" "$PWD/verify-windows-package.json"
 
       - name: Run Windows .NET tests
-        run: dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj -c Release --no-restore
+        run: dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj --configuration Release
 
       # 5. Package the publish folder into a portable zip release asset.
       - name: Package zip
