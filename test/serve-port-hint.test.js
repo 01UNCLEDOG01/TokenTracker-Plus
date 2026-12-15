@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const cp = require("node:child_process");
+const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
@@ -49,7 +50,7 @@ test("serve default startup falls through to the next available port", async (t)
     occupied = http.createServer((_req, res) => res.end("occupied"));
     await new Promise((resolve) => occupied.listen(0, "127.0.0.1", resolve));
     occupiedPort = occupied.address().port;
-    if (occupiedPort < 65535 && await canBind(occupiedPort + 1)) {
+    if (occupiedPort <= 65525 && await canBind(occupiedPort + 1)) {
       break;
     }
     await closeServer(occupied);
@@ -62,12 +63,59 @@ test("serve default startup falls through to the next available port", async (t)
   const server = http.createServer((_req, res) => res.end("fallback"));
   t.after(() => closeServer(server));
 
+  // Under concurrent test execution, another worker calling listen(0) can claim
+  // occupiedPort + 1 between our canBind check and listenOnAvailablePort.
+  // Allow enough attempts to reach the next actually free port and assert the
+  // contiguous retry sequence from occupiedPort up to selectedPort.
+  const maxAttempts = 10;
+  const retriedPorts = [];
   const selectedPort = await listenOnAvailablePort(server, occupiedPort, {
     allowFallback: true,
-    maxAttempts: 3,
+    maxAttempts,
+    onRetry: (port) => retriedPorts.push(port),
   });
 
-  assert.equal(selectedPort, occupiedPort + 1);
+  assert.ok(
+    selectedPort > occupiedPort && selectedPort < occupiedPort + maxAttempts,
+    `expected fallback port in (${occupiedPort}, ${occupiedPort + maxAttempts}), got ${selectedPort}`,
+  );
+  assert.deepEqual(
+    retriedPorts,
+    Array.from({ length: selectedPort - occupiedPort }, (_, i) => occupiedPort + i),
+  );
+  assert.equal(server.address().port, selectedPort);
+});
+
+test("listenOnAvailablePort advances sequentially across busy ports", async () => {
+  const busyPorts = new Set([55000, 55001]);
+  const attempts = [];
+  const retried = [];
+  const server = new EventEmitter();
+  let boundPort = null;
+  server.listen = (port, _host) => {
+    attempts.push(port);
+    queueMicrotask(() => {
+      if (busyPorts.has(port)) {
+        const err = new Error(`port ${port} busy`);
+        err.code = port === 55000 ? "EADDRINUSE" : "EACCES";
+        server.emit("error", err);
+      } else {
+        boundPort = port;
+        server.emit("listening");
+      }
+    });
+  };
+
+  const selectedPort = await listenOnAvailablePort(server, 55000, {
+    allowFallback: true,
+    maxAttempts: 5,
+    onRetry: (port) => retried.push(port),
+  });
+
+  assert.equal(selectedPort, 55002);
+  assert.equal(boundPort, 55002);
+  assert.deepEqual(attempts, [55000, 55001, 55002]);
+  assert.deepEqual(retried, [55000, 55001]);
 });
 
 function closeServer(server) {
