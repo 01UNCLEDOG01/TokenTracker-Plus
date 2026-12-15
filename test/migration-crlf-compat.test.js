@@ -168,4 +168,42 @@ test("check-edge-generated: distinguishes known historical CRLF exceptions from 
   const driftRes = compareInitMigration(generatedSql, tamperedCommitted, mod, { ignoreEol: true });
   assert.equal(driftRes.diffs.length, 1);
   assert.match(driftRes.diffs[0], /content mismatch/);
+
+  // Negative 1: an unlisted step (e.g. step 40) having a CRLF checksum mismatch MUST NOT be exempted
+  const s40 = manifestSteps().find((s) => s.id === "40-trae-coverage-cursor-decouple");
+  const s40Lf = sha256(normalizeLineEndings(s40.sql).replace(/\bproject_admin\b/g, "service_role"));
+  const s40Crlf = sha256(normalizeLineEndings(s40.sql).replace(/\bproject_admin\b/g, "service_role").replace(/\n/g, "\r\n"));
+  const unlistedStepDrift = Buffer.from(
+    committedInit.toString("utf8").replaceAll(s40Lf, s40Crlf),
+    "utf8",
+  );
+  const unlistedRes = compareInitMigration(generatedSql, unlistedStepDrift, mod, { ignoreEol: true });
+  assert.equal(unlistedRes.diffs.length, 1);
+
+  // Negative 2: step 39 in init.sql with an unknown/corrupted checksum MUST fail closed
+  const bad39Init = Buffer.from(
+    committedInit
+      .toString("utf8")
+      .replaceAll(HISTORICAL_HOSTED_CRLF_CHECKSUMS["39-leaderboard-canonical-usage"], "f".repeat(64)),
+    "utf8",
+  );
+  const bad39Res = compareInitMigration(generatedSql, bad39Init, mod, { ignoreEol: true });
+  assert.equal(bad39Res.diffs.length, 1);
+
+  // Negative 3: modifying step 39 source SQL breaks historical exemption and fails full runCheck
+  const os = require("node:os");
+  const { runCheck } = require("../scripts/check-edge-generated.cjs");
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "tt-neg-mig-"));
+  try {
+    for (const dir of ["dashboard/edge-patches", "scripts", "migrations", "supabase"]) {
+      fs.cpSync(path.join(ROOT, dir), path.join(tmpRepo, dir), { recursive: true });
+    }
+    const target39 = path.join(tmpRepo, "migrations", "20261213180000_leaderboard-canonical-usage.sql");
+    fs.appendFileSync(target39, "\n-- unapproved SQL drift\n", "utf8");
+    const fullNeg = runCheck({ checkMigrations: true, ignoreEol: true, rootDir: tmpRepo });
+    assert.equal(fullNeg.ok, false);
+    assert.ok(fullNeg.diffs.some((d) => d.includes("20261209000000_tokentracker_init.sql")));
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
 });

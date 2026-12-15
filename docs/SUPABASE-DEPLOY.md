@@ -38,6 +38,10 @@ npx --yes supabase functions deploy --remote=<your-ref> --use-api --no-verify-jw
 ```
 
 > **提示**：如果你只是跑在桌面端本地面板（无外部托管网页），不部署前端网页也能直接通过登录/设备授权流同步数据。
+>
+> **全新安装与既有环境升级入口区分**：
+> - **全新 Supabase 实例**：执行 `npm run supabase:build`（或 `node scripts/supabase/build-migrations.cjs`）生成确定性 LF 迁移与 Edge Functions 后，再通过 `supabase db push` 初始化。冻结的历史基线文件 `supabase/migrations/20261209000000_tokentracker_init.sql` 保留历史版本不变（其中 step 39/41 仅作历史 CRLF 校验兼容）。
+> - **既有已安装环境升级**：只应用新增增量迁移文件，或对漏登记步骤使用 `node scripts/self-host/reconcile-ledger.cjs`，**严禁**对已有环境重复执行历史全量初始化 SQL；自部署 InsForge 统一使用 `scripts/self-host/install.cjs`。可使用 `npm run check:edge-generated` 与 `npm run check:migrations-generated` 验证生成一致性。
 
 ---
 
