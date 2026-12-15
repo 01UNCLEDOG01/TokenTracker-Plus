@@ -127,7 +127,7 @@ test("catalog seeds exactly the twenty-one cloud badges with 4-tier thresholds",
   assert.match(sql, /'streak',\s*5,\s*false,\s*(?:true|false),\s*3, 7, 30, 100/);
   // 2026-07-14 recalibration values (see the seed comment in the SQL).
   assert.match(sql, /'momentum',\s*7,\s*false,\s*(?:true|false),\s*2, 6, 15, 40/);
-  assert.match(sql, /'polyglot',\s*8,\s*false,\s*(?:true|false),\s*5, 15, 30, 60/);
+  assert.match(sql, /'polyglot',\s*8,\s*false,\s*(?:true|false),\s*6, 18, 40, 80/);
   assert.match(sql, /'big_day',\s*2,\s*false,\s*(?:true|false),\s*10000000, 100000000, 500000000, 3000000000/);
   assert.match(sql, /'wordsmith',\s*3,\s*false,\s*(?:true|false),\s*5000000, 25000000, 100000000, 300000000/);
   assert.match(sql, /'weekend_warrior',\s*6,\s*false,\s*(?:true|false),\s*5, 20, 50, 100/);
@@ -135,7 +135,7 @@ test("catalog seeds exactly the twenty-one cloud badges with 4-tier thresholds",
   // Wave-2 spot checks. grand_slam's Diamond line is "every other badge" —
   // the catalog value (20) is the current catalog size minus itself and MUST
   // be bumped by any later migration that adds catalog rows.
-  assert.match(sql, /'grand_slam',\s*21,\s*false,\s*false,\s*3,\s*6,\s*9,\s*20/);
+  assert.match(sql, /'grand_slam',\s*21,\s*false,\s*false,\s*5,\s*12,\s*25,\s*40/);
   assert.match(sql, /'full_blast',\s*15,\s*false,\s*false,\s*50000000, 500000000,\s*2500000000,\s*15000000000/);
 });
 
