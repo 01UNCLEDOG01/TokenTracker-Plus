@@ -3,7 +3,7 @@ const path=require("node:path");
 const os=require("node:os");
 const http=require("node:http");
 const Module=require("node:module");
-const {randomUUID,createHmac}=require("node:crypto");
+const {randomUUID,createHmac,createHash}=require("node:crypto");
 const {gunzipSync}=require("node:zlib");
 const {build}=require("esbuild");
 const {PGlite}=require("@electric-sql/pglite");
@@ -11,6 +11,7 @@ const {install}=require("../../scripts/self-host/install.cjs");
 const {buildFunctions}=require("../../scripts/self-host/build-functions.cjs");
 const {privateFunctions,steps:manifestSteps,read:manifestRead}=require("../../scripts/self-host/manifest.cjs");
 const root=path.resolve(__dirname,"../..");
+const bundleCache=new Map();
 const identifier=value=>{if(!/^[a-z_][a-z0-9_]*$/i.test(value.trim()))throw Error("Unsupported SQL identifier");return '"'+value.trim()+'"';};
 async function platform() {
   const db=new PGlite();
@@ -44,18 +45,26 @@ async function fixture(options={}) {
   // reimplementation.
   const compileHandler=async (outputName,entryPoint,strict=false)=>{
     const filename=path.join(directory,outputName+".js");
-    const output=await build({entryPoints:[entryPoint],bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
-      alias:{"npm:@insforge/sdk":sdk,"npm:@insforge/sdk@1.4.5":sdk},
-      ...(strict?{plugins:[{name:"locked-self-host-fixture-imports",setup(builder){
-        builder.onResolve({filter:/^npm:/},args=>{
-          const match=args.path.match(/^npm:((?:@[^/]+\/)?[^@/]+)@([^/]+)(\/.*)?$/);
-          if(!match)throw Error("Unpinned self-host fixture dependency: "+args.path);
-          if(match[1]==="@insforge/sdk")return {path:sdk};
-          return {path:require.resolve(match[1]+(match[3]||""),{paths:[path.join(root,"node_modules/urllib"),root]})};
-        });
-      }}]}:{})});
+    const entrySource=await fs.readFile(entryPoint,"utf8");
+    const sourceTag=entryPoint.startsWith(directory)?outputName:entryPoint;
+    const cacheKey=`${sourceTag}:${strict?1:0}:${createHash("sha256").update(entrySource).digest("hex")}`;
+    let code=bundleCache.get(cacheKey);
+    if(code===undefined) {
+      const output=await build({entryPoints:[entryPoint],bundle:true,write:false,format:"cjs",platform:"node",target:"node20",logLevel:"silent",
+        alias:{"npm:@insforge/sdk":sdk,"npm:@insforge/sdk@1.4.5":sdk},
+        ...(strict?{plugins:[{name:"locked-self-host-fixture-imports",setup(builder){
+          builder.onResolve({filter:/^npm:/},args=>{
+            const match=args.path.match(/^npm:((?:@[^/]+\/)?[^@/]+)@([^/]+)(\/.*)?$/);
+            if(!match)throw Error("Unpinned self-host fixture dependency: "+args.path);
+            if(match[1]==="@insforge/sdk")return {path:sdk};
+            return {path:require.resolve(match[1]+(match[3]||""),{paths:[path.join(root,"node_modules/urllib"),root]})};
+          });
+        }}]}:{})});
+      code=output.outputFiles[0].text;
+      bundleCache.set(cacheKey,code);
+    }
     const compiled=new Module(filename,module);compiled.filename=filename;compiled.paths=Module._nodeModulePaths(path.dirname(filename));
-    compiled._compile(output.outputFiles[0].text,filename);
+    compiled._compile(code,filename);
     handlers[outputName]=compiled.exports.default||compiled.exports;
   };
   for(const slug of privateFunctions) {
