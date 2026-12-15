@@ -80,9 +80,14 @@ jobs:
           src/pages/PerksPage.account-isolation.test.jsx
           src/lib/perks-claims.test.js
 
+      - name: Check Edge Functions generated tree
+        run: npm run check:edge-generated
+
+      - name: Check Supabase migrations generated tree
+        run: npm run check:migrations-generated
       # Same checks as `npm run ci:local` (test + validate:fast), with the
       # dashboard build hoisted above. validate:fast is the single-process
-      # runner for all 10 doc/copy/version/art/perks validators (2026-11-20:
+      # runner for all 11 doc/copy/version/art/perks validators (2026-11-20:
       # converged from a hand-maintained 5-item list to the full fast set so
       # the two lists cannot drift apart; the redundant architecture-guardrails
       # rerun is already inside `npm test`).

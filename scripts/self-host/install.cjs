@@ -2,7 +2,20 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {createHash}=require("node:crypto");
 const manifest=require("./manifest.cjs");
-const digest=sql=>createHash("sha256").update(sql).digest("hex");
+const HISTORICAL_SELF_HOST_CRLF_CHECKSUMS=Object.freeze({
+  "39-leaderboard-canonical-usage":"e8877649adf3deeb418f901b0385f6b0707d0114e9bb504f498a556b9605f2ef",
+  "41-leaderboard-trae-pricing-components":"c5399286cf5a6a1f0436015550101ed36f66c6df7c45346a12edff28b626878b",
+});
+const normalizeLineEndings=sql=>String(sql).replace(/\r\n/g,"\n");
+const digest=sql=>createHash("sha256").update(normalizeLineEndings(sql)).digest("hex");
+const acceptedChecksumsForStep=(stepId,normalizedSql)=>{
+  const canonical=digest(normalizedSql);
+  const historical=HISTORICAL_SELF_HOST_CRLF_CHECKSUMS[stepId];
+  if(historical&&createHash("sha256").update(normalizedSql.replace(/\n/g,"\r\n")).digest("hex")===historical) {
+    return [canonical,historical];
+  }
+  return [canonical];
+};
 const literal=value=>"'"+value.replaceAll("'","''")+"'";
 function buildSql({transactional=true}={}) {
   const preflight=`DO $preflight$ BEGIN
@@ -27,12 +40,15 @@ function buildSql({transactional=true}={}) {
   REVOKE ALL ON public.tokentracker_self_host_installations FROM PUBLIC,anon,authenticated;
   GRANT ALL ON public.tokentracker_self_host_installations TO project_admin;`;
   const steps=manifest.steps().map(step=>{
-    const checksum=digest(step.sql);
+    const normalizedSql=normalizeLineEndings(step.sql);
+    const checksum=digest(normalizedSql);
+    const accepted=acceptedChecksumsForStep(step.id,normalizedSql);
+    const mismatch=accepted.length===1?`v_checksum <> ${literal(accepted[0])}`:`v_checksum NOT IN (${accepted.map(literal).join(",")})`;
     return `DO $install$ DECLARE v_checksum text; BEGIN
       SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = ${literal(step.id)};
-      IF FOUND AND v_checksum <> ${literal(checksum)} THEN RAISE EXCEPTION 'Installed step has changed: %',${literal(step.id)}; END IF;
+      IF FOUND AND ${mismatch} THEN RAISE EXCEPTION 'Installed step has changed: %',${literal(step.id)}; END IF;
       IF NOT FOUND THEN
-        EXECUTE ${literal(step.sql)};
+        EXECUTE ${literal(normalizedSql)};
         INSERT INTO public.tokentracker_self_host_installations(step,checksum) VALUES (${literal(step.id)},${literal(checksum)});
       END IF;
     END $install$;`;
@@ -82,4 +98,4 @@ async function main() {
   console.log(`Wrote self-host ${migration?"platform migration":"standalone transaction"} SQL to ${target}`);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1});
-module.exports={buildSql,buildMigrationSql,install};
+module.exports={buildSql,buildMigrationSql,install,HISTORICAL_SELF_HOST_CRLF_CHECKSUMS,normalizeLineEndings,acceptedChecksumsForStep};

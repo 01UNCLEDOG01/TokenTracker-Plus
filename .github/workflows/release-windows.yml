@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      expected_sha:
+        description: "Optional accepted commit SHA that v<version> must resolve to"
+        required: false
+        type: string
+        default: ""
   # Reusable entry point kept for callers that want to wrap the Windows build.
   workflow_call:
     inputs:
@@ -24,6 +29,10 @@ on:
         required: false
         type: boolean
         default: false
+      expected_sha:
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   # Per-version group so the macOS-triggered call and a stray manual dispatch
@@ -36,6 +45,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +53,19 @@ jobs:
           # This job uploads assets via `gh` (GH_TOKEN), never authenticated git —
           # so don't persist the checkout token into local git config.
           persist-credentials: false
+
+      - name: Verify release tag, version binding, and CI pass on target SHA
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $args = @("scripts/verify-release-tag.cjs", "--tag", "v$env:VERSION", "--require-ci")
+          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_SHA)) {
+            $args += @("--expected-sha", $env:EXPECTED_SHA.Trim())
+          }
+          node @args
 
       - uses: actions/setup-node@v7
         with:
@@ -118,7 +141,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('TokenTrackerWin/TokenTrackerWin.csproj') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('TokenTrackerWin/TokenTrackerWin.csproj', 'TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
       - name: Publish app
@@ -147,6 +170,20 @@ jobs:
             if (-not (Test-Path $f)) { Write-Host "::error::missing required file: $f"; exit 1 }
           }
           Write-Host "All required files present."
+
+      - name: Verify Edge Functions generated tree parity
+        run: npm run check:edge-generated
+
+      - name: Validate built dashboard dist assets
+        shell: pwsh
+        run: node scripts/validate-dist-assets.cjs "$PWD/dashboard/dist"
+
+      - name: Verify Windows self-contained package integrity
+        shell: pwsh
+        run: node scripts/verify-windows-package.cjs "$PWD/TokenTrackerWin/publish" "$PWD/verify-windows-package.json"
+
+      - name: Run Windows .NET tests
+        run: dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj --configuration Release
 
       # 5. Package the publish folder into a portable zip release asset.
       - name: Package zip
@@ -202,6 +239,20 @@ jobs:
           $zip = "TokenTracker-win-x64.zip"
           Copy-Item $setupBuilt $setup -Force
           Copy-Item $zipBuilt $zip -Force
+          foreach ($asset in @($setup, $zip)) {
+            $len = (Get-Item $asset).Length
+            if ($len -lt 52428800) {
+              Write-Host "::error::$asset unexpectedly small ($len bytes < 50 MB)"
+              exit 1
+            }
+          }
+          # Publish coreutils-format SHA256SUMS matching TokenTrackerWin/UpdateIntegrity.cs
+          # (ChecksumsAssetName = "SHA256SUMS"); leaves macOS DMG/ZIP asset names intact.
+          $sums = "SHA256SUMS"
+          @($setup, $zip) | ForEach-Object {
+            $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $_"
+          } | Set-Content -Path $sums -Encoding utf8
           $releaseJson = gh release view $tag --json isDraft 2>$null
           if ($LASTEXITCODE -ne 0) {
             # No macOS workflow creates the draft any more: this job owns it.
@@ -216,5 +267,5 @@ jobs:
             Write-Host "::error::Release $tag is already published. Published assets are immutable; bump the version instead."
             exit 1
           }
-          gh release upload $tag $zip $setup --clobber
+          gh release upload $tag $zip $setup $sums --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

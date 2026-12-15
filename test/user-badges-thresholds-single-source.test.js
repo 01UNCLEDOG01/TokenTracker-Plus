@@ -132,3 +132,35 @@ test("badge id sets agree across SQL, frontend catalog, and copy.csv", () => {
     );
   }
 });
+
+test("badge thresholds values agree across authority, local-api, and SQL catalog", () => {
+  const {
+    THRESHOLDS_VERSION,
+    ALL_LOCAL_BADGE_THRESHOLDS,
+  } = require("../src/lib/badge-thresholds");
+  const { parseSqlCatalog } = require("../scripts/badge-threshold-audit.cjs");
+  const localApiSrc = read("src/lib/local-api.js");
+  assert.match(THRESHOLDS_VERSION, /^ttplus-v\d+$/);
+  assert.ok(
+    localApiSrc.includes("require(\"./badge-thresholds\")") ||
+      localApiSrc.includes("require('./badge-thresholds')"),
+    "local-api.js must import thresholds from src/lib/badge-thresholds.js",
+  );
+  const sqlCatalog = parseSqlCatalog(read("scripts/ops/user-badges.sql"));
+  for (const [id, entry] of Object.entries(sqlCatalog)) {
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(ALL_LOCAL_BADGE_THRESHOLDS, id),
+      `SQL catalog badge ${id} missing from authoritative TT-plus thresholds`,
+    );
+    assert.deepEqual(
+      entry.thresholds,
+      ALL_LOCAL_BADGE_THRESHOLDS[id],
+      `Threshold value mismatch for ${id}: SQL catalog vs src/lib/badge-thresholds.js`,
+    );
+  }
+  const grandSlamEligible = Object.keys(ALL_LOCAL_BADGE_THRESHOLDS).filter((id) => id !== "grand_slam");
+  assert.ok(
+    grandSlamEligible.length >= ALL_LOCAL_BADGE_THRESHOLDS.grand_slam[3],
+    `grand_slam diamond (${ALL_LOCAL_BADGE_THRESHOLDS.grand_slam[3]}) exceeds eligible badge count (${grandSlamEligible.length})`,
+  );
+});

@@ -38,6 +38,10 @@ npx --yes supabase functions deploy --remote=<your-ref> --use-api --no-verify-jw
 ```
 
 > **提示**：如果你只是跑在桌面端本地面板（无外部托管网页），不部署前端网页也能直接通过登录/设备授权流同步数据。
+>
+> **全新安装与既有环境升级入口区分**：
+> - **全新 Supabase 实例**：使用 `npm run supabase:build` 生成的全新初始化产物（如 `supabase/migrations/20261209000000_tokentracker_init.sql`、`20261209000100_*`、`20261209000700_*` 等）并通过 `supabase db push` 部署；该初始化产物与已经应用的历史增量迁移文件（`supabase/migrations/` 下后续按时间戳提交的增量迁移）严格区分，冻结的 `20261209000000_tokentracker_init.sql` 仅在 step 39/41 保留历史 CRLF 校验兼容。
+> - **既有已安装环境升级**：只应用尚未执行的新增增量迁移文件，**严禁**对已有环境重复执行历史全量初始化 SQL；`node scripts/self-host/reconcile-ledger.cjs` 仅用于其明确支持的历史漏登记步骤（step 36–38）补账，不作为通用升级工具。自部署 InsForge 入口为 `scripts/self-host/install.cjs`。可使用 `npm run check:edge-generated` 与 `npm run check:migrations-generated` 验证生成一致性。
 
 ---
 

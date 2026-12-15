@@ -2,25 +2,23 @@
  * scripts/test-entry-guard.mjs
  *
  * 共享的「测试入口守卫」。用途：当 vitest 被启动在**不属于任何测试套件的目录**
- * 时（仓库父级工作区目录、仓库根目录），立刻中止并指向正确入口。
+ * 时（如仓库父级工作区目录或仓库根目录，且未显式通过 `--config` 指定
+ * dashboard 配置），立刻中止并指向正确入口。
  *
  * 为什么必须有它：
- *   1) 工作区父目录里放着历史仓库快照（archive/tt-closeout-verify-20261129 等），
- *      快照自带 851 份 .test.js 文件。vitest 默认 include 是「双星号 + 任意路径」
- *      形式的 .test.js 通配，在错误目录启动会把这些旧副本一起收进来，产生与
- *      现役代码无关的假红（本机实测 54 个红在 "localStorage is not defined"，
- *      缺 jsdom 环境）。
- *   2) 更危险的是「悄悄缩小范围」：如果配置把 root 钉到 dashboard 并只跑
- *      dashboard/src 的用例，就会输出一份「31/31 通过」的绿结果，而那份绿只
- *      覆盖了一个文件的一组用例 —— 极易被误读成「全量通过」。本守卫把这种
- *      情况从「绿色的假象」改成「显式失败 + 正确入口」。
+ *   1) 上级目录或无关目录可能存在历史备份/多工作树副本，vitest 默认 include
+ *      会在错误目录扫描到不属于当前套件的测试文件，产生假红或越界执行。
+ *   2) 更危险的是「悄悄缩小范围」：如果根配置擅自把 root 钉到子目录并输出
+ *      局部通过统计，极易被误读成「全量通过」。本守卫将无归属启动改为
+ *      「显式失败 + 正确入口」。
+ *   3) 显式 `--config <path>`（或 `--config=<path>`）指向 dashboard 的
+ *      vitest.config.* 时，允许作为等价显式入口放行，但仍需保证其生效范围
+ *      就是 dashboard 自身配置。
  *
  * 权威入口（工作目录 = 拥有该套件的目录）：
  *   · Dashboard 前端用例  cd <repo>/dashboard && npm test   （等价 npm --prefix dashboard test）
  *   · Node 后端用例       cd <repo> && npm test             （test:fast / test:all 为分档）
  *   · 文档与 About 真值   cd <repo> && npm run validate:fast
- *
- * 本文件只做一件事：判断 + 提示 + 中止。不执行任何测试，不改任何文件。
  */
 
 import path from "node:path";
@@ -32,39 +30,90 @@ export const REPO_ROOT = path.resolve(SELF_DIR, "..");
 /** dashboard 子项目根。 */
 export const DASHBOARD_ROOT = path.join(REPO_ROOT, "dashboard");
 
-function normalize(p) {
-  return path.resolve(p).replace(/[\\/]+$/, "").toLowerCase();
+export function normalizePathForCompare(p, platform = process.platform) {
+  const resolved = path.resolve(String(p || "")).replace(/[\\/]+$/, "");
+  const unified = resolved.replace(/\\/g, "/");
+  return platform === "win32" ? unified.toLowerCase() : unified;
+}
+
+export function extractExplicitConfigPath(argv = process.argv, cwd = process.cwd()) {
+  const args = Array.isArray(argv) ? argv : [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = String(args[i] || "");
+    if (arg === "--config" || arg === "-c") {
+      const next = args[i + 1];
+      if (next && !String(next).startsWith("-")) {
+        return path.resolve(cwd, String(next));
+      }
+    } else if (arg.startsWith("--config=")) {
+      const val = arg.slice("--config=".length).trim();
+      if (val) return path.resolve(cwd, val);
+    } else if (arg.startsWith("-c=")) {
+      const val = arg.slice("-c=".length).trim();
+      if (val) return path.resolve(cwd, val);
+    }
+  }
+  return null;
+}
+
+export function isAllowedTestEntry({
+  cwd = process.cwd(),
+  argv = process.argv,
+  dashboardRoot = DASHBOARD_ROOT,
+  platform = process.platform,
+} = {}) {
+  const current = normalizePathForCompare(cwd, platform);
+  const expectedDashboard = normalizePathForCompare(dashboardRoot, platform);
+  if (current === expectedDashboard) return true;
+
+  const explicitConfig = extractExplicitConfigPath(argv, cwd);
+  if (explicitConfig) {
+    const configDir = normalizePathForCompare(path.dirname(explicitConfig), platform);
+    if (configDir === expectedDashboard) return true;
+  }
+  return false;
 }
 
 /**
  * @param {object} options
- * @param {string} options.cwd              进程当前工作目录
+ * @param {string} [options.cwd]            进程当前工作目录
+ * @param {string[]} [options.argv]         进程参数列表（用于识别显式 --config）
  * @param {string} [options.dashboardRoot]  dashboard 子项目根，默认用仓库内的
  * @param {string} [options.repoRoot]       仓库根，默认用仓库内的
- * @returns {void} 目录正确时直接返回；否则打印指引并以非零码中止
+ * @param {string} [options.platform]       目标平台（默认 process.platform）
+ * @param {(code: number) => void} [options.exit]
+ * @param {(text: string) => void} [options.writeErr]
+ * @returns {void}
  */
-export function assertCorrectTestEntry({ cwd, dashboardRoot = DASHBOARD_ROOT, repoRoot = REPO_ROOT } = {}) {
-  const current = normalize(cwd || process.cwd());
-  if (current === normalize(dashboardRoot)) return; // 权威目录，交给 dashboard 自己的配置
+export function assertCorrectTestEntry({
+  cwd = process.cwd(),
+  argv = process.argv,
+  dashboardRoot = DASHBOARD_ROOT,
+  repoRoot = REPO_ROOT,
+  platform = process.platform,
+  exit = (code) => process.exit(code),
+  writeErr = (text) => process.stderr.write(text),
+} = {}) {
+  if (isAllowedTestEntry({ cwd, argv, dashboardRoot, platform })) return;
 
   const entries = [
     `Dashboard 前端用例（vitest）  cd "${dashboardRoot}" && npm test`,
     `                              等价：npm --prefix dashboard test`,
+    `                              或显式：npx vitest run --config dashboard/vitest.config.ts`,
     `Node 后端用例（node --test）  cd "${repoRoot}" && npm test`,
     `                              分档：npm run test:fast / npm run test:all`,
     `文档与 About 真值门禁         cd "${repoRoot}" && npm run validate:fast`,
   ].join("\n");
 
-  process.stderr.write(
+  writeErr(
     [
       "",
       "✖ 测试入口不对：vitest 被启动在",
       `    ${cwd}`,
-      "  这里不是任何测试套件的归属目录。",
+      "  这里不是任何测试套件的归属目录（且未显式指向 dashboard 配置）。",
       "",
       "  为什么不自动跑：",
-      "   · 上一级工作区目录里放着历史仓库快照（含 851 份旧 .test.js），",
-      "     一起收进来会产生与现役代码无关的假红；",
+      "   · 错误目录可能扫描到不属于当前套件的旧副本或跨目录文件，产生假红；",
       "   · 把范围悄悄缩小到某个子集再报「N/N 通过」，会被误读成「全量通过」——",
       "     这比直接报错更危险。",
       "",
@@ -75,5 +124,5 @@ export function assertCorrectTestEntry({ cwd, dashboardRoot = DASHBOARD_ROOT, re
       "",
     ].join("\n"),
   );
-  process.exit(1);
+  exit(1);
 }

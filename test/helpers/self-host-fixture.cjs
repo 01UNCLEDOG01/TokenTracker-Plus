@@ -12,6 +12,50 @@ const {buildFunctions}=require("../../scripts/self-host/build-functions.cjs");
 const {privateFunctions,steps:manifestSteps,read:manifestRead}=require("../../scripts/self-host/manifest.cjs");
 const root=path.resolve(__dirname,"../..");
 const bundleCache=new Map();
+let baseDbDumpPromise=null;
+let builtFunctionsCachePromise=null;
+async function getBaseInstalledDbDump() {
+  if(!baseDbDumpPromise) {
+    baseDbDumpPromise=(async()=>{
+      const seedDb=await platform();
+      try {
+        await install(seedDb);
+        await install(seedDb);
+        return await seedDb.dumpDataDir("none");
+      } finally {
+        await seedDb.close();
+      }
+    })();
+    baseDbDumpPromise.catch(()=>{baseDbDumpPromise=null;});
+  }
+  const dump=await baseDbDumpPromise;
+  const db=new PGlite({loadDataDir:dump});
+  await db.waitReady;
+  return db;
+}
+async function materializeBuiltFunctions(directory) {
+  if(!builtFunctionsCachePromise) {
+    builtFunctionsCachePromise=(async()=>{
+      const seedDir=await fs.mkdtemp(path.join(os.tmpdir(),"tokentracker-fn-seed-"));
+      try {
+        const manifest=await buildFunctions(seedDir);
+        const files=new Map();
+        for(const entry of manifest.functions) {
+          files.set(entry.file,await fs.readFile(path.join(seedDir,entry.file),"utf8"));
+        }
+        files.set("functions.json",await fs.readFile(path.join(seedDir,"functions.json"),"utf8"));
+        return {manifest,files};
+      } finally {
+        await fs.rm(seedDir,{recursive:true,force:true});
+      }
+    })();
+    builtFunctionsCachePromise.catch(()=>{builtFunctionsCachePromise=null;});
+  }
+  const cached=await builtFunctionsCachePromise;
+  await fs.mkdir(directory,{recursive:true});
+  await Promise.all(Array.from(cached.files.entries(),([name,content])=>fs.writeFile(path.join(directory,name),content)));
+  return cached.manifest;
+}
 const identifier=value=>{if(!/^[a-z_][a-z0-9_]*$/i.test(value.trim()))throw Error("Unsupported SQL identifier");return '"'+value.trim()+'"';};
 async function platform() {
   const db=new PGlite();
@@ -23,8 +67,9 @@ async function platform() {
   return db;
 }
 async function fixture(options={}) {
-  const db=await platform();
+  let db;
   if(options&&options.withArchive) {
+    db=await platform();
     const allSteps=manifestSteps();
     const preIds=["01-private-baseline","02-account-sessions","03-device-identity","04-private-aggregation","04b-deepseek-time-priced-patterns","04c-self-host-public-face","04d-public-views-revoke","04e-achievement-badges","04f-user-settings-name","20261003120000_cloud-subscriptions","20261004120000_cloud-machine-access","10-self-hosted-policy","11-token-environment-validation","19-account-badges"];
     for(const s of allSteps.filter(x=>preIds.includes(x.id)))await db.exec(s.sql);
@@ -33,10 +78,10 @@ async function fixture(options={}) {
     await db.exec(manifestRead("migrations/20261005120000_cloud-usage-archive.sql"));
     for(const s of allSteps.filter(x=>!preIds.includes(x.id)))await db.exec(s.sql);
   } else {
-    await install(db);await install(db);
+    db=await getBaseInstalledDbDump();
   }
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),"tokentracker-self-host-"));
-  const manifest=await buildFunctions(directory);
+  const manifest=await materializeBuiltFunctions(directory);
   const sdk=path.join(path.dirname(require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]})),"index.mjs");
   const handlers={};
   // W5-R1: mount the real refresh handler and the two real public read
