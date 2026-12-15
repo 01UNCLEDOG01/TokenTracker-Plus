@@ -1,6 +1,24 @@
 #!/usr/bin/env node
 "use strict";
 
+const JOB_ALIAS_TO_CANONICAL = Object.freeze({
+  "docs-gate": "docs_gate",
+  "ubuntu-dashboard": "ubuntu_dashboard",
+  "ubuntu-node-test": "ubuntu_node",
+  "windows-node-test": "windows_node",
+  "windows-package": "windows_package",
+  "windows-bundled-node-test": "windows_bundled_node",
+});
+
+function normalizeNeeds(needs = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(needs)) {
+    const canonical = JOB_ALIAS_TO_CANONICAL[key] || key;
+    out[canonical] = value;
+  }
+  return out;
+}
+
 function verifyCiAdmission({
   profile,
   eventName,
@@ -10,6 +28,7 @@ function verifyCiAdmission({
 } = {}) {
   const failures = [];
   const isMainPush = eventName === "push" && ref === "refs/heads/main";
+  const normalizedNeeds = normalizeNeeds(needs);
 
   const requiredMap = {
     docs_gate: Boolean(matrix.runDocsGate),
@@ -28,7 +47,7 @@ function verifyCiAdmission({
     }
   }
 
-  for (const [jobKey, status] of Object.entries(needs)) {
+  for (const [jobKey, status] of Object.entries(normalizedNeeds)) {
     const result = status?.result;
     if (result === "failure" || result === "cancelled") {
       failures.push(`job ${jobKey} ended with ${result}`);
@@ -40,7 +59,7 @@ function verifyCiAdmission({
   }
 
   for (const [jobKey, isRequired] of Object.entries(requiredMap)) {
-    if (isRequired && !(jobKey in needs)) {
+    if (isRequired && !(jobKey in normalizedNeeds)) {
       failures.push(`required job ${jobKey} missing from CI needs context`);
     }
   }

@@ -71,3 +71,28 @@ test("verifyCiAdmission accepts docs-only PR when docs_gate succeeded", () => {
   });
   assert.equal(res.ok, true);
 });
+
+test("verifyCiAdmission accepts GitHub Actions kebab-case workflow job keys from CI_NEEDS_JSON", () => {
+  const res = verifyCiAdmission({
+    profile: "full",
+    eventName: "pull_request",
+    matrix: {
+      runDocsGate: false,
+      runUbuntuDashboard: true,
+      runUbuntuNode: true,
+      runWindowsNode: true,
+      runWindowsPackage: true,
+      runWindowsBundledNode: false,
+    },
+    needs: {
+      detect: { result: "success" },
+      "docs-gate": { result: "skipped" },
+      "ubuntu-dashboard": { result: "success" },
+      "ubuntu-node-test": { result: "success" },
+      "windows-package": { result: "success" },
+      "windows-node-test": { result: "success" },
+      "windows-bundled-node-test": { result: "skipped" },
+    },
+  });
+  assert.equal(res.ok, true);
+});
