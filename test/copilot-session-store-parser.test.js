@@ -17,6 +17,7 @@ const {
   parseCopilotIncremental,
   parseCopilotSessionStoreIncremental,
   coalesceCopilotDbStatesByIdentity,
+  uniqueCopilotDbPaths,
   resolveCopilotAppDbPaths,
   resolveCopilotSessionStorePaths,
 } = require("../src/lib/rollout");
@@ -1787,6 +1788,44 @@ test("alias state migration requires matching device and inode", (t) => {
   assert.equal(migrated.size, 0);
   assert.ok(dbStates[oldPath]);
   assert.equal(dbStates[newPath], undefined);
+});
+
+test("large 64-bit NTFS inodes colliding as float Numbers are kept distinct", (t) => {
+  const firstPath = path.join(os.tmpdir(), "ntfs-a", "session-store.db");
+  const secondPath = path.join(os.tmpdir(), "ntfs-b", "session-store.db");
+  // Both bigints round to 82190693202108420 as IEEE-754 doubles, so Number-based
+  // stat.ino checks falsely merge them as hardlinks.
+  const firstIno = 82190693202108417n;
+  const secondIno = 82190693202108418n;
+  assert.equal(Number(firstIno), Number(secondIno));
+
+  mockMethod(t, fs, "statSync", (candidate, opts) => {
+    const big = Boolean(opts && opts.bigint);
+    const dev = big ? 163689085n : 163689085;
+    if (candidate === firstPath) return { dev, ino: big ? firstIno : Number(firstIno) };
+    if (candidate === secondPath) return { dev, ino: big ? secondIno : Number(secondIno) };
+    const error = new Error("missing");
+    error.code = "ENOENT";
+    throw error;
+  });
+
+  const unique = uniqueCopilotDbPaths([firstPath, secondPath]);
+  assert.deepEqual(unique, [firstPath, secondPath]);
+
+  const dbStates = {
+    [secondPath]: {
+      lastDbFingerprint: { db: { dev: 163689085, ino: Number(secondIno), inoExact: secondIno.toString() } },
+      lastId: 4,
+    },
+  };
+  const migrated = coalesceCopilotDbStatesByIdentity(
+    dbStates,
+    [firstPath],
+    (primary, alias) => ({ ...primary, ...alias }),
+  );
+  assert.equal(migrated.size, 0);
+  assert.ok(dbStates[secondPath]);
+  assert.equal(dbStates[firstPath], undefined);
 });
 
 test("resolveCopilotSessionStorePaths keeps Windows native discovery enabled", (t) => {
