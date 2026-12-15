@@ -278,13 +278,7 @@ jobs:
           if (-not (Test-Path (Join-Path $tools 'sqlite3.exe'))) {
             $archive = Join-Path $env:RUNNER_TEMP 'sqlite-tools-win-x64-3540000.zip'
             Invoke-WebRequest 'https://www.sqlite.org/2026/sqlite-tools-win-x64-3540000.zip' -OutFile $archive
-            $verify = @'
-            const fs = require('node:fs');
-            const crypto = require('node:crypto');
-            const bytes = fs.readFileSync(process.argv[1]);
-            if (bytes.length !== 6982216 || crypto.createHash('sha3-256').update(bytes).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');
-            '@
-            node -e $verify $archive
+            node -e "const fs = require('node:fs'), crypto = require('node:crypto'), b = fs.readFileSync(process.argv[1]); if (b.length !== 6982216 || crypto.createHash('sha3-256').update(b).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');" $archive
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
           }
@@ -347,13 +341,7 @@ jobs:
           if (-not (Test-Path (Join-Path $tools 'sqlite3.exe'))) {
             $archive = Join-Path $env:RUNNER_TEMP 'sqlite-tools-win-x64-3540000.zip'
             Invoke-WebRequest 'https://www.sqlite.org/2026/sqlite-tools-win-x64-3540000.zip' -OutFile $archive
-            $verify = @'
-            const fs = require('node:fs');
-            const crypto = require('node:crypto');
-            const bytes = fs.readFileSync(process.argv[1]);
-            if (bytes.length !== 6982216 || crypto.createHash('sha3-256').update(bytes).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');
-            '@
-            node -e $verify $archive
+            node -e "const fs = require('node:fs'), crypto = require('node:crypto'), b = fs.readFileSync(process.argv[1]); if (b.length !== 6982216 || crypto.createHash('sha3-256').update(b).digest('hex') !== '8d1ccff873455c7f83c6e03ee253e81406d0e432ca9e7247ed6183929a824b33') throw Error('SQLite fixture tool checksum mismatch');" $archive
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
           }

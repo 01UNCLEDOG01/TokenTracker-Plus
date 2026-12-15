@@ -10,9 +10,9 @@ const ROOT = path.resolve(__dirname, "..");
 // Weight hints (measured seconds class) for LPT greedy shard balancing.
 // Heavy files are distributed evenly across shards without altering test coverage.
 const HEAVY_WEIGHT_PATTERNS = [
-  [/^(w8-parity-and-triggers|w7-.*|self-host-backend|rollout-parser|copilot-session-store-parser)\.test\.js$/, 120],
-  [/^(w5-.*|w6-.*|w9-.*|notify-debug-log|init-local-runtime-reinstall|scan-roots-sync|init-spawn-error|legacy-baseurl-migration|init-uninstall|status-json-light|codex-source-scoped-cache|vite-pet-api|cline-cli)\.test\.js$/, 60],
-  [/^(badge-candidate-migration-impact|migration-crlf-compat|local-api-.*|sync-.*|serve-port-hint|copilot-app-parser)\.test\.js$/, 30],
+  [/^(w7-.*|w8-parity-and-triggers|self-host-backend|rollout-parser|copilot-session-store-parser)\.test\.js$/, 120],
+  [/^(w5-.*|w6-.*|w9-.*|leaderboard-.*|notify-.*|init-local-runtime-reinstall|scan-roots-sync|init-spawn-error|legacy-baseurl-migration|init-uninstall|status-json-light|codex-source-scoped-cache|vite-pet-api|cline-cli)\.test\.js$/, 60],
+  [/^(badge-candidate-migration-impact|migration-.*|platform-migration.*|self-host-.*|local-api-.*|sync-.*|serve-port-hint|copilot-app-parser|pglite-.*)\.test\.js$/, 35],
 ];
 
 function discoverTestFiles(root = ROOT) {
