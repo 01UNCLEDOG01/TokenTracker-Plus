@@ -44,11 +44,12 @@ jobs:
           # so don't persist the checkout token into local git config.
           persist-credentials: false
 
-      - name: Verify release tag and version binding
+      - name: Verify release tag, version binding, and CI pass on target SHA
         shell: pwsh
         env:
           VERSION: ${{ inputs.version }}
-        run: node scripts/verify-release-tag.cjs --tag "v$env:VERSION" --expected-sha "${{ github.sha }}"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/verify-release-tag.cjs --tag "v$env:VERSION" --expected-sha "${{ github.sha }}" --require-ci
 
       - uses: actions/setup-node@v7
         with:
@@ -229,7 +230,9 @@ jobs:
               exit 1
             }
           }
-          $sums = "SHA256SUMS-windows-v$env:VERSION.txt"
+          # Publish coreutils-format SHA256SUMS matching TokenTrackerWin/UpdateIntegrity.cs
+          # (ChecksumsAssetName = "SHA256SUMS"); leaves macOS DMG/ZIP asset names intact.
+          $sums = "SHA256SUMS"
           @($setup, $zip) | ForEach-Object {
             $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $_"
