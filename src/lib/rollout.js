@@ -23436,6 +23436,26 @@ function mergeCopilotStoreAliasStates(primary = {}, alias = {}) {
   };
 }
 
+function formatCopilotStatScalar(value) {
+  if (typeof value === "bigint") return value.toString();
+  if (Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function readCopilotFileIdentity(filePath) {
+  // NTFS 64-bit FileIds frequently exceed Number.MAX_SAFE_INTEGER (> 2^53),
+  // causing distinct files in the same temp/home directory to round to the
+  // same double. Read bigint stats so inode dedup stays exact.
+  const stat = fssync.statSync(filePath, { bigint: true });
+  const dev = formatCopilotStatScalar(stat?.dev);
+  const ino = formatCopilotStatScalar(stat?.ino);
+  const hasPositiveIno =
+    typeof stat?.ino === "bigint"
+      ? stat.ino > 0n
+      : Number.isFinite(stat?.ino) && stat.ino > 0;
+  return { dev, ino, hasPositiveIno };
+}
+
 function coalesceCopilotDbStatesByIdentity(
   dbStates,
   selectedPaths,
@@ -23446,10 +23466,14 @@ function coalesceCopilotDbStatesByIdentity(
   const selectedByInode = new Map();
   for (const selectedPath of selectedPaths) {
     try {
-      const stat = fssync.statSync(selectedPath);
-      selectedByIdentity.set(`${stat.dev}:${stat.ino}`, selectedPath);
-      if (selectedByInode.has(stat.ino)) selectedByInode.set(stat.ino, null);
-      else selectedByInode.set(stat.ino, selectedPath);
+      const { dev, ino } = readCopilotFileIdentity(selectedPath);
+      if (dev !== null && ino !== null) {
+        selectedByIdentity.set(`${dev}:${ino}`, selectedPath);
+      }
+      if (ino !== null) {
+        if (selectedByInode.has(ino)) selectedByInode.set(ino, null);
+        else selectedByInode.set(ino, selectedPath);
+      }
     } catch (_e) {}
   }
   const migratedPaths = new Set();
@@ -23457,17 +23481,18 @@ function coalesceCopilotDbStatesByIdentity(
     let dev = null;
     let ino = null;
     try {
-      const stat = fssync.statSync(statePath);
-      dev = stat.dev;
-      ino = stat.ino;
+      ({ dev, ino } = readCopilotFileIdentity(statePath));
     } catch (_e) {
-      dev = state?.lastDbFingerprint?.db?.dev;
-      ino = state?.lastDbFingerprint?.db?.ino;
+      dev = formatCopilotStatScalar(state?.lastDbFingerprint?.db?.dev);
+      ino =
+        typeof state?.lastDbFingerprint?.db?.inoExact === "string"
+          ? state.lastDbFingerprint.db.inoExact
+          : formatCopilotStatScalar(state?.lastDbFingerprint?.db?.ino);
     }
     const selectedPath =
-      Number.isFinite(dev) && Number.isFinite(ino)
+      dev !== null && ino !== null
         ? selectedByIdentity.get(`${dev}:${ino}`)
-        : Number.isFinite(ino)
+        : ino !== null
           ? selectedByInode.get(ino)
           : null;
     if (!selectedPath || selectedPath === statePath) continue;
@@ -23515,13 +23540,9 @@ function uniqueCopilotDbPaths(
         ? `path:${normalized.toLowerCase()}`
         : `path:${normalized}`;
     try {
-      const stat = fssync.statSync(normalized);
-      if (
-        Number.isFinite(stat.dev) &&
-        Number.isFinite(stat.ino) &&
-        stat.ino > 0
-      ) {
-        identity = `inode:${stat.dev}:${stat.ino}`;
+      const { dev, ino, hasPositiveIno } = readCopilotFileIdentity(normalized);
+      if (dev !== null && hasPositiveIno) {
+        identity = `inode:${dev}:${ino}`;
       }
     } catch (_e) {}
     if (identities.has(identity)) continue;
@@ -23643,12 +23664,14 @@ function sqliteSidecarFingerprint(dbPath) {
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     const filePath = `${dbPath}${suffix}`;
     try {
-      const stat = fssync.statSync(filePath);
+      const stat = fssync.statSync(filePath, { bigint: true });
+      const inoExact = formatCopilotStatScalar(stat?.ino);
       out[suffix || "db"] = {
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        dev: stat.dev,
-        ino: stat.ino,
+        size: Number(stat.size),
+        mtimeMs: Number(stat.mtimeMs),
+        dev: Number(stat.dev),
+        ino: Number(stat.ino),
+        ...(inoExact !== null ? { inoExact } : {}),
       };
     } catch (e) {
       if (!e || e.code !== "ENOENT") throw e;
