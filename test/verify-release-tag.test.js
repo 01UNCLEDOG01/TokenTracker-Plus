@@ -5,6 +5,7 @@ const { test } = require("node:test");
 
 const {
   DEFAULT_REQUIRED_CI_JOBS,
+  DEFAULT_REQUIRED_CI_STEPS,
   verifyReleaseTag,
   verifyCiSuccessForSha,
   parseArgs,
@@ -41,8 +42,26 @@ function createFakeFetchJson({
   runs = [{ id: 1001, head_sha: "a93899ca3b6e9daa127a9c561992e0a9bbcc1604", status: "completed", conclusion: "success", html_url: "https://example.test/runs/1001" }],
   jobsByRun = {
     1001: [
-      { name: "test + validate + build", status: "completed", conclusion: "success" },
-      { name: "Windows build", status: "completed", conclusion: "success" },
+      {
+        name: "test + validate + build",
+        status: "completed",
+        conclusion: "success",
+        steps: DEFAULT_REQUIRED_CI_STEPS["test + validate + build"].map((name) => ({
+          name,
+          status: "completed",
+          conclusion: "success",
+        })),
+      },
+      {
+        name: "Windows build",
+        status: "completed",
+        conclusion: "success",
+        steps: DEFAULT_REQUIRED_CI_STEPS["Windows build"].map((name) => ({
+          name,
+          status: "completed",
+          conclusion: "success",
+        })),
+      },
     ],
   },
 } = {}) {
@@ -144,14 +163,51 @@ test("verify-release-tag: rejects when CI is missing, failed, or a required job 
           runs: [{ id: 2, head_sha: sha, status: "completed", conclusion: "success" }],
           jobsByRun: {
             2: [
-              { name: "test + validate + build", status: "completed", conclusion: "success" },
-              { name: "Windows build", status: "completed", conclusion: "skipped" },
+              { name: "test + validate + build", status: "completed", conclusion: "success", steps: [] },
+              { name: "Windows build", status: "completed", conclusion: "skipped", steps: [] },
             ],
           },
         }),
       },
     }),
     /Windows build:completed\/skipped/,
+  );
+
+  // Reject PR-only green CI run where Windows build succeeded overall,
+  // but "Test suite with the bundled Windows Node runtime" was skipped.
+  await assert.rejects(
+    verifyCiSuccessForSha("o/r", sha, {
+      deps: {
+        fetchJson: createFakeFetchJson({
+          runs: [{ id: 3, head_sha: sha, status: "completed", conclusion: "success" }],
+          jobsByRun: {
+            3: [
+              {
+                name: "test + validate + build",
+                status: "completed",
+                conclusion: "success",
+                steps: DEFAULT_REQUIRED_CI_STEPS["test + validate + build"].map((name) => ({
+                  name,
+                  status: "completed",
+                  conclusion: "success",
+                })),
+              },
+              {
+                name: "Windows build",
+                status: "completed",
+                conclusion: "success",
+                steps: DEFAULT_REQUIRED_CI_STEPS["Windows build"].map((name) => ({
+                  name,
+                  status: "completed",
+                  conclusion: name === "Test suite with the bundled Windows Node runtime" ? "skipped" : "success",
+                })),
+              },
+            ],
+          },
+        }),
+      },
+    }),
+    /Test suite with the bundled Windows Node runtime:completed\/skipped/,
   );
 });
 

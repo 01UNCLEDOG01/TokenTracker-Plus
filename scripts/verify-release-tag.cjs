@@ -20,6 +20,15 @@ const { execFileSync } = require("node:child_process");
 const ROOT = path.resolve(__dirname, "..");
 const DEFAULT_REPO = "01UNCLEDOG01/TokenTracker-Plus";
 const DEFAULT_REQUIRED_CI_JOBS = Object.freeze(["test + validate + build", "Windows build"]);
+const DEFAULT_REQUIRED_CI_STEPS = Object.freeze({
+  "test + validate + build": Object.freeze(["Test dashboard surfaces", "Test and validate"]),
+  "Windows build": Object.freeze([
+    "Test Windows updater",
+    "Test suite on Windows",
+    "Bundle and verify Windows review package",
+    "Test suite with the bundled Windows Node runtime",
+  ]),
+});
 
 function parseArgs(argv) {
   const out = {
@@ -106,7 +115,11 @@ async function fetchJobsForRun(repo, runId, deps = {}) {
 async function verifyCiSuccessForSha(
   repo,
   sha,
-  { requiredJobs = DEFAULT_REQUIRED_CI_JOBS, deps = {} } = {},
+  {
+    requiredJobs = DEFAULT_REQUIRED_CI_JOBS,
+    requiredSteps = DEFAULT_REQUIRED_CI_STEPS,
+    deps = {},
+  } = {},
 ) {
   const runs = await fetchCiRunsForCommit(repo, sha, deps);
   const candidates = runs.filter(
@@ -135,7 +148,22 @@ async function verifyCiSuccessForSha(
       } else if (job.status !== "completed" || job.conclusion !== "success") {
         missingOrBad.push(`${requiredName}:${job.status}/${job.conclusion}`);
       } else {
-        matchedJobs.push({ name: job.name, conclusion: job.conclusion });
+        const expectedSteps = Array.isArray(requiredSteps?.[requiredName]) ? requiredSteps[requiredName] : [];
+        const steps = Array.isArray(job.steps) ? job.steps : [];
+        const verifiedSteps = [];
+        for (const stepName of expectedSteps) {
+          const step = steps.find((s) => s.name === stepName);
+          if (!step) {
+            missingOrBad.push(`${requiredName} -> ${stepName}:missing`);
+          } else if (step.status !== "completed" || step.conclusion !== "success") {
+            missingOrBad.push(`${requiredName} -> ${stepName}:${step.status}/${step.conclusion}`);
+          } else {
+            verifiedSteps.push(step.name);
+          }
+        }
+        if (missingOrBad.length === 0) {
+          matchedJobs.push({ name: job.name, conclusion: job.conclusion, steps: verifiedSteps });
+        }
       }
     }
     if (missingOrBad.length === 0) {
@@ -146,10 +174,10 @@ async function verifyCiSuccessForSha(
         jobs: matchedJobs,
       };
     }
-    lastReason = `run ${runId} missing/failing required jobs (${missingOrBad.join(", ")})`;
+    lastReason = `run ${runId} missing/failing required jobs or steps (${missingOrBad.join(", ")})`;
   }
 
-  throw new Error(`CI workflow (ci.yml) on ${sha} did not pass all required jobs: ${lastReason}`);
+  throw new Error(`CI workflow (ci.yml) on ${sha} did not pass all required jobs/steps: ${lastReason}`);
 }
 
 async function verifyReleaseTag({
@@ -158,6 +186,7 @@ async function verifyReleaseTag({
   requireCi = false,
   repo = DEFAULT_REPO,
   requiredJobs = DEFAULT_REQUIRED_CI_JOBS,
+  requiredSteps = DEFAULT_REQUIRED_CI_STEPS,
   deps = {},
 } = {}) {
   if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) {
@@ -199,7 +228,7 @@ async function verifyReleaseTag({
 
   let ci = null;
   if (requireCi) {
-    ci = await verifyCiSuccessForSha(repo, targetSha, { requiredJobs, deps });
+    ci = await verifyCiSuccessForSha(repo, targetSha, { requiredJobs, requiredSteps, deps });
   }
 
   return {
@@ -228,6 +257,7 @@ if (require.main === module) {
 
 module.exports = {
   DEFAULT_REQUIRED_CI_JOBS,
+  DEFAULT_REQUIRED_CI_STEPS,
   verifyReleaseTag,
   verifyCiSuccessForSha,
   parseArgs,
