@@ -3,6 +3,16 @@
 // Sanctioned Supabase CLI remote database adapter (--remote <project-ref>).
 // Uses the user's already-authenticated Supabase CLI session via `supabase db query`
 // without reading OS credential vaults or passing plaintext tokens.
+//
+// TRANSACTION SEMANTICS LIMITATION:
+// `supabase db query` executes each CLI call as a separate stateless database session.
+// `transaction()` here buffers DML statements (INSERT/UPDATE/DELETE/DDL/DO) and
+// `pg_advisory_xact_lock` calls and flushes them together inside one final `BEGIN; ...; COMMIT;`
+// batch at commit time, whereas `SELECT`/`WITH` reads executed during `transaction()` run
+// immediately as separate prior `BEGIN READ ONLY` CLI calls.
+// Consequently, reads, locks, version checks, and writes are NOT isolated inside a single
+// persistent ACID PostgreSQL transaction. Do NOT use this adapter for operations requiring
+// same-transaction read-lock-verify-commit guarantees; use a persistent `pg` Client instead.
 
 const fs = require("node:fs");
 const os = require("node:os");
@@ -138,6 +148,11 @@ function openRemoteCliDb(remoteRef) {
       }
       await adapter.query(sql);
     },
+    /**
+     * Buffers DML + advisory lock statements into one final `BEGIN; ...; COMMIT;` CLI batch.
+     * Note: `SELECT`/`WITH` reads inside `fn` run as separate preceding CLI queries, so this does
+     * NOT provide single-transaction read-lock-verify-commit isolation.
+     */
     async transaction(fn) {
       bufferedWrites = [];
       try {

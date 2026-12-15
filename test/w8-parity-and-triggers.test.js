@@ -17,7 +17,7 @@ const { platform } = require("./helpers/self-host-fixture.cjs");
 const { steps, read: manifestRead } = require("../scripts/self-host/manifest.cjs");
 const { adaptSqlForSupabase } = require("../scripts/supabase/build-migrations.cjs");
 const { reconcileLegacySteps } = require("../scripts/self-host/reconcile-ledger.cjs");
-const { assertSafeTargetUrl, assertEmptyScratchDatabase } = require("../scripts/leaderboard/verify-pg-concurrency.cjs");
+const { assertSafeTargetUrl, assertEmptyScratchDatabase, loadPgClient } = require("../scripts/leaderboard/verify-pg-concurrency.cjs");
 const { computeRowCost, foldTraeRowCost, __setTraeFoldStateForTest } = require("../src/lib/local-api");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -170,6 +170,57 @@ test("W8-A: verify-pg-concurrency safety guards refuse managed hosts and non-emp
     await assert.rejects(assertEmptyScratchDatabase(db), /REFUSED non-empty database/i);
   } finally {
     await db.close();
+  }
+});
+
+test("W8-A (R01): verify-pg-concurrency imports cleanly without pg installed and still exits 2 when invoked as CLI", () => {
+  assert.throws(
+    () => loadPgClient(() => {
+      const err = new Error("Cannot find module 'pg'");
+      err.code = "MODULE_NOT_FOUND";
+      throw err;
+    }),
+    (err) => err.exitCode === 2 && /REAL-PG-CONCURRENCY BLOCKED: 'pg' package unavailable/.test(err.message),
+  );
+
+  const scriptPath = path.join(ROOT, "scripts/leaderboard/verify-pg-concurrency.cjs");
+  const blockPgScript = (entryExpr) => `
+    const Module = require("node:module");
+    const origLoad = Module._load;
+    Module._load = function patched(request, parent, isMain) {
+      if (request === "pg") {
+        const err = new Error("Cannot find module 'pg'");
+        err.code = "MODULE_NOT_FOUND";
+        throw err;
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    ${entryExpr}
+  `;
+
+  // 1) Importing module helpers must succeed even when pg is absent (CI / clean npm ci).
+  const importRes = spawnSync(
+    process.execPath,
+    ["-e", blockPgScript(`const mod = require(${JSON.stringify(scriptPath)}); if (typeof mod.assertSafeTargetUrl !== "function") process.exit(9); mod.assertSafeTargetUrl("postgres://postgres:postgres@127.0.0.1:5432/postgres", true); console.log("IMPORT_OK");`)],
+    { cwd: ROOT, encoding: "utf8" },
+  );
+  assert.equal(importRes.status, 0, `expected clean import without pg, got stderr: ${importRes.stderr}`);
+  assert.match(importRes.stdout, /IMPORT_OK/);
+
+  // 2) Running CLI entrypoint directly without pg must still exit 2 explicitly.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-w8-nopg-"));
+  const preloadPath = path.join(tmpDir, "block-pg.cjs");
+  fs.writeFileSync(preloadPath, blockPgScript(""), "utf8");
+  try {
+    const cliRes = spawnSync(
+      process.execPath,
+      ["-r", preloadPath, scriptPath],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(cliRes.status, 2, `expected exit 2 when CLI runs without pg, got ${cliRes.status}: ${cliRes.stderr}`);
+    assert.match(cliRes.stderr, /REAL-PG-CONCURRENCY BLOCKED: 'pg' package unavailable in node_modules/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

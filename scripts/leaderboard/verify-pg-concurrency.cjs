@@ -15,12 +15,18 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 
-let Client;
-try {
-  ({ Client } = require("pg"));
-} catch {
-  console.error("REAL-PG-CONCURRENCY BLOCKED: 'pg' package unavailable in node_modules");
-  process.exit(2);
+function loadPgClient(requireFn = require) {
+  try {
+    const mod = requireFn("pg");
+    if (!mod || typeof mod.Client !== "function") {
+      throw new Error("missing Client export");
+    }
+    return mod.Client;
+  } catch {
+    const err = new Error("REAL-PG-CONCURRENCY BLOCKED: 'pg' package unavailable in node_modules");
+    err.exitCode = 2;
+    throw err;
+  }
 }
 
 const manifest = require("../self-host/manifest.cjs");
@@ -244,6 +250,7 @@ async function waitForLockWait(monitorClient, pid, timeoutMs = 4000) {
 }
 
 async function main() {
+  const Client = loadPgClient();
   const { url, isolatedOk, track, withArchive } = parseArgs(process.argv.slice(2));
   assertSafeTargetUrl(url, isolatedOk);
 
@@ -544,9 +551,13 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
+    if (err && err.exitCode === 2) {
+      console.error(err.message);
+      process.exit(2);
+    }
     console.error("REAL-PG-CONCURRENCY FAILED:", err);
     process.exit(1);
   });
 }
 
-module.exports = { parseArgs, assertSafeTargetUrl, assertEmptyScratchDatabase };
+module.exports = { parseArgs, assertSafeTargetUrl, assertEmptyScratchDatabase, loadPgClient };
