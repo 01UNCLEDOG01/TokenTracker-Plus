@@ -14,7 +14,7 @@
   - **自托管与云端同步生效**：自托管写入器同步切换至机器簇统一计价与混合无设备归属兼容口径；托管后端已完成迁移、历史分量重建与新版本边缘函数上线（含废弃设备独立定时任务退役）。
 - **成就高水位按单枚门槛版本化与文档/About 计数同步**（提交 `1893f6051`，并入本次安装包候选）：前端为云端并集与本机视图分别新增独立伴生键保存每枚徽章的门槛签名，门槛调整或从旧版无签名存储升级时仅失效并重算受影响徽章、保留其余徽章高水位且不误弹通知；同步 GitHub 仓库 About 成就计数（`65 → 74`）与上手指南福利家数（`53/43 → 95`），并在 `validate:about` 与 `validate:docs` 门禁补齐对应代码真值锁。
 - **跨平台 CI 与脚本健壮性加固**：修复 PostgreSQL 并发验证脚本在未安装可选 `pg` 依赖的常规测试环境中顶层导入提前退出的问题，将其延迟至真实数据库并发运行入口并保留明确的缺驱阻断提示；补全远端 CLI 适配器事务边界文档说明。
-- 发布物：Windows `TokenTracker-Setup.exe` **89,969,970 B**（SHA-256 `84a73d55…`）、`TokenTracker-win-x64.zip` **124,706,176 B**（SHA-256 `805e71d4…`）。Release `483167610` 已 Publish（`release Windows` Run `49536177196`，tag `v1.59.0` = `a93899ca3`），`Latest` 暂保留在 `v1.58.0`（待 macOS 会话于 Mac 主机补齐 universal `.dmg`/`.zip` 后翻转）。
+- 发布物：Windows `TokenTracker-Setup.exe` **89,969,970 B**（SHA-256 `84a73d55…`）、`TokenTracker-win-x64.zip` **124,706,176 B**（SHA-256 `805e71d4…`）；macOS `TokenTracker-plus-1.59.0.dmg` **123,834,526 B**（SHA-256 `c7aa0009…`）、`TokenTracker-plus-macos-universal-1.59.0.zip` **105,366,623 B**（SHA-256 `7eb6301a…`）。Release `483167610` 已 Publish（`release Windows` Run `49536177196`，tag `v1.59.0` = `a93899ca3`）；macOS 双资产由 Mac 会话从同一 tag 构建上传（verify `{sourceSha=a93899ca, version 1.59.0, matchedInputs 736, packageFiles 1106, node 22.22.2}`，Universal 双架构 + 本机签名，装机冒烟 10 端点 200），四资产齐后 `Latest` 已翻至 `v1.59.0`。
 
 ## [1.58.1] - 2026-12-13（云端修复批次，无客户端安装包）
 
