@@ -2366,7 +2366,13 @@ async function installLocalTrackerApp({ appDir }) {
   if (await isDir(dashboardDistFrom)) {
     await fs.cp(dashboardDistFrom, dashboardDistTo, { recursive: true });
   }
-  await copyRuntimeDependencies({ from: nodeModulesFrom, to: nodeModulesTo });
+  // Test-only escape hatch: fixtures that assert install/reinstall/config/data
+  // protection but do not assert the dependency copy can skip the largest
+  // part of the runtime copy. Production callers leave this unset, so ordinary
+  // init still ships a self-contained runtime under ~/.tokentracker.
+  if (process.env.TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY !== "1") {
+    await copyRuntimeDependencies({ from: nodeModulesFrom, to: nodeModulesTo });
+  }
 }
 
 async function pathsPointToSameLocation(a, b) {
