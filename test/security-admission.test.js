@@ -191,6 +191,11 @@ test("security admission workflow keeps stable name, read-only permissions and P
   const raw = fs.readFileSync(path.join(ROOT, ".github/workflows/security-admission.yml"), "utf8");
   assert.match(raw, /^name:\s*Security Admission$/m);
   assert.match(raw, /^\s{2}pull_request:\s*$/m);
+  assert.match(raw, /^\s{2}workflow_dispatch:\s*$/m);
+  assert.match(raw, /pr_number:/);
+  assert.match(raw, /expected_head_sha:/);
+  assert.match(raw, /github\.event\.pull_request\.number \|\| inputs\.pr_number/);
+  assert.match(raw, /github\.event\.pull_request\.head\.sha \|\| inputs\.expected_head_sha/);
   assert.doesNotMatch(raw, /pull_request_target/);
   assert.doesNotMatch(raw, /^\s+push:\s*$/m);
   assert.doesNotMatch(raw, /^\s+paths(?:-ignore)?:\s*$/m);
