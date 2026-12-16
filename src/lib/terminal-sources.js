@@ -77,6 +77,7 @@ const NON_TERMINAL_SOURCES = new Map([
   ["qoder-cn", "IDE：%APPDATA%/QoderCN、QoderWork"],
   ["workbuddy", "桌面应用：%APPDATA%/WorkBuddy"],
   ["workbuddy-ai", "桌面应用：%APPDATA%/WorkBuddy AI"],
+  ["quwork", "桌面应用：%APPDATA%/qurwork-desktop，内嵌 DSH 运行时；会话写入 ~/.qurwork-desktop-dsh/.dsh/sessions（用户不在终端里直接操作它）"],
   ["raccoon", "桌面应用：%APPDATA%/office-raccoon（商汤小浣熊）"],
   ["autoclaw", "桌面应用：%APPDATA%/AutoClaw-official，内嵌 OpenCode 运行时（CLI 血统，但外壳是 GUI）"],
   ["cola", "桌面应用：%APPDATA%/Cola + ~/.cola 的 chat-history.db/apps/bookmarks"],
