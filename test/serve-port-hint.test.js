@@ -470,12 +470,23 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({ proxy: { mode: "off" }, telemetry: false }));
 
   const port = await getFreePort();
-  const entry = path.join(__dirname, "..", "bin", "tracker.js");
+  // Real cmdServe process (port/health/duplicate semantics unchanged); only the
+  // post-listen runtime copy is injected away through the JS API.
+  const entry = path.join(__dirname, "..", "bin", "tokentracker-cli");
+  fs.writeFileSync(entry, [
+    "const fs = require('node:fs');",
+    `const { cmdServe } = require(${JSON.stringify(path.join(__dirname, "..", "src", "commands", "serve.js"))});`,
+    "const installLocalRuntime = async ({ appDir }) => {",
+    "  if (process.env.E4B_INSTALL_MARKER) fs.appendFileSync(process.env.E4B_INSTALL_MARKER, JSON.stringify(appDir) + '\\n');",
+    "};",
+    "cmdServe(process.argv.slice(3), { installLocalRuntime })",
+    "  .catch((error) => { console.error(error); process.exitCode = 1; });",
+    "",
+  ].join("\n"));
   const env = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
-    TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY: "1",
     // The port contract owns the direct child. Proxy relaunch is covered
     // separately; killing its wrapper would leave inherited pipes open.
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
@@ -489,6 +500,7 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   const firstOutput = collectChildOutput(first);
   t.after(() => {
     if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+    fs.rmSync(entry, { force: true });
   });
 
   await waitForLocalAuth(port, CURRENT_PACKAGE_VERSION);
@@ -532,6 +544,59 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   assert.equal(first.exitCode, null, "the first real serve process must remain alive");
   assert.equal(first.signalCode, null, "the first real serve process must not be signalled");
   assert.equal(await canBind(port), false, "the first real serve process should still own the port");
+});
+
+test("serve first-run forwards the installer DI into cmdInit", async (t) => {
+  if (!hasLsof()) return t.skip("requires lsof");
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-serve-first-run-di-"));
+  const marker = path.join(home, "install-marker.log");
+  const binDir = path.join(home, "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.writeFileSync(path.join(home, "package.json"), JSON.stringify({ name: "tokentracker-plus-cli", version: CURRENT_PACKAGE_VERSION }));
+  // No cursors.json: cmdServe must run the first-time cmdInit after listen.
+  const entry = path.join(binDir, "tokentracker-cli");
+  fs.writeFileSync(entry, [
+    "const fs = require('node:fs');",
+    `const { cmdServe } = require(${JSON.stringify(path.join(__dirname, "..", "src", "commands", "serve.js"))});`,
+    "const installLocalRuntime = async ({ appDir }) => {",
+    "  fs.appendFileSync(process.env.E4B_INSTALL_MARKER, JSON.stringify(appDir) + '\\n');",
+    "};",
+    "cmdServe(process.argv.slice(3), { installLocalRuntime })",
+    "  .catch((error) => { console.error(error); process.exitCode = 1; });",
+    "",
+  ].join("\n"));
+  const port = await getFreePort();
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    TOKENTRACKER_PROXY_ENV_APPLIED: "1",
+    TOKENTRACKER_SKIP_FIRST_SYNC: "1", // this case tests DI propagation, not sync
+    E4B_INSTALL_MARKER: marker,
+  };
+  const child = cp.spawn(process.execPath, [entry, "serve", "--port", String(port), "--no-sync", "--no-open"], {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output = collectChildOutput(child);
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  });
+
+  await waitForLocalAuth(port, CURRENT_PACKAGE_VERSION);
+  const deadline = Date.now() + 10_000;
+  let calls = [];
+  while (Date.now() < deadline) {
+    calls = fs.existsSync(marker)
+      ? fs.readFileSync(marker, "utf8").trim().split("\n").filter(Boolean)
+      : [];
+    if (calls.length >= 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(child.exitCode, null, `serve exited early: ${output.stderr}`);
+  // One call from serve's post-listen refresh, one from the nested first-run init.
+  assert.ok(calls.length >= 2, `expected installer DI to propagate into cmdInit; saw ${calls.length} call(s): ${output.stderr}`);
 });
 
 test("ensurePortFree reuses a healthy server from the same installation", async (t) => {

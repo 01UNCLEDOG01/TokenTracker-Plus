@@ -9,7 +9,6 @@ const publicAnon = [Buffer.from('{"alg":"HS256"}').toString("base64url"),
 // These tests only exercise hook/config/notify wiring, never the copied runtime
 // or a real first sync. Skip both so each cmdInit doesn't copy ~10 MB and spawn
 // a `sync --drain` subprocess — that dominated the suite's wall time.
-process.env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY = "1";
 process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
 process.env.TOKENTRACKER_SKIP_OPENCLAW_CLI = "1";
 
@@ -30,6 +29,14 @@ const {
   PLUGIN_MARKER,
 } = require("../src/lib/opencode-config");
 const { GROK_HOOK_FILENAME } = require("../src/lib/grok-hook");
+
+// Wiring-only cases inject a no-op runtime installer through the JS API; the
+// production env bypass was removed. The one case that needs a real install
+// overrides this with `installLocalRuntime: undefined`.
+const NOOP_INSTALL = async () => {};
+function runInit(argv, options = {}) {
+  return cmdInit(argv, { installLocalRuntime: NOOP_INSTALL, ...options });
+}
 
 async function waitForFile(filePath, { timeoutMs = 1500, intervalMs = 50 } = {}) {
   const start = Date.now();
@@ -1191,7 +1198,7 @@ test("init preserves existing config fields and custom URLs", async () => {
     );
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open"]);
+    await runInit(["--yes", "--no-auth", "--no-open"]);
 
     const config = JSON.parse(await fs.readFile(path.join(trackerDir, "config.json"), "utf8"));
     assert.equal(config.installedAt, "2026-04-01T00:00:00.000Z");
@@ -1226,7 +1233,6 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     // This case is the one that verifies init actually runs the first sync (it
     // asserts cursors.json is written), so opt back into the real runtime copy +
     // first sync that the file-level skips otherwise disable.
-    delete process.env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY;
     delete process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
     process.env.CODEX_HOME = path.join(tmp, ".codex-alt");
     delete process.env.TOKENTRACKER_DEVICE_TOKEN;
@@ -1236,15 +1242,38 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     const codexConfigPath = path.join(process.env.CODEX_HOME, "config.toml");
     const originalNotify = 'notify = ["echo", "hello"]\n';
     await fs.writeFile(codexConfigPath, originalNotify, "utf8");
+    // Seed local history and custom fields so the real install path also
+    // proves user data survives init, not just notify restoration.
+    const trackerDir = path.join(tmp, ".tokentracker", "tracker");
+    await fs.mkdir(trackerDir, { recursive: true });
+    const historyLine = '{"source":"fixture","total_tokens":42}\n';
+    await fs.writeFile(path.join(trackerDir, "queue.jsonl"), historyLine, "utf8");
+    await fs.writeFile(path.join(trackerDir, "config.json"), JSON.stringify({
+      machineId: "kept-machine",
+      providerPreference: "kept-provider",
+    }), "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon], {
+      installLocalRuntime: undefined,
+    });
 
     const installed = await fs.readFile(codexConfigPath, "utf8");
     assert.match(installed, /^notify\s*=\s*\[.+\]\s*$/m);
     assert.ok(!installed.includes('["echo", "hello"]'), "expected init to override notify");
 
-    const cursorsPath = path.join(tmp, ".tokentracker", "tracker", "cursors.json");
+    // Direct evidence that the real runtime was copied, not skipped.
+    const appDir = path.join(trackerDir, "app");
+    await fs.stat(path.join(appDir, "bin", "tracker.js"));
+    await fs.stat(path.join(appDir, "src", "commands", "init.js"));
+    const installedPackage = JSON.parse(await fs.readFile(path.join(appDir, "package.json"), "utf8"));
+    assert.equal(installedPackage.name, "tokentracker-plus-cli");
+    assert.equal(await fs.readFile(path.join(trackerDir, "queue.jsonl"), "utf8"), historyLine);
+    const savedConfig = JSON.parse(await fs.readFile(path.join(trackerDir, "config.json"), "utf8"));
+    assert.equal(savedConfig.machineId, "kept-machine");
+    assert.equal(savedConfig.providerPreference, "kept-provider");
+
+    const cursorsPath = path.join(trackerDir, "cursors.json");
     const cursorsRaw = await waitForFile(cursorsPath);
     assert.ok(cursorsRaw, "expected init to trigger sync and write cursors");
     const cursors = JSON.parse(cursorsRaw);
@@ -1269,7 +1298,6 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     else process.env.TOKENTRACKER_DEVICE_TOKEN = prevToken;
     if (prevOpencodeConfigDir === undefined) delete process.env.OPENCODE_CONFIG_DIR;
     else process.env.OPENCODE_CONFIG_DIR = prevOpencodeConfigDir;
-    process.env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY = "1";
     process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
     await fs.rm(tmp, { recursive: true, force: true });
   }
@@ -1303,7 +1331,7 @@ test("init refreshes stale Codex backup when current notify is external", async 
     await fs.writeFile(codexConfigPath, `notify = ${JSON.stringify(externalNotify)}\n`, "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const original = JSON.parse(
       await fs.readFile(path.join(trackerDir, "codex_notify_original.json"), "utf8"),
@@ -1355,7 +1383,7 @@ test("init clears stale Codex backup when current notify is absent", async () =>
     await fs.writeFile(codexConfigPath, "model = \"gpt-5\"\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const original = JSON.parse(await fs.readFile(notifyOriginalPath, "utf8"));
     assert.equal(original.notify, null);
@@ -1409,7 +1437,7 @@ test("init then uninstall removes notify when none existed", async () => {
     await fs.writeFile(codexConfigPath, "# empty\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const installed = await fs.readFile(codexConfigPath, "utf8");
     assert.match(installed, /^notify\s*=\s*\[.+\]\s*$/m);
@@ -1494,7 +1522,7 @@ test("init skips Codex notify when config is missing", async () => {
     process.env.OPENCODE_CONFIG_DIR = path.join(tmp, ".config", "opencode");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const codexConfigPath = path.join(process.env.CODEX_HOME, "config.toml");
     await assert.rejects(fs.stat(codexConfigPath), /ENOENT/);
@@ -1539,7 +1567,7 @@ test("init then uninstall restores original Every Code notify (when config exist
     await fs.writeFile(codeConfigPath, originalNotify, "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const installed = await fs.readFile(codeConfigPath, "utf8");
     assert.match(installed, /notify\s*=\s*\[[^\n]*notify\.cjs[^\n]*--source=every-code[^\n]*\]/);
@@ -1592,7 +1620,7 @@ test("init then uninstall restores original Acode notify", async () => {
     await fs.writeFile(acodeConfigPath, 'notify = ["echo", "hello-acode"]\n', "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const installed = await fs.readFile(acodeConfigPath, "utf8");
     assert.match(installed, /notify\s*=\s*\[[^\n]*notify\.cjs[^\n]*--source=acode[^\n]*\]/);
@@ -1651,7 +1679,7 @@ test("init clears stale Every Code backup when current notify is absent", async 
     await fs.writeFile(codeConfigPath, "model = \"gpt-5\"\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const original = JSON.parse(await fs.readFile(notifyOriginalPath, "utf8"));
     assert.equal(original.notify, null);
@@ -1711,7 +1739,7 @@ test("init refreshes stale Every Code backup when current notify is external", a
     await fs.writeFile(codeConfigPath, `notify = ${JSON.stringify(externalNotify)}\n`, "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const original = JSON.parse(await fs.readFile(notifyOriginalPath, "utf8"));
     assert.deepEqual(original.notify, externalNotify);
@@ -1757,7 +1785,7 @@ test("init skips Every Code notify when config is missing", async () => {
     await fs.writeFile(codexConfigPath, "# empty\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const codeConfigPath = path.join(process.env.CODE_HOME, "config.toml");
     await assert.rejects(fs.stat(codeConfigPath), /ENOENT/);
@@ -1898,7 +1926,7 @@ test("init then uninstall manages Claude hooks without removing existing hooks",
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const installedRaw = await fs.readFile(settingsPath, "utf8");
     const installed = JSON.parse(installedRaw);
@@ -1988,7 +2016,7 @@ test("init then uninstall manages Gemini hooks without removing existing hooks",
     await fs.writeFile(settingsPath, JSON.stringify(settings, null, 2) + "\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const installedRaw = await fs.readFile(settingsPath, "utf8");
     const installed = JSON.parse(installedRaw);
@@ -2059,7 +2087,7 @@ test("init skips Gemini hooks when config directory is missing", async () => {
     await fs.writeFile(codexConfigPath, "# empty\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     await assert.rejects(fs.stat(process.env.GEMINI_HOME), /ENOENT/);
   } finally {
@@ -2101,7 +2129,7 @@ test("init creates Gemini settings when directory exists but file is missing", a
     const settingsPath = path.join(process.env.GEMINI_HOME, "settings.json");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const createdRaw = await fs.readFile(settingsPath, "utf8");
     const created = JSON.parse(createdRaw);
@@ -2151,7 +2179,7 @@ test("init then uninstall manages Opencode plugin without removing other plugins
     await fs.writeFile(existingPluginPath, "// existing\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const pluginPath = path.join(pluginDir, "tokentracker.js");
     const installed = await fs.readFile(pluginPath, "utf8");
@@ -2194,7 +2222,7 @@ test("init installs Opencode plugin when config dir is missing", async () => {
     await fs.writeFile(codexConfigPath, "# empty\n", "utf8");
 
     process.stdout.write = () => true;
-    await cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
+    await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon]);
 
     const pluginPath = path.join(process.env.OPENCODE_CONFIG_DIR, "plugin", "tokentracker.js");
     const installed = await fs.readFile(pluginPath, "utf8");
