@@ -134,7 +134,7 @@ function scrubNonDeterministicFields(value) {
           if ("mtimeNs" in obj) { assert.match(String(obj.mtimeNs), /^\d{15,}$/); delete obj.mtimeNs; }
         }
         walk(v);
-      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size","lastFullScanAt","lastScannedAt","verifiedAtMs","checkedAtMs","nowMs"].includes(k)) {
+      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size","dbIno","lastFullScanAt","lastScannedAt","verifiedAtMs","checkedAtMs","nowMs"].includes(k)) {
         if (typeof v === "number" && v > 0) node[k] = "<POS_NUM>";
         else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) node[k] = "<POS_STR>";
       } else if (typeof v === "string" && /^\d+:\d+:\d+$/.test(v)) {
@@ -150,7 +150,7 @@ function scrubNonDeterministicFields(value) {
         // Junie/AutoClaw dedup keys embed the per-run temp dir basename in the
         // session id. Normalize the random suffix while keeping key structure.
         node[k] = v.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>");
-      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt" || k === "snapshot_verified_at") && typeof v === "string") {
+      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt" || k === "snapshot_verified_at" || k === "adoptedAt" || k === "resetAt") && typeof v === "string") {
         assert.match(v, /^\d{4}-\d{2}-\d{2}T/);
         node[k] = "<ISO>";
       } else if (k === "repo_root_hash" && typeof v === "string") {
@@ -744,8 +744,154 @@ test("E3-A.2 Batch10: WorkBuddy cache_read + cache_creation subtraction and delt
   assert.equal(row.output_tokens, 63);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 11 scenarios (Copilot session-state / OTel / session-store / app DB)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch11: Copilot session-state usage_record inclusive input", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const events = path.join(dir, "c79fb3cc", "events.jsonl");
+    fs.mkdirSync(path.dirname(events), { recursive: true });
+    fs.writeFileSync(events, [
+      JSON.stringify({ type: "session.start", data: { sessionId: "c79fb3cc", context: { cwd: "/repo" } }, id: "start-1", timestamp: "2026-11-02T10:00:00.000Z" }),
+      JSON.stringify({ type: "session.usage_record", data: { usage: { model: "gpt-6.1-sol", inputTokens: 32832, outputTokens: 32, cacheReadTokens: 0, cacheWriteTokens: 32829, reasoningTokens: 0 } }, id: "ev-1", timestamp: "2026-11-02T10:01:00.000Z" }),
+      JSON.stringify({ type: "session.shutdown", data: { modelMetrics: { "gpt-6.1-sol": { usage: { inputTokens: 999999, outputTokens: 1 } } } }, id: "sh-1", timestamp: "2026-11-02T10:02:00.000Z" }),
+    ].join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseCopilotSessionStateIncremental({ sessionFiles: [events], cursors, queuePath });
+    const s2 = await api.parseCopilotSessionStateIncremental({ sessionFiles: [events], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  const row = out.queueRows.find((r) => r.source === "copilot");
+  assert.ok(row);
+  assert.equal(row.input_tokens, 3); // 32832 − 0 − 32829
+});
+
+test("E3-A.2 Batch11: Copilot OTel CLI span cache peel", async (t) => {
+  const FIXED_NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const realNow = Date.now;
+    Date.now = () => FIXED_NOW;
+    try {
+      const otelPath = path.join(dir, "copilot-otel.jsonl");
+      fs.writeFileSync(otelPath, JSON.stringify({
+        type: "span", traceId: "otel-trace", spanId: "otel-span", name: "chat gpt-4o",
+        startTime: [1778640999, 0], endTime: [1778641000, 0],
+        attributes: {
+          "gen_ai.operation.name": "chat",
+          "gen_ai.response.model": "gpt-4o",
+          "gen_ai.usage.input_tokens": 100,
+          "gen_ai.usage.output_tokens": 20,
+          "gen_ai.usage.cache_read.input_tokens": 10,
+        },
+      }) + "\n");
+      const queuePath = path.join(dir, "queue.jsonl");
+      const cursors = {};
+      const s1 = await api.parseCopilotIncremental({ otelPaths: [otelPath], cursors, queuePath });
+      const s2 = await api.parseCopilotIncremental({ otelPaths: [otelPath], cursors, queuePath });
+      return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  const row = out.queueRows.find((r) => r.model === "gpt-4o");
+  assert.ok(row);
+  assert.equal(row.input_tokens, 90); // 100 − 10 cache read
+  assert.equal(row.cached_input_tokens, 10);
+  assert.equal(row.output_tokens, 20);
+});
+
+test("E3-A.2 Batch11: Copilot session-store adopt then incremental request", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const FIXED_NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const realNow = Date.now;
+    Date.now = () => FIXED_NOW;
+    try {
+    const copilotHome = path.join(dir, ".copilot");
+    fs.mkdirSync(copilotHome, { recursive: true });
+    const dbPath = path.join(copilotHome, "session-store.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE schema_version (version INTEGER NOT NULL);
+      INSERT INTO schema_version (version) VALUES (6);
+      CREATE TABLE assistant_usage_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, model TEXT NOT NULL,
+        input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER, reasoning_tokens INTEGER, token_details_json TEXT, created_at TEXT);`);
+    const insert = db.prepare("INSERT INTO assistant_usage_events (session_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, token_details_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    insert.run("existing-session", "gpt-5.6-luna", 50, 2, 0, 0, 0, JSON.stringify([
+      { tokenType: "input", tokenCount: 5, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "cache_read", tokenCount: 0, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "cache_write", tokenCount: 45, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "output", tokenCount: 2, batchSize: 1_000_000, costPerBatch: 1 },
+    ]), "2026-07-10T10:00:00Z");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseCopilotSessionStoreIncremental({ dbPath, cursors, queuePath });
+    insert.run("existing-session", "gpt-5.6-luna", 125, 7, 20, 0, 3, JSON.stringify([
+      { tokenType: "input", tokenCount: 5, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "cache_read", tokenCount: 20, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "cache_write", tokenCount: 100, batchSize: 1_000_000, costPerBatch: 1 },
+      { tokenType: "output", tokenCount: 7, batchSize: 1_000_000, costPerBatch: 1 },
+    ]), "2026-07-10T10:30:05Z");
+    db.close();
+    const s2 = await api.parseCopilotSessionStoreIncremental({ dbPath, cursors, queuePath });
+    const s3 = await api.parseCopilotSessionStoreIncremental({ dbPath, cursors, queuePath });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  assert.equal(out.steps[0].adoptedThisRun, true);
+  assert.equal(out.steps[0].eventsAggregated, 0);
+  assert.equal(out.steps[1].eventsAggregated, 1);
+  assert.equal(out.steps[2].eventsAggregated, 0);
+  const row = out.queueRows.find((r) => r.model === "gpt-5.6-luna");
+  assert.ok(row);
+  assert.equal(row.input_tokens, 5);
+  assert.equal(row.cached_input_tokens, 20);
+  assert.equal(row.cache_creation_input_tokens, 100);
+  assert.equal(row.output_tokens, 4);
+  assert.equal(row.total_tokens, 132);
+});
+
+test("E3-A.2 Batch11: Copilot app DB sessions table cache peel", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const copilotHome = path.join(dir, ".copilot");
+    fs.mkdirSync(copilotHome, { recursive: true });
+    const dbPath = path.join(copilotHome, "data.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, session_type TEXT, model TEXT, provider_id TEXT,
+      created_at TEXT, updated_at TEXT, total_input_tokens INTEGER,
+      total_output_tokens INTEGER, total_cached_tokens INTEGER, total_reasoning_tokens INTEGER);`);
+    db.prepare("INSERT INTO sessions VALUES (?, 'project', ?, NULL, ?, ?, ?, ?, ?, ?)").run(
+      "app-session", "claude-sonnet-4-6", "2026-07-07T16:00:00Z", "2026-07-07T16:03:00Z", 50, 10, 5, 2,
+    );
+    db.close();
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseCopilotAppDbIncremental({ dbPath, cursors, queuePath });
+    const s2 = await api.parseCopilotAppDbIncremental({ dbPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  const row = out.queueRows.find((r) => r.model === "claude-sonnet-4-6");
+  assert.ok(row);
+  assert.equal(row.input_tokens, 45);
+  assert.equal(row.cached_input_tokens, 5);
+  assert.equal(row.output_tokens, 8);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 20;
+  const EXPECTED = 24;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
