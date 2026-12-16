@@ -16,7 +16,7 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const BASELINE_SHA = "d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e";
 const REQUIRE_BASELINE = process.env.TOKENTRACKER_E3D_REQUIRE_BASELINE === "1";
 const current = require(path.join(REPO_ROOT, "src/lib/local-api.js"));
-const stats = { mode: "uninitialized", contract: 0, dualRun: 0, scenarios: 3 };
+const stats = { mode: "uninitialized", contract: 0, dualRun: 0, scenarios: 10 };
 let cachedBaseline = undefined;
 
 function loadBaseline() {
@@ -42,7 +42,7 @@ function loadBaseline() {
       assert.equal(child.filename.startsWith(livePrefix), false, `baseline polluted by live module: ${child.filename}`);
     }
   }
-  cachedBaseline = { mod, mode: "dual-run-isolated-frozen-snapshot" };
+  cachedBaseline = { mod, mode: "dual-run-isolated-frozen-snapshot", snapDir: snap };
   return cachedBaseline;
 }
 
@@ -96,6 +96,36 @@ async function run(mod, scenario) {
     process.env.USERPROFILE = realProfile;
     fs.rmSync(home, { recursive: true, force: true });
   }
+}
+
+function freshModule(root) {
+  const srcPrefix = path.join(root, "src") + path.sep;
+  for (const key of Object.keys(require.cache)) {
+    if (key.startsWith(srcPrefix) && (key.includes(`${path.sep}local-api`) || key.endsWith(`${path.sep}provider-status.js`) || key.endsWith(`${path.sep}deepseek-status.js`))) {
+      delete require.cache[key];
+    }
+  }
+  return require(path.join(root, "src/lib/local-api.js"));
+}
+
+async function parityFresh(t, name, scenario) {
+  const currentMod = freshModule(REPO_ROOT);
+  const currentOut = await run(currentMod, scenario);
+  const baseline = loadBaseline();
+  if (baseline.mod) {
+    const baselineMod = freshModule(baseline.snapDir);
+    const baselineOut = await run(baselineMod, scenario);
+    assert.deepStrictEqual(currentOut, baselineOut, `${name}: current output must equal frozen baseline`);
+    stats.dualRun++;
+  }
+  stats.contract++;
+  return currentOut;
+}
+
+async function withFetch(fetchImpl, fn) {
+  const original = global.fetch;
+  global.fetch = fetchImpl;
+  try { return await fn(); } finally { global.fetch = original; }
 }
 
 async function parity(t, name, scenario) {
@@ -167,9 +197,59 @@ test("E3-D request parity: local-auth, pet prefs state, negative auth, machine-i
   assert.deepEqual(out.prefsFile.limitRows, ["claude::sonnet", "codex::gpt"]);
 });
 
+test("E3-D request parity: migrated provider status routes success/unconfigured/failure/method", async (t) => {
+  const deepseekHtml = (activeChanges, { updatedAt = 1_700_000_000_000, marker = true } = {}) => {
+    const flight = marker
+      ? JSON.stringify({ page: {}, active_changes: activeChanges, initialDataUpdatedAt: updatedAt })
+      : JSON.stringify({ page: {} });
+    return `<!doctype html><html><body><script>self.__next_f.push([1,${JSON.stringify(flight)}])</script></body></html>`;
+  };
+  const opencodeSuccess = await parityFresh(t, "opencode-success", async (handler) => withFetch(async () => ({
+    ok: true,
+    async json() { return { updatedAt: 1_700_000_000_000, status: "operational", components: [{ service: "api", status: "degraded" }] }; },
+  }), () => call(handler, "GET", "/api/opencode-status")));
+  assert.equal(opencodeSuccess.status, 200);
+  assert.equal(opencodeSuccess.body.status.indicator, "minor");
+  assert.match(opencodeSuccess.body.status.description, /api: degraded/);
+
+  const opencodeMalformed = await parityFresh(t, "opencode-malformed", async (handler) => withFetch(async () => ({
+    ok: true,
+    async json() { return { status: "" }; },
+  }), () => call(handler, "GET", "/api/opencode-status")));
+  assert.deepEqual(opencodeMalformed, { status: 502, body: { error: "OpenCode status unavailable" } });
+
+  const opencodeThrow = await parityFresh(t, "opencode-throw", async (handler) => withFetch(async () => {
+    throw new Error("network down");
+  }, () => call(handler, "GET", "/api/opencode-status")));
+  assert.deepEqual(opencodeThrow, { status: 502, body: { error: "OpenCode status unavailable" } });
+
+  const opencodeMethod = await parityFresh(t, "opencode-method", async (handler) => call(handler, "POST", "/api/opencode-status"));
+  assert.deepEqual(opencodeMethod, { status: 405, body: { error: "Method Not Allowed" } });
+
+  const deepseekSuccess = await parityFresh(t, "deepseek-success", async (handler) => withFetch(async () => ({
+    ok: true,
+    async text() { return deepseekHtml([{ name: "Elevated errors", status: "degraded" }]); },
+  }), () => call(handler, "GET", "/api/deepseek-status")));
+  assert.equal(deepseekSuccess.status, 200);
+  assert.equal(typeof deepseekSuccess.body.page.updated_at, "string");
+  assert.ok(["minor", "major", "critical"].includes(deepseekSuccess.body.status.indicator));
+
+  const deepseekUnavailable = await parityFresh(t, "deepseek-unavailable", async (handler) => withFetch(async () => ({
+    ok: false,
+    async text() { return ""; },
+  }), () => call(handler, "GET", "/api/deepseek-status")));
+  assert.deepEqual(deepseekUnavailable, { status: 502, body: { error: "DeepSeek status unavailable" } });
+
+  const deepseekMalformed = await parityFresh(t, "deepseek-malformed", async (handler) => withFetch(async () => ({
+    ok: true,
+    async text() { return deepseekHtml([], { marker: false }); },
+  }), () => call(handler, "GET", "/api/deepseek-status")));
+  assert.deepEqual(deepseekMalformed, { status: 502, body: { error: "DeepSeek status unavailable" } });
+});
+
 test("E3-D parity accounting", (t) => {
   const baseline = loadBaseline();
   t.diagnostic(`mode=${baseline.mode} contract=${stats.contract}/${stats.scenarios} dualRunBaseline=${stats.dualRun}/${stats.scenarios}`);
-  assert.equal(stats.contract, 3);
-  if (REQUIRE_BASELINE || baseline.mod) assert.equal(stats.dualRun, 3);
+  assert.equal(stats.contract, 10);
+  if (REQUIRE_BASELINE || baseline.mod) assert.equal(stats.dualRun, 10);
 });
