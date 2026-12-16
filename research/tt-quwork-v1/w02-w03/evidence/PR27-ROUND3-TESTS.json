@@ -1,0 +1,140 @@
+{
+  "schema": "tt-quwork-v1-pr27-round3-tests-v1",
+  "generatedAt": "2026-12-16T22:53:00Z",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "commits": {
+    "prior_candidate_head": "2e03ac5e92d01cfdbc712c40f38177fb8be1f5a9",
+    "main_integration_base": "6bc84ccb705e998d7dbcd9b14b75d84f352e3733",
+    "origin_main": "484650aff0d0a6aa9aa78f5d11310cb937b4c02c",
+    "merge_origin_main": "0c3ec9b8311ecbddb41e925213b1eb0e8a15fb9a",
+    "p1_04_code_tests": "da8c4421f228820eab0d293136dd7b8e9447612b"
+  },
+  "p1_04": {
+    "status": "PASS",
+    "source": "src/lib/rollout/core/dsh-core.js",
+    "tests": "test/quwork.test.js",
+    "new_tests": [
+      "concurrent same-size rewrite during read defers both ledgers and retries cleanly",
+      "concurrent append during read defers and retries without double counting",
+      "concurrent atomic file replacement during read defers and retries as a full replacement"
+    ],
+    "stability_proof": [
+      "dev/ino/size/mtimeMs/ctimeMs/birthtimeMs captured before and after handle read",
+      "byte length equals initial full metadata size",
+      "handle closed before async decode and deterministic hook",
+      "re-open path and compare full metadata before/after verification read",
+      "SHA-256 of verification bytes equals first-read bytes",
+      "unstable candidate deferred without modifying hourly or project ledgers"
+    ]
+  },
+  "p2_01": {
+    "product_display_status": "NOT_IMPLEMENTED",
+    "evidence": "evidence/P2-01-model-route-trace.json",
+    "design": "P2-01-ROUTED-MODEL-DESIGN.md"
+  },
+  "main_integration_review": {
+    "commits_since_6bc84ccb": [
+      "daafb54ea",
+      "1cd0cc7c1",
+      "484650aff"
+    ],
+    "files_changed": 20,
+    "insertions": 4,
+    "deletions": 163,
+    "conflict": false,
+    "summary": "Only unused export/dead-code removals; no overlap with QuWork behavior; merge --no-ff clean."
+  },
+  "regression": {
+    "backend_targeted": {
+      "files": 56,
+      "tests": 955,
+      "pass": 952,
+      "fail": 0,
+      "skip": 3,
+      "log": "D:\\qw-p104-regression-final.log",
+      "note": "Skips are existing platform/permission-gated tests and are not counted as PASS."
+    },
+    "quwork_special": {
+      "files": 1,
+      "tests": 16,
+      "pass": 16,
+      "fail": 0,
+      "skip": 0,
+      "log": "D:\\qw-p104-targeted.log"
+    },
+    "dashboard_full_run1": {
+      "files": 176,
+      "tests": 1566,
+      "pass": 1563,
+      "fail": 3,
+      "failures": [
+        {
+          "file": "src/pages/PerksPage.account-isolation.test.jsx",
+          "reason": "Test timed out in 5000ms",
+          "isolated_rerun": "1/1 PASS"
+        },
+        {
+          "file": "src/pages/PerksPage.claims.test.jsx",
+          "reason": "Test timed out in 5000ms",
+          "isolated_rerun": "13/13 PASS"
+        },
+        {
+          "file": "src/lib/bot/skins.test.ts",
+          "reason": "Test timed out in 30000ms",
+          "isolated_rerun": "6/6 PASS"
+        }
+      ],
+      "log": "D:\\qw-p104-dashboard-test.log",
+      "isolated_logs": [
+        "D:\\qw-p104-dash-perks-account.log",
+        "D:\\qw-p104-dash-perks-claims.log",
+        "D:\\qw-p104-dash-skins.log"
+      ]
+    },
+    "dashboard_full_run2": {
+      "command": "npx vitest run --maxWorkers=4",
+      "files": 176,
+      "tests": 1566,
+      "pass": 1565,
+      "fail": 1,
+      "failures": [
+        {
+          "file": "src/pages/PerksPage.claims.test.jsx",
+          "reason": "Test timed out in 5000ms",
+          "isolated_rerun": "13/13 PASS"
+        }
+      ],
+      "log": "D:\\qw-p104-dashboard-test-rerun.log"
+    },
+    "dashboard_summary": "No code assertion failure observed; all failures were load-induced 5s/30s timeouts on unrelated existing tests and each timed-out file passed in isolated rerun. Single-run full exit 0 was not achieved and timeouts are not counted as PASS.",
+    "typecheck": {
+      "status": "PASS",
+      "log": "D:\\qw-p104-tsc.log"
+    },
+    "eslint": {
+      "status": "PASS",
+      "log": "D:\\qw-p104-eslint.log"
+    },
+    "build": {
+      "status": "PASS",
+      "fingerprint": "1e358884917256d6",
+      "log": "D:\\qw-p104-build.log"
+    },
+    "validators": {
+      "log": "D:\\qw-p104-validators.log",
+      "validate:fast": "FAIL (only validate:about ENV: remote GitHub About 59 tools vs local 60)",
+      "validate:copy": "PASS",
+      "validate:locale": "PASS",
+      "validate:guardrails": "PASS",
+      "validate:ui-hardcode": "PASS",
+      "validate:readme": "PASS",
+      "validate:docs": "PASS"
+    }
+  },
+  "environment": [
+    "validate:about ENV requires authorized PATCH of GitHub About",
+    "QuWork real credits/CNY cost remain UNKNOWN",
+    "macOS QuWork paths, account ownership, subagent usage structure remain unverified"
+  ]
+}
