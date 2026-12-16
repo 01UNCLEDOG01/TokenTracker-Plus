@@ -1704,13 +1704,11 @@ async function buildDshSessionRow(filePath, source = DSH_SOURCE) {
   return parsed.built;
 }
 
-const dshRowCache = new Map();
 const dshIncrementalCache = new Map();
 const dshSessionReads = new Map();
 const dshIncrementalStats = { fullReads: 0, incrementalReads: 0 };
 
 function resetDshIncrementalCacheForTests() {
-  dshRowCache.clear();
   dshIncrementalCache.clear();
   dshIncrementalStats.fullReads = 0;
   dshIncrementalStats.incrementalReads = 0;
@@ -1729,6 +1727,10 @@ function dshFileIdentity(filePath) {
   }
 }
 
+function dshContentDigest(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
 async function fullDshSession(filePath, source = DSH_SOURCE) {
   const initialStatKey = sessionFileStatKey(filePath);
   const text = await readDshSessionText(filePath);
@@ -1741,18 +1743,24 @@ async function fullDshSession(filePath, source = DSH_SOURCE) {
     dshIncrementalCache.delete(path.resolve(filePath));
     return parsed.built ? { ...parsed.built, stale: true } : null;
   }
+  const raw = fs.readFileSync(filePath);
   const stat = fs.statSync(filePath);
+  if (raw.length !== stat.size) {
+    dshIncrementalCache.delete(path.resolve(filePath));
+    return parsed.built ? { ...parsed.built, stale: true } : null;
+  }
   let frames = 0;
   if (filePath.endsWith(".zstd")) {
     try {
-      frames = inspectDshZstdFrames(fs.readFileSync(filePath)).frames;
+      frames = inspectDshZstdFrames(raw).frames;
     } catch {
       frames = 0;
     }
   }
   dshIncrementalCache.set(path.resolve(filePath), {
     identity: dshFileIdentity(filePath),
-    bytesConsumed: stat.size,
+    bytesConsumed: raw.length,
+    consumedDigest: dshContentDigest(raw),
     frames,
     state: parsed.state,
     pending: parsed.pending,
@@ -1780,14 +1788,28 @@ async function readDshSessionIncrementalInternal(filePath, source = DSH_SOURCE) 
   const cached = dshIncrementalCache.get(key);
   const identity = dshFileIdentity(filePath);
   if (!cached || cached.identity !== identity) return fullDshSession(filePath, source);
-  const stat = fs.statSync(filePath);
-  if (stat.size < cached.bytesConsumed) return fullDshSession(filePath, source);
+  let data;
+  try {
+    data = fs.readFileSync(filePath);
+  } catch {
+    dshIncrementalCache.delete(key);
+    return null;
+  }
+  // Size alone cannot distinguish an in-place rewrite (JSONL equal-length
+  // rewrite, ZSTD same-frame-count rewrite) from an unchanged or appended log.
+  // Verify the previously consumed byte range before trusting the parse state.
+  if (
+    data.length < cached.bytesConsumed ||
+    typeof cached.consumedDigest !== "string" ||
+    dshContentDigest(data.subarray(0, cached.bytesConsumed)) !== cached.consumedDigest
+  ) {
+    return fullDshSession(filePath, source);
+  }
 
   let newText = "";
   let bytesConsumed = cached.bytesConsumed;
   let frames = cached.frames;
   if (filePath.endsWith(".zstd")) {
-    const data = fs.readFileSync(filePath);
     let info;
     try {
       info = inspectDshZstdFrames(data);
@@ -1800,15 +1822,25 @@ async function readDshSessionIncrementalInternal(filePath, source = DSH_SOURCE) 
     }
     if (info.frames < cached.frames) return fullDshSession(filePath, source);
     if (info.frames === cached.frames) {
-      cached.bytesConsumed = data.length;
-      return cached.line ? { row: JSON.parse(cached.line), statKey: cached.statKey } : null;
+      const hasUnconsumedTrailingBytes = data.length !== cached.bytesConsumed;
+      return cached.line
+        ? {
+            row: JSON.parse(cached.line),
+            statKey: cached.statKey,
+            ...(hasUnconsumedTrailingBytes ? { stale: true } : {}),
+          }
+        : null;
     }
-    const decoded = await decodeDshZstd(data.subarray(info.frameRanges[cached.frames].start));
+    const nextFrameStart = info.frameRanges[cached.frames].start;
+    if (nextFrameStart !== cached.bytesConsumed) return fullDshSession(filePath, source);
+    const decoded = await decodeDshZstd(data.subarray(nextFrameStart));
     newText = decoded.toString("utf8");
     frames = info.frames;
     bytesConsumed = data.length;
   } else {
-    const data = fs.readFileSync(filePath);
+    if (data.length === cached.bytesConsumed) {
+      return cached.line ? { row: JSON.parse(cached.line), statKey: cached.statKey } : null;
+    }
     newText = data.subarray(cached.bytesConsumed).toString("utf8");
     bytesConsumed = data.length;
   }
@@ -1816,6 +1848,7 @@ async function readDshSessionIncrementalInternal(filePath, source = DSH_SOURCE) 
   const pending = await feedDshText(cached.state, cached.pending, newText);
   const built = finalizeDshState(cached.state, filePath);
   cached.bytesConsumed = bytesConsumed;
+  cached.consumedDigest = dshContentDigest(data.subarray(0, bytesConsumed));
   cached.frames = frames;
   cached.pending = pending;
   cached.line = built ? serializeSessionRecord(built.row) : null;
@@ -1850,23 +1883,9 @@ async function readDshSessions({ home, env = process.env, verifyRead = false, so
   const out = [];
   for (const filePath of files) {
     try {
-      const fileStatKey = sessionFileStatKey(filePath);
-      const cached = fileStatKey ? dshRowCache.get(path.resolve(filePath)) : null;
-      if (cached && cached.fileStatKey === fileStatKey && (!verifyRead || await fileStillReadable(filePath))) {
-        out.push({ row: JSON.parse(cached.line), statKey: cached.contentStatKey });
-        continue;
-      }
+      if (verifyRead && !await fileStillReadable(filePath)) continue;
       const built = await readDshSessionIncremental(filePath, source);
-      if (built) {
-        if (fileStatKey && !built.stale) {
-          dshRowCache.set(path.resolve(filePath), {
-            fileStatKey,
-            contentStatKey: built.statKey,
-            line: serializeSessionRecord(built.row),
-          });
-        }
-        out.push({ row: built.row, statKey: built.statKey });
-      }
+      if (built) out.push({ row: built.row, statKey: built.statKey });
     } catch (error) {
       if (!process.env.NODE_TEST_CONTEXT) {
         console.warn(`[session-analytics] skipped ${source} session file: ${error?.message || error}`);

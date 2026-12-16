@@ -333,10 +333,18 @@ test("preserves raw source model and routed responseModel while normalizing disp
 
   const files = await resolveQuWorkSessionFiles(envFor(home));
   const cursors = {};
-  await parseFiles(files, cursors, tmp);
+  const { rows } = await parseFiles(files, cursors, tmp);
   const state = Object.values(cursors.quwork.files)[0];
+  const sessionState = Object.values(cursors.quwork.sessions)[0];
   assert.deepEqual(state.modelRoutes["deepseek-flash"].sourceModels, ["qurwork/deepseek-flash"]);
   assert.deepEqual(state.modelRoutes["deepseek-flash"].responseModels, ["deepseek-v4-1-flash-261214"]);
+  assert.deepEqual(sessionState.modelRoutes["deepseek-flash"].sourceModels, ["qurwork/deepseek-flash"]);
+  assert.deepEqual(sessionState.modelRoutes["deepseek-flash"].responseModels, ["deepseek-v4-1-flash-261214"]);
+  // Current ledger/API contract keys the hourly queue on the normalized display
+  // model only; the routed responseModel stays in cursor metadata and is not a
+  // separate queue or Dashboard dimension (tracked by P2-01 trace evidence).
+  assert.equal(rows[0].model, "deepseek-flash");
+  assert.equal(rows.some((row) => JSON.stringify(row).includes("deepseek-v4-1-flash-261214")), false);
 });
 
 test("identical session ids across two data roots are namespaced, not collapsed or globally deduped", async () => {
@@ -420,7 +428,7 @@ test("appended multi-frame zstd events are read once; a torn trailing frame wait
   assert.equal(repeat.result.bucketsQueued, 0);
 });
 
-test("rewritten/truncated session file replaces old contribution instead of double counting", async () => {
+test("a three-event rewrite aggregates to 777/70, corrects across buckets, and is idempotent", async () => {
   const tmp = makeTmp();
   const home = path.join(tmp, "home");
   const file = writeSessionFile(home, "proj", "sess-reset", "session.v4.jsonl", [
@@ -428,30 +436,59 @@ test("rewritten/truncated session file replaces old contribution instead of doub
     contextLine(1),
     usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
     usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 2000 }),
+    usageMessageLine({ seq: 4, input: 50, output: 5, cacheRead: 0, time: T0 + 3000 }),
   ].join("\n") + "\n");
   const files = await resolveQuWorkSessionFiles(envFor(home));
   const cursors = {};
   const first = await parseFiles(files, cursors, tmp);
-  assert.equal(first.result.eventsAggregated, 2);
-  assert.equal(first.rows[0].input_tokens, 300);
+  assert.equal(first.result.eventsAggregated, 3);
+  assert.equal(first.rows.length, 1);
+  assert.equal(first.rows[0].hour_start, "2026-12-16T16:30:00.000Z");
+  assert.equal(first.rows[0].input_tokens, 350);
+  assert.equal(first.rows[0].output_tokens, 35);
+  assert.equal(first.rows[0].conversation_count, 3);
 
-  // Rewrite with a shorter, complete transcript whose usage supersets the prior
-  // bucket (including conversation_count) carrying a new aggregate total.
+  // Rewrite with three complete events whose aggregate moves to the next hour
+  // bucket and carries a new total (777 input / 70 output).
   fs.writeFileSync(file, [
     headerLine("sess-reset"),
-    usageMessageLine({ seq: 5, input: 500, output: 40, cacheRead: 0, time: T0 + 5000 }),
-    usageMessageLine({ seq: 6, input: 277, output: 30, cacheRead: 0, time: T0 + 6000 }),
+    usageMessageLine({ seq: 5, input: 500, output: 40, cacheRead: 0, time: T0 + 20 * 60 * 1000 }),
+    usageMessageLine({ seq: 6, input: 200, output: 20, cacheRead: 0, time: T0 + 21 * 60 * 1000 }),
+    usageMessageLine({ seq: 7, input: 77, output: 10, cacheRead: 0, time: T0 + 22 * 60 * 1000 }),
   ].join("\n") + "\n");
   const second = await parseFiles(files, cursors, tmp);
-  assert.equal(second.rows[0].input_tokens, 777);
-  assert.equal(second.rows[0].output_tokens, 70);
+  assert.equal(second.result.eventsAggregated, 3);
+  assert.equal(second.result.deferredMigrations, 0);
+  const oldBucket = second.rows.find((row) => row.hour_start === "2026-12-16T16:30:00.000Z");
+  if (oldBucket) {
+    assert.equal(oldBucket.input_tokens || 0, 0);
+    assert.equal(oldBucket.output_tokens || 0, 0);
+    assert.equal(oldBucket.conversation_count || 0, 0);
+  }
+  const newBucket = second.rows.find((row) => row.hour_start === "2026-12-16T17:00:00.000Z");
+  assert.ok(newBucket, "new hour bucket must be written");
+  assert.equal(newBucket.input_tokens, 777);
+  assert.equal(newBucket.output_tokens, 70);
+  assert.equal(newBucket.conversation_count, 3);
+  assert.equal(second.rows.reduce((sum, row) => sum + (row.input_tokens || 0), 0), 777);
+  assert.equal(second.rows.reduce((sum, row) => sum + (row.output_tokens || 0), 0), 70);
+  assert.equal(second.rows.reduce((sum, row) => sum + (row.conversation_count || 0), 0), 3);
 
+  const sessionKey = Object.keys(cursors.quwork.sessions)[0];
+  const contributions = Object.values(cursors.quwork.sessions[sessionKey].contributions);
+  assert.equal(contributions.length, 1);
+  assert.equal(contributions[0].totals.input_tokens, 777);
+  assert.equal(contributions[0].totals.output_tokens, 70);
+  assert.equal(contributions[0].totals.conversation_count, 3);
+
+  const queueBefore = fs.readFileSync(second.queuePath);
   const repeat = await parseFiles(files, cursors, tmp);
   assert.equal(repeat.result.eventsAggregated, 0);
   assert.equal(repeat.result.bucketsQueued, 0);
+  assert.deepEqual(fs.readFileSync(repeat.queuePath), queueBefore, "repeat scan is byte-identical");
 });
 
-test("a replacement that drops prior usage is deferred and keeps the old contribution", async () => {
+test("a complete trusted rewrite may correct usage downward without double counting", async () => {
   const tmp = makeTmp();
   const home = path.join(tmp, "home");
   const file = writeSessionFile(home, "proj", "sess-drop", "session.v4.jsonl", [
@@ -470,9 +507,190 @@ test("a replacement that drops prior usage is deferred and keeps the old contrib
     contextLine(1),
     usageMessageLine({ seq: 4, input: 5, output: 1, cacheRead: 0, time: T0 + 3000 }),
   ].join("\n") + "\n");
-  const dropped = await parseFiles(files, cursors, tmp);
-  assert.equal(dropped.result.eventsAggregated, 0);
-  assert.equal(dropped.result.deferredMigrations, 1);
-  assert.equal(dropped.rows[0].input_tokens, 300);
-  assert.equal(dropped.rows[0].output_tokens, 30);
+  const corrected = await parseFiles(files, cursors, tmp);
+  assert.equal(corrected.result.eventsAggregated, 1);
+  assert.equal(corrected.result.deferredMigrations, 0);
+  const totalInput = corrected.rows.reduce((sum, row) => sum + (row.input_tokens || 0), 0);
+  const totalOutput = corrected.rows.reduce((sum, row) => sum + (row.output_tokens || 0), 0);
+  assert.equal(totalInput, 5);
+  assert.equal(totalOutput, 1);
+  assert.equal(corrected.rows.reduce((sum, row) => sum + (row.conversation_count || 0), 0), 1);
+
+  const repeat = await parseFiles(files, cursors, tmp);
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(repeat.result.bucketsQueued, 0);
+});
+
+test("untrusted incomplete or unverifiable replacements stay deferred and keep prior usage", async () => {
+  const tmp = makeTmp();
+  const home = path.join(tmp, "home");
+  const file = writeSessionFile(home, "proj", "sess-defer", "session.v4.jsonl", [
+    headerLine("sess-defer"),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
+    usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 2000 }),
+  ].join("\n") + "\n");
+  const files = await resolveQuWorkSessionFiles(envFor(home));
+  const cursors = {};
+  await parseFiles(files, cursors, tmp);
+  const baseline = fs.readFileSync(path.join(tmp, "queue.jsonl"));
+
+  const cases = [
+    {
+      name: "torn tail",
+      content: `${headerLine("sess-defer")}\n${usageMessageLine({ seq: 4, input: 5, output: 1, cacheRead: 0, time: T0 + 3000 })}\n{"type":"assistant/mes`,
+    },
+    {
+      name: "header only",
+      content: `${headerLine("sess-defer")}\n`,
+    },
+    {
+      name: "duplicate seq",
+      content: [
+        headerLine("sess-defer"),
+        usageMessageLine({ seq: 4, input: 5, output: 1, cacheRead: 0, time: T0 + 3000 }),
+        usageMessageLine({ seq: 4, input: 6, output: 2, cacheRead: 0, time: T0 + 4000 }),
+      ].join("\n") + "\n",
+    },
+  ];
+  for (const c of cases) {
+    fs.writeFileSync(file, c.content);
+    const res = await parseFiles(files, cursors, tmp);
+    assert.equal(res.result.eventsAggregated, 0, `${c.name}: no usage posted`);
+    assert.equal(res.result.deferredMigrations, 1, `${c.name}: deferred`);
+    assert.equal(
+      res.rows.reduce((sum, row) => sum + (row.input_tokens || 0), 0),
+      300,
+      `${c.name}: prior input kept`,
+    );
+    assert.equal(
+      res.rows.reduce((sum, row) => sum + (row.output_tokens || 0), 0),
+      30,
+      `${c.name}: prior output kept`,
+    );
+    assert.ok(fs.readFileSync(path.join(tmp, "queue.jsonl")).length >= baseline.length);
+  }
+});
+
+test("trusted project rewrite subtracts old project bucket and is idempotent", async () => {
+  const tmp = makeTmp();
+  const home = path.join(tmp, "home");
+  const projectDir = path.join(tmp, "proj");
+  fs.mkdirSync(path.join(projectDir, ".git"), { recursive: true });
+  fs.writeFileSync(
+    path.join(projectDir, ".git", "config"),
+    '[remote "origin"]\n\turl = https://github.com/example/quwork-project.git\n',
+  );
+  const file = writeSessionFile(home, "proj", "sess-project", "session.v4.jsonl", [
+    headerLine("sess-project", projectDir),
+    usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
+    usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 2000 }),
+  ].join("\n") + "\n");
+  const files = await resolveQuWorkSessionFiles(envFor(home));
+  const cursors = {};
+  const projectOptions = {
+    publicRepoResolver: async ({ projectRef }) => ({
+      status: "public_verified",
+      projectKey: "example/quwork-project",
+      projectRef,
+    }),
+  };
+  const readProjectRows = () => {
+    const p = path.join(tmp, "project-queue.jsonl");
+    if (!fs.existsSync(p)) return [];
+    const rows = fs.readFileSync(p, "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse);
+    const latest = new Map();
+    for (const row of rows) latest.set(`${row.source}|${row.project_key}|${row.hour_start}`, row);
+    return [...latest.values()];
+  };
+
+  const first = await parseFiles(files, cursors, tmp, projectOptions);
+  assert.equal(first.result.eventsAggregated, 2);
+  let projectRows = readProjectRows();
+  assert.equal(projectRows.length, 1);
+  assert.equal(projectRows[0].source, "quwork");
+  assert.equal(projectRows[0].project_key, "example/quwork-project");
+  assert.equal(projectRows[0].hour_start, "2026-12-16T16:30:00.000Z");
+  assert.equal(projectRows[0].input_tokens, 300);
+  assert.equal(projectRows[0].output_tokens, 30);
+  assert.equal(projectRows[0].conversation_count, 2);
+
+  fs.writeFileSync(file, [
+    headerLine("sess-project", projectDir),
+    usageMessageLine({ seq: 4, input: 500, output: 40, cacheRead: 0, time: T0 + 20 * 60 * 1000 }),
+    usageMessageLine({ seq: 5, input: 200, output: 20, cacheRead: 0, time: T0 + 21 * 60 * 1000 }),
+    usageMessageLine({ seq: 6, input: 77, output: 10, cacheRead: 0, time: T0 + 22 * 60 * 1000 }),
+  ].join("\n") + "\n");
+  const second = await parseFiles(files, cursors, tmp, projectOptions);
+  assert.equal(second.result.eventsAggregated, 3);
+  assert.equal(second.result.deferredMigrations, 0);
+  projectRows = readProjectRows();
+  const oldProjectBucket = projectRows.find((row) => row.hour_start === "2026-12-16T16:30:00.000Z");
+  if (oldProjectBucket) {
+    assert.equal(oldProjectBucket.input_tokens || 0, 0);
+    assert.equal(oldProjectBucket.output_tokens || 0, 0);
+  }
+  const newProjectBucket = projectRows.find((row) => row.hour_start === "2026-12-16T17:00:00.000Z");
+  assert.ok(newProjectBucket);
+  assert.equal(newProjectBucket.input_tokens, 777);
+  assert.equal(newProjectBucket.output_tokens, 70);
+  assert.equal(newProjectBucket.conversation_count, 3);
+  assert.equal(projectRows.reduce((sum, row) => sum + (row.input_tokens || 0), 0), 777);
+  assert.equal(projectRows.reduce((sum, row) => sum + (row.output_tokens || 0), 0), 70);
+
+  const pBefore = fs.readFileSync(path.join(tmp, "project-queue.jsonl"));
+  const repeat = await parseFiles(files, cursors, tmp, projectOptions);
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(repeat.result.bucketsQueued, 0);
+  assert.deepEqual(fs.readFileSync(path.join(tmp, "project-queue.jsonl")), pBefore);
+});
+
+test("session analytics and the QuWork ledger converge after equal-length rewrite and append", async () => {
+  const sessionAnalytics = require("../src/lib/session-analytics");
+  const { readDshSessions, resetDshIncrementalCacheForTests } = sessionAnalytics;
+  resetDshIncrementalCacheForTests();
+  const tmp = makeTmp();
+  const home = path.join(tmp, "profile");
+  const quworkHome = path.join(home, ".qurwork-desktop-dsh", ".dsh");
+  const file = path.join(quworkHome, "sessions", "proj", "sess-sync", "session.v4.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const firstText = [
+    headerLine("sess-sync"),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 1000, output: 200, cacheRead: 200, time: T0 + 1000 }),
+  ].join("\n") + "\n";
+  const rewrittenText = [
+    headerLine("sess-sync"),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 3000, output: 500, cacheRead: 900, time: T0 + 1000 }),
+  ].join("\n") + "\n";
+  // usageMessageLine embeds seqCounter-based ids, so compare lengths after
+  // replacing digits only; both events stay one line and same length.
+  assert.equal(Buffer.byteLength(rewrittenText), Buffer.byteLength(firstText));
+  fs.writeFileSync(file, firstText);
+  const files = await resolveQuWorkSessionFiles(envFor(quworkHome));
+  const cursors = {};
+  const ledgerTotals = (parsed) => parsed.rows.reduce((sum, row) => sum + (row.total_tokens || 0), 0);
+  const first = await parseFiles(files, cursors, tmp);
+  const firstRow = (await readDshSessions({ home, source: "quwork", verifyRead: true }))[0].row;
+  assert.equal(firstRow.total_tokens, 1400);
+  assert.equal(ledgerTotals(first), 1400, "first scan session stat matches ledger");
+  fs.unlinkSync(path.join(tmp, "queue.jsonl"));
+
+  fs.writeFileSync(file, rewrittenText);
+  const second = await parseFiles(files, cursors, tmp);
+  const rewrittenRow = (await readDshSessions({ home, source: "quwork", verifyRead: true }))[0].row;
+  assert.equal(ledgerTotals(second), 4400, "same-length rewrite is corrected in the ledger");
+  assert.equal(rewrittenRow.total_tokens, 4400, "session analytics converges on the rewritten file");
+
+  fs.appendFileSync(file, `${usageMessageLine({ seq: 3, input: 23, output: 7, cacheRead: 0, time: T0 + 2000 })}\n`);
+  const third = await parseFiles(files, cursors, tmp);
+  const appendedRow = (await readDshSessions({ home, source: "quwork", verifyRead: true }))[0].row;
+  assert.equal(ledgerTotals(third), 4430);
+  assert.equal(appendedRow.total_tokens, 4430, "append is reflected in both views");
+  const repeat = await parseFiles(files, cursors, tmp);
+  const repeatRow = (await readDshSessions({ home, source: "quwork", verifyRead: true }))[0].row;
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(ledgerTotals(repeat), 4430);
+  assert.equal(repeatRow.total_tokens, 4430);
 });

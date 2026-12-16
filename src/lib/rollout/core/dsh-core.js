@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const fssync = require("node:fs");
 const path = require("node:path");
@@ -220,10 +221,63 @@ function legacyDshContributionsFromSnapshot(
   );
 }
 
-function dshContributionsCoverPrior(prior, candidate) {
-  for (const [key, previous] of Object.entries(prior || {})) {
-    const current = candidate?.[key];
-    if (!current?.totals || !previous?.totals) return false;
+function dshContentDigest(content) {
+  const buffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content ?? ""), "utf8");
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+// A full rewrite is only trusted when the file is structurally complete,
+// belongs to the same session, carries verifiable unique usage sequence
+// numbers, and was read from a stable snapshot. Incomplete, missing-id,
+// session-swapped, duplicate-seq and racing reads remain deferred.
+function dshReplacementRejectionReason({
+  parsed,
+  snapshot,
+  previousSessionId,
+  sessionId,
+  oldContributionCount = 0,
+}) {
+  if (!parsed?.complete) return "replacement-incomplete";
+  if (!sessionId) return "replacement-session-id-missing";
+  if (previousSessionId && sessionId !== previousSessionId) {
+    return "replacement-session-changed";
+  }
+  if (!Array.isArray(parsed.deltas)) return "replacement-incomplete";
+  if (oldContributionCount > 0 && parsed.deltas.length === 0) {
+    return "replacement-has-no-usage";
+  }
+  const seenSeqs = new Set();
+  for (const delta of parsed.deltas) {
+    if (!Number.isSafeInteger(delta.seq) || delta.seq < 0) {
+      return "replacement-unverifiable-seq";
+    }
+    if (seenSeqs.has(delta.seq)) return "replacement-duplicate-seq";
+    seenSeqs.add(delta.seq);
+  }
+  if (!(Number(snapshot?.mtimeMs) > 0)) return "replacement-unstable-snapshot";
+  return null;
+}
+
+function hasDshProjectMetadata(state) {
+  return Boolean(
+    state &&
+    typeof state === "object" &&
+    (state.projectRef || state.projectKey || state.projectContributions),
+  );
+}
+
+function dshContributionsFitProjectState(
+  projectState,
+  projectKey,
+  contributions,
+  source = DSH_SOURCE,
+) {
+  if (!projectState || !projectKey) return false;
+  for (const contribution of Object.values(contributions || {})) {
+    if (!contribution?.model || !contribution.bucketStart || !contribution.totals) continue;
+    const key = projectBucketKey(projectKey, source, contribution.bucketStart);
+    const bucket = projectState?.buckets?.[key];
+    if (!bucket?.totals) return false;
     for (const field of [
       "input_tokens",
       "cached_input_tokens",
@@ -235,8 +289,8 @@ function dshContributionsCoverPrior(prior, candidate) {
       "total_cost_usd",
       "conversation_count",
     ]) {
-      const available = Number(current.totals[field] || 0);
-      const required = Number(previous.totals[field] || 0);
+      const available = Number(bucket.totals[field] || 0);
+      const required = Number(contribution.totals[field] || 0);
       if (!Number.isFinite(available) || !Number.isFinite(required) || available < required) {
         return false;
       }
@@ -864,11 +918,22 @@ function createDshAdapter({
         const previousHasInode = Number.isFinite(prev?.inode);
         const previousHasSize = Number.isFinite(prev?.size);
         const previousHasMtime = Number.isFinite(prev?.mtimeMs);
+        const storedTextDigest = typeof prev?.textDigest === "string" ? prev.textDigest : null;
+        const storedTextLength = Number.isSafeInteger(prev?.textLength) ? prev.textLength : null;
+        let textPrefixChanged = false;
+        if (prev && storedTextDigest && storedTextLength !== null && typeof snapshot.text === "string") {
+          const textBuffer = Buffer.from(snapshot.text, "utf8");
+          textPrefixChanged = Boolean(
+            textBuffer.length < storedTextLength ||
+            dshContentDigest(textBuffer.subarray(0, storedTextLength)) !== storedTextDigest,
+          );
+        }
         fileReset = Boolean(
           prev &&
           (
             (previousHasInode && snapshot.inode !== prev.inode) ||
             (previousHasSize && snapshot.size < prev.size) ||
+            textPrefixChanged ||
             (
               previousHasSize &&
               previousHasMtime &&
@@ -976,45 +1041,64 @@ function createDshAdapter({
         reportProgress(idx, recordsProcessed, eventsAggregated, total);
         continue;
       }
-      if (
-        replaceSession &&
-        (!parsed.complete || (oldContributionCount > 0 && parsed.deltas.length === 0))
-      ) {
-        // A readable header-only or torn replacement is not authoritative. Keep
-        // the old contribution until a complete replacement with usage arrives.
-        deferredFilePaths.add(replacementPath);
-        deferredMigrationPaths.set(
-          replacementPath,
-          parsed.complete ? "replacement-has-no-usage" : "replacement-incomplete",
-        );
-        if (resetCurrentFile) fileState[filePath] = { ...prev, mtimeMs: -1 };
+      const deferReplacement = (reason) => {
+        const deferredPath = replacementPath || filePath;
+        deferredFilePaths.add(deferredPath);
+        deferredMigrationPaths.set(deferredPath, reason);
+        if (resetCurrentFile || sessionChanged) fileState[filePath] = { ...prev, mtimeMs: -1 };
         reportProgress(idx, recordsProcessed, eventsAggregated, total);
-        continue;
-      }
-      const candidateContributions = dshContributionsFromDeltas(parsed.deltas, source);
-      if (
-        replaceSession &&
-        oldContributionCount > 0 &&
-        !dshContributionsCoverPrior(oldContributions, candidateContributions)
-      ) {
-        // A complete-looking replacement that drops a previously counted bucket
-        // is still unsafe. Format migration should preserve prior usage; defer
-        // until a candidate with a verifiable superset arrives.
-        deferredFilePaths.add(replacementPath);
-        deferredMigrationPaths.set(replacementPath, "replacement-drops-prior-usage");
-        if (resetCurrentFile) fileState[filePath] = { ...prev, mtimeMs: -1 };
-        reportProgress(idx, recordsProcessed, eventsAggregated, total);
-        continue;
+      };
+      if (replaceSession) {
+        // A complete rewrite from the same session with verifiable unique
+        // sequence numbers may correct totals or move usage across buckets.
+        // Torn, header-only, session-swapped, duplicate-seq or unstable reads
+        // are not authoritative and keep the previous contribution.
+        const rejection = dshReplacementRejectionReason({
+          parsed,
+          snapshot,
+          previousSessionId,
+          sessionId,
+          oldContributionCount,
+        });
+        if (rejection) {
+          deferReplacement(rejection);
+          continue;
+        }
       }
       if (replaceSession && !dshContributionsFitHourlyState(hourlyState, oldContributions, source)) {
         // Never let subtractTotals clamp away another session's history when the
         // persisted ledger and hourly bucket disagree. Defer for a repairable,
         // visible retry instead.
-        deferredFilePaths.add(replacementPath);
-        deferredMigrationPaths.set(replacementPath, "stored-contribution-not-in-bucket");
-        if (resetCurrentFile) fileState[filePath] = { ...prev, mtimeMs: -1 };
-        reportProgress(idx, recordsProcessed, eventsAggregated, total);
+        deferReplacement("stored-contribution-not-in-bucket");
         continue;
+      }
+      const storedProjectSession = projectEnabled && sessionKey ? sessionState[sessionKey] : null;
+      let previousProjectState = null;
+      if (replaceSession && projectEnabled) {
+        const projectSources = [
+          storedProjectSession,
+          previousSession,
+          stalePath ? fileState[stalePath] : null,
+          prev,
+        ];
+        const hasProjectMetadata = projectSources.some(hasDshProjectMetadata);
+        previousProjectState = projectSources.map(storedDshProjectState).find(Boolean) || null;
+        if (hasProjectMetadata && !previousProjectState) {
+          deferReplacement("stored-project-contribution-invalid");
+          continue;
+        }
+        if (
+          previousProjectState &&
+          !dshContributionsFitProjectState(
+            projectState,
+            previousProjectState.projectKey,
+            previousProjectState.projectContributions,
+            source,
+          )
+        ) {
+          deferReplacement("stored-project-contribution-not-in-bucket");
+          continue;
+        }
       }
 
       if (replaceSession) {
@@ -1025,6 +1109,17 @@ function createDshAdapter({
           subtract: true,
           source,
         });
+        if (previousProjectState) {
+          applyDshProjectContributions({
+            projectState,
+            projectTouchedBuckets,
+            projectRef: previousProjectState.projectRef,
+            projectKey: previousProjectState.projectKey,
+            contributions: previousProjectState.projectContributions,
+            subtract: true,
+            source,
+          });
+        }
         if (previousPath && !presentFiles.has(previousPath)) delete fileState[previousPath];
       }
 
@@ -1060,7 +1155,6 @@ function createDshAdapter({
       let projectScanned = false;
       let nextProjectContributions = null;
       if (projectEnabled) {
-        const storedProjectSession = sessionKey ? sessionState[sessionKey] : null;
         const projectCwd =
           parsed.cwd ||
           (prev && typeof prev.cwd === "string" && prev.cwd) ||
@@ -1080,30 +1174,6 @@ function createDshAdapter({
         }
         projectScanned = !projectCwd || Boolean(projectRef && projectKey);
         if (projectRef && projectKey) {
-          // A replaced session subtracts what its previous project scope
-          // contributed; the stored scope (ref + key + ledger) must be complete
-          // or the subtraction is skipped entirely.
-          if (replaceSession) {
-            // The hourly replace block deletes fileState[previousPath] before
-            // this runs, so the surviving sessionState entry (same session id)
-            // is the first place the old project scope can still be read.
-            const previousProjectState =
-              storedDshProjectState(storedProjectSession) ||
-              storedDshProjectState(previousSession) ||
-              storedDshProjectState(stalePath ? fileState[stalePath] : null) ||
-              storedDshProjectState(prev);
-            if (previousProjectState) {
-              applyDshProjectContributions({
-                projectState,
-                projectTouchedBuckets,
-                projectRef: previousProjectState.projectRef,
-                projectKey: previousProjectState.projectKey,
-                contributions: previousProjectState.projectContributions,
-                subtract: true,
-                source,
-              });
-            }
-          }
           nextProjectContributions = replaceSession
             ? {}
             : storedDshProjectContributions(storedProjectSession) ||
@@ -1144,6 +1214,12 @@ function createDshAdapter({
         sessionId,
         ...(sessionKey && sessionKey !== sessionId ? { sessionKey } : {}),
         lastSeq: parsed.maxSeq,
+        ...(captureModelRoutes && parsed.complete && typeof snapshot.text === "string"
+          ? {
+              textDigest: dshContentDigest(snapshot.text),
+              textLength: Buffer.byteLength(snapshot.text, "utf8"),
+            }
+          : {}),
         contributions: nextContributions,
         ...(nextModelRoutes ? { modelRoutes: nextModelRoutes } : {}),
         updatedAt,
