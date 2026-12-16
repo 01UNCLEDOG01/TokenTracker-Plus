@@ -495,7 +495,11 @@ test("local queue readers never surface session-state control records as usage r
     /function queueRowFoldKey\(row\) \{[\s\S]*?QUEUE_SKIP_KINDS\.has\(row\.kind\)\) return null;/,
     "the shared fold key must null-skip every listed control kind",
   );
-  const sync = readRepoFile("src/commands/sync.js");
+  // E3-C: the queue batch reader / upload body moved into src/lib/sync/queue-upload.js.
+  const sync = [
+    readRepoFile("src/commands/sync.js"),
+    readRepoFile("src/lib/sync/queue-upload.js"),
+  ].join("\n");
   assert.match(
     sync,
     /kind === "account_session_state"/,
