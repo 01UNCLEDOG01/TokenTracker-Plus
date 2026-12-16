@@ -178,6 +178,14 @@ jobs:
           fi
           TOKENTRACKER_E3C_REQUIRE_BASELINE=1 node --test test/sync-e3c-behavioral-parity.test.js
 
+      - name: Run E3-C2 mandatory baseline parity (Linux)
+        if: matrix.shard == 1 && (needs.detect.outputs.profile == 'core-high-risk' || needs.detect.outputs.profile == 'full' || needs.detect.outputs.profile == 'infra')
+        run: |
+          if ! git cat-file -e 672df1656c7cb5404e35986fcdf59a1302f3a67a:src/commands/sync.js 2>/dev/null; then
+            git fetch --depth=1 --no-tags origin 672df1656c7cb5404e35986fcdf59a1302f3a67a
+          fi
+          TOKENTRACKER_E3C2_REQUIRE_BASELINE=1 node --test test/sync-e3c2-repair-planning-parity.test.js
+
   windows-package:
     name: Windows package & .NET tests
     if: github.event.repository.private == false && needs.detect.outputs.run_windows_package == 'true'
@@ -361,6 +369,20 @@ jobs:
           }
           $env:TOKENTRACKER_E3C_REQUIRE_BASELINE = '1'
           node --test test/sync-e3c-behavioral-parity.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run E3-C2 mandatory baseline parity (Windows)
+        if: matrix.shard == 1 && (needs.detect.outputs.profile == 'core-high-risk' || needs.detect.outputs.profile == 'full' || needs.detect.outputs.profile == 'infra')
+        shell: pwsh
+        run: |
+          $sha = '672df1656c7cb5404e35986fcdf59a1302f3a67a'
+          git cat-file -e "${sha}:src/commands/sync.js" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --depth=1 --no-tags origin $sha
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $env:TOKENTRACKER_E3C2_REQUIRE_BASELINE = '1'
+          node --test test/sync-e3c2-repair-planning-parity.test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-bundled-node-test:
