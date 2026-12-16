@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: P1-01: installation anchor persistence failures fail closed and write no snapshot
+ok 1 - P1-01: installation anchor persistence failures fail closed and write no snapshot
+  ---
+  duration_ms: 798.6781
+  type: 'test'
+  ...
+# Subtest: P1-01: anchor loss with unwritable anchor preserves existing history and identity
+ok 2 - P1-01: anchor loss with unwritable anchor preserves existing history and identity
+  ---
+  duration_ms: 286.7369
+  type: 'test'
+  ...
+# Subtest: P1-01: adapter sync fails closed on anchor persistence failure and preserves history
+ok 3 - P1-01: adapter sync fails closed on anchor persistence failure and preserves history
+  ---
+  duration_ms: 181.597
+  type: 'test'
+  ...
+# Subtest: P1-02: cross-process disable during in-flight read refuses late snapshot and keeps control state
+ok 4 - P1-02: cross-process disable during in-flight read refuses late snapshot and keeps control state
+  ---
+  duration_ms: 881.3324
+  type: 'test'
+  ...
+# Subtest: P1-02: cross-process unbind during in-flight read does not alter unbound head or attribution
+ok 5 - P1-02: cross-process unbind during in-flight read does not alter unbound head or attribution
+  ---
+  duration_ms: 907.9312
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3849.6

@@ -4,12 +4,13 @@
 仓库：`01UNCLEDOG01/TokenTracker-Plus`  
 分支：`feat/tt-oai-v1-integration`（独立 worktree `D:\TokenTrackerPlus\worktrees\tt-oai-v1-integration`）  
 集成基线：W06 开工 `origin/main` = `6bc84ccb705e998d7dbcd9b14b75d84f352e3733`；继承 W05-R1 冻结候选 `b862a9abe376ee178152651b0b7055c07a090f63`（合并提交 `2a4a3c29580b952cacf643b740721bc83373c878`）  
-源码冻结提交：`efecfd8dd20ba904649bf36f9b08fa3cb16772c2`（相对集成基线 18 files, +4009/−77；含首轮源码提交 `b28cc14b8b213d3a67f5d8cba211dfc30db823e2` 与 CI 安全/跨平台补正提交）  
+源码冻结提交：`efecfd8dd20ba904649bf36f9b08fa3cb16772c2`（W06 初版，相对集成基线 18 files, +4009/−77）；PR #35 复审补正提交：`f21e758186e9e97d4f4edfeadf3928d125f33a8d`（3 files, +593/−31）  
 文档归档提交 / 分支候选 HEAD：本联合回执所在提交（紧随源码冻结提交；分支 `feat/tt-oai-v1-integration` HEAD，完整 SHA 由仓库外最终回执与交付回复记录）  
 Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft，目标 `main`，不合并）
 
 > 隔离声明：真实个人 Plus 原始统计、原始快照、身份信息、真实运行回执与真实截图均保存在本机仓库外 `D:\TokenTrackerPlus\TT-OAI-V1-W06\`，未进入 Git、未写入 `docs/`、未写入最终交付正文。本目录归档的 Dashboard 截图均为合成数据。本轮未合并 `main`、未发布版本、未写入生产云端、未修改现有本地生产用量数据库与统计口径、未修改用户 Codex 登录状态、未读取或上传认证令牌、未调用生成任务。
 
+> **PR #35 总控独立复审补正（最新）**：审查基线 `2ec749a3f531a62fdc61b270882c06e8bbba8f14` → 补正提交 `f21e758186e9e97d4f4edfeadf3928d125f33a8d`（P1-01 安装身份持久化失败 fail-closed；P1-02 跨进程停用/解绑后迟到同步持锁拒绝）。新增测试 red 0/4 → green 5/5，官方账户专项 87/87 通过，详见 `15-W06-PR35总控复审补正报告.md` 与 `evidence/pr35-remediation-{red,green}.log`。补正后停在总控复审点。
 ## 1. 任务执行总览
 
 | 任务 | 状态 | 证据 |
@@ -98,7 +99,7 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 
 ## 8. 证据索引与 SHA256
 
-### 8.1 仓库归档编号文档（14 份；本联合回执自身哈希由仓库外最终清单记录）
+### 8.1 仓库归档编号文档（15 份；本联合回执自身哈希由仓库外最终清单记录）
 
 | 文档 | SHA256 |
 | --- | --- |
@@ -116,22 +117,27 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `12-W06-安装升级停用回退验证.md` | `496a86c3d034a70c8d97b9faa7d8d60ead6dff0e9aaab43d64641f8545f0512f` |
 | `13-W06-已知风险剩余ENV与发布候选建议.md` | `d589eef5cd5463783a89e5587dda9f7e7ebca95a5834e6c8d462c7507ebcbdb3` |
 | `14-W01-C剩余实证进展与站主配合清单.md` | `e8ad85d95d4972f2ad6a9775224bea5afefb853273dc35be61e061aa76686ea8` |
+| `15-W06-PR35总控复审补正报告.md` | `24723ff9c489ec3f20cb47b79218d6669bbcdcc1d171a3ed065021b1236fc757` |
 
 ### 8.2 仓库归档合成截图与日志
 
 | 文件 | SHA256 |
 | --- | --- |
-| `evidence/dashboard-capture-log.json` | `26b10199076ced9a0e5b8f0a92e7bf6b71b5d821ba58b74ad2b868fadb7b8aa7` |
+| `evidence/dashboard-capture-log.json` | `05adb12e73f7f6103cac279f7bb3c30e70cc71cfb7c1f5ce369f2296dda0b28d` |
 | `evidence/dashboard-official-account-compact.png` | `fa42c252445975cd9b67b793522126c5c4fbc9e9960110888a33d67b2f2fa0cc` |
 | `evidence/dashboard-official-account-expanded.png` | `1ea2fca8c133b387e625b1b32e3968e7105945bf3ea9852868f0fad4d29c409f` |
 | `evidence/dashboard-official-account-full-integer.png` | `8e55c8a31eb61c68301f0b2b1d3b9aa2d329a688fd341e6175cb046ddce0f8fd` |
+| `evidence/official-account-all-tests-pr35-fix.log` | `f038297fbd94c30f1bacd5f5b603c322d67f5058e0d7f01fabf15ac7d429293e` |
+| `evidence/pr35-remediation-green.log` | `c1576cf1d43e6af39af8a3fbcfb8615b190b4e1c780e7dc08dd95f1c771b71e2` |
+| `evidence/pr35-remediation-red.log` | `401ebe29d1880c9c2644519c190f754958b70dd9e4b2b4d0794a2cac3f8e5797` |
+| `evidence/validate-fast-pr35-fix.log` | `e6b6ca2818fd483590cb3edeb10606d9a9c347dde1bed6dd2b653a91535da2b9` |
 
-### 8.3 源码与测试关键文件（源码冻结提交 `efecfd8dd` 内）
+### 8.3 源码与测试关键文件（PR #35 复审补正提交 `f21e75818` 后的最终源码）
 
 | 文件 | SHA256 |
 | --- | --- |
-| `src/lib/official-account/ledger.js` | `af77f0c794913c1a930acc5911d4d2f7b0dcb6e553511fa3f440e5f46eea00c0` |
-| `src/lib/official-account/adapter.js` | `5a263e84a8bf14c5e7ca3cef71c498350d96498709b0a82e4affeedf6a8dae8a` |
+| `src/lib/official-account/ledger.js` | `6d2adbca192b9b1bd0bc3f55e3b632156c1ba15671ce9b16a47f180dd33fea48` |
+| `src/lib/official-account/adapter.js` | `469cf17ce4c6df0c6c2f9f35941a0f615e7219ce0998c52d4aae519f9af82275` |
 | `src/lib/official-account/app-server-client.js` | `d147b25d4e56bf02374126b6cf9514d5c905410fb3d03fe510594f8ea8de673a` |
 | `src/lib/official-account/sync-service.js` | `0ee0aab1050e75e6287aeb32ec3d4ecd0e2f32e0d74a3526fae300f18ad1c569` |
 | `src/lib/local-api.js` | `d9c4d5b069e6357a256ee00f9730dd17a143e5c8f5667c0814bb3a7da3fe749a` |
@@ -139,6 +145,7 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `test/official-account-w06-reliability.test.js` | `9d4972cd8502758a84c1f50354a984d5b84fca09c6a4534869e35351a4da1db4` |
 | `test/official-account-w06-service.test.js` | `c2569f6d0edc119cc67adfa5215f20ac3d9cdbf4cb79629f0a8fe7bd2a405a5f` |
 | `test/official-account-w06-isolation.test.js` | `430cce6eb3e74681e9e3be83016448c96cb3250aef67faba70ad059e712ea2a7` |
+| `test/official-account-w06-pr35-remediation.test.js` | `65a13da0854eccb35b1820f4215b1920f115e74025b597b61d6d1db8c7f88073` |
 | `test/official-account-client.test.js` | `782e965e43c10f06998668e954eea78069cc368e008e43d17becabb60b7a32c6` |
 | `dashboard/src/lib/official-account-api.ts` | `949650852d82ae845e5641c0a30df9f49a1f8625f4979a24a0379fae32c5ed7d` |
 | `dashboard/src/ui/dashboard/components/OfficialAccountActivityCard.jsx` | `e24d3ca64b8b19e32083458e04dc063bd202dd57896cf62e085191e8a09cd431` |
