@@ -312,8 +312,39 @@ test("E3-C queue-upload: mid-drain HTTP failure freezes offset and voids baselin
   }
 }));
 
+test("E3-C auto-retry: payload and detached retry script match frozen baseline", compare("auto-retry-script", (_h, syncMod) => ({
+  script: syncMod.buildAutoRetryScript({
+    retryPath: "/tmp/auto.retry.json",
+    trackerBinPath: "/tmp/tracker.js",
+    fallbackPkg: "tokentracker-cli",
+    delayMs: 1234.9,
+  }),
+})));
+
+test("E3-C auto-retry: scheduleAutoRetry writes payload without spawning and is idempotent", compare("auto-retry-schedule", async (_h, syncMod) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3c-retry-"));
+  try {
+    const retryAtMs = 1797500000000;
+    const first = await syncMod.scheduleAutoRetry({
+      trackerDir: dir, retryAtMs, reason: "throttled", pendingBytes: 12,
+      source: "auto", syncSource: " Codex ", autoRetryNoSpawn: true,
+    });
+    const payload = JSON.parse(fs.readFileSync(path.join(dir, "auto.retry.json"), "utf8"));
+    delete payload.scheduledAt;
+    const second = await syncMod.scheduleAutoRetry({
+      trackerDir: dir, retryAtMs: retryAtMs - 500, reason: "other", pendingBytes: 99,
+      source: "manual", syncSource: "kimi_code", autoRetryNoSpawn: true,
+    });
+    const afterSecond = JSON.parse(fs.readFileSync(path.join(dir, "auto.retry.json"), "utf8"));
+    delete afterSecond.scheduledAt;
+    return { first, payload, second, afterSecond };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+
 test("E3-C baseline accounting: report contract vs isolated frozen baseline dual-run", (t) => {
-  const expected = 10;
+  const expected = 12;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${expected} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${expected}`);
   assert.equal(parityStats.contractScenariosPassed, expected);
   if (REQUIRE_BASELINE) assert.equal(parityStats.dualRunBaselineScenariosPassed, expected);
