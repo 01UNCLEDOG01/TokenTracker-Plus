@@ -2322,14 +2322,18 @@ async function isDir(p) {
   }
 }
 
-async function installLocalTrackerApp({ appDir }) {
-  // Test-only escape hatch: skip the ~10 MB runtime copy (src + dashboard/dist +
-  // node_modules) when a test only exercises hook/config/notify wiring. Copying
-  // the bundle per test case dominates the init test suite's wall time. Tests
-  // that assert on the copied runtime simply leave this unset.
+async function installLocalTrackerApp({
+  appDir,
+  packageRoot = path.resolve(__dirname, "../.."),
+  copyFileTree = fs.cp,
+} = {}) {
+  // Test-only escape hatch: skip the runtime copy when a test only exercises
+  // hook/config/notify wiring. Kept from the original upstream fixture design;
+  // no new environment-variable bypass was introduced by W08.
   if (process.env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY === "1") return;
   // Copy the current package's runtime (bin + src) into ~/.tokentracker so notify can run sync without npx.
-  const packageRoot = path.resolve(__dirname, "../..");
+  // `packageRoot`/`copyFileTree` are dependency-injection seams for fixtures;
+  // production callers use the real package root and real fs copies.
   const srcFrom = path.join(packageRoot, "src");
   const binFrom = path.join(packageRoot, "bin", "tracker.js");
   const packageJsonFrom = path.join(packageRoot, "package.json");
@@ -2351,7 +2355,7 @@ async function installLocalTrackerApp({ appDir }) {
 
   await fs.rm(appDir, { recursive: true, force: true }).catch(() => {});
   await ensureDir(appDir);
-  await fs.cp(srcFrom, srcTo, { recursive: true });
+  await copyFileTree(srcFrom, srcTo, { recursive: true });
   await ensureDir(binToDir);
   await fs.copyFile(binFrom, binTo);
   await fs.chmod(binTo, 0o755).catch(() => {});
@@ -2364,9 +2368,9 @@ async function installLocalTrackerApp({ appDir }) {
   });
   if (packageLock != null) await fs.writeFile(path.join(appDir, "package-lock.json"), packageLock);
   if (await isDir(dashboardDistFrom)) {
-    await fs.cp(dashboardDistFrom, dashboardDistTo, { recursive: true });
+    await copyFileTree(dashboardDistFrom, dashboardDistTo, { recursive: true });
   }
-  await copyRuntimeDependencies({ from: nodeModulesFrom, to: nodeModulesTo });
+  await copyRuntimeDependencies({ from: nodeModulesFrom, to: nodeModulesTo, copyFileTree });
 }
 
 async function pathsPointToSameLocation(a, b) {
@@ -2474,7 +2478,7 @@ function readFirstSyncTotals(trackerDir) {
   return { totalTokens, sources: Array.from(sources) };
 }
 
-async function copyRuntimeDependencies({ from, to }) {
+async function copyRuntimeDependencies({ from, to, copyFileTree = fs.cp }) {
   try {
     const st = await fs.stat(from);
     if (!st.isDirectory()) return;
@@ -2483,7 +2487,7 @@ async function copyRuntimeDependencies({ from, to }) {
   }
 
   try {
-    await fs.cp(from, to, { recursive: true });
+    await copyFileTree(from, to, { recursive: true });
   } catch (_e) {
     // Best-effort: missing dependencies will fall back to npx at notify time.
   }
