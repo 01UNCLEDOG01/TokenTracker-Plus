@@ -4098,11 +4098,48 @@ async function cmdSync(argv, context = {}) {
     let uploadResult = { inserted: 0, skipped: 0 };
     let uploadAttempted = false;
     let autoUploadDecision = null;
+    let uploadFailureRecorded = false;
+    const failQueueStat = async (error) => {
+      // A queue stat fault is a real local upload failure: record backoff in the
+      // existing throttle state and, for auto sync, schedule one bounded retry.
+      // pendingBytes is unknown here, so never use 0 to drive a success/reset
+      // decision; the error still propagates to the caller.
+      if (!uploadFailureRecorded) {
+        uploadThrottleState = recordUploadFailure({
+          nowMs: Date.now(),
+          state: uploadThrottleState,
+          error,
+          attemptId: process.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID,
+        });
+        uploadFailureRecorded = true;
+        await writeJson(uploadThrottlePath, uploadThrottleState);
+      }
+      if (opts.auto && !opts.publishAccount) {
+        const retryAtMs = Number(uploadThrottleState?.nextAllowedAtMs || 0);
+        if (retryAtMs > Date.now()) {
+          await scheduleAutoRetry({
+            trackerDir,
+            retryAtMs,
+            reason: "queue-stat",
+            pendingBytes: 0,
+            source: autoSourceScope ? `${autoSourceScope}-queue-stat` : "auto-queue-stat",
+            syncSource: autoSourceScope,
+            autoRetryNoSpawn: runtime.autoRetryNoSpawn,
+          });
+        }
+      }
+      throw error;
+    };
 
     if (canUpload() && (opts.auto || opts.publishAccount) && runtime.deviceToken && runtime.baseUrl &&
         (!isBackgroundLightweightSync || opts.publishAccount)) {
       const uploadStateBefore = (await readJson(queueStatePath)) || { offset: 0 };
-      const queueSizeBefore = await safeStatSize(queuePath);
+      let queueSizeBefore;
+      try {
+        queueSizeBefore = await safeStatSize(queuePath);
+      } catch (error) {
+        await failQueueStat(error);
+      }
       const pendingBytesBefore = Math.max(
         0,
         queueSizeBefore - Number(uploadStateBefore.offset || 0),
@@ -4229,6 +4266,7 @@ async function cmdSync(argv, context = {}) {
           error: e,
           attemptId: process.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID,
         });
+        uploadFailureRecorded = true;
         await writeJson(uploadThrottlePath, uploadThrottleState);
         if (!opts.auto) {
           process.stderr.write(`Upload error: ${e?.message || e}\n`);
@@ -4241,7 +4279,12 @@ async function cmdSync(argv, context = {}) {
     }
 
     const afterState = (await readJson(queueStatePath)) || { offset: 0 };
-    const queueSize = await safeStatSize(queuePath);
+    let queueSize;
+    try {
+      queueSize = await safeStatSize(queuePath);
+    } catch (error) {
+      await failQueueStat(error);
+    }
     // Only the main queue is uploaded by drainQueueToCloud. project.queue.jsonl
     // is local project-usage state, so counting it here creates false backlog
     // and can keep auto retry alive even after cloud sync has drained.

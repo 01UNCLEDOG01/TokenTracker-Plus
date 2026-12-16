@@ -4,14 +4,17 @@
 // backlog, while permission/IO failures must not become a successful empty drain.
 
 const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
 const { safeStatSize, drainQueueToCloud } = require("../src/lib/sync/queue-upload");
 const { UPLOAD_INFLIGHT_FILE } = require("../src/lib/upload-queue");
+const { publicAnonFor, bindPublicInstance } = require("./helpers/public-instance-fixture");
 
 function err(code, message = code) {
   return Object.assign(new Error(message), { code });
@@ -83,5 +86,170 @@ test("drainQueueToCloud propagates a queue stat failure without acking offset or
     assert.equal(fs.readFileSync(queuePath, "utf8"), row);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function setupCmdSyncStatCase(t, initialFailMode) {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-w27-cmd-sync-"));
+  const tracker = path.join(home, ".tokentracker", "tracker");
+  await fsp.mkdir(tracker, { recursive: true });
+  await fsp.writeFile(path.join(tracker, "cloud-sync-pref.json"), JSON.stringify({ enabled: true }));
+  const queuePath = path.join(tracker, "queue.jsonl");
+  const queueStatePath = path.join(tracker, "queue.state.json");
+  const markerPath = path.join(home, "stat-fail-marker");
+  const row = JSON.stringify({
+    source: "fixture", model: "fixture-model", hour_start: "2026-10-01T00:00:00.000Z",
+    input_tokens: 100, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0,
+    reasoning_output_tokens: 0, total_tokens: 100, billable_total_tokens: 100,
+    total_cost_usd: 0, conversation_count: 1,
+  }) + "\n";
+  await fsp.writeFile(queuePath, row);
+  await fsp.writeFile(queueStatePath, JSON.stringify({ offset: 0, cloudBaselineOffset: 0 }));
+  if (initialFailMode === "always") await fsp.writeFile(markerPath, "1");
+
+  let failMode = initialFailMode;
+  const ingestBodies = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", async () => {
+      if (req.url === "/functions/tokentracker-ingest") {
+        ingestBodies.push(JSON.parse(raw));
+        if (failMode === "after-upload") await fsp.writeFile(markerPath, "1");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, inserted: 1, skipped: 0 }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await fsp.rm(home, { recursive: true, force: true });
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  await bindPublicInstance(tracker, baseUrl, publicAnonFor("w27-cmd-sync"), {
+    deviceToken: "fixture-token", deviceTokenBaseUrl: baseUrl,
+  });
+
+  const run = (mode) => new Promise((resolve, reject) => {
+    const script = `
+      const fsSync = require("node:fs");
+      const fsp = require("node:fs/promises");
+      const realStat = fsp.stat;
+      const queuePath = ${JSON.stringify(queuePath)};
+      const markerPath = ${JSON.stringify(markerPath)};
+      const mode = process.env.W27_STAT_FAIL_MODE || "never";
+      fsp.stat = async function (p, ...args) {
+        if (p === queuePath && (mode === "always" || (mode === "after-upload" && fsSync.existsSync(markerPath)))) {
+          const e = new Error("injected queue stat EACCES");
+          e.code = "EACCES";
+          throw e;
+        }
+        return realStat.call(this, p, ...args);
+      };
+      require(${JSON.stringify(path.resolve(__dirname, "../src/commands/sync.js"))})
+        .cmdSync(process.argv.slice(1), ${JSON.stringify({ trackerDataDir: tracker, home, scanSources: [] })})
+        .then(() => { process.exitCode = 0; })
+        .catch((e) => { console.error("SYNC_ERR " + (e.code || "") + " " + (e.message || e)); process.exitCode = 1; });
+    `;
+    const child = spawn(process.execPath, ["-e", script, "--", "--auto"], {
+      env: {
+        PATH: path.dirname(process.execPath), SystemRoot: process.env.SystemRoot || "",
+        HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, ".codex"),
+        APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"),
+        XDG_DATA_HOME: path.join(home, ".local", "share"),
+        TOKENTRACKER_AUTO_RETRY_NO_SPAWN: "1", TOKENTRACKER_WSL_MODE: "native-only",
+        W27_STAT_FAIL_MODE: mode,
+      },
+    });
+    let stderr = "";
+    child.stdout.resume();
+    child.stderr.on("data", (c) => { stderr += c; });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve({ code, stderr }));
+  });
+
+  return {
+    tracker, queuePath, queueStatePath, markerPath, ingestBodies, run,
+    setMode: (mode) => { failMode = mode; },
+    originalQueue: row,
+  };
+}
+
+test("cmdSync pre-upload stat failure fails closed, records bounded retry, and recovers without duplicate upload", async (t) => {
+  const x = await setupCmdSyncStatCase(t, "always");
+  try {
+    const before = Date.now();
+    const failed = await x.run("always");
+    assert.notEqual(failed.code, 0, "stat failure must not report success");
+    assert.match(failed.stderr, /SYNC_ERR EACCES/);
+    assert.equal(x.ingestBodies.length, 0);
+    assert.equal(await fsp.readFile(x.queuePath, "utf8"), x.originalQueue);
+    const stateAfterFail = JSON.parse(await fsp.readFile(x.queueStatePath, "utf8"));
+    assert.equal(stateAfterFail.offset, 0);
+    assert.equal(stateAfterFail.cloudBaselineOffset, 0);
+    assert.equal(fs.existsSync(path.join(x.tracker, UPLOAD_INFLIGHT_FILE)), false);
+    const throttle = JSON.parse(await fsp.readFile(path.join(x.tracker, "upload.throttle.json"), "utf8"));
+    assert.equal(throttle.lastErrorCode, "EACCES");
+    assert.ok(throttle.nextAllowedAtMs > before);
+    const retry = JSON.parse(await fsp.readFile(path.join(x.tracker, "auto.retry.json"), "utf8"));
+    assert.equal(retry.reason, "queue-stat");
+    assert.equal(retry.retryAtMs, throttle.nextAllowedAtMs);
+
+    // Advance only the recorded backoff (existing retry mechanism), then verify recovery.
+    throttle.nextAllowedAtMs = Date.now() - 1;
+    throttle.backoffUntilMs = Date.now() - 1;
+    await fsp.writeFile(path.join(x.tracker, "upload.throttle.json"), JSON.stringify(throttle));
+    x.setMode("never");
+    const recovered = await x.run("never");
+    assert.equal(recovered.code, 0, recovered.stderr);
+    assert.equal(x.ingestBodies.length, 1);
+    assert.equal(await fsp.readFile(x.queuePath, "utf8"), x.originalQueue);
+    const stateAfterRecovery = JSON.parse(await fsp.readFile(x.queueStatePath, "utf8"));
+    assert.equal(stateAfterRecovery.offset, Buffer.byteLength(x.originalQueue));
+    assert.equal(stateAfterRecovery.cloudBaselineOffset, Buffer.byteLength(x.originalQueue));
+    assert.equal(fs.existsSync(path.join(x.tracker, "auto.retry.json")), false);
+
+    // A subsequent run must not re-upload the already acknowledged row.
+    const again = await x.run("never");
+    assert.equal(again.code, 0, again.stderr);
+    assert.equal(x.ingestBodies.length, 1);
+  } finally {
+    await fsp.rm(x.tracker, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("cmdSync post-upload stat failure fails closed after acknowledging the batch, then recovers safely", async (t) => {
+  const x = await setupCmdSyncStatCase(t, "after-upload");
+  try {
+    const failed = await x.run("after-upload");
+    assert.notEqual(failed.code, 0, "stat failure must not report success");
+    assert.match(failed.stderr, /SYNC_ERR EACCES/);
+    assert.equal(x.ingestBodies.length, 1, "upload itself completed once");
+    const acked = Buffer.byteLength(x.originalQueue);
+    const stateAfterFail = JSON.parse(await fsp.readFile(x.queueStatePath, "utf8"));
+    assert.equal(stateAfterFail.offset, acked);
+    assert.equal(stateAfterFail.cloudBaselineOffset, acked);
+    assert.equal(fs.existsSync(path.join(x.tracker, UPLOAD_INFLIGHT_FILE)), false);
+    assert.equal(await fsp.readFile(x.queuePath, "utf8"), x.originalQueue);
+    const throttle = JSON.parse(await fsp.readFile(path.join(x.tracker, "upload.throttle.json"), "utf8"));
+    assert.equal(throttle.lastErrorCode, "EACCES");
+    const retry = JSON.parse(await fsp.readFile(path.join(x.tracker, "auto.retry.json"), "utf8"));
+    assert.equal(retry.reason, "queue-stat");
+
+    throttle.nextAllowedAtMs = Date.now() - 1;
+    throttle.backoffUntilMs = Date.now() - 1;
+    await fsp.writeFile(path.join(x.tracker, "upload.throttle.json"), JSON.stringify(throttle));
+    x.setMode("never");
+    const recovered = await x.run("never");
+    assert.equal(recovered.code, 0, recovered.stderr);
+    assert.equal(x.ingestBodies.length, 1, "recovery must not duplicate the acknowledged batch");
+    assert.equal(fs.existsSync(path.join(x.tracker, "auto.retry.json")), false);
+  } finally {
+    await fsp.rm(x.tracker, { recursive: true, force: true }).catch(() => {});
   }
 });
