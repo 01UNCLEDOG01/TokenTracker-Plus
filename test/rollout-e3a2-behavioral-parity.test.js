@@ -565,8 +565,100 @@ test("E3-A.2 Batch8: QoderNew JSONL credit usage aggregation and idempotency", a
   assert.equal(row.conversation_count, 2);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 9 scenarios (Kiro + Kiro CLI + Hermes)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch9: Kiro JSONL token accounting and incremental cursor", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const basePath = path.join(dir, "kiro-base");
+    fs.mkdirSync(path.join(basePath, "dev_data"), { recursive: true });
+    const jsonlPath = path.join(basePath, "dev_data", "tokens_generated.jsonl");
+    fs.writeFileSync(jsonlPath, [
+      JSON.stringify({ model: "claude-sonnet-4", provider: "kiro", promptTokens: 100, generatedTokens: 50 }),
+      JSON.stringify({ model: "claude-sonnet-4", provider: "kiro", promptTokens: 200, generatedTokens: 60 }),
+    ].join("\n") + "\n");
+    const fixed = new Date(Date.UTC(2026, 9, 15, 10, 0, 0));
+    fs.utimesSync(jsonlPath, fixed, fixed);
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseKiroIncremental({ basePath, cursors, queuePath });
+    const s2 = await api.parseKiroIncremental({ basePath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged JSONL must not recount");
+  const row = out.queueRows.find((r) => r.source === "kiro");
+  assert.ok(row, "kiro bucket row expected");
+  assert.ok(row.total_tokens > 0);
+});
+
+test("E3-A.2 Batch9: Kiro CLI SQLite request ledger + idempotency", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  // Pin Date.now so the cursor watermark (Date.now() − 90d + 30min) is
+  // deterministic across the refactored/baseline runs (restored in finally).
+  const FIXED_NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const bucketBase = Math.floor(FIXED_NOW / 1_800_000) * 1_800_000 - 3_600_000;
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const realNow = Date.now;
+    Date.now = () => FIXED_NOW;
+    try {
+      const dbPath = path.join(dir, "data.sqlite3");
+      const db = new DatabaseSync(dbPath);
+      db.exec("CREATE TABLE conversations_v2 (conversation_id TEXT PRIMARY KEY, value TEXT)");
+      const payload = JSON.stringify({
+        model_info: { model_id: "claude-sonnet-4" },
+        user_turn_metadata: {
+          continuation_id: null,
+          requests: [
+            { request_id: "req-1", message_id: "msg-1", user_prompt_length: 400, response_size: 200, model_id: "claude-sonnet-4", request_start_timestamp_ms: bucketBase + 60_000 },
+          ],
+        },
+      });
+      db.prepare("INSERT INTO conversations_v2 (conversation_id, value) VALUES (?, ?)").run("conv-1", payload);
+      db.close();
+      const queuePath = path.join(dir, "queue.jsonl");
+      const env = { HOME: dir, KIRO_CLI_DB_PATH: dbPath, KIRO_HOME: path.join(dir, ".kiro") };
+      const cursors = {};
+      const s1 = await api.parseKiroCliIncremental({ cursors, queuePath, env });
+      const s2 = await api.parseKiroCliIncremental({ cursors, queuePath, env });
+      return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+    } finally {
+      Date.now = realNow;
+    }
+  });
+  assert.ok(out.steps[0].eventsAggregated >= 1, "Kiro CLI request ledger must emit usage");
+  assert.equal(out.steps[1].eventsAggregated, 0, "repeated sync must not recount the same request");
+  assert.ok(out.queueRows.some((r) => r.source === "kiro"));
+});
+
+test("E3-A.2 Batch9: Hermes SQLite sessions snapshot incremental delta", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const hermesPath = path.join(dir, "hermes");
+    fs.mkdirSync(hermesPath, { recursive: true });
+    const dbPath = path.join(hermesPath, "state.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, model TEXT, started_at INTEGER, ended_at INTEGER,
+      input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+      cache_write_tokens INTEGER, reasoning_tokens INTEGER, message_count INTEGER)`);
+    db.prepare("INSERT INTO sessions (id, model, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, message_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run("s1", "hermes-4", Math.floor(Date.UTC(2026, 9, 15, 10, 0, 0) / 1000), Math.floor(Date.UTC(2026, 9, 15, 10, 5, 0) / 1000), 500, 100, 200, 50, 10, 3);
+    db.close();
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseHermesIncremental({ hermesPath, cursors, queuePath });
+    const s2 = await api.parseHermesIncremental({ hermesPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.ok(out.steps[0].eventsAggregated >= 1, "Hermes session must aggregate");
+  assert.equal(out.steps[1].eventsAggregated, 0, "completed session must not recount");
+  assert.ok(out.queueRows.some((r) => r.source === "hermes"));
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 15;
+  const EXPECTED = 18;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
