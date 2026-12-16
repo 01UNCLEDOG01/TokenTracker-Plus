@@ -155,7 +155,11 @@ jobs:
           if ! git cat-file -e 04769e61740ac8f5b32ecc816784c65fa852b4e8:src/lib/rollout.js 2>/dev/null; then
             git fetch --depth=1 --no-tags origin 04769e61740ac8f5b32ecc816784c65fa852b4e8
           fi
+          if ! git cat-file -e 0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a:src/lib/rollout.js 2>/dev/null; then
+            git fetch --depth=1 --no-tags origin 0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a
+          fi
           TOKENTRACKER_E3A_REQUIRE_BASELINE=1 node --test test/rollout-e3a-behavioral-parity.test.js
+          TOKENTRACKER_E3A2_REQUIRE_BASELINE=1 node --test test/rollout-e3a2-behavioral-parity.test.js
 
   windows-package:
     name: Windows package & .NET tests
@@ -309,6 +313,24 @@ jobs:
 
       - name: Run Windows Node shard ${{ matrix.shard }}/2
         run: node scripts/test-shard.cjs --shard ${{ matrix.shard }}/2 --concurrency 4 --timeout 120000
+
+      - name: Run E3-A mandatory baseline parity (Windows)
+        if: matrix.shard == 1 && (needs.detect.outputs.profile == 'core-high-risk' || needs.detect.outputs.profile == 'full' || needs.detect.outputs.profile == 'infra')
+        shell: pwsh
+        run: |
+          foreach ($sha in @('04769e61740ac8f5b32ecc816784c65fa852b4e8','0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a')) {
+            git cat-file -e "${sha}:src/lib/rollout.js" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              git fetch --depth=1 --no-tags origin $sha
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+          $env:TOKENTRACKER_E3A_REQUIRE_BASELINE = '1'
+          node --test test/rollout-e3a-behavioral-parity.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TOKENTRACKER_E3A2_REQUIRE_BASELINE = '1'
+          node --test test/rollout-e3a2-behavioral-parity.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-bundled-node-test:
     name: Windows bundled Node suite (${{ matrix.shard }}/2)
