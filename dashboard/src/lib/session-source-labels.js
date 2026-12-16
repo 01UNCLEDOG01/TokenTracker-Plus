@@ -34,11 +34,6 @@ const SESSION_SOURCE_LABELS = {
   amp: "Amp",
 };
 
-export function sessionSourceLabel(source) {
-  const key = String(source || "");
-  return SESSION_SOURCE_LABELS[key] || key;
-}
-
 // YYYY-MM-DD → MM-DD（横幅短日期，与卡面「MM-DD 截止小字」惯例一致）；
 // 非预期形态原样返回，绝不渲染出 undefined。
 export function shortUsageDay(dayKey) {

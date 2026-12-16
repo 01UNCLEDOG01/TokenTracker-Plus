@@ -33,15 +33,6 @@ export function isSoundEnabled() {
   }
 }
 
-export function setSoundEnabled(enabled) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(SOUND_STORAGE_KEY, enabled ? "true" : "false");
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
 async function loadSoundBuffer(type) {
   const url = SOUND_URLS[type];
   if (!url) return null;

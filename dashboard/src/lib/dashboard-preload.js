@@ -3,14 +3,6 @@ import { resolveAuthAccessTokenWithRetry } from "./auth-token";
 
 export const DASHBOARD_PRELOAD_TARGETS = Object.freeze(["limits", "leaderboard"]);
 
-export const DASHBOARD_PRELOAD_STATUSES = Object.freeze([
-  "idle",
-  "pending",
-  "fulfilled",
-  "rejected",
-  "skipped",
-]);
-
 const TARGET_ROUTES = Object.freeze({
   limits: "/limits",
   leaderboard: "/leaderboard",
