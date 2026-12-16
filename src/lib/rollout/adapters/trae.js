@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const wsl = require("../../wsl-probe");
 const { ensureDir } = require("../../fs");
-const { resolveTraeDbPaths } = require("../../trae-db");
+const { resolveTraeDbPaths, readTraeUsageRows, readTraeCnUsageRows } = require("../../trae-db");
 const { normalizeTraeUsage, normalizeTraeModel, traeTimestamp } = require("../../trae-usage");
 const {
   BUCKET_SEPARATOR,
