@@ -198,11 +198,17 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
 }
 
 async function readQueueBatch(queuePath, startOffset, maxBuckets) {
-  const st = await fs.stat(queuePath).catch(() => null);
-  if (!st || !st.isFile()) return { buckets: [], sessionStates: [], nextOffset: startOffset };
-  if (startOffset >= st.size) return { buckets: [], sessionStates: [], nextOffset: startOffset };
-
-  const handle = await fs.open(queuePath, "r");
+  const empty = { buckets: [], sessionStates: [], nextOffset: startOffset };
+  // Open once, then inspect the opened file handle (fstat). Avoids the
+  // stat-then-open-by-path TOCTOU window flagged by CodeQL js/file-system-race;
+  // the size and bytes always come from the same descriptor.
+  const handle = await fs.open(queuePath, "r").catch(() => null);
+  if (!handle) return empty;
+  const st = await handle.stat().catch(() => null);
+  if (!st || !st.isFile() || startOffset >= st.size) {
+    await handle.close();
+    return empty;
+  }
 
   const bucketMap = new Map();
   // Account session states (kind: "account_session_state") are queue

@@ -242,7 +242,12 @@ test("E3-C queue-upload: readQueueBatch matches frozen baseline", compare("read-
     fs.writeFileSync(queuePath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
     const first = await syncMod.readQueueBatch(queuePath, 0, 3);
     const rest = await syncMod.readQueueBatch(queuePath, first.nextOffset, 10);
-    return { first, rest, eof: await syncMod.readQueueBatch(queuePath, 1e12, 10) };
+    return {
+      first, rest,
+      eof: await syncMod.readQueueBatch(queuePath, 1e12, 10),
+      missing: await syncMod.readQueueBatch(path.join(dir, "missing.jsonl"), 0, 10),
+      directory: await syncMod.readQueueBatch(dir, 0, 10),
+    };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

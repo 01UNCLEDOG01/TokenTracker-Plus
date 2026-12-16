@@ -2505,7 +2505,14 @@ async function cmdSync(argv, context = {}) {
           }
         }
       } catch (err) {
-        warnProviderParseFailure("TRAE CN", err, opts);
+        // Security (CodeQL js/http-to-file-access): never persist raw error text
+        // derived from the TRAE CN HTTP response. Auto-mode diagnostics keep the
+        // count and a fixed classification; interactive stderr keeps the detail.
+        if (opts?.auto) {
+          warnProviderParseFailure("TRAE CN", new Error("TRAE CN usage sync failed"), opts);
+        } else {
+          process.stderr.write(`TRAE CN sync: ${err && err.message ? err.message : err}\n`);
+        }
       }
     }
 
