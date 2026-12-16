@@ -56,6 +56,7 @@ const {
   resolveQueueRow,
   queueRowFoldKey,
 } = require("./local-api/helpers");
+const { handleMachineId, handleProviderStatus } = require("./local-api/routes");
 
 const instanceFetchFor = (baseUrl) => (url, init) => instanceFetch(url, init, { baseUrl });
 
@@ -3716,26 +3717,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return true;
     }
     if (p === "/api/deepseek-status") {
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") { json(res, { error: "Method Not Allowed" }, 405); return true; }
-      try {
-        const reading = await fetchProviderServiceStatus("deepseek");
-        if (!reading) { json(res, { error: "DeepSeek status unavailable" }, 502); return true; }
-        json(res, { page: { updated_at: reading.updated_at }, status: { indicator: reading.indicator, description: reading.description || "" } });
-      } catch (error) { json(res, { error: `DeepSeek status probe error: ${error?.message || error}` }, 502); }
-      return true;
+      return handleProviderStatus({ req, res, provider: "deepseek", label: "DeepSeek", json, fetchProviderServiceStatus });
     }
     // status.opencode.ai/api/status ships no CORS headers either — same relay
     // treatment as DeepSeek (#973 absorption, upstream PR 973).
     if (p === "/api/opencode-status") {
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") { json(res, { error: "Method Not Allowed" }, 405); return true; }
-      try {
-        const reading = await fetchProviderServiceStatus("opencode");
-        if (!reading) { json(res, { error: "OpenCode status unavailable" }, 502); return true; }
-        json(res, { page: { updated_at: reading.updated_at }, status: { indicator: reading.indicator, description: reading.description || "" } });
-      } catch (error) { json(res, { error: `OpenCode status probe error: ${error?.message || error}` }, 502); }
-      return true;
+      return handleProviderStatus({ req, res, provider: "opencode", label: "OpenCode", json, fetchProviderServiceStatus });
     }
     // Session recovery and the one-time native callback marker belong to local
     // clients. Reject foreign requests before consuming either, including preflights.
@@ -5780,8 +5767,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // device_name keys on the MACHINE, not the browser — see
     // getOrCreateMachineId above and dashboard/src/lib/cloud-sync.ts.
     if (p === "/functions/tokentracker-machine-id") {
-      json(res, { machineId: getOrCreateMachineId(qp), deviceName: getSystemDeviceName() });
-      return true;
+      return handleMachineId({ res, qp, json, getOrCreateMachineId, getSystemDeviceName });
     }
 
     // --- usage-hourly (stub for day-view) ---
