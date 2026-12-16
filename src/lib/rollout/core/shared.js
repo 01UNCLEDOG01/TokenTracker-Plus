@@ -557,6 +557,17 @@ function normalizeLocalStudioTokens(usage) {
   };
 }
 
+// Qoder-family cursor state normalizer, shared by the Qoder and ClaudeScience
+// adapters (E3-A invariant 0: no cross-adapter imports).
+function normalizeQoderState(raw) {
+  const state = raw && typeof raw === "object" ? raw : {};
+  const messages = state.messages && typeof state.messages === "object" ? state.messages : {};
+  return {
+    messages,
+    updatedAt: typeof state.updatedAt === "string" ? state.updatedAt : null,
+  };
+}
+
 // Timestamp parser shared by the Jcode and Copilot-session-state adapters.
 // Kept in core to avoid cross-adapter coupling (E3-A invariant 0).
 function jcodeTimestampMs(raw, fallbackMs) {
@@ -613,4 +624,5 @@ module.exports = {
   statAndReadFileIfChangedSync,
   normalizeLocalStudioTokens,
   jcodeTimestampMs,
+  normalizeQoderState,
 };

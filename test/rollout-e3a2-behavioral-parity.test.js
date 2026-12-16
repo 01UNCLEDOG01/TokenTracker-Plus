@@ -108,11 +108,20 @@ function scrubNonDeterministicFields(value) {
       ? s.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>")
       : s;
   }
+  const HASH_KEY = /^[A-Za-z0-9_-]{20,24}$/;
   function walk(node) {
     if (typeof node === "string") return scrubStr(node);
     if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) { if (typeof node[i] === "string") node[i] = scrubStr(node[i]); else walk(node[i]); } return; }
+    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) { if (typeof node[i] === "string") { node[i] = scrubStr(node[i]); if (/^[A-Za-z0-9_-]{22}$/.test(node[i])) node[i] = "<HASHVAL>"; } else walk(node[i]); } return; }
     for (const [k, v] of Object.entries(node)) {
+      // TRAE cursor fingerprints use a base64url content hash as an object key
+      // (derived from dev/ino of a temp SQLite store) — normalize the key.
+      if (HASH_KEY.test(k) && v && typeof v === "object" && ("db" in v || "turns" in v || "sessions" in v)) {
+        walk(v);
+        delete node[k];
+        node["<HASH>"] = v;
+        continue;
+      }
       if ((k === "fingerprint" || k === "fingerprints") && v && typeof v === "object") {
         for (const obj of Object.values(v)) {
           if (!obj || typeof obj !== "object") continue;
@@ -125,17 +134,23 @@ function scrubNonDeterministicFields(value) {
           if ("mtimeNs" in obj) { assert.match(String(obj.mtimeNs), /^\d{15,}$/); delete obj.mtimeNs; }
         }
         walk(v);
-      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size"].includes(k)) {
+      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size","lastFullScanAt","lastScannedAt","verifiedAtMs","checkedAtMs","nowMs"].includes(k)) {
         if (typeof v === "number" && v > 0) node[k] = "<POS_NUM>";
         else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) node[k] = "<POS_STR>";
       } else if (typeof v === "string" && /^\d+:\d+:\d+$/.test(v)) {
         // Amp fileStatKeys value: "<size>:<ino>:<mtimeMs>" — filesystem-dependent.
         node[k] = "<STATKEY>";
+      } else if (typeof v === "string" && /^\d+:\d+$/.test(v)) {
+        // TRAE-CN Local identity: "<dev>:<ino>" — filesystem-dependent.
+        node[k] = "<IDENTITY>";
+      } else if (typeof v === "string" && /^v\d+:\d+:[\d.]+:[\d.]+:/.test(v)) {
+        // TRAE-CN Local store signature embeds nanosecond mtimes.
+        node[k] = "<SIG>";
       } else if (typeof v === "string" && /tt-e3a2-[rb]-[A-Za-z0-9]+/.test(v)) {
         // Junie/AutoClaw dedup keys embed the per-run temp dir basename in the
         // session id. Normalize the random suffix while keeping key structure.
         node[k] = v.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>");
-      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt") && typeof v === "string") {
+      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt" || k === "snapshot_verified_at") && typeof v === "string") {
         assert.match(v, /^\d{4}-\d{2}-\d{2}T/);
         node[k] = "<ISO>";
       } else if (k === "repo_root_hash" && typeof v === "string") {
@@ -283,8 +298,104 @@ test("E3-A.2 Batch5: Jcode split-vs-subset cache accounting + journal dedup name
   assert.equal(row.output_tokens, 300); // 200 + 100
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 6 scenarios (ClaudeScience / CursorApi / TRAE / TRAE-CN)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch6: ClaudeScience cache-inclusive input + aux disjoint + idempotency", async (t) => {
+  const T1 = 1_700_000_000;
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbRows = [{ id: "f1", parent_frame_id: null, model: "claude-sonnet-4-5", input_tokens: 1000, output_tokens: 200, cache_read_tokens: 600, cache_write_tokens: 150, aux_input_tokens: 100, aux_output_tokens: 30, created_at: T1, updated_at: T1, completed_at: T1 }];
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseClaudeScienceIncremental({ dbRows, cursors, queuePath });
+    const s2 = await api.parseClaudeScienceIncremental({ dbRows, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].bucketsQueued, 0, "unchanged frame must not requeue");
+  const row = out.queueRows[0];
+  assert.equal(row.source, "claude-science");
+  assert.equal(row.input_tokens, 350); // 1000 − 600 − 150 (cache-inclusive split)
+  assert.equal(row.cached_input_tokens, 600);
+  assert.equal(row.cache_creation_input_tokens, 150);
+  assert.equal(row.output_tokens, 230); // 200 output + 30 aux output, disjoint
+});
+
+test("E3-A.2 Batch6: CursorApi full-export wipe-then-refill + cache split", async (t) => {
+  const date = new Date(Date.UTC(2023, 10, 14, 22, 13, 20)).toISOString();
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const records = [{ date, model: "gpt-6", inputTokens: 500, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 50 }];
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseCursorApiIncremental({ records, cursors, queuePath });
+    const s2 = await api.parseCursorApiIncremental({ records, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  const row = out.queueRows.at(-1);
+  assert.equal(row.source, "cursor");
+  assert.equal(row.input_tokens, 500);
+  assert.equal(row.cached_input_tokens, 200);
+  assert.equal(row.cache_creation_input_tokens, 50);
+});
+
+test("E3-A.2 Batch6: TRAE injected rows token/reasoning split + cursor append", async (t) => {
+  const T1 = 1_700_000_000;
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "trae.db");
+    fs.writeFileSync(dbPath, "synthetic-store");
+    const rows = [{ id: 1, session_id: "s1", turn_id: "t1", created_at: T1, model: "gpt-5.2", usage: { prompt_tokens: 500, completion_tokens: 100, total_tokens: 600 } }];
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseTraeIncremental({ dbPaths: [dbPath], queuePath, cursors, env: {}, readUsageRows: async () => rows });
+    const s2 = await api.parseTraeIncremental({ dbPaths: [dbPath], queuePath, cursors, env: {}, readUsageRows: async () => rows });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  const row = out.queueRows.at(-1);
+  assert.equal(row.source, "trae");
+  assert.equal(row.input_tokens, 500);
+  assert.equal(row.output_tokens, 100);
+});
+
+test("E3-A.2 Batch6: TRAE-CN API session snapshot + account state row", async (t) => {
+  const T1 = 1_700_000_000;
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const session = { session_id: "tcn1", model_name: "doubao-pro", usage_time: T1, input_token: 1000, output_token: 200, cache_read_token: 600, cache_write_token: 150, credits: 0.5 };
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseTraeCnApiIncremental({ sessions: [session], cursors, queuePath });
+    const s2 = await api.parseTraeCnApiIncremental({ sessions: [session], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.ok(out.queueRows.some((r) => r.source === "trae-cn" && r.input_tokens === 250)); // 1000−600−150
+  assert.ok(out.queueRows.some((r) => r.kind === "account_session_state"));
+});
+
+test("E3-A.2 Batch6: TRAE-CN Local per-request ledger via injected reader", async (t) => {
+  const T0 = Math.floor(Date.UTC(2026, 9, 18, 10) / 1000);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "store.db");
+    fs.writeFileSync(dbPath, "store");
+    const rows = [{ id: "1", session_id: "sess-1", created_at: T0, updated_at: T0, model: "deepseek-v4.1-flash", usage: { total: 150, output: 50 }, absolute_path: null }];
+    const readRowsImpl = async (_, { lastRowId = 0 } = {}) => ({
+      maxRowId: rows.reduce((m, r) => Math.max(m, Number(r.id)), 0),
+      rows: rows.filter((r) => Number(r.id) > lastRowId),
+    });
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseTraeCnLocalIncremental({ dbPath, cursors, queuePath, readRowsImpl });
+    const s2 = await api.parseTraeCnLocalIncremental({ dbPath, cursors, queuePath, readRowsImpl });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.ok(out.steps[0].recordsProcessed >= 1);
+  assert.ok(out.queueRows.some((r) => r.source === "trae-cn"));
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 4;
+  const EXPECTED = 9;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
