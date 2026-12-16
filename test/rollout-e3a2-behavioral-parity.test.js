@@ -1010,8 +1010,104 @@ test("E3-A.2 Batch14a: Gemini session token aggregation and idempotency", async 
   assert.equal(row.output_tokens, 2);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 14g scenarios (Codex core + Opencode lanes)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch14g: Codex rollout token accounting + idempotent rescan", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const rolloutPath = path.join(dir, "rollout-2026-10-05.jsonl");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const HOUR = "2026-10-05T10:00:00.000Z";
+    const usage = (n) => ({
+      input_tokens: n, cached_input_tokens: n / 2, output_tokens: n / 10,
+      reasoning_output_tokens: n / 20, total_tokens: n + n / 10,
+    });
+    const records = [
+      { timestamp: HOUR, type: "session_meta", payload: { id: "session-1", cwd: dir } },
+      { timestamp: HOUR, type: "turn_context", payload: { model: "gpt-6-sol", current_date: "2026-10-05" } },
+      { timestamp: HOUR, type: "event_msg", payload: { type: "token_count", info: { last_token_usage: usage(1000), total_token_usage: usage(1000) } } },
+    ];
+    fs.writeFileSync(rolloutPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const cursors = {};
+    const s1 = await api.parseRolloutIncremental({ rolloutFiles: [rolloutPath], cursors, queuePath });
+    const s2 = await api.parseRolloutIncremental({ rolloutFiles: [rolloutPath], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged rollout must not recount");
+  const row = out.queueRows.find((r) => r.source === "codex");
+  assert.ok(row, "codex row expected");
+  assert.equal(row.input_tokens, 500);
+  assert.equal(row.cached_input_tokens, 500);
+  assert.equal(row.output_tokens, 100);
+});
+
+test("E3-A.2 Batch14g: Opencode message-file token accounting + fork dedup", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const queuePath = path.join(dir, "queue.jsonl");
+    const base = Date.parse("2026-08-06T10:00:00.000Z");
+    const mkMsg = (id, sessionID, created, input, output) => ({
+      id,
+      sessionID,
+      role: "assistant",
+      modelID: "claude-sonnet-5",
+      providerID: "anthropic-compat",
+      time: { created, completed: created },
+      tokens: { input, output, reasoning: 0, cache: { read: 0, write: 0 }, total: input + output },
+    });
+    const parent = path.join(dir, "parent.json");
+    const fork = path.join(dir, "fork.json");
+    fs.writeFileSync(parent, JSON.stringify(mkMsg("msg_p1", "ses_parent", base + 1000, 7000, 70)));
+    fs.writeFileSync(fork, JSON.stringify(mkMsg("msg_f1", "ses_fork", base + 1000, 7000, 70)));
+    const cursors = { version: 1 };
+    const s1 = await api.parseOpencodeIncremental({ messageFiles: [parent, fork], cursors, queuePath });
+    const s2 = await api.parseOpencodeIncremental({ messageFiles: [parent, fork], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1, "fork copy must not double count");
+  assert.equal(out.steps[1].eventsAggregated, 0, "rescan must not recount");
+  const row = out.queueRows.find((r) => r.source === "opencode");
+  assert.ok(row, "opencode row expected");
+  assert.equal(row.input_tokens, 7000);
+  assert.equal(row.output_tokens, 70);
+});
+
+test("E3-A.2 Batch14g: Opencode SQLite lane incremental read + cursor isolation", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "opencode.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE message (id text PRIMARY KEY, session_id text NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)");
+    const ts = Date.parse("2026-08-06T10:00:00.000Z");
+    const data = JSON.stringify({
+      id: "msg_1",
+      sessionID: "ses_1",
+      role: "assistant",
+      modelID: "claude-sonnet-5",
+      providerID: "anthropic-compat",
+      time: { created: ts, completed: ts + 100 },
+      tokens: { input: 1200, output: 60, reasoning: 0, cache: { read: 0, write: 0 }, total: 1260 },
+    });
+    db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run("msg_1", "ses_1", ts, ts + 1, data);
+    db.close();
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = { version: 1 };
+    const dbMessages = [{ id: "msg_1", session_id: "ses_1", time_created: ts, time_updated: ts + 1, data: JSON.parse(data) }];
+    const s1 = await api.parseOpencodeDbIncremental({ dbMessages, dbPath, cursors, queuePath });
+    const s2 = await api.parseOpencodeDbIncremental({ dbMessages, dbPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged db must not recount");
+  const row = out.queueRows.find((r) => r.source === "opencode");
+  assert.ok(row, "opencode row expected");
+  assert.equal(row.input_tokens, 1200);
+  assert.equal(row.output_tokens, 60);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 28;
+  const EXPECTED = 31;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
