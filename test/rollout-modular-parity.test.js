@@ -11,6 +11,9 @@ const goose = require("../src/lib/rollout/adapters/goose");
 const reasonix = require("../src/lib/rollout/adapters/reasonix");
 const muse = require("../src/lib/rollout/adapters/muse");
 const commandcode = require("../src/lib/rollout/adapters/commandcode");
+const dsh = require("../src/lib/rollout/adapters/dsh");
+const grokBuild = require("../src/lib/rollout/adapters/grok-build");
+const droid = require("../src/lib/rollout/adapters/droid");
 
 const ROLLOUT_DIR = path.resolve(__dirname, "../src/lib/rollout");
 
@@ -37,6 +40,31 @@ test("rollout facade preserves all extracted pure helpers and adapter bindings",
     ["normalizeCommandCodeModelName", commandcode.normalizeCommandCodeModelName],
     ["commandCodeUsageToTotals", commandcode.commandCodeUsageToTotals],
     ["extractCommandCodeSessionUsage", commandcode.extractCommandCodeSessionUsage],
+    ["resolveDshHome", dsh.resolveDshHome],
+    ["resolveDshHomes", dsh.resolveDshHomes],
+    ["resolveDshSessionFiles", dsh.resolveDshSessionFiles],
+    ["isDshSessionLogName", dsh.isDshSessionLogName],
+    ["parseDshVersion", dsh.parseDshVersion],
+    ["readDshSessionText", dsh.readDshSessionText],
+    ["decodeDshZstd", dsh.decodeDshZstd],
+    ["inspectDshZstdFrames", dsh.inspectDshZstdFrames],
+    ["normalizeDshModelName", dsh.normalizeDshModelName],
+    ["dshUsageToTotals", dsh.dshUsageToTotals],
+    ["extractDshSessionUsage", dsh.extractDshSessionUsage],
+    ["resolveGrokBuildHome", grokBuild.resolveGrokBuildHome],
+    ["resolveGrokBuildSessions", grokBuild.resolveGrokBuildSessions],
+    ["resolveDroidSessionsDir", droid.resolveDroidSessionsDir],
+    ["resolveDroidSessionsDirs", droid.resolveDroidSessionsDirs],
+    ["listDroidSettingsFiles", droid.listDroidSettingsFiles],
+    ["normalizeDroidModelName", droid.normalizeDroidModelName],
+    ["normalizeDroidProvider", droid.normalizeDroidProvider],
+    ["inferDroidProviderFromModel", droid.inferDroidProviderFromModel],
+    ["defaultDroidModelForProvider", droid.defaultDroidModelForProvider],
+    ["droidSessionIdFromPath", droid.droidSessionIdFromPath],
+    ["extractDroidModelFromSidecarJsonl", droid.extractDroidModelFromSidecarJsonl],
+    ["applyDroidTotalFallback", droid.applyDroidTotalFallback],
+    ["resolveDroidModel", droid.resolveDroidModel],
+    ["dedupeDroidSettingsFilesBySession", droid.dedupeDroidSettingsFilesBySession],
   ];
 
   for (const [name, expected] of sameRefChecks) {
@@ -48,6 +76,9 @@ test("rollout facade preserves all extracted pure helpers and adapter bindings",
     "parseReasonixIncremental",
     "parseMuseIncremental",
     "parseCommandCodeIncremental",
+    "parseDshIncremental",
+    "parseGrokBuildIncremental",
+    "parseDroidIncremental",
   ]) {
     assert.equal(typeof rollout[fnName], "function", `rollout.${fnName} must remain exported`);
   }
@@ -63,7 +94,7 @@ test("extracted rollout submodules have zero circular requires back into src/lib
     }
   }
   walk(ROLLOUT_DIR);
-  assert.ok(files.length >= 5);
+  assert.ok(files.length >= 8);
 
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
