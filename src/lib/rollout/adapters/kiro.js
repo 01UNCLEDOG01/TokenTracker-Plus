@@ -954,168 +954,6 @@ function clampAndCapKiroCliState({ requestState, hourlyState, touchedBuckets }) 
   return { requests: capped, watermarkMs };
 }
 
-async function parseKiroCliFromSessionFiles({
-  sessionFiles,
-  cursors,
-  queuePath,
-  onProgress,
-  env,
-  kiroCliState,
-  seenIds,
-}) {
-  const fileOffsets =
-    kiroCliState.fileOffsets && typeof kiroCliState.fileOffsets === "object"
-      ? { ...kiroCliState.fileOffsets }
-      : {};
-  if (sessionFiles.length === 0) {
-    cursors.kiroCli = {
-      ...kiroCliState,
-      seenIds: Array.from(seenIds),
-      fileOffsets,
-      updatedAt: new Date().toISOString(),
-    };
-    return {
-      recordsProcessed: 0,
-      eventsAggregated: 0,
-      bucketsQueued: 0,
-    };
-  }
-
-  const hourlyState = normalizeHourlyState(cursors?.hourly);
-  const touchedBuckets = new Set();
-  const cb = typeof onProgress === "function" ? onProgress : null;
-  let recordsProcessed = 0;
-  let eventsAggregated = 0;
-
-  for (let fileIdx = 0; fileIdx < sessionFiles.length; fileIdx++) {
-    const filePath = sessionFiles[fileIdx];
-    let stat;
-    try {
-      stat = fssync.statSync(filePath);
-    } catch {
-      continue;
-    }
-
-    const prevEntry = fileOffsets[filePath] || {};
-    const prevMtime = Number(prevEntry.mtimeMs) || 0;
-    const prevLastIndex = Number.isFinite(Number(prevEntry.lastIndex))
-      ? Number(prevEntry.lastIndex)
-      : -1;
-    if (prevMtime && stat.mtimeMs <= prevMtime) continue;
-
-    let parsed;
-    try {
-      parsed = JSON.parse(fssync.readFileSync(filePath, "utf8"));
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== "object") continue;
-
-    const turns = Array.isArray(
-      parsed?.session_state?.conversation_metadata?.user_turn_metadatas,
-    )
-      ? parsed.session_state.conversation_metadata.user_turn_metadatas
-      : [];
-    const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : filePath;
-    const sessionModelId =
-      (parsed?.session_state?.rts_model_state?.model_info &&
-        (parsed.session_state.rts_model_state.model_info.model_id ||
-          parsed.session_state.rts_model_state.model_info.modelId)) ||
-      null;
-
-    let maxIndex = prevLastIndex;
-    for (let i = 0; i < turns.length; i++) {
-      if (i <= prevLastIndex) continue;
-      const turn = turns[i];
-      if (!turn || typeof turn !== "object") continue;
-      recordsProcessed++;
-
-      const input = toNonNegativeInt(turn.input_tokens);
-      const output = toNonNegativeInt(turn.output_tokens);
-      const cacheRead = toNonNegativeInt(
-        turn.cache_read_input_tokens ?? turn.cached_input_tokens,
-      );
-      const cacheCreation = toNonNegativeInt(
-        turn.cache_creation_input_tokens ?? turn.cache_write_input_tokens,
-      );
-      const reasoning = toNonNegativeInt(turn.reasoning_output_tokens);
-      if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
-        maxIndex = i;
-        continue;
-      }
-
-      const ts = turn.timestamp || turn.created_at || turn.updated_at;
-      if (!ts) continue;
-      const bucketStart = toUtcHalfHourStart(ts);
-      if (!bucketStart) continue;
-
-      const turnMessageId =
-        typeof turn.message_id === "string" && turn.message_id ? turn.message_id : null;
-      const dedupKey = turnMessageId ? `${sessionId}:${turnMessageId}` : null;
-      if (dedupKey && seenIds.has(dedupKey)) {
-        maxIndex = i;
-        continue;
-      }
-
-      const rawModel =
-        turn.model_id ||
-        turn.modelId ||
-        (turn.model_info && (turn.model_info.model_id || turn.model_info.modelId)) ||
-        sessionModelId;
-      const normalized = rawModel ? normalizeKiroModelName(rawModel) : null;
-      const model = normalized || "kiro-cli-agent";
-
-      const delta = {
-        input_tokens: input,
-        cached_input_tokens: cacheRead,
-        cache_creation_input_tokens: cacheCreation,
-        output_tokens: output,
-        reasoning_output_tokens: reasoning,
-        total_tokens: input + output + cacheRead + cacheCreation + reasoning,
-        conversation_count: 1,
-      };
-
-      const bucket = getHourlyBucket(hourlyState, "kiro", model, bucketStart);
-      addTotals(bucket.totals, delta);
-      touchedBuckets.add(bucketKey("kiro", model, bucketStart));
-      if (dedupKey) seenIds.add(dedupKey);
-      maxIndex = i;
-      eventsAggregated++;
-
-      if (cb) {
-        cb({
-          index: fileIdx + 1,
-          total: sessionFiles.length,
-          recordsProcessed,
-          eventsAggregated,
-          bucketsQueued: touchedBuckets.size,
-        });
-      }
-    }
-
-    fileOffsets[filePath] = {
-      mtimeMs: stat.mtimeMs,
-      size: stat.size,
-      lastIndex: maxIndex,
-    };
-  }
-
-  const seenArr = Array.from(seenIds);
-  const cappedSeen = seenArr.length > 10_000 ? seenArr.slice(seenArr.length - 10_000) : seenArr;
-
-  const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets });
-  const updatedAt = new Date().toISOString();
-  hourlyState.updatedAt = updatedAt;
-  cursors.hourly = hourlyState;
-  cursors.kiroCli = { ...kiroCliState, seenIds: cappedSeen, fileOffsets, updatedAt };
-
-  return {
-    recordsProcessed,
-    eventsAggregated,
-    bucketsQueued,
-  };
-}
-
 function kiroInstallOwnsCursor(dbPath, flatState, sqliteOptions) {
   // The flat cursor tracks the max AUTOINCREMENT id it consumed. An install
   // whose tokens_generated table never reached that id cannot be the flat
@@ -1183,6 +1021,169 @@ function kiroCliInstallOwnsCursor(dbPath, flatState, sqliteOptions) {
 }
 
 function createKiroAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
+  async function parseKiroCliFromSessionFiles({
+    sessionFiles,
+    cursors,
+    queuePath,
+    onProgress,
+    env,
+    kiroCliState,
+    seenIds,
+  }) {
+    const fileOffsets =
+      kiroCliState.fileOffsets && typeof kiroCliState.fileOffsets === "object"
+        ? { ...kiroCliState.fileOffsets }
+        : {};
+    if (sessionFiles.length === 0) {
+      cursors.kiroCli = {
+        ...kiroCliState,
+        seenIds: Array.from(seenIds),
+        fileOffsets,
+        updatedAt: new Date().toISOString(),
+      };
+      return {
+        recordsProcessed: 0,
+        eventsAggregated: 0,
+        bucketsQueued: 0,
+      };
+    }
+
+    const hourlyState = normalizeHourlyState(cursors?.hourly);
+    const touchedBuckets = new Set();
+    const cb = typeof onProgress === "function" ? onProgress : null;
+    let recordsProcessed = 0;
+    let eventsAggregated = 0;
+
+    for (let fileIdx = 0; fileIdx < sessionFiles.length; fileIdx++) {
+      const filePath = sessionFiles[fileIdx];
+      let stat;
+      try {
+        stat = fssync.statSync(filePath);
+      } catch {
+        continue;
+      }
+
+      const prevEntry = fileOffsets[filePath] || {};
+      const prevMtime = Number(prevEntry.mtimeMs) || 0;
+      const prevLastIndex = Number.isFinite(Number(prevEntry.lastIndex))
+        ? Number(prevEntry.lastIndex)
+        : -1;
+      if (prevMtime && stat.mtimeMs <= prevMtime) continue;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(fssync.readFileSync(filePath, "utf8"));
+      } catch {
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+
+      const turns = Array.isArray(
+        parsed?.session_state?.conversation_metadata?.user_turn_metadatas,
+      )
+        ? parsed.session_state.conversation_metadata.user_turn_metadatas
+        : [];
+      const sessionId = typeof parsed.session_id === "string" ? parsed.session_id : filePath;
+      const sessionModelId =
+        (parsed?.session_state?.rts_model_state?.model_info &&
+          (parsed.session_state.rts_model_state.model_info.model_id ||
+            parsed.session_state.rts_model_state.model_info.modelId)) ||
+        null;
+
+      let maxIndex = prevLastIndex;
+      for (let i = 0; i < turns.length; i++) {
+        if (i <= prevLastIndex) continue;
+        const turn = turns[i];
+        if (!turn || typeof turn !== "object") continue;
+        recordsProcessed++;
+
+        const input = toNonNegativeInt(turn.input_tokens);
+        const output = toNonNegativeInt(turn.output_tokens);
+        const cacheRead = toNonNegativeInt(
+          turn.cache_read_input_tokens ?? turn.cached_input_tokens,
+        );
+        const cacheCreation = toNonNegativeInt(
+          turn.cache_creation_input_tokens ?? turn.cache_write_input_tokens,
+        );
+        const reasoning = toNonNegativeInt(turn.reasoning_output_tokens);
+        if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
+          maxIndex = i;
+          continue;
+        }
+
+        const ts = turn.timestamp || turn.created_at || turn.updated_at;
+        if (!ts) continue;
+        const bucketStart = toUtcHalfHourStart(ts);
+        if (!bucketStart) continue;
+
+        const turnMessageId =
+          typeof turn.message_id === "string" && turn.message_id ? turn.message_id : null;
+        const dedupKey = turnMessageId ? `${sessionId}:${turnMessageId}` : null;
+        if (dedupKey && seenIds.has(dedupKey)) {
+          maxIndex = i;
+          continue;
+        }
+
+        const rawModel =
+          turn.model_id ||
+          turn.modelId ||
+          (turn.model_info && (turn.model_info.model_id || turn.model_info.modelId)) ||
+          sessionModelId;
+        const normalized = rawModel ? normalizeKiroModelName(rawModel) : null;
+        const model = normalized || "kiro-cli-agent";
+
+        const delta = {
+          input_tokens: input,
+          cached_input_tokens: cacheRead,
+          cache_creation_input_tokens: cacheCreation,
+          output_tokens: output,
+          reasoning_output_tokens: reasoning,
+          total_tokens: input + output + cacheRead + cacheCreation + reasoning,
+          conversation_count: 1,
+        };
+
+        const bucket = getHourlyBucket(hourlyState, "kiro", model, bucketStart);
+        addTotals(bucket.totals, delta);
+        touchedBuckets.add(bucketKey("kiro", model, bucketStart));
+        if (dedupKey) seenIds.add(dedupKey);
+        maxIndex = i;
+        eventsAggregated++;
+
+        if (cb) {
+          cb({
+            index: fileIdx + 1,
+            total: sessionFiles.length,
+            recordsProcessed,
+            eventsAggregated,
+            bucketsQueued: touchedBuckets.size,
+          });
+        }
+      }
+
+      fileOffsets[filePath] = {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        lastIndex: maxIndex,
+      };
+    }
+
+    const seenArr = Array.from(seenIds);
+    const cappedSeen = seenArr.length > 10_000 ? seenArr.slice(seenArr.length - 10_000) : seenArr;
+
+    const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets });
+    const updatedAt = new Date().toISOString();
+    hourlyState.updatedAt = updatedAt;
+    cursors.hourly = hourlyState;
+    cursors.kiroCli = { ...kiroCliState, seenIds: cappedSeen, fileOffsets, updatedAt };
+
+    return {
+      recordsProcessed,
+      eventsAggregated,
+      bucketsQueued,
+    };
+  }
+
+
   async function parseKiroIncremental({ basePath, dbPath, jsonlPath, cursors, queuePath, onProgress, sqliteOptions } = {}) {
     await ensureDir(path.dirname(queuePath));
     const kiroState = cursors.kiro && typeof cursors.kiro === "object" ? cursors.kiro : {};
