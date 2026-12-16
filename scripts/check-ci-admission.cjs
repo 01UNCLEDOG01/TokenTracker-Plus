@@ -28,6 +28,8 @@ function verifyCiAdmission({
 } = {}) {
   const failures = [];
   const isMainPush = eventName === "push" && ref === "refs/heads/main";
+  const isTagPush = eventName === "push" && String(ref).startsWith("refs/tags/");
+  const isWorkflowDispatch = eventName === "workflow_dispatch";
   const normalizedNeeds = normalizeNeeds(needs);
 
   const requiredMap = {
@@ -39,10 +41,12 @@ function verifyCiAdmission({
     windows_bundled_node: Boolean(matrix.runWindowsBundledNode),
   };
 
-  if (isMainPush && profile !== "docs-only") {
+  const requireBundledMatrix =
+    (isMainPush && profile !== "docs-only") || isTagPush || isWorkflowDispatch;
+  if (requireBundledMatrix) {
     for (const key of ["ubuntu_dashboard", "ubuntu_node", "windows_node", "windows_package", "windows_bundled_node"]) {
       if (!requiredMap[key]) {
-        failures.push(`mainline push must enable ${key} for profile=${profile}`);
+        failures.push(`full integration (${eventName || "unknown"}) must enable ${key} for profile=${profile}`);
       }
     }
   }

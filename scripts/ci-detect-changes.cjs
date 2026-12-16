@@ -82,6 +82,10 @@ function detectChangedFilesFromEnv(env = process.env, deps = {}) {
     }
   }
 
+  if (eventName === "workflow_dispatch") {
+    return { changedFiles: null, detectionFailed: false, reason: "workflow_dispatch_full", eventName, ref, labels };
+  }
+
   return { changedFiles: null, detectionFailed: true, reason: `unsupported_event_${eventName || "unknown"}`, eventName, ref, labels };
 }
 

@@ -96,3 +96,28 @@ test("verifyCiAdmission accepts GitHub Actions kebab-case workflow job keys from
   });
   assert.equal(res.ok, true);
 });
+
+test("verifyCiAdmission enforces bundled Windows Node on tag push and workflow_dispatch", () => {
+  const tagMissingBundled = verifyCiAdmission({
+    profile: "full",
+    eventName: "push",
+    ref: "refs/tags/v1.60.0",
+    matrix: {
+      runDocsGate: false,
+      runUbuntuDashboard: true,
+      runUbuntuNode: true,
+      runWindowsNode: true,
+      runWindowsPackage: true,
+      runWindowsBundledNode: false,
+    },
+    needs: {
+      "ubuntu-dashboard": { result: "success" },
+      "ubuntu-node-test": { result: "success" },
+      "windows-node-test": { result: "success" },
+      "windows-package": { result: "success" },
+      "windows-bundled-node-test": { result: "skipped" },
+    },
+  });
+  assert.equal(tagMissingBundled.ok, false);
+  assert.ok(tagMissingBundled.failures.some((f) => f.includes("windows_bundled_node")));
+});

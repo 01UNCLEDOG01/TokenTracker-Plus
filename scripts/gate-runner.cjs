@@ -4,13 +4,16 @@
 const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { classifyCiRisk, isDocsPath } = require("./lib/ci-risk.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
 const HIGH_RISK_PATH_PATTERNS = [
-  /^src\/lib\/(rollout|local-api|badge-thresholds|sqlite-reader|pricing|cost).*\.js$/,
-  /^src\/commands\/sync\.js$/,
+  /^src\/lib\/(rollout|local-api|badge-thresholds|sqlite-reader|pricing|cost|cloud-.*|insforge-.*|supabase-.*|backup|usage-limits).*\.js$/,
+  /^src\/commands\/(sync|serve|init)\.js$/,
   /^supabase\//,
+  /^supabase-candidates\//,
+  /^migrations\//,
   /^scripts\/self-host\//,
   /^scripts\/verify-release-tag\.cjs$/,
   /^\.github\/workflows\/release-windows\.yml$/,
@@ -22,8 +25,8 @@ function normalizeChangedPath(p) {
 
 function classifyRiskPaths(changedFiles = []) {
   const files = [...new Set(changedFiles.map(normalizeChangedPath).filter(Boolean))];
+  const remoteRisk = classifyCiRisk(files, { eventName: "pull_request" });
   const domains = new Set();
-  const highRiskFiles = [];
 
   for (const file of files) {
     if (/^(src|bin|test)\//.test(file) || file === "package.json" || file === "package-lock.json") {
@@ -32,11 +35,14 @@ function classifyRiskPaths(changedFiles = []) {
     if (/^dashboard\//.test(file)) {
       domains.add("dashboard");
     }
-    if (/^(supabase|scripts\/supabase|scripts\/self-host)\//.test(file)) {
+    if (/^(supabase|supabase-candidates|migrations|scripts\/supabase|scripts\/self-host)\//.test(file) || /\.sql$/i.test(file)) {
       domains.add("supabase");
     }
-    if (/^TokenTrackerWin\//.test(file)) {
+    if (/^TokenTrackerWin\//.test(file) || file === "windows-package-manifest.json") {
       domains.add("windows");
+    }
+    if (/^TokenTrackerMac\//.test(file)) {
+      domains.add("macos");
     }
     if (/^scripts\//.test(file)) {
       domains.add("scripts");
@@ -44,21 +50,18 @@ function classifyRiskPaths(changedFiles = []) {
     if (/^\.github\//.test(file)) {
       domains.add("ci");
     }
-    if (/^(?:README.*\.md|docs\/|CHANGELOG\.md$)/.test(file) || file.endsWith(".md")) {
+    if (isDocsPath(file)) {
       domains.add("docs");
-    }
-    if (HIGH_RISK_PATH_PATTERNS.some((re) => re.test(file))) {
-      highRiskFiles.push(file);
     }
   }
 
-  const isDocsOnly = files.length > 0 && files.every((file) => file.endsWith(".md") || /^docs\//.test(file));
   return {
     files,
     domains: [...domains].sort(),
-    highRisk: highRiskFiles.length > 0,
-    highRiskFiles,
-    isDocsOnly,
+    highRisk: remoteRisk.highRiskFiles.length > 0 || remoteRisk.profile === "core-high-risk" || remoteRisk.profile === "full",
+    highRiskFiles: remoteRisk.highRiskFiles,
+    isDocsOnly: remoteRisk.isDocsOnly,
+    remoteProfile: remoteRisk.profile,
   };
 }
 
@@ -146,9 +149,9 @@ function buildStepsForTier(
     ];
 
     const needSupabase = !risk || risk.domains.includes("supabase") || risk.domains.includes("scripts") || risk.domains.includes("ci");
-    const needCli = !risk || risk.domains.includes("cli") || risk.domains.includes("scripts") || risk.domains.includes("supabase");
-    const needDashboard = !risk || risk.domains.includes("dashboard") || risk.domains.includes("scripts");
-    const needWindows = platform === "win32" && (!risk || risk.domains.includes("windows"));
+    const needCli = !risk || risk.domains.includes("cli") || risk.domains.includes("scripts") || risk.domains.includes("supabase") || risk.domains.includes("ci") || risk.domains.includes("windows") || risk.domains.includes("macos");
+    const needDashboard = !risk || risk.domains.includes("dashboard") || risk.domains.includes("scripts") || risk.domains.includes("ci") || risk.domains.includes("macos");
+    const needWindows = platform === "win32" && (!risk || risk.domains.includes("windows") || risk.domains.includes("ci"));
 
     if (needSupabase) {
       steps.push(
@@ -201,6 +204,13 @@ function buildStepsForTier(
           cmd: process.execPath,
           args: ["scripts/verify-windows-package.cjs", windowsPublishDir, "windows-package-manifest.json"],
         });
+      } else {
+        steps.push({
+          id: "verify-windows-package",
+          label: "Verify Windows publish manifest (fail closed when publish dir missing)",
+          cmd: process.execPath,
+          args: ["-e", `throw new Error("Missing required Windows publish artifact dir: ${windowsPublishDir.replace(/\\/g, "\\\\")}")`],
+        });
       }
       if (hasEmbeddedNode) {
         steps.push({
@@ -208,6 +218,13 @@ function buildStepsForTier(
           label: "Full suite under bundled Windows Node runtime",
           cmd: bundledNodePath,
           args: ["--test", "--test-timeout=120000", "--test-concurrency=4", "test/*.test.js"],
+        });
+      } else {
+        steps.push({
+          id: "bundled-node-test",
+          label: "Full suite under bundled Windows Node runtime (fail closed when runtime missing)",
+          cmd: process.execPath,
+          args: ["-e", `throw new Error("Missing required bundled Windows Node runtime: ${bundledNodePath.replace(/\\/g, "\\\\")}")`],
         });
       }
     }

@@ -121,3 +121,41 @@ test("detection failures or unknown files fail safe to full profile", () => {
   });
   assert.equal(envFallback.detectionFailed, true);
 });
+
+test("docs-only whitelist rejects non-doc files inside docs/ or archive/", () => {
+  for (const dangerous of ["docs/helper.js", "docs/pipeline.yml", "docs/data.json", "archive/seed.sql", "archive/tool.cjs"]) {
+    const res = classifyCiRisk([dangerous], { eventName: "pull_request" });
+    assert.equal(res.isDocsOnly, false, `${dangerous} must not be docs-only`);
+    assert.ok(["full", "core-high-risk"].includes(res.profile), `${dangerous} unexpected profile=${res.profile}`);
+    assert.equal(res.matrix.runUbuntuNode, true, `${dangerous} must run Ubuntu Node`);
+    assert.equal(res.matrix.runWindowsNode, true, `${dangerous} must run Windows Node`);
+  }
+});
+
+test("workflow_dispatch, tag push, and windows-full-test label consistently enable bundled Windows Node", () => {
+  const dispatch = classifyCiRisk(null, { eventName: "workflow_dispatch", ref: "refs/heads/main" });
+  assert.equal(dispatch.profile, "full");
+  assert.equal(dispatch.matrix.runWindowsPackage, true);
+  assert.equal(dispatch.matrix.runWindowsBundledNode, true);
+
+  const tagPush = classifyCiRisk(null, { eventName: "push", ref: "refs/tags/v1.60.0", detectionFailed: true });
+  assert.equal(tagPush.profile, "full");
+  assert.equal(tagPush.matrix.runWindowsPackage, true);
+  assert.equal(tagPush.matrix.runWindowsBundledNode, true);
+
+  const labelCli = classifyCiRisk(["src/lib/zed-parser.js"], {
+    eventName: "pull_request",
+    labels: ["windows-full-test"],
+  });
+  assert.equal(labelCli.profile, "full");
+  assert.equal(labelCli.matrix.runWindowsPackage, true);
+  assert.equal(labelCli.matrix.runWindowsBundledNode, true);
+
+  const labelDocs = classifyCiRisk(["README.md"], {
+    eventName: "pull_request",
+    labels: ["windows-full-test"],
+  });
+  assert.equal(labelDocs.isDocsOnly, false);
+  assert.equal(labelDocs.profile, "full");
+  assert.equal(labelDocs.matrix.runWindowsBundledNode, true);
+});

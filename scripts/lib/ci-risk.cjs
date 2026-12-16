@@ -31,11 +31,10 @@ const CROSS_MODULE_DASHBOARD_PATTERNS = [
 ];
 
 const DOCS_ONLY_PATTERNS = [
-  /\.md$/i,
-  /^docs\//,
+  /\.(?:md|mdx)$/i,
+  /^(?:docs|archive)\/.+\.txt$/i,
   /^\.gitignore$/,
-  /^LICENSE$/,
-  /^archive\//,
+  /^LICENSE(?:\.txt|\.md)?$/i,
 ];
 
 const INFRA_CI_PATTERNS = [
@@ -78,8 +77,17 @@ function classifyCiRisk(
   } = {},
 ) {
   const isMainPush = eventName === "push" && ref === "refs/heads/main";
+  const isTagPush = eventName === "push" && String(ref).startsWith("refs/tags/");
+  const isWorkflowDispatch = eventName === "workflow_dispatch";
   const labelSet = new Set((Array.isArray(labels) ? labels : []).map((l) => String(l).toLowerCase()));
-  const forceFull = Boolean(detectionFailed) || !Array.isArray(changedFiles) || changedFiles.length === 0 || eventName === "workflow_dispatch";
+  const hasFullLabel = labelSet.has("windows-full-test");
+  const forceFull =
+    Boolean(detectionFailed) ||
+    !Array.isArray(changedFiles) ||
+    changedFiles.length === 0 ||
+    isWorkflowDispatch ||
+    isTagPush ||
+    hasFullLabel;
 
   const files = Array.isArray(changedFiles)
     ? [...new Set(changedFiles.map(normalizePath).filter(Boolean))].sort()
@@ -148,7 +156,7 @@ function classifyCiRisk(
   let profile;
   if (isDocsOnly) {
     profile = "docs-only";
-  } else if (hasUnknown || domains.has("infra-ci") || labelSet.has("windows-full-test")) {
+  } else if (hasUnknown || domains.has("infra-ci") || hasFullLabel) {
     profile = "full";
   } else if (domains.has("windows") || domains.has("macos")) {
     profile = "cross-platform";
@@ -200,8 +208,8 @@ function classifyCiRisk(
     files.some((f) => /^dashboard\/src\/pages\/Pet|^dashboard\/vite\.config\.|^package\.json$/.test(f));
 
   const runWindowsBundledNode =
-    (isMainPush && profile !== "docs-only") ||
-    (labelSet.has("windows-full-test") && runWindowsPackage);
+    ((isMainPush || isTagPush || isWorkflowDispatch) && profile !== "docs-only") ||
+    (hasFullLabel && runWindowsPackage);
 
   const shardCount = runUbuntuNode || runWindowsNode ? 2 : 1;
 

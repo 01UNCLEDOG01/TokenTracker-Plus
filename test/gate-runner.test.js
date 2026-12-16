@@ -73,3 +73,20 @@ test("classifyRiskPaths flags Windows, Supabase, and Dashboard domains accuratel
   assert.equal(risk.highRisk, true);
   assert.equal(risk.isDocsOnly, false);
 });
+
+test("gate-runner aligns with remote docs-only whitelist and fails closed when release artifacts are missing", () => {
+  const nonDoc = classifyRiskPaths(["docs/helper.js"]);
+  assert.equal(nonDoc.isDocsOnly, false);
+  assert.equal(nonDoc.highRisk, true);
+
+  const releaseMissing = buildStepsForTier("release", {
+    platform: "win32",
+    hasWindowsPublish: false,
+    hasEmbeddedNode: false,
+    tag: "v1.59.0",
+  });
+  const missingPublish = releaseMissing.steps.find((s) => s.id === "verify-windows-package");
+  const missingNode = releaseMissing.steps.find((s) => s.id === "bundled-node-test");
+  assert.ok(missingPublish && missingPublish.args.some((a) => /Missing required Windows publish artifact/.test(a)));
+  assert.ok(missingNode && missingNode.args.some((a) => /Missing required bundled Windows Node runtime/.test(a)));
+});

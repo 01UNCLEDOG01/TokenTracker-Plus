@@ -318,3 +318,80 @@ test("verify-release-tag: verifyCiEvidenceWithEquivalentTree reuses ancestor ful
     /No passing CI workflow/,
   );
 });
+
+test("verify-release-tag: parseArgs default options recognize sharded-v2 layout and real CLI rejects non-matching tag HEAD cleanly", async () => {
+  const { execFileSync } = require("node:child_process");
+  const path = require("node:path");
+  const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
+
+  // Verify default parseArgs output works seamlessly with verifyReleaseTag on sharded-v2 CI.
+  const cliLikeArgs = parseArgs(["--tag", "v1.59.0", "--require-ci"]);
+  const verified = await verifyReleaseTag({
+    ...cliLikeArgs,
+    repo: "o/r",
+    deps: {
+      git: createFakeGit({ tagKind: "tag", targetSha: sha, checkoutHead: sha }),
+      fetchJson: createFakeFetchJson({
+        runs: [{ id: 30, head_sha: sha, status: "completed", conclusion: "success" }],
+        jobsByRun: { 30: buildShardedJobs() },
+      }),
+    },
+  });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.ci.layout, "sharded-v2");
+
+  // Verify real CLI entrypoint executes end-to-end and fails closed when HEAD != tag target.
+  assert.throws(
+    () => execFileSync(process.execPath, [path.resolve(__dirname, "../scripts/verify-release-tag.cjs"), "--tag", "v1.59.0"], { encoding: "utf8", stdio: "pipe" }),
+    /does not match tag v1\.59\.0 target/,
+  );
+});
+
+test("verify-release-tag: rejects sharded-v2 run if any required Node shard step was skipped", async () => {
+  const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
+  const jobs = buildShardedJobs();
+  const ubuntuShard2 = jobs.find((j) => j.name === "Ubuntu Node suite (2/2)");
+  ubuntuShard2.steps = ubuntuShard2.steps.map((s) =>
+    s.name === "Run Ubuntu Node shard 2/2" ? { ...s, conclusion: "skipped" } : s,
+  );
+
+  await assert.rejects(
+    verifyCiSuccessForSha("o/r", sha, {
+      deps: {
+        fetchJson: createFakeFetchJson({
+          runs: [{ id: 31, head_sha: sha, status: "completed", conclusion: "success" }],
+          jobsByRun: { 31: jobs },
+        }),
+      },
+    }),
+    /Ubuntu Node suite \(2\/2\) -> Run Ubuntu Node shard 2\/2:completed\/skipped/,
+  );
+});
+
+test("verify-release-tag: equivalent tree reuse never masks a known failed CI run on targetSha", async () => {
+  const anc = "1111111111111111111111111111111111111111";
+  const brokenHead = "5555555555555555555555555555555555555555";
+  const runs = [
+    { id: 40, head_sha: anc, status: "completed", conclusion: "success" },
+    { id: 41, head_sha: brokenHead, status: "completed", conclusion: "failure" },
+  ];
+  const jobsByRun = {
+    40: buildShardedJobs(),
+    41: [],
+  };
+  const fakeGit = (args) => {
+    if (args[0] === "rev-parse" && args[1].endsWith("^{tree}")) return "tree-same";
+    if (args[0] === "rev-list") return `${brokenHead}\n${anc}`;
+    return "";
+  };
+
+  await assert.rejects(
+    verifyCiEvidenceWithEquivalentTree({
+      repo: "o/r",
+      targetSha: brokenHead,
+      git: fakeGit,
+      deps: { fetchJson: createFakeFetchJson({ runs, jobsByRun }) },
+    }),
+    /No passing CI workflow/,
+  );
+});

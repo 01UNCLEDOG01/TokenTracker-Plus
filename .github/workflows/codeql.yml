@@ -5,13 +5,15 @@ on:
     branches: [main]
     paths-ignore:
       - "**.md"
-      - "docs/**"
+      - "docs/**/*.md"
+      - "docs/**/*.txt"
       - ".gitignore"
   pull_request:
     branches: [main]
     paths-ignore:
       - "**.md"
-      - "docs/**"
+      - "docs/**/*.md"
+      - "docs/**/*.txt"
       - ".gitignore"
   schedule:
     - cron: "0 3 * * 1"

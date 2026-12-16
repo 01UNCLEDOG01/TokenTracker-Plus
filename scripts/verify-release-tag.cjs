@@ -47,11 +47,39 @@ const SHARDED_REQUIRED_CI_STEPS = Object.freeze({
     "Test dashboard surfaces",
     "Validate fast gates and generated trees",
   ]),
+  "Ubuntu Node suite (1/2)": Object.freeze([
+    "Build dashboard",
+    "Run Ubuntu Node shard 1/2",
+  ]),
+  "Ubuntu Node suite (2/2)": Object.freeze([
+    "Build dashboard",
+    "Run Ubuntu Node shard 2/2",
+  ]),
   "Windows package & .NET tests": Object.freeze([
     "Test Windows updater",
     "Bundle and verify Windows review package",
     "Compile Windows review installer",
+    "Upload Windows bundled runtime for downstream verification",
     "Upload Windows review artifacts",
+  ]),
+  "Windows Node suite (1/2)": Object.freeze([
+    "Build Windows dashboard with pet and quota",
+    "Run Windows Node shard 1/2",
+  ]),
+  "Windows Node suite (2/2)": Object.freeze([
+    "Build Windows dashboard with pet and quota",
+    "Run Windows Node shard 2/2",
+  ]),
+  "Windows bundled Node suite (1/2)": Object.freeze([
+    "Download bundled Windows Node and built dashboard",
+    "Run bundled Windows Node 22.22.2 shard 1/2",
+  ]),
+  "Windows bundled Node suite (2/2)": Object.freeze([
+    "Download bundled Windows Node and built dashboard",
+    "Run bundled Windows Node 22.22.2 shard 2/2",
+  ]),
+  "CI Admission Summary": Object.freeze([
+    "Verify required jobs did not skip or fail",
   ]),
 });
 
@@ -61,7 +89,7 @@ function parseArgs(argv) {
     expectedSha: null,
     requireCi: false,
     repo: DEFAULT_REPO,
-    requiredJobs: [...DEFAULT_REQUIRED_CI_JOBS],
+    requiredJobs: DEFAULT_REQUIRED_CI_JOBS,
   };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--tag" && argv[i + 1]) {
@@ -161,7 +189,13 @@ async function verifyCiSuccessForSha(
   }
 
   let lastReason = "";
-  const isCustomJobFilter = requiredJobs !== DEFAULT_REQUIRED_CI_JOBS;
+  const isCustomJobFilter =
+    requiredJobs !== DEFAULT_REQUIRED_CI_JOBS &&
+    !(
+      Array.isArray(requiredJobs) &&
+      requiredJobs.length === DEFAULT_REQUIRED_CI_JOBS.length &&
+      requiredJobs.every((name, idx) => name === DEFAULT_REQUIRED_CI_JOBS[idx])
+    );
   for (const run of candidates) {
     const runId = run.id || run.databaseId;
     const jobs = await fetchJobsForRun(repo, runId, deps);
@@ -249,6 +283,22 @@ async function verifyCiEvidenceWithEquivalentTree({
     const direct = await verifyCiSuccessForSha(repo, targetSha, { requiredJobs, requiredSteps, deps });
     return { ...direct, reuseMode: "direct", verifiedSha: targetSha };
   } catch (directError) {
+    // Never allow ancestor tree reuse to mask a known failing CI run on targetSha itself.
+    try {
+      const targetRuns = await fetchCiRunsForCommit(repo, targetSha, deps);
+      const hasKnownFailure = targetRuns.some(
+        (r) =>
+          String(r.head_sha || r.headSha || "") === targetSha &&
+          r.status === "completed" &&
+          !["success", "neutral", "skipped"].includes(r.conclusion),
+      );
+      if (hasKnownFailure) {
+        throw directError;
+      }
+    } catch (err) {
+      if (err === directError) throw directError;
+    }
+
     let targetTree = null;
     let ancestorsRaw = "";
     try {
