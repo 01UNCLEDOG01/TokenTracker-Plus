@@ -1,0 +1,78 @@
+{
+  "freeze_id": "TT-QUWORK-V1-PR27-ROUND4-20261216T2356Z",
+  "task": "TT-QUWORK-V1 PR #27 集成收口指令",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "draft_pr": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/27",
+  "prior_candidate_head": "29689ee5f7569c55ec6debd24dc17312a64ee082",
+  "prior_main_integration_base": "484650aff0d0a6aa9aa78f5d11310cb937b4c02c",
+  "origin_main": "dc960303d7e851ada9fc0db323abdf32a092ac9f",
+  "integration_merge_commit": "61c681f6199c5dd00ce98db404932116a67e3ff0",
+  "merge_parents": [
+    "29689ee5f7569c55ec6debd24dc17312a64ee082",
+    "dc960303d7e851ada9fc0db323abdf32a092ac9f"
+  ],
+  "candidate_head_note": "Final frozen candidate HEAD is the docs freeze commit containing this file; PR #27 head points to it.",
+  "golden_sample_unchanged": {
+    "events": 119,
+    "input": 143267,
+    "output": 54038,
+    "cache_read": 17408768,
+    "total": 17606073,
+    "buckets": 2
+  },
+  "integration_scope": [
+    "origin/main dc960303 integration with conflict resolution in src/commands/sync.js",
+    "AUTO_SYNC_SOURCES quwork registration in src/lib/sync/helpers.js",
+    "test/sync-quwork-integration.test.js five integration cases"
+  ],
+  "validation": {
+    "quwork_special": {
+      "files": 2,
+      "tests": 21,
+      "pass": 21,
+      "fail": 0,
+      "skip": 0
+    },
+    "backend_integrated": {
+      "files": 102,
+      "tests": 1251,
+      "pass": 1246,
+      "fail": 0,
+      "skip": 5
+    },
+    "dashboard_full": {
+      "command": "npx vitest run --maxWorkers=4",
+      "files": 176,
+      "tests": 1566,
+      "pass": 1566,
+      "fail": 0,
+      "exit_code": 0,
+      "status": "PASS"
+    },
+    "typecheck": "PASS",
+    "eslint": "PASS",
+    "build": "PASS (fingerprint 1e358884917256d6)",
+    "validators": {
+      "validate:copy": "PASS",
+      "validate:locale": "PASS",
+      "validate:guardrails": "PASS",
+      "validate:ui-hardcode": "PASS",
+      "validate:readme": "PASS",
+      "validate:docs": "PASS",
+      "validate:about": "ENV",
+      "validate:fast": "FAIL (only validate:about ENV: GitHub About remote 59 tools vs local 60)"
+    }
+  },
+  "deferred_items": {
+    "P2-01": "routed-model display follow-up design retained; not implemented in product",
+    "quwork_actual_credits_cny_cost": "UNKNOWN",
+    "validate_about": "ENV requires authorized GitHub About PATCH"
+  },
+  "round4_report": "PR27-ROUND4.md",
+  "tests_evidence": "evidence/PR27-ROUND4-TESTS.json",
+  "prior_round3_report": "PR27-ROUND3.md",
+  "route_trace_evidence": "evidence/P2-01-model-route-trace.json",
+  "route_followup_design": "P2-01-ROUTED-MODEL-DESIGN.md",
+  "hash_manifest": "SHA256SUMS.txt"
+}
