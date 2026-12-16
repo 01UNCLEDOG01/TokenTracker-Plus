@@ -36,6 +36,12 @@ const {
   buildProjectFileContext,
   isProjectFileContextFresh,
   deriveProjectKeyFromRef,
+  // E3-A.2 Batch 14b moved these two helpers into core/project.js. Keep the
+  // module-scope bindings here: test/commandcode-observation.test.js source-evals
+  // this file and reads them as white-box probes (`projectObservationTest`).
+  // They are not public exports; do not prune them as unused imports.
+  resolveGitConfigPath,
+  readGitRemoteUrl,
   CLAUDE_MEM_OBSERVER_PROJECT_REF,
 } = require("./rollout/core/project");
 // E3-A.2 Batch 14e: discovery helpers + install-ownership probes.
@@ -361,7 +367,6 @@ const {
   isCompressedRolloutPath,
   readCodexRolloutSnapshot,
   listRolloutFilesDeep,
-  filterColdCodexRolloutFiles,
   codexSessionIdFromPath,
   createCodexAdapter,
 } = require("./rollout/adapters/codex");
@@ -1056,7 +1061,7 @@ const { parseOpenclawIncremental } = createOpenclawAdapter({
   isAllZeroUsage,
 });
 // E3-A.2 Batch 14c adapter bindings (facade exports stay reference-identical).
-const { parseRolloutIncremental } = createCodexAdapter({
+const { parseRolloutIncremental, filterColdCodexRolloutFiles } = createCodexAdapter({
   normalizeHourlyState,
   normalizeProjectState,
   enqueueTouchedBuckets,

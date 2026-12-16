@@ -287,182 +287,6 @@ async function listRolloutFilesDeep(dir) {
   return out;
 }
 
-async function filterColdCodexRolloutFiles({
-  rolloutFiles,
-  cursors,
-  codexCursorStore = null,
-  projectEnabled = false,
-  auditDue = false,
-  nowMs = Date.now(),
-  recentDays = DEFAULT_CODEX_COLD_SKIP_RECENT_DAYS,
-  growthStatDays = DEFAULT_CODEX_COLD_GROWTH_STAT_DAYS,
-  diagnostics = null,
-} = {}) {
-  const files = Array.isArray(rolloutFiles) ? rolloutFiles : [];
-  const syncDiagnostics = diagnostics && typeof diagnostics === "object" ? diagnostics : null;
-  const isCodexEntry = (entry) => (
-    typeof entry === "string" || (normalizeSourceInput(entry?.source) || DEFAULT_SOURCE) === DEFAULT_SOURCE
-  );
-  if (syncDiagnostics) {
-    const discoveredRollouts = files.reduce(
-      (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
-      0,
-    );
-    syncDiagnostics.discovered_rollouts = discoveredRollouts;
-    syncDiagnostics.cursor_keys = Number.isFinite(codexCursorStore?.fileCount)
-      ? codexCursorStore.fileCount
-      : Object.keys(cursors?.files || {}).length;
-    syncDiagnostics.cold_skipped = 0;
-    syncDiagnostics.parse_candidates = discoveredRollouts;
-  }
-  if (
-    !codexCursorStore &&
-    (auditDue || !cursors?.files || typeof cursors.files !== "object")
-  ) {
-    return { rolloutFiles: files, skipped: 0 };
-  }
-
-  const activeDates = activeCodexRolloutDates(files, { nowMs, recentDays });
-  const freshnessCache = new Map();
-  const cursorLoadDirectories = new Set();
-  const coldDaySkipDecisions = new Map();
-  const out = [];
-  let skipped = 0;
-  let cursorStoreRestarted = false;
-
-  const loadCodexCursorDirectory = async (filePath) => {
-    if (!codexCursorStore) return;
-    const directory = path.dirname(filePath);
-    if (cursorLoadDirectories.has(directory)) return;
-    cursorLoadDirectories.add(directory);
-    const result = await codexCursorStore.loadCodexFilesForPaths([filePath], cursors);
-    if (result?.restarted) cursorStoreRestarted = true;
-  };
-
-  const canSkipCodexDirectory = async (filePath) => {
-    if (!codexCursorStore) return false;
-    const directory = path.dirname(filePath);
-    if (coldDaySkipDecisions.has(directory)) {
-      return coldDaySkipDecisions.get(directory);
-    }
-    const decision = await codexCursorStore.canSkipCodexDay({
-      filePath,
-      dayInventoryCache: cursors?.codexDayInventoryCache,
-      nowMs,
-    });
-    coldDaySkipDecisions.set(directory, decision);
-    return decision;
-  };
-
-  for (const entry of files) {
-    const filePath = typeof entry === "string" ? entry : entry?.path;
-    const source =
-      typeof entry === "string"
-        ? DEFAULT_SOURCE
-        : normalizeSourceInput(entry?.source) || DEFAULT_SOURCE;
-    if (!filePath || source !== DEFAULT_SOURCE) {
-      out.push(entry);
-      continue;
-    }
-
-    const rolloutDate = rolloutDateFromPath(filePath);
-    if (!rolloutDate || activeDates.has(rolloutDate)) {
-      await loadCodexCursorDirectory(filePath);
-      if (cursorStoreRestarted) break;
-      out.push(entry);
-      continue;
-    }
-
-    if (auditDue) {
-      await loadCodexCursorDirectory(filePath);
-      if (cursorStoreRestarted) break;
-      out.push(entry);
-      continue;
-    }
-
-    // Neither check below notices an append: the day-level skip keys off the
-    // directory stat, which only changes when a file is added or removed, and
-    // the cursor offset records how far we read, not how big the file is. A
-    // still-open session whose name-date fell out of the active window was
-    // therefore skipped without ever being looked at, and its later days only
-    // surfaced at the daily audit (#592). Stat recent cold files and keep any
-    // that grew past the cursor; the parse resumes from the offset.
-    if (isRecentColdRollout(rolloutDate, { nowMs, growthStatDays })) {
-      await loadCodexCursorDirectory(filePath);
-      if (cursorStoreRestarted) break;
-      const readOffset = Number(cursors.files[filePath]?.offset);
-      if (Number.isFinite(readOffset) && readOffset > 0) {
-        const stat = await fs.stat(filePath).catch(() => null);
-        if (syncDiagnostics) {
-          syncDiagnostics.cold_growth_stats = Number(syncDiagnostics.cold_growth_stats || 0) + 1;
-        }
-        if (stat && stat.size > readOffset) {
-          out.push(entry);
-          continue;
-        }
-      }
-    }
-
-    if (await canSkipCodexDirectory(filePath)) {
-      skipped += 1;
-      continue;
-    }
-
-    await loadCodexCursorDirectory(filePath);
-    if (cursorStoreRestarted) break;
-
-    const prev = cursors.files[filePath];
-    const cachedSize = Number(prev?.offset);
-    if (!Number.isFinite(cachedSize) || cachedSize <= 0) {
-      out.push(entry);
-      continue;
-    }
-
-    if (projectEnabled) {
-      const projectOffset = Number(prev?.projectOffset);
-      if (!Number.isFinite(projectOffset) || projectOffset < cachedSize) {
-        out.push(entry);
-        continue;
-      }
-      if (
-        !(await isProjectFileContextFresh(prev?.projectFileContext, {
-          freshnessCache,
-          nowMs,
-        }))
-      ) {
-        out.push(entry);
-        continue;
-      }
-    }
-
-    skipped += 1;
-  }
-
-  if (cursorStoreRestarted) {
-    await codexCursorStore.loadCodexFilesForPaths(files, cursors);
-    if (syncDiagnostics) {
-      syncDiagnostics.cold_skipped = 0;
-      syncDiagnostics.parse_candidates = files.reduce(
-        (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
-        0,
-      );
-    }
-    return { rolloutFiles: files, skipped: 0, restarted: true };
-  }
-
-  if (syncDiagnostics) {
-    syncDiagnostics.cold_skipped = skipped;
-    syncDiagnostics.parse_candidates = out.reduce(
-      (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
-      0,
-    );
-  }
-  return { rolloutFiles: out, skipped, restarted: false };
-}
-
-// True when the rollout's name-date (local calendar day) is within
-// `growthStatDays` of now. The date in the name is the session's creation day.
-
 function isRecentColdRollout(rolloutDate, { nowMs = Date.now(), growthStatDays } = {}) {
   const days = Number(growthStatDays);
   if (!Number.isFinite(days) || days <= 0) return false;
@@ -672,6 +496,182 @@ function createCodexAdapter({
   isProjectFileContextFresh,
   addProjectFileContext,
 }) {
+  async function filterColdCodexRolloutFiles({
+    rolloutFiles,
+    cursors,
+    codexCursorStore = null,
+    projectEnabled = false,
+    auditDue = false,
+    nowMs = Date.now(),
+    recentDays = DEFAULT_CODEX_COLD_SKIP_RECENT_DAYS,
+    growthStatDays = DEFAULT_CODEX_COLD_GROWTH_STAT_DAYS,
+    diagnostics = null,
+  } = {}) {
+    const files = Array.isArray(rolloutFiles) ? rolloutFiles : [];
+    const syncDiagnostics = diagnostics && typeof diagnostics === "object" ? diagnostics : null;
+    const isCodexEntry = (entry) => (
+      typeof entry === "string" || (normalizeSourceInput(entry?.source) || DEFAULT_SOURCE) === DEFAULT_SOURCE
+    );
+    if (syncDiagnostics) {
+      const discoveredRollouts = files.reduce(
+        (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
+        0,
+      );
+      syncDiagnostics.discovered_rollouts = discoveredRollouts;
+      syncDiagnostics.cursor_keys = Number.isFinite(codexCursorStore?.fileCount)
+        ? codexCursorStore.fileCount
+        : Object.keys(cursors?.files || {}).length;
+      syncDiagnostics.cold_skipped = 0;
+      syncDiagnostics.parse_candidates = discoveredRollouts;
+    }
+    if (
+      !codexCursorStore &&
+      (auditDue || !cursors?.files || typeof cursors.files !== "object")
+    ) {
+      return { rolloutFiles: files, skipped: 0 };
+    }
+
+    const activeDates = activeCodexRolloutDates(files, { nowMs, recentDays });
+    const freshnessCache = new Map();
+    const cursorLoadDirectories = new Set();
+    const coldDaySkipDecisions = new Map();
+    const out = [];
+    let skipped = 0;
+    let cursorStoreRestarted = false;
+
+    const loadCodexCursorDirectory = async (filePath) => {
+      if (!codexCursorStore) return;
+      const directory = path.dirname(filePath);
+      if (cursorLoadDirectories.has(directory)) return;
+      cursorLoadDirectories.add(directory);
+      const result = await codexCursorStore.loadCodexFilesForPaths([filePath], cursors);
+      if (result?.restarted) cursorStoreRestarted = true;
+    };
+
+    const canSkipCodexDirectory = async (filePath) => {
+      if (!codexCursorStore) return false;
+      const directory = path.dirname(filePath);
+      if (coldDaySkipDecisions.has(directory)) {
+        return coldDaySkipDecisions.get(directory);
+      }
+      const decision = await codexCursorStore.canSkipCodexDay({
+        filePath,
+        dayInventoryCache: cursors?.codexDayInventoryCache,
+        nowMs,
+      });
+      coldDaySkipDecisions.set(directory, decision);
+      return decision;
+    };
+
+    for (const entry of files) {
+      const filePath = typeof entry === "string" ? entry : entry?.path;
+      const source =
+        typeof entry === "string"
+          ? DEFAULT_SOURCE
+          : normalizeSourceInput(entry?.source) || DEFAULT_SOURCE;
+      if (!filePath || source !== DEFAULT_SOURCE) {
+        out.push(entry);
+        continue;
+      }
+
+      const rolloutDate = rolloutDateFromPath(filePath);
+      if (!rolloutDate || activeDates.has(rolloutDate)) {
+        await loadCodexCursorDirectory(filePath);
+        if (cursorStoreRestarted) break;
+        out.push(entry);
+        continue;
+      }
+
+      if (auditDue) {
+        await loadCodexCursorDirectory(filePath);
+        if (cursorStoreRestarted) break;
+        out.push(entry);
+        continue;
+      }
+
+      // Neither check below notices an append: the day-level skip keys off the
+      // directory stat, which only changes when a file is added or removed, and
+      // the cursor offset records how far we read, not how big the file is. A
+      // still-open session whose name-date fell out of the active window was
+      // therefore skipped without ever being looked at, and its later days only
+      // surfaced at the daily audit (#592). Stat recent cold files and keep any
+      // that grew past the cursor; the parse resumes from the offset.
+      if (isRecentColdRollout(rolloutDate, { nowMs, growthStatDays })) {
+        await loadCodexCursorDirectory(filePath);
+        if (cursorStoreRestarted) break;
+        const readOffset = Number(cursors.files[filePath]?.offset);
+        if (Number.isFinite(readOffset) && readOffset > 0) {
+          const stat = await fs.stat(filePath).catch(() => null);
+          if (syncDiagnostics) {
+            syncDiagnostics.cold_growth_stats = Number(syncDiagnostics.cold_growth_stats || 0) + 1;
+          }
+          if (stat && stat.size > readOffset) {
+            out.push(entry);
+            continue;
+          }
+        }
+      }
+
+      if (await canSkipCodexDirectory(filePath)) {
+        skipped += 1;
+        continue;
+      }
+
+      await loadCodexCursorDirectory(filePath);
+      if (cursorStoreRestarted) break;
+
+      const prev = cursors.files[filePath];
+      const cachedSize = Number(prev?.offset);
+      if (!Number.isFinite(cachedSize) || cachedSize <= 0) {
+        out.push(entry);
+        continue;
+      }
+
+      if (projectEnabled) {
+        const projectOffset = Number(prev?.projectOffset);
+        if (!Number.isFinite(projectOffset) || projectOffset < cachedSize) {
+          out.push(entry);
+          continue;
+        }
+        if (
+          !(await isProjectFileContextFresh(prev?.projectFileContext, {
+            freshnessCache,
+            nowMs,
+          }))
+        ) {
+          out.push(entry);
+          continue;
+        }
+      }
+
+      skipped += 1;
+    }
+
+    if (cursorStoreRestarted) {
+      await codexCursorStore.loadCodexFilesForPaths(files, cursors);
+      if (syncDiagnostics) {
+        syncDiagnostics.cold_skipped = 0;
+        syncDiagnostics.parse_candidates = files.reduce(
+          (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
+          0,
+        );
+      }
+      return { rolloutFiles: files, skipped: 0, restarted: true };
+    }
+
+    if (syncDiagnostics) {
+      syncDiagnostics.cold_skipped = skipped;
+      syncDiagnostics.parse_candidates = out.reduce(
+        (count, entry) => count + (isCodexEntry(entry) ? 1 : 0),
+        0,
+      );
+    }
+    return { rolloutFiles: out, skipped, restarted: false };
+  }
+
+  // True when the rollout's name-date (local calendar day) is within
+  // `growthStatDays` of now. The date in the name is the session's creation day.
+
   async function parseRolloutFile({
     filePath,
     fileStat,
@@ -1927,6 +1927,7 @@ function createCodexAdapter({
     parseRolloutFile,
     parseRolloutRecords,
     scanRolloutProjectFileContexts,
+    filterColdCodexRolloutFiles,
   };
 }
 
@@ -1946,7 +1947,6 @@ module.exports = {
   readCodexRolloutSnapshot,
   directoryInventoryStatKey,
   listRolloutFilesDeep,
-  filterColdCodexRolloutFiles,
   isRecentColdRollout,
   activeCodexRolloutDates,
   formatLocalDate,
