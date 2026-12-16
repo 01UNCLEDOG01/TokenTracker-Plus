@@ -92,13 +92,13 @@ function readJsonl(filePath) {
 }
 function normalizeForDiff(value, tmpDir) {
   const esc = tmpDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const slash = tmpDir.replace(/\\\\/g, "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const slash = tmpDir.replace(/\\/g, "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const jsonEsc = JSON.stringify(tmpDir).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const raw = JSON.stringify(value);
   const scrubbed = raw
-    .replace(new RegExp(esc, "g"), "<TMP>")
-    .replace(new RegExp(slash, "g"), "<TMP>")
-    .replace(new RegExp(jsonEsc, "g"), "<TMP>");
+    .replace(new RegExp(esc, "gi"), "<TMP>")
+    .replace(new RegExp(slash, "gi"), "<TMP>")
+    .replace(new RegExp(jsonEsc, "gi"), "<TMP>");
   return JSON.parse(scrubbed);
 }
 function scrubNonDeterministicFields(value) {
@@ -922,8 +922,42 @@ test("E3-A.2 Batch12: Antigravity transcript planner-call delta billing", async 
   assert.equal(row.conversation_count, 2);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 13 scenario (OpenClaw)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch13: OpenClaw transcript event accounting + idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessionPath = path.join(dir, "session.jsonl");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const usageLine = (id, timestamp) => JSON.stringify({
+      type: "message",
+      id,
+      timestamp,
+      message: {
+        role: "assistant",
+        model: "claude-opus-4.7",
+        usage: { input: 1200, cacheRead: 1000, cacheWrite: 81071, output: 50, totalTokens: 82321 },
+      },
+    });
+    fs.writeFileSync(sessionPath, usageLine("event-1", "2026-07-07T13:31:00.000Z") + "\n");
+    const s1 = await api.parseOpenclawIncremental({ sessionFiles: [sessionPath], cursors, queuePath });
+    const s2 = await api.parseOpenclawIncremental({ sessionFiles: [sessionPath], cursors, queuePath });
+    fs.appendFileSync(sessionPath, usageLine("event-2", "2026-07-07T13:32:00.000Z") + "\n");
+    const s3 = await api.parseOpenclawIncremental({ sessionFiles: [sessionPath], cursors, queuePath });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged transcript must not recount");
+  assert.equal(out.steps[2].eventsAggregated, 1, "appended event counts once");
+  const row = out.queueRows.find((r) => r.source === "openclaw");
+  assert.ok(row, "openclaw row expected");
+  assert.ok(row.total_tokens > 0);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 25;
+  const EXPECTED = 26;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
