@@ -21,7 +21,7 @@
 - 新增 `/functions/tokentracker-official-account`：
   - `GET`/`HEAD`：仅回环地址且拒绝 `sec-fetch-site: cross-site`；返回 `official-account-dashboard/v1`。
   - `POST`：必须通过现有本地变动授权 `isAuthorizedLocalMutation(req)`（本地认证 token + Origin）。
-  - 支持 `action`：`enable`（可选 `sync: true`）、`disable`、`sync`、`unbind`、`rebind`、`select`、`setBinaryPreference`；`workspaceScopeKey` 长度校验 ≤128；未知 action 返回 400；未注入服务返回 501。
+  - 支持 `action`：`enable`（可选 `sync: true`）、`disable`、`sync`、`unbind`、`rebind`、`select`、`setBinaryPreference`；`workspaceScopeKey` 必须匹配安全白名单（`^[A-Za-z0-9_-]{1,128}$`，拒绝危险属性名）；未知 action 返回 400；未注入服务返回 501。
 - 仅新增独立端点，不修改任何现有 `/functions/` 路由的响应与统计口径。
 
 ## 服务接入
@@ -36,3 +36,4 @@
 
 - `test/official-account-w06-service.test.js`：11/11 通过，覆盖默认不启动、启用/同步、并发单飞、失败退避定时、定时器 unref、禁用取消在途读取、过期快照、旧版本优雅降级、脱敏、二进制偏好、local API 回环与本地认证。
 - `test/official-account-w06-isolation.test.js`：2/2 通过，覆盖服务与 API 隔离及引用面检查。
+- `AppServerClient` 在飞请求与总超时定时器保持 ref（由 `cleanup()` 在 settle/失败时清除），确保未完成读取不会被提前排空的 event loop 遗弃；仅用于进程清理宽限的 kill 定时器继续 `unref`。

@@ -4,7 +4,7 @@
 仓库：`01UNCLEDOG01/TokenTracker-Plus`  
 分支：`feat/tt-oai-v1-integration`（独立 worktree `D:\TokenTrackerPlus\worktrees\tt-oai-v1-integration`）  
 集成基线：W06 开工 `origin/main` = `6bc84ccb705e998d7dbcd9b14b75d84f352e3733`；继承 W05-R1 冻结候选 `b862a9abe376ee178152651b0b7055c07a090f63`（合并提交 `2a4a3c29580b952cacf643b740721bc83373c878`）  
-源码冻结提交：`b28cc14b8b213d3a67f5d8cba211dfc30db823e2`（16 files, +3962/−68）  
+源码冻结提交：`efecfd8dd20ba904649bf36f9b08fa3cb16772c2`（相对集成基线 18 files, +4009/−77；含首轮源码提交 `b28cc14b8b213d3a67f5d8cba211dfc30db823e2` 与 CI 安全/跨平台补正提交）  
 文档归档提交 / 分支候选 HEAD：本联合回执所在提交（紧随源码冻结提交；分支 `feat/tt-oai-v1-integration` HEAD，完整 SHA 由仓库外最终回执与交付回复记录）  
 Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft，目标 `main`，不合并）
 
@@ -15,34 +15,36 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | 任务 | 状态 | 证据 |
 | --- | --- | --- |
 | W06-A 基线与依赖恢复 | 完成 | `01-W06-A基线核验与依赖恢复报告.md`；`root-npm-ci.log`、`dashboard-npm-ci.log` |
-| W06-B B01 锁所有权 | 完成 | `02-W06-B01-B02可靠性补正与测试证据.md`；`official-account-all-tests.log` |
-| W06-B B02 控制状态一致性 | 完成 | 同上；12 项 reliability 测试含升级迁移 |
+| W06-B B01 锁所有权 | 完成 | `02-W06-B01-B02可靠性补正与测试证据.md`；`official-account-all-tests-final.log` |
+| W06-B B02 控制状态一致性 | 完成 | 同上；13 项 reliability 测试含升级迁移与非法 scope key 拒绝 |
 | W06-C 正式同步与本地 API | 完成 | `03-W06-C正式同步服务与本地API接入.md`；service 11 项 + isolation 2 项 |
 | W06-D Dashboard 界面与浏览器验收 | 完成 | `04-W06-D正式Dashboard界面与真实浏览器验收.md`；合成截图 3 张 + `dashboard-capture-log.json` |
 | W06-E 账户与多设备治理 | 完成（保守边界） | `05-W06-E账户与多设备治理边界.md` |
 | W06-F 现有统计保护 | 完成 | `06-W06-F现有统计保护与行为等价验证.md`；isolation 2 项 |
-| W06-G 真实平台与完整回归 | 部分完成，实时同步 ENV | `07-W06-真实平台运行回执与ENV说明.md`、`08-W06-测试报告与覆盖矩阵.md`、`09-W06-回归门禁与CI报告.md` |
-| 安全/隐私 | 完成 | `10-W06-安全隐私与生产数据保护审查.md`；65 项专项 + 静态引用面 |
+| W06-G 真实平台与完整回归 | 完成；实时同步 ENV | `07-W06-真实平台运行回执与ENV说明.md`、`08-W06-测试报告与覆盖矩阵.md`、`09-W06-回归门禁与CI报告.md`；远端 CI/CodeQL 全绿 |
+| 安全/隐私 | 完成 | `10-W06-安全隐私与生产数据保护审查.md`；82 项专项 + 静态引用面 + CodeQL pass |
 | 性能/后台资源 | 完成 | `11-W06-性能后台资源与进程生命周期报告.md` |
-| 安装/升级/停用/回退 | 完成测试覆盖，实机安装包待 CI | `12-W06-安装升级停用回退验证.md` |
+| 安装/升级/停用/回退 | 完成测试与 CI 打包覆盖 | `12-W06-安装升级停用回退验证.md`；Windows package & .NET tests pass |
 | 风险/ENV/发布建议 | 完成 | `13-W06-已知风险剩余ENV与发布候选建议.md` |
 | W01-C 剩余研究 | 持续推进，多项 ENV | `14-W01-C剩余实证进展与站主配合清单.md` |
 | 证据索引与 SHA256 | 完成 | 本文件第 8 节 |
 
 ## 2. 源码变更清单
 
-相对基线合并提交 `2a4a3c295`，源码与测试变更 **16 个文件**（9 个修改 + 7 个新增；修改文件 `git diff --stat` 合计 +834/−68，不含新增文件行数），另加归档文档索引 README 1 个修改与本目录 15 份文档 + 4 个证据文件。
+相对基线合并提交 `2a4a3c295`，源码与测试变更 **18 个文件**（11 个修改 + 7 个新增；`git diff --shortstat` 合计 +4009/−77），另加归档文档索引 README 1 个修改与本目录 15 份文档 + 4 个证据文件。
 
 | 文件 | 状态 | 行数/变更要点 |
 | --- | --- | --- |
-| `src/lib/official-account/ledger.js` | 修改 (+375/−63) | B01 锁协议与所有权释放；B02 安装身份锚、单调 revision、恢复语义与墓碑 |
+| `src/lib/official-account/ledger.js` | 修改 (+395/−68) | B01 锁协议与所有权释放；B02 安装身份锚、单调 revision、恢复语义与墓碑；scope key 白名单与安全 map 更新 |
 | `src/lib/official-account/adapter.js` | 修改 (+20/−2) | generation 变化统一返回 discarded，不误记失败 |
+| `src/lib/official-account/app-server-client.js` | 修改 (+3/−2) | 在飞请求/总超时定时器保持 ref，避免 event loop 提前排空；kill 宽限定时器继续 unref |
 | `src/lib/official-account/sync-service.js` | 新增（610 行） | 正式同步服务、定时/退避/单飞、脱敏 dashboard payload、控制动作 |
-| `src/lib/local-api.js` | 修改 (+109) | `/functions/tokentracker-official-account` GET/HEAD/POST 及本地认证 |
+| `src/lib/local-api.js` | 修改 (+111) | `/functions/tokentracker-official-account` GET/HEAD/POST 及本地认证；scope key 白名单校验 |
 | `src/commands/serve.js` | 修改 (+25) | 构造、启动、关闭官方账户同步服务；失败降级 |
-| `test/official-account-w06-reliability.test.js` | 新增（464 行，12 测试） | B01/B02 故障注入、并发、升级迁移 |
+| `test/official-account-w06-reliability.test.js` | 新增（483 行，13 测试） | B01/B02 故障注入、并发、升级迁移、非法 scope key 拒绝 |
 | `test/official-account-w06-service.test.js` | 新增（535 行，11 测试） | 正式服务与本地 API 测试 |
 | `test/official-account-w06-isolation.test.js` | 新增（162 行，2 测试） | 现有统计等价、引用面隔离 |
+| `test/official-account-client.test.js` | 修改 (+3/−2) | 跨平台路径改用 `path.join`，适配事件循环定时器修正 |
 | `dashboard/src/lib/official-account-api.ts` | 新增（173 行） | 前端 API 客户端与类型 |
 | `dashboard/src/ui/dashboard/components/OfficialAccountActivityCard.jsx` | 新增（844 行） | 正式官方账户活动卡片 |
 | `dashboard/src/ui/dashboard/components/OfficialAccountActivityCard.test.jsx` | 新增（340 行，6 测试） | 组件测试 |
@@ -54,23 +56,24 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `docs/design/TT-OAI-V1/README.md` | 修改 (+9) | W06 归档索引与隔离边界 |
 | `docs/design/TT-OAI-V1/W06/` | 新增（15 份 MD + 4 证据文件） | 14 份编号文档 + 本联合回执；合成截图与日志 |
 
-精确完整差异以源码冻结提交 `b28cc14b8b213d3a67f5d8cba211dfc30db823e2` 相对集成基线 `2a4a3c29580b952cacf643b740721bc83373c878` 的 `git show --stat` 为准（源码与测试 16 文件，3962 insertions / 68 deletions）；文档归档提交仅新增/修改 `docs/` 下文件与索引。
+精确完整差异以源码冻结提交 `efecfd8dd20ba904649bf36f9b08fa3cb16772c2` 相对集成基线 `2a4a3c29580b952cacf643b740721bc83373c878` 的 `git show --stat` 为准；文档归档提交仅新增/修改 `docs/` 下文件与索引。
 
 ## 3. B01/B02 可靠性补正结论
 
 - **B01**：锁载荷 `official-account-lock/v1` 原子发布；同主机存活 PID 永不过期；死 PID/超时损坏锁可回收；`ledger.lock.reclaim` 守卫串行化多进程回收；`_unlinkIfOwned` 校验 nonce+pid 防误删新锁。测试含 4 子进程 × 12 次真实并发竞争及陈旧锁回收，无双重持锁；临界区异常释放正常。
 - **B02**：安装身份锚 `installation.json` 首写胜出并持久保留；controls 单调 `control_revision` 高者胜出；双损坏 fail-closed（默认停用、保留解绑集合与安装身份）；旧 writer 覆盖抛 `CONTROL_STATE_CONFLICT`；先 controls 后 state，崩溃后高 revision 恢复；孤儿快照可重建 head；旧 W05-R1 文件升级迁移保留身份、解绑、停用与快照并兼容回退。
-- 未发现需要以反证豁免的缺陷；全部补正均通过新增测试与既有回归验证。
+- **CI 安全加固**：scope key 仅允许 `^[A-Za-z0-9_-]{1,128}$` 且拒绝 `__proto__/constructor/prototype`；unbind/rebind map 更新通过 `Object.entries/Object.fromEntries`，本地 API 同步返回 400；非法 key 不改变 controls/state。
+- 未发现需要以反证豁免的缺陷；全部补正均通过新增测试、82 项专项与远端双平台 CI 验证。
 
 ## 4. 测试与门禁回执
 
-- 官方账户专项：8 个测试文件 **65/65 通过**（`official-account-all-tests.log`）。
+- 官方账户专项：9 个测试文件 **82/82 通过**（`official-account-all-tests-final.log`，`# fail 0`、`# cancelled 0`；含 W06 reliability 13、service 11、isolation 2 与既有 `official-account-client` 16 等）。
 - 新增 Dashboard 卡片测试：**6/6 通过**（`dashboard-tests-full.log` 第 815 行；定向复跑 4 文件 42 passed / 2 个既有无关失败，卡片 6 项全部通过）。
-- 快速门禁：`npm run validate:fast` **11 项通过**（`validate-fast-final.log`）；`validate:dist`、`check:edge-generated`、`check:migrations-generated`、`validate:docs` 通过。
+- 快速门禁：`npm run validate:fast` **11 项通过**（`validate-fast-final.log`）；`validate:dist`、`check:edge-generated`、`check:migrations-generated`、`validate:docs`、`validate:readme` 通过。
 - Dashboard：`typecheck` pass、`lint` pass、`build` pass（`dashboard-typecheck.log` / `dashboard-lint.log` / `dashboard-build.log`）。
-- 全量 Dashboard Vitest：1565 passed / 3 failed / 1568 total，另有 175 个 `tinypool` worker 初始化错误；3 个失败均为既有无关测试，原因记录为共享 Windows 主机资源压力导致超时/worker 初始化失败，未修改任何既有测试。
-- 全量 Node 回归（官方 `npm run test:all`，`TT_TEST_CONCURRENCY=4`、`TT_TEST_TIMEOUT_MS=300000`）：已完整执行 3224.2s，TAP 计数 5437 tests / 5348 pass / 6 fail / 31 cancelled / 52 skipped；`check-test-baseline` 因 31 项 cancelled 判定 `Incomplete TAP`，退出码 1。全部 W06 新增 25 项 Node 测试在本次全量运行中通过；失败均为既有无关测试受共享主机负载（30/300 秒超时）、Windows 沙箱符号链接 `EBADF` 与负载敏感事件循环竞态影响；失败文件定向复跑见 `09-W06-回归门禁与CI报告.md` 与仓库外 `full-test-all-failed-files-rerun.log`。未修改任何既有测试或生产统计逻辑规避。
-- 远端 CI / CodeQL：Draft PR 推送后由 GitHub Actions 在 Ubuntu/Windows 运行；本回执在获得远端结果前不宣称远端检查通过。
+- 本机全量 Dashboard Vitest：1565 passed / 3 failed / 1568 total，另有 175 个 `tinypool` worker 初始化错误；3 个失败均为既有无关测试，原因为共享 Windows 主机资源压力；远端 `Dashboard build, Vitest & gates` pass。
+- 本机全量 Node 回归（官方 `npm run test:all`，`TT_TEST_CONCURRENCY=4`、`TT_TEST_TIMEOUT_MS=300000`）：完整执行 3224.2s，5437 tests / 5348 pass / 6 fail / 31 cancelled / 52 skipped；`check-test-baseline` 因 31 项 cancelled 判定 `Incomplete TAP`。失败均为既有无关测试受共享主机负载（30/300 秒超时）、Windows 沙箱符号链接 `EBADF` 影响；W06 25 项新增 Node 测试当时全部通过（补正后 reliability 增至 13）。失败文件定向复跑记录在 `full-test-all-failed-files-rerun.log`：7 个文件通过、2 个符号链接环境失败、2 个高负载超时仍未过；**远端 CI Windows Node suite (1/2)(2/2) 与 Ubuntu Node suite (1/2)(2/2) 全量通过（CI run `49919300206`）**。
+- **远端 CI / CodeQL**：首轮发现 3 个 CodeQL high 告警（2 处远程属性注入、1 处测试文件系统竞态）及 1 个 Ubuntu 路径分隔符测试失败，已由补正提交 `efecfd8dd` 全部修复；最终 CI run `49919300206` 全部通过（Dashboard build/Vitest/gates、Ubuntu Node 1/2 & 2/2、Windows Node 1/2 & 2/2、Windows package & .NET、CI Admission Summary；Docs & fact gates 与 Windows bundled Node suite 按工作流配置 skipped），CodeQL run `49919300317` 通过（Analyze + CodeQL check）。
 
 ## 5. 真实平台运行与浏览器验收回执
 
@@ -82,15 +85,16 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 ## 6. 安全、隐私与生产保护
 
 - 官方账户服务默认 `defaultEnabled: false`，未授权不采集；仅 `serve.js` 创建，引用面测试证明不被安装、打包、同步 CLI 或后台进程意外启用。
-- GET/HEAD 仅回环地址且拒绝 cross-site；POST 变更需要本地认证 token + Origin；工作空间 key 长度校验；无服务返回 501。
+- GET/HEAD 仅回环地址且拒绝 cross-site；POST 变更需要本地认证 token + Origin；工作空间 key 安全白名单校验；无服务返回 501。
 - 新模块不引用现有队列/统计/费用/成就/排行榜；隔离测试证明同步官方合成数据前后现有 usage-summary 深度相等、`queue.jsonl` 未创建或修改。
 - 真实个人数据、原始身份字段、真实统计与真实截图全部位于仓库外；Git 与归档文档仅有合成 fixture 与脱敏描述；未触碰生产 EmbeddedServer PID 17308、主检出用户未提交 `AGENTS.md` 或其他 Agent worktree。
+- GitHub CodeQL 最终通过；首轮 3 个 high 告警已修复并复验清零。
 
 ## 7. W01-C、剩余风险与 ENV
 
-- 剩余 ENV：真实新一轮 `account/read`（官方客户端 workspace routing 超时）、官方个人资料页对照、统计时区/日桶出现时间/刷新延迟、真实历史修订样本、Work/Dot/子代理/纯云任务覆盖、Business 认证与成员隔离、macOS 实机、远端 GitHub Actions/CodeQL、完整安装包实机回退。
+- 剩余 ENV：真实新一轮 `account/read`（官方客户端 workspace routing 超时）、官方个人资料页对照、统计时区/日桶出现时间/刷新延迟、真实历史修订样本、Work/Dot/子代理/纯云任务覆盖、Business 认证与成员隔离、macOS 实机、完整安装包交互式实机回退。本机全量测试环境限制已由远端双平台 CI 覆盖；Draft PR 的 `Docs & fact gates`/`Windows bundled Node suite` 为工作流配置 skipped。
 - 站主一次性配合事项见 `14-W01-C剩余实证进展与站主配合清单.md`：最高优先级为正常重启 Codex Desktop/CLI 恢复官方本地连接后告知，以便完成一次真实实时同步复测；其余可选。
-- 发布候选建议：本分支作为 Draft PR 集成候选提交总控独立审查；在远端 CI/CodeQL 结果确认、真实实时同步复测完成及总控审查通过前，不合并 `main`、不发布。
+- 发布候选建议：本分支作为 Draft PR #35 集成候选提交总控独立审查；在真实实时同步复测完成及总控审查通过前，不合并 `main`、不发布。
 
 ## 8. 证据索引与 SHA256
 
@@ -99,18 +103,18 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | 文档 | SHA256 |
 | --- | --- |
 | `01-W06-A基线核验与依赖恢复报告.md` | `02a8cdbe7945ceece076ba1d1ae2e112de1f4211c523334fc85988d8a1491e2d` |
-| `02-W06-B01-B02可靠性补正与测试证据.md` | `ca9361a43226f3f04fc626e7f75d0388324df2a748b5dcc2adc00c12d058d0a7` |
-| `03-W06-C正式同步服务与本地API接入.md` | `9069f222af96aed4ddb16a654f6736b60ec5198a54c538955bfe94fd6e67df83` |
+| `02-W06-B01-B02可靠性补正与测试证据.md` | `46d75edb1726782e8847b75a7e42541b3f261736829230f9a18fce025b6b038c` |
+| `03-W06-C正式同步服务与本地API接入.md` | `4f6812c79016847b5a877066e82898d93536a1a5b31f40b3ad8d84e5bf19e779` |
 | `04-W06-D正式Dashboard界面与真实浏览器验收.md` | `e6f9611ecd836d4847477a27e10f5f20496bcada7cba3fa2f79bf14ba1f72800` |
 | `05-W06-E账户与多设备治理边界.md` | `dfc37e988f43a8a61aeb380edbca589ffa238cda7505a563e8f270c34d46eff9` |
 | `06-W06-F现有统计保护与行为等价验证.md` | `103a75a71755460954ba5f3df6c5f23f7b528b9ee826513e56308341e708922b` |
 | `07-W06-真实平台运行回执与ENV说明.md` | `a98dde439fbcfa15528135a1f139a839e00cae3316deca8524eedfa887fc98f3` |
-| `08-W06-测试报告与覆盖矩阵.md` | `60a2eadaa059eaed7e6cb2e5a40fbbdb1733a99265058d4d6508fdc558e3b02d` |
-| `09-W06-回归门禁与CI报告.md` | `d7d2a3953328c908edac70e929899f44ada5d1ab481b8e5fe792e202dc5e18da` |
-| `10-W06-安全隐私与生产数据保护审查.md` | `e5df4af6aa6f9ed961cfddc9f5b4643ca22b33010c2f96c051e1f1b2c8490c7c` |
-| `11-W06-性能后台资源与进程生命周期报告.md` | `796bcdd3a179089cd0966273c32cf5c0d5c68da70da88142587564f981360f4e` |
+| `08-W06-测试报告与覆盖矩阵.md` | `c6ba78254059de76e072fac132a707bd49081b009cb3a58f62a519fa9fd39033` |
+| `09-W06-回归门禁与CI报告.md` | `6cff8d1ede24989d0df0fdabef7260055d48a291e650844ced678578ec32bd3f` |
+| `10-W06-安全隐私与生产数据保护审查.md` | `979204e2f944df4adb0eb2853f8859c55eea93ab82840e4e2211f3199876252c` |
+| `11-W06-性能后台资源与进程生命周期报告.md` | `6e800425605baa6d46825e60d49c5c5288df8673fabb4d3a93c593a4d6580eb0` |
 | `12-W06-安装升级停用回退验证.md` | `496a86c3d034a70c8d97b9faa7d8d60ead6dff0e9aaab43d64641f8545f0512f` |
-| `13-W06-已知风险剩余ENV与发布候选建议.md` | `699eccbc1419284b5d95e5ef1155570bdcc689a01c9c1074631be70056f58c28` |
+| `13-W06-已知风险剩余ENV与发布候选建议.md` | `d589eef5cd5463783a89e5587dda9f7e7ebca95a5834e6c8d462c7507ebcbdb3` |
 | `14-W01-C剩余实证进展与站主配合清单.md` | `e8ad85d95d4972f2ad6a9775224bea5afefb853273dc35be61e061aa76686ea8` |
 
 ### 8.2 仓库归档合成截图与日志
@@ -122,18 +126,20 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `evidence/dashboard-official-account-expanded.png` | `1ea2fca8c133b387e625b1b32e3968e7105945bf3ea9852868f0fad4d29c409f` |
 | `evidence/dashboard-official-account-full-integer.png` | `8e55c8a31eb61c68301f0b2b1d3b9aa2d329a688fd341e6175cb046ddce0f8fd` |
 
-### 8.3 源码与测试关键文件（冻结提交内）
+### 8.3 源码与测试关键文件（源码冻结提交 `efecfd8dd` 内）
 
 | 文件 | SHA256 |
 | --- | --- |
-| `src/lib/official-account/ledger.js` | `b88d50d674876fabea2f551e380625e97206b5709114340e68a15af46bf94c54` |
+| `src/lib/official-account/ledger.js` | `af77f0c794913c1a930acc5911d4d2f7b0dcb6e553511fa3f440e5f46eea00c0` |
 | `src/lib/official-account/adapter.js` | `5a263e84a8bf14c5e7ca3cef71c498350d96498709b0a82e4affeedf6a8dae8a` |
+| `src/lib/official-account/app-server-client.js` | `d147b25d4e56bf02374126b6cf9514d5c905410fb3d03fe510594f8ea8de673a` |
 | `src/lib/official-account/sync-service.js` | `0ee0aab1050e75e6287aeb32ec3d4ecd0e2f32e0d74a3526fae300f18ad1c569` |
-| `src/lib/local-api.js` | `46570ed32e3f76ff560ad6b52eed07e9c7811b4c7fe6a347aeb1913138b84eb3` |
+| `src/lib/local-api.js` | `d9c4d5b069e6357a256ee00f9730dd17a143e5c8f5667c0814bb3a7da3fe749a` |
 | `src/commands/serve.js` | `7fb7e43ee5956dad32e2f1e8bae452dfd1798e9388c2df59de5e1740ead77f8c` |
-| `test/official-account-w06-reliability.test.js` | `f932ee3b3ccd885c6dcbcb1b7e1715aa330a5f8454bbdc278c3b0a73ecdf68fb` |
+| `test/official-account-w06-reliability.test.js` | `9d4972cd8502758a84c1f50354a984d5b84fca09c6a4534869e35351a4da1db4` |
 | `test/official-account-w06-service.test.js` | `c2569f6d0edc119cc67adfa5215f20ac3d9cdbf4cb79629f0a8fe7bd2a405a5f` |
 | `test/official-account-w06-isolation.test.js` | `430cce6eb3e74681e9e3be83016448c96cb3250aef67faba70ad059e712ea2a7` |
+| `test/official-account-client.test.js` | `782e965e43c10f06998668e954eea78069cc368e008e43d17becabb60b7a32c6` |
 | `dashboard/src/lib/official-account-api.ts` | `949650852d82ae845e5641c0a30df9f49a1f8625f4979a24a0379fae32c5ed7d` |
 | `dashboard/src/ui/dashboard/components/OfficialAccountActivityCard.jsx` | `e24d3ca64b8b19e32083458e04dc063bd202dd57896cf62e085191e8a09cd431` |
 | `dashboard/src/ui/dashboard/components/OfficialAccountActivityCard.test.jsx` | `b38ea6393a6c2b2fcf7c8d608bc1717a0a18cc7c58814f589058f4a90bc63191` |
@@ -151,8 +157,8 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `TT-OAI-V1-W06/w06-real-platform-diagnostic.json` | 官方协议只读诊断脱敏记录 |
 | `TT-OAI-V1-W06/real-display-home/` | 真实个人 Plus 隔离展示数据（含真实统计，禁止提交） |
 | `TT-OAI-V1-W06/evidence/w06-real-ui-*.png` | 真实数据 Dashboard 截图（禁止提交） |
-| `TT-OAI-V1-W06/evidence/*.log` | 完整测试与门禁原始日志 |
-| 仓库外最终 SHA256 清单 | 由收尾脚本计算，含真实数据哈希但不进入 Git |
+| `TT-OAI-V1-W06/evidence/*.log`、`full-test-all-failures.txt`、`full-test-all-failed-files-rerun.log` | 完整测试与门禁原始日志 |
+| `TT-OAI-V1-W06/W06-final-receipt.json` | 仓库外最终冻结回执与 SHA256 清单（含最终 HEAD、PR、源码/文档/证据哈希） |
 
 ## 9. 纪律声明
 
