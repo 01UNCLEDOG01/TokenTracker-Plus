@@ -218,6 +218,16 @@ async function cmdServe(argv) {
   }
 
   // 3. Create handler
+  let officialAccountService = null;
+  try {
+    const { OfficialAccountSyncService } = require("../lib/official-account/sync-service");
+    officialAccountService = new OfficialAccountSyncService({
+      dataDir: path.join(trackerDir, "official-account"),
+    });
+  } catch (e) {
+    process.stdout.write(`Official account service unavailable: ${e?.message || e}\n`);
+    officialAccountService = null;
+  }
   const handleApi = createLocalApiHandler({
     queuePath,
     // Snapshot the package version at process start. If this installation is
@@ -225,6 +235,7 @@ async function cmdServe(argv) {
     // keeps reporting its old runtime version instead of reading the new
     // package.json from disk.
     serverVersion: CURRENT_PACKAGE_VERSION,
+    officialAccountService,
   });
   markStartupStage("api-handler-ready");
 
@@ -381,6 +392,17 @@ async function cmdServe(argv) {
       process.stdout.write(`Background local sync warning: ${e?.message || e}\n`),
   });
 
+  // Official OpenAI account activity sync: dormant until the user explicitly
+  // enables it; when enabled it schedules bounded, low-frequency read-only
+  // App Server calls with single-flight and backoff.
+  if (officialAccountService) {
+    try {
+      officialAccountService.start();
+    } catch (e) {
+      process.stdout.write(`Official account sync start warning: ${e?.message || e}\n`);
+    }
+  }
+
   // Experimental native-desktop collector for Codex Work tasks that run on
   // this machine without writing a rollout log. It is opt-in for CLI users and
   // enabled by the Windows shell; all observations stay in the local tracker
@@ -426,6 +448,9 @@ async function cmdServe(argv) {
     process.stdout.write("\nShutting down...\n");
     codexLocalWorkWatcher?.stop();
     nativeBackgroundSync?.stop();
+    if (officialAccountService) {
+      try { void officialAccountService.shutdown(); } catch (_) {}
+    }
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000);
   };

@@ -162,8 +162,16 @@ class OfficialAccountAdapter {
       });
     } catch (err) {
       const error = this._redactedError(err);
-      if (error.category === ERROR_CATEGORIES.STALE_GENERATION) {
-        return { ok: false, discarded: true, error, generationAtStart: generation, generationNow: this._generation };
+      if (error.category === ERROR_CATEGORIES.STALE_GENERATION || this._generation !== generation) {
+        return {
+          ok: false,
+          discarded: true,
+          error: error.category === ERROR_CATEGORIES.STALE_GENERATION
+            ? error
+            : { category: ERROR_CATEGORIES.STALE_GENERATION },
+          generationAtStart: generation,
+          generationNow: this._generation
+        };
       }
       this.ledger.markAttempt({ ok: false, errorCategory: error.category, at: this.now() });
       return { ok: false, error, metadata: { attempts: attemptCount, clientKind: selected.kind, clientVersion: selected.version } };
@@ -328,6 +336,16 @@ class OfficialAccountAdapter {
       };
     } catch (err) {
       const error = this._redactedError(err);
+      if (this._generation !== generation) {
+        return {
+          ok: false,
+          discarded: true,
+          error: { category: ERROR_CATEGORIES.STALE_GENERATION },
+          generationAtStart: generation,
+          generationNow: this._generation,
+          metadata: { attempts: attemptCount, clientKind: selected.kind, clientVersion: selected.version }
+        };
+      }
       this.ledger.markAttempt({ ok: false, errorCategory: error.category, at: this.now() });
       if (error.category === ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED) {
         return {

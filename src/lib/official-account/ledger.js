@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { OfficialAccountError, ERROR_CATEGORIES } = require('./errors');
@@ -15,6 +16,8 @@ const {
 
 const LEDGER_SCHEMA_VERSION = 'official-account-ledger/v2';
 const CONTROL_SCHEMA_VERSION = 'official-account-controls/v1';
+const INSTALLATION_SCHEMA_VERSION = 'official-account-installation/v1';
+const LOCK_SCHEMA_VERSION = 'official-account-lock/v1';
 const DEFAULT_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000;
 // R04: client clock is only a weak ordering hint. Tightened from 5 minutes to
 // 1 second so a modestly fast client clock is flagged as suspect rather than
@@ -84,10 +87,17 @@ class OfficialAccountLedger {
     this.quarantineDir = path.join(this.dataDir, 'quarantine');
     this.stateFile = path.join(this.dataDir, 'state.json');
     this.controlsFile = path.join(this.dataDir, 'controls.json');
+    this.installationFile = path.join(this.dataDir, 'installation.json');
     this.lockFile = path.join(this.dataDir, 'ledger.lock');
+    this.reclaimLockFile = path.join(this.dataDir, 'ledger.lock.reclaim');
     this.now = options.now || (() => new Date());
     this.atomicWriteJson = options.atomicWriteJson || writeJsonAtomicSync;
+    this.lockStaleMs = Number.isFinite(options.lockStaleMs) ? options.lockStaleMs : LOCK_STALE_MS;
+    this.lockWaitMs = Number.isFinite(options.lockWaitMs) ? options.lockWaitMs : LOCK_WAIT_MS;
+    this.defaultEnabled = options.defaultEnabled !== false;
     this._lockDepth = 0;
+    this._lockNonce = null;
+    this._lockHostname = os.hostname();
     this.ensureDirectories();
   }
 
@@ -118,21 +128,82 @@ class OfficialAccountLedger {
     }
   }
 
-  _acquireLock() {
-    fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    for (;;) {
-      try {
-        const fd = fs.openSync(this.lockFile, 'wx', 0o600);
+  _createExclusiveLockFile(filePath, payload) {
+    const contents = `${JSON.stringify(payload)}\n`;
+    const tmp = `${filePath}.tmp.${process.pid}.${payload.nonce}`;
+    let tmpCreated = false;
+    try {
+      fs.writeFileSync(tmp, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      tmpCreated = true;
+      // Hard-link creation is atomic and fail-if-exists, so the published lock
+      // file always contains the complete ownership payload. A contender that
+      // observes the file can immediately trust the PID/nonce fields.
+      fs.linkSync(tmp, filePath);
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EXDEV' || err.code === 'ENOSYS' || err.code === 'EOPNOTSUPP')) {
+        // Fallback for filesystems without hard links: wx is still exclusive.
+        const fd = fs.openSync(filePath, 'wx', 0o600);
         try {
-          fs.writeFileSync(fd, JSON.stringify({
-            pid: process.pid,
-            createdAt: new Date().toISOString(),
-            nonce: crypto.randomUUID()
-          }));
+          fs.writeFileSync(fd, contents, 'utf8');
         } finally {
           fs.closeSync(fd);
         }
+        return;
+      }
+      throw err;
+    } finally {
+      if (tmpCreated) {
+        try { fs.unlinkSync(tmp); } catch (_) {}
+      }
+    }
+  }
+
+  _buildLockPayload(nonce) {
+    return {
+      schema_version: LOCK_SCHEMA_VERSION,
+      pid: process.pid,
+      hostname: this._lockHostname,
+      createdAt: nowIso(this.now()),
+      nonce
+    };
+  }
+
+  _readLockPayload(filePath) {
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      if (!raw || !raw.trim()) return { parsed: null, corrupt: true };
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { parsed: null, corrupt: true };
+      }
+      return { parsed, corrupt: false };
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return { missing: true, parsed: null, corrupt: false };
+      return { parsed: null, corrupt: true };
+    }
+  }
+
+  _unlinkIfOwned(filePath, nonce) {
+    const info = this._readLockPayload(filePath);
+    if (info.missing || !info.parsed) return false;
+    if (info.parsed.nonce !== nonce || info.parsed.pid !== process.pid) return false;
+    try {
+      fs.unlinkSync(filePath);
+      return true;
+    } catch (err) {
+      return Boolean(err && err.code === 'ENOENT');
+    }
+  }
+
+  _acquireLock() {
+    fs.mkdirSync(this.dataDir, { recursive: true, mode: 0o700 });
+    const deadline = Date.now() + this.lockWaitMs;
+    const nonce = crypto.randomUUID();
+    const payload = this._buildLockPayload(nonce);
+    for (;;) {
+      try {
+        this._createExclusiveLockFile(this.lockFile, payload);
+        this._lockNonce = nonce;
         return;
       } catch (err) {
         if (!err || err.code !== 'EEXIST') {
@@ -141,7 +212,7 @@ class OfficialAccountLedger {
           });
         }
         if (this._isLockStale()) {
-          try { fs.unlinkSync(this.lockFile); } catch (_) {}
+          this._reclaimStaleLock();
           continue;
         }
         if (Date.now() > deadline) {
@@ -154,39 +225,103 @@ class OfficialAccountLedger {
     }
   }
 
-  _releaseLock() {
-    try { fs.unlinkSync(this.lockFile); } catch (_) {}
+  _reclaimStaleLock() {
+    // Serialize stale-lock reclamation with a short-lived guard so two
+    // contenders cannot both decide the same old lock is stale and both unlink
+    // a freshly acquired lock in sequence.
+    const guardNonce = crypto.randomUUID();
+    try {
+      this._createExclusiveLockFile(this.reclaimLockFile, this._buildLockPayload(guardNonce));
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        if (this._isLockStale(this.reclaimLockFile)) {
+          const guardInfo = this._readLockPayload(this.reclaimLockFile);
+          if (!guardInfo.parsed || this._isLockStale(this.reclaimLockFile)) {
+            try { fs.unlinkSync(this.reclaimLockFile); } catch (_) {}
+          }
+        }
+        return false;
+      }
+      return false;
+    }
+    try {
+      // Revalidate under the reclaim guard: another process may already have
+      // replaced the stale lock with a live one.
+      if (!this._isLockStale()) return false;
+      try {
+        fs.unlinkSync(this.lockFile);
+      } catch (err) {
+        if (!(err && err.code === 'ENOENT')) return false;
+      }
+      return true;
+    } finally {
+      this._unlinkIfOwned(this.reclaimLockFile, guardNonce);
+    }
   }
 
-  _isLockStale() {
+  _releaseLock() {
+    const nonce = this._lockNonce;
+    this._lockNonce = null;
+    if (!nonce) return;
+    // Ownership-checked release: if this process somehow lost ownership (for
+    // example after an OS-level pause or manual recovery), never delete a
+    // different process's newer lock.
+    this._unlinkIfOwned(this.lockFile, nonce);
+  }
+
+  _isLockStale(filePath = this.lockFile) {
     let stat;
     try {
-      stat = fs.statSync(this.lockFile);
+      stat = fs.statSync(filePath);
     } catch (_) {
       return false;
     }
-    if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) return true;
-    try {
-      const raw = fs.readFileSync(this.lockFile, 'utf8');
-      if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      if (parsed && Number.isInteger(parsed.pid) && !isPidAlive(parsed.pid)) return true;
-    } catch (_) {
-      // Partially written lock: only reclaim if old enough (handled above).
+    const ageMs = Date.now() - stat.mtimeMs;
+    const info = this._readLockPayload(filePath);
+    if (info.missing) return false;
+    if (info.corrupt || !info.parsed) {
+      // Never treat a partially-written/corrupt lock as stale instantly; a
+      // live creator may still be finishing the write on filesystems without
+      // hard links.
+      return ageMs > this.lockStaleMs;
     }
-    return false;
+    const payload = info.parsed;
+    if (Number.isInteger(payload.pid) && payload.pid > 0) {
+      const sameHost = !payload.hostname || payload.hostname === this._lockHostname;
+      if (sameHost) {
+        // A live lock holder is never stale merely because it has been running
+        // longer than the stale threshold: stealing its lock would allow two
+        // live processes to mutate the ledger simultaneously.
+        return !isPidAlive(payload.pid);
+      }
+      // Remote-host locks cannot be PID-checked from here; fall back to age.
+      return ageMs > this.lockStaleMs;
+    }
+    return ageMs > this.lockStaleMs;
   }
 
   // ---- Persistence helpers ------------------------------------------------
 
   writeJsonAtomic(filePath, value) {
-    try {
-      this.atomicWriteJson(filePath, value);
-    } catch (err) {
-      if (err instanceof OfficialAccountError) throw err;
-      throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Failed to persist ledger file', {
-        code: err && err.code ? String(err.code) : null
-      });
+    // Windows can transiently reject rename-over-existing (EPERM/EBUSY/EACCES)
+    // when a concurrent reader (dashboard status GET) or indexer has the
+    // target open. Retry briefly; the temp-file + rename itself remains atomic.
+    const maxAttempts = 8;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        this.atomicWriteJson(filePath, value);
+        return;
+      } catch (err) {
+        if (err instanceof OfficialAccountError) throw err;
+        const transient = err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES');
+        if (transient && attempt < maxAttempts - 1) {
+          sleepSync(15 * (attempt + 1));
+          continue;
+        }
+        throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Failed to persist ledger file', {
+          code: err && err.code ? String(err.code) : null
+        });
+      }
     }
   }
 
@@ -218,12 +353,13 @@ class OfficialAccountLedger {
     }
   }
 
-  defaultState() {
+  defaultState(localInstallationId) {
     return {
       schema_version: LEDGER_SCHEMA_VERSION,
-      local_installation_id: crypto.randomUUID(),
+      local_installation_id: localInstallationId || crypto.randomUUID(),
+      control_revision: 0,
       sequence: 0,
-      enabled: true,
+      enabled: this.defaultEnabled,
       active_workspace_scope_key: null,
       unbound_workspaces: {},
       last_attempt_at: null,
@@ -237,64 +373,192 @@ class OfficialAccountLedger {
   controlsFromState(state) {
     return {
       schema_version: CONTROL_SCHEMA_VERSION,
+      control_revision: Number.isInteger(state.control_revision) && state.control_revision >= 0
+        ? state.control_revision
+        : 0,
       local_installation_id: state.local_installation_id,
       enabled: Boolean(state.enabled),
+      active_workspace_scope_key: state.active_workspace_scope_key || null,
       unbound_workspaces: { ...(state.unbound_workspaces || {}) },
       updated_at: nowIso(this.now())
     };
   }
 
+  _controlRevisionOf(value) {
+    return value && Number.isInteger(value.control_revision) && value.control_revision >= 0
+      ? value.control_revision
+      : 0;
+  }
+
+  _isValidControls(value) {
+    return Boolean(
+      value &&
+      typeof value === 'object' &&
+      value.schema_version === CONTROL_SCHEMA_VERSION &&
+      typeof value.enabled === 'boolean' &&
+      typeof value.local_installation_id === 'string' &&
+      value.local_installation_id.length > 0 &&
+      value.unbound_workspaces &&
+      typeof value.unbound_workspaces === 'object' &&
+      !Array.isArray(value.unbound_workspaces)
+    );
+  }
+
+  _readInstallationIdFromFile() {
+    if (!fs.existsSync(this.installationFile)) return null;
+    const parsed = this.readJsonQuarantineOnError(this.installationFile, 'installation');
+    if (parsed && typeof parsed === 'object' && typeof parsed.local_installation_id === 'string' && parsed.local_installation_id.length > 0) {
+      return parsed.local_installation_id;
+    }
+    return null;
+  }
+
+  _ensureInstallationFile(fallbackId) {
+    const existing = this._readInstallationIdFromFile();
+    if (existing) return existing;
+    const id = typeof fallbackId === 'string' && fallbackId.length > 0 ? fallbackId : crypto.randomUUID();
+    const payload = {
+      schema_version: INSTALLATION_SCHEMA_VERSION,
+      local_installation_id: id,
+      created_at: nowIso(this.now())
+    };
+    const contents = `${JSON.stringify(payload, null, 2)}\n`;
+    const tmp = `${this.installationFile}.tmp.${process.pid}.${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(tmp, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      // First-writer-wins: an installation identity is never silently replaced.
+      fs.linkSync(tmp, this.installationFile);
+      return id;
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EXDEV' || err.code === 'ENOSYS' || err.code === 'EOPNOTSUPP')) {
+        try {
+          const fd = fs.openSync(this.installationFile, 'wx', 0o600);
+          try { fs.writeFileSync(fd, contents, 'utf8'); } finally { fs.closeSync(fd); }
+          return id;
+        } catch (fallbackErr) {
+          if (fallbackErr && fallbackErr.code === 'EEXIST') {
+            return this._readInstallationIdFromFile() || id;
+          }
+          // Keep the in-memory id stable even if an unwritable installation
+          // file prevents persisting the anchor.
+          return id;
+        }
+      }
+      if (err && err.code === 'EEXIST') {
+        return this._readInstallationIdFromFile() || id;
+      }
+      // On filesystems where hard links are unavailable, fall back to atomic
+      // exclusive write.
+      try {
+        fs.writeFileSync(this.installationFile, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+        return id;
+      } catch (fallbackErr) {
+        if (fallbackErr && fallbackErr.code === 'EEXIST') {
+          return this._readInstallationIdFromFile() || id;
+        }
+        return id;
+      }
+    } finally {
+      try { fs.unlinkSync(tmp); } catch (_) {}
+    }
+  }
+
+  _readParsedFileRaw(filePath, label) {
+    if (!fs.existsSync(filePath)) return { existed: false, parsed: null };
+    return { existed: true, parsed: this.readJsonQuarantineOnError(filePath, label) };
+  }
+
   loadState() {
-    const stateExisted = fs.existsSync(this.stateFile);
-    const controlsExisted = fs.existsSync(this.controlsFile);
-    const parsedState = this.readJsonQuarantineOnError(this.stateFile, 'state');
-    const parsedControls = this.readJsonQuarantineOnError(this.controlsFile, 'controls');
+    const stateRead = this._readParsedFileRaw(this.stateFile, 'state');
+    const controlsRead = this._readParsedFileRaw(this.controlsFile, 'controls');
+    const stateExisted = stateRead.existed;
+    const controlsExisted = controlsRead.existed;
+    const parsedState = stateRead.parsed;
+    const parsedControls = controlsRead.parsed;
     const stateValid = Boolean(
       parsedState &&
       typeof parsedState === 'object' &&
       parsedState.schema_version === LEDGER_SCHEMA_VERSION
     );
-    const controlsValid = Boolean(
-      parsedControls &&
-      typeof parsedControls === 'object' &&
-      parsedControls.schema_version === CONTROL_SCHEMA_VERSION
-    );
+    const controlsValid = this._isValidControls(parsedControls);
+
+    // Installation identity is anchored separately so corrupting or losing
+    // either control/state file cannot silently change the local ledger scope.
+    const anchorId = this._readInstallationIdFromFile();
+    const fallbackId = (stateValid && typeof parsedState.local_installation_id === 'string' && parsedState.local_installation_id)
+      || (controlsValid && parsedControls.local_installation_id)
+      || null;
+    const installationId = this._ensureInstallationFile(anchorId || fallbackId || undefined);
+
     const state = stateValid
       ? {
           ...parsedState,
+          local_installation_id: installationId,
           unbound_workspaces: parsedState.unbound_workspaces && typeof parsedState.unbound_workspaces === 'object'
             ? { ...parsedState.unbound_workspaces }
             : {},
           corrupt_recoveries: Array.isArray(parsedState.corrupt_recoveries) ? parsedState.corrupt_recoveries : []
         }
-      : this.defaultState();
+      : this.defaultState(installationId);
+    state.local_installation_id = installationId;
 
-    // Canonical control source preference:
-    //  - valid controls.json is the independent mirror of enabled/unbound controls;
-    //  - otherwise a valid state.json is used as fallback/migration source;
-    //  - if files existed but neither is valid, fail closed (disabled, no unbound loss).
-    const controlSource = controlsValid ? parsedControls : (stateValid ? parsedState : null);
+    // Canonical control source with monotonic revision semantics:
+    //  - both valid: higher control_revision wins; equal revisions prefer the
+    //    controls mirror as the canonical control record;
+    //  - one valid: that file is the recovery source;
+    //  - none valid but files existed: fail closed (disabled, no unbinds lost
+    //    from memory, installation identity still preserved by anchor file).
+    let controlSource = null;
+    if (controlsValid && stateValid) {
+      const controlsRev = this._controlRevisionOf(parsedControls);
+      const stateRev = this._controlRevisionOf(parsedState);
+      controlSource = controlsRev >= stateRev ? parsedControls : parsedState;
+    } else if (controlsValid) {
+      controlSource = parsedControls;
+    } else if (stateValid) {
+      controlSource = parsedState;
+    }
+
     if (controlSource) {
       if (typeof controlSource.enabled === 'boolean') state.enabled = controlSource.enabled;
+      if (typeof controlSource.active_workspace_scope_key === 'string' || controlSource.active_workspace_scope_key === null) {
+        state.active_workspace_scope_key = controlSource.active_workspace_scope_key || null;
+      }
       if (controlSource.unbound_workspaces && typeof controlSource.unbound_workspaces === 'object') {
         state.unbound_workspaces = { ...controlSource.unbound_workspaces };
       }
-      if (typeof controlSource.local_installation_id === 'string' && controlSource.local_installation_id.length > 0) {
-        state.local_installation_id = controlSource.local_installation_id;
-      }
+      state.control_revision = Math.max(
+        controlsValid ? this._controlRevisionOf(parsedControls) : 0,
+        stateValid ? this._controlRevisionOf(parsedState) : 0
+      );
     } else if (stateExisted || controlsExisted) {
       state.enabled = false;
       state.unbound_workspaces = {};
+      state.active_workspace_scope_key = null;
+      state.control_revision = 0;
     }
-    if (typeof state.local_installation_id !== 'string' || state.local_installation_id.length === 0) {
-      state.local_installation_id = crypto.randomUUID();
-    }
-    if (!Number.isInteger(state.sequence) || state.sequence < 0) state.sequence = 0;
+    if (typeof state.sequence !== 'number' || !Number.isInteger(state.sequence) || state.sequence < 0) state.sequence = 0;
+
+    const stateRepairNeeded = Boolean(
+      stateValid &&
+      controlsValid &&
+      this._controlRevisionOf(parsedState) !== this._controlRevisionOf(parsedControls)
+    ) || Boolean(stateValid && this._controlRevisionOf(parsedState) < state.control_revision);
+    const controlsRepairNeeded = Boolean(
+      stateValid && (
+        !controlsValid ||
+        this._controlRevisionOf(parsedControls) !== state.control_revision ||
+        Boolean(parsedControls && parsedControls.enabled !== state.enabled) ||
+        Boolean(parsedControls && parsedControls.local_installation_id !== state.local_installation_id)
+      )
+    );
 
     if (stateValid) {
-      // Keep state's in-memory control values aligned to canonical controls.
-      if (!controlsValid && (controlsExisted || stateExisted)) {
-        this.writeJsonAtomic(this.controlsFile, this.controlsFromState(state));
+      if (stateRepairNeeded) {
+        try { this.writeJsonAtomic(this.stateFile, { ...state, updated_at: nowIso(this.now()) }); } catch (_) {}
+      }
+      if (controlsRepairNeeded) {
+        try { this.writeJsonAtomic(this.controlsFile, this.controlsFromState(state)); } catch (_) {}
       }
       return state;
     }
@@ -318,15 +582,43 @@ class OfficialAccountLedger {
       rebuilt_sequence: maxSeq,
       recovered_from_controls: controlsValid
     });
-    this.writeJsonAtomic(this.stateFile, { ...state, updated_at: nowIso(this.now()) });
-    this.writeJsonAtomic(this.controlsFile, this.controlsFromState(state));
+    try {
+      this.writeJsonAtomic(this.controlsFile, this.controlsFromState(state));
+      this.writeJsonAtomic(this.stateFile, { ...state, updated_at: nowIso(this.now()) });
+    } catch (_) {
+      // Readability/consistency still holds in-memory; a later mutation retries.
+    }
     return state;
   }
 
   saveState(state) {
     state.updated_at = nowIso(this.now());
-    this.writeJsonAtomic(this.stateFile, state);
+    // The installation anchor is authoritative; never allow a stale control
+    // copy to change installation identity.
+    state.local_installation_id = this._ensureInstallationFile(state.local_installation_id || undefined);
+    let diskControls = null;
+    try {
+      if (fs.existsSync(this.controlsFile)) {
+        const raw = fs.readFileSync(this.controlsFile, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (this._isValidControls(parsed)) diskControls = parsed;
+      }
+    } catch (_) {
+      diskControls = null;
+    }
+    const currentRev = this._controlRevisionOf(state);
+    const diskRev = diskControls ? this._controlRevisionOf(diskControls) : -1;
+    if (diskRev > currentRev) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Refusing to overwrite newer control state', {
+        code: 'CONTROL_STATE_CONFLICT'
+      });
+    }
+    state.control_revision = Math.max(currentRev, diskRev) + 1;
+    // Write controls first: if the process crashes or the state write fails,
+    // the higher-revision controls file still wins on recovery and disabled /
+    // unbound state is never resurrected by an older state snapshot.
     this.writeJsonAtomic(this.controlsFile, this.controlsFromState(state));
+    this.writeJsonAtomic(this.stateFile, state);
   }
 
   // ---- Snapshot storage ---------------------------------------------------
@@ -1132,7 +1424,24 @@ class OfficialAccountLedger {
         }
       } catch (_) {}
       const result = [];
+      const state = this.loadState();
+      const unbound = state.unbound_workspaces || {};
       for (const scopeKey of Array.from(scopes).sort()) {
+        if (Object.prototype.hasOwnProperty.call(unbound, scopeKey)) {
+          if (!includeUnbound) continue;
+          const head = this._readHeadUnlocked(scopeKey, { silentRebuild: true });
+          result.push(head && head.unbound_at
+            ? head
+            : {
+                schema_version: LEDGER_SCHEMA_VERSION,
+                workspace_scope_key: scopeKey,
+                current_snapshot_id: head ? head.current_snapshot_id : null,
+                unbound_at: unbound[scopeKey],
+                revision_count: head ? head.revision_count : 0,
+                tombstone_source: 'control_state'
+              });
+          continue;
+        }
         const head = this._readHeadUnlocked(scopeKey, { silentRebuild: true });
         if (!head) continue;
         if (!includeUnbound && head.unbound_at) continue;
@@ -1199,6 +1508,10 @@ class OfficialAccountLedger {
 
   getCurrentView(scopeKey, options = {}) {
     return this._withLock(() => {
+      const state = this.loadState();
+      if (state.unbound_workspaces && Object.prototype.hasOwnProperty.call(state.unbound_workspaces, scopeKey)) {
+        return null;
+      }
       const head = this._readHeadUnlocked(scopeKey);
       if (!head || head.unbound_at) return null;
       const snapshot = this.readSnapshotById(scopeKey, head.current_snapshot_id);
@@ -1207,7 +1520,6 @@ class OfficialAccountLedger {
       const threshold = options.staleThresholdMs ?? DEFAULT_STALE_THRESHOLD_MS;
       const lastSuccessMs = parseIsoMs(head.last_success_at);
       const stale = lastSuccessMs === null ? true : nowMs - lastSuccessMs > threshold;
-      const state = this.loadState();
       return {
         workspaceScopeKey: scopeKey,
         head,
