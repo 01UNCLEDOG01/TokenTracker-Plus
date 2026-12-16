@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
   LOCAL_USAGE_REFRESH_INTERVAL_MS,

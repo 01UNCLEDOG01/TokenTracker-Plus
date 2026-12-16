@@ -81,6 +81,9 @@ export function readCopyRegistry(copyPath = COPY_PATH) {
   return registry;
 }
 
+let cachedCopyKey = null;
+let cachedCopyModule = null;
+
 export function copyRegistryPlugin() {
   return {
     name: "tokentracker-copy-registry",
@@ -90,7 +93,13 @@ export function copyRegistryPlugin() {
     load(id) {
       if (id !== RESOLVED_ID) return null;
       this.addWatchFile(COPY_PATH);
-      return `export default ${JSON.stringify(readCopyRegistry())};`;
+      const stat = fs.statSync(COPY_PATH);
+      const key = `${stat.mtimeMs}:${stat.size}`;
+      if (cachedCopyKey !== key || !cachedCopyModule) {
+        cachedCopyKey = key;
+        cachedCopyModule = `export default ${JSON.stringify(readCopyRegistry())};`;
+      }
+      return cachedCopyModule;
     },
   };
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
 // 形状扫描是全量枚举的重计算：慢机上并发跑会顶到默认超时（2026-11-13），
 // 本文件单独放宽到 120s。
@@ -115,7 +116,14 @@ function debordement(state: StateId, radii: number[], expr: (typeof EXPRESSIONS)
     for (const eye of f.eyes) {
       for (const p of contourDeLOeil(eye)) {
         if (dedans(corps, p.x, p.y)) continue
-        pire = Math.max(pire, Math.min(...corps.map((q) => Math.hypot(q.x - p.x, q.y - p.y))))
+        let minSq = Infinity
+        for (let k = 0; k < corps.length; k++) {
+          const dx = corps[k]!.x - p.x
+          const dy = corps[k]!.y - p.y
+          const dSq = dx * dx + dy * dy
+          if (dSq < minSq) minSq = dSq
+        }
+        pire = Math.max(pire, Math.sqrt(minSq))
       }
     }
   }

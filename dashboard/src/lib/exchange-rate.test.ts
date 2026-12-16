@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { fetchUsdRates, shouldRefetch, EXCHANGE_RATE_TTL_MS } from "./exchange-rate";
 

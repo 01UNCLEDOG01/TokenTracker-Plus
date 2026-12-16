@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { BotEngine } from './engine'
 import { EXPRESSIONS, EXPRESSION_BY_ID, blendExpression } from './expressions'

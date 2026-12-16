@@ -10,28 +10,18 @@
 
 const fs = require('fs');
 const path = require('path');
+const {
+  readBadgeIds,
+  readTitleIds,
+  readLimitProviderIds,
+} = require('./lib/product-facts.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
-// 1. 获取代码实际真值
-const badgeCatalogFile = path.join(ROOT, 'dashboard/src/ui/achievements/badge-catalog.js');
-const badgeContent = fs.readFileSync(badgeCatalogFile, 'utf8');
-const badgeIds = [...badgeContent.matchAll(/id:\s*"([^"]+)"/g)].map(m => m[1]);
-const actualBadgeCount = badgeIds.length;
-
-const titleRegistryFile = path.join(ROOT, 'dashboard/src/ui/achievements/title-registry.js');
-const titleContent = fs.readFileSync(titleRegistryFile, 'utf8');
-const titleIds = [];
-const titleRegex = /{\s*id:\s*"([^"]+)",\s*difficulty:\s*[0-9.]+/g;
-let match;
-while ((match = titleRegex.exec(titleContent)) !== null) {
-  titleIds.push(match[1]);
-}
-const actualTitleCount = titleIds.length;
-const limitsSource = fs.readFileSync(path.join(ROOT, 'dashboard/src/lib/limits-providers.js'), 'utf8');
-const limitsBlock = limitsSource.match(/export const LIMIT_PROVIDER_IDS = \[([\s\S]*?)\];/);
-if (!limitsBlock) throw new Error('LIMIT_PROVIDER_IDS declaration not found');
-const actualLimitCount = [...limitsBlock[1].matchAll(/^\s*"([^"]+)",?$/gm)].length;
+// 1. 获取代码实际真值（统一来源：scripts/lib/product-facts.cjs）
+const actualBadgeCount = readBadgeIds(ROOT).length;
+const actualTitleCount = readTitleIds(ROOT).length;
+const actualLimitCount = readLimitProviderIds(ROOT).length;
 
 console.log(`[README-GATE] Code Truth: ${actualBadgeCount} badges, ${actualTitleCount} titles.`);
 

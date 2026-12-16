@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { QUEUE_REVISION_POLL_MS, startLocalQueueRevisionWatch } from "./local-queue-revision";
 

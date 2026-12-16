@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import { BotEngine } from './engine'
 import { radiusAtAngle } from './shape'

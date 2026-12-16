@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import {
   Gift,
   Search,
@@ -313,14 +313,30 @@ export function PerksPage() {
   // 详情卡/弹窗领取也要看到翻牌特效）。放主组件层——翻页容器按页 key 重建时
   // 组件内定时器会被清掉（教训）。
   const pendingScrollId = useRef(null);
+  const flipTimersRef = useRef(new Set());
+  const keepClaimedTimerRef = useRef(null);
   const [flipKeys, setFlipKeys] = useState({});
   // 绝版卡弹窗：玻璃柜里的卡点击后展示已下线福利的详情（站主 2026-11-12）。
   const [sealedDetail, setSealedDetail] = useState(null);
 
+  useEffect(() => {
+    const timers = flipTimersRef.current;
+    return () => {
+      for (const timerId of timers) window.clearTimeout(timerId);
+      timers.clear();
+      if (keepClaimedTimerRef.current) {
+        window.clearTimeout(keepClaimedTimerRef.current);
+        keepClaimedTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const scheduleFlip = (key, delay) => {
-    window.setTimeout(() => {
+    const timerId = window.setTimeout(() => {
+      flipTimersRef.current.delete(timerId);
       setFlipKeys((current) => ({ ...current, [key]: (current[key] || 0) + 1 }));
     }, delay);
+    flipTimersRef.current.add(timerId);
   };
 
   const toggleClaim = (item, cycle, opts = {}, target = item) => {
@@ -336,7 +352,11 @@ export function PerksPage() {
       // even when the claim itself is stored under an offerId.
       const key = `${item.id}:${cycle}`;
       setKeepClaimedKey(key);
-      window.setTimeout(() => setKeepClaimedKey(null), 1600);
+      if (keepClaimedTimerRef.current) window.clearTimeout(keepClaimedTimerRef.current);
+      keepClaimedTimerRef.current = window.setTimeout(() => {
+        keepClaimedTimerRef.current = null;
+        setKeepClaimedKey(null);
+      }, 1600);
       if (opts.fromModal) {
         // 弹窗路径：关窗即回到卡册视野，350ms 后原地翻牌。
         scheduleFlip(key, 350);
@@ -361,6 +381,35 @@ export function PerksPage() {
     unsavedClaims.current = writePerksClaims(next, claimsOwner) ? null : next;
     pushClaimsToServer(next);
   };
+
+  const toggleClaimRef = useRef(toggleClaim);
+  toggleClaimRef.current = toggleClaim;
+  const adjustClaimDateRef = useRef(adjustClaimDate);
+  adjustClaimDateRef.current = adjustClaimDate;
+
+  const handleCardToggleClaim = useCallback((cardItem, cycle, opts, target) => {
+    toggleClaimRef.current(cardItem, cycle, opts, target);
+  }, []);
+  const handleCardToggleOffer = useCallback((offer, cardItem) => {
+    toggleClaimRef.current(cardItem, offer.claimCycle, {}, perkOfferTarget(offer));
+  }, []);
+  const handleCardAdjustDate = useCallback((cardItem, cycle, date) => {
+    adjustClaimDateRef.current(cardItem, cycle, date);
+  }, []);
+  const aihotSignalsById = useMemo(() => {
+    const map = new Map();
+    for (const row of PERK_PROVIDERS) {
+      map.set(row.id, buildAihotSignal(row, aihotIndex));
+    }
+    return map;
+  }, [aihotIndex]);
+  const localizedById = useMemo(() => {
+    const map = new Map();
+    for (const row of PERK_PROVIDERS) {
+      map.set(row.id, localizePerk(row, locale));
+    }
+    return map;
+  }, [locale]);
 
   // 装机前补录（站主 2026-11-21）：绝版福利在装 TT-plus 之前就领过——标记/撤销
   // 玻璃柜「已收集」状态，不进连击/金额口径；随 perks_claims blob 搭车云同步。
@@ -982,13 +1031,13 @@ export function PerksPage() {
               {filteredItems.map((item) => (
                 <PerkCard
                   key={item.id}
-                  item={localizePerk(item, locale)}
+                  item={localizedById.get(item.id) || localizePerk(item, locale)}
                   claims={claims}
                   claimDay={claimDay}
-                  onToggleClaim={toggleClaim}
-                onToggleOffer={(offer) => toggleClaim(item, offer.claimCycle, {}, perkOfferTarget(offer))}
-                  onAdjustClaimDate={adjustClaimDate}
-                  aihot={buildAihotSignal(item, aihotIndex)}
+                  onToggleClaim={handleCardToggleClaim}
+                  onToggleOffer={handleCardToggleOffer}
+                  onAdjustClaimDate={handleCardAdjustDate}
+                  aihot={aihotSignalsById.get(item.id)}
                 />
               ))}
             </div>

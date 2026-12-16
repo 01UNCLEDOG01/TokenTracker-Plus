@@ -1,7 +1,7 @@
 name: Labeler
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -10,6 +10,9 @@ permissions:
 
 jobs:
   label:
+    # Public repos restrict `pull_request_target` by default (startup_failure).
+    # Run safely on `pull_request` for same-repo PRs where `pull-requests: write` is granted.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v7

@@ -11,31 +11,17 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  readPerksData,
+  readLimitProviderIds,
+  readSupportedToolIds,
+} = require("../scripts/lib/product-facts.cjs");
 
 const ROOT = path.join(__dirname, "..");
 
-function countArrayStrings(source, arrayName) {
-  const start = source.indexOf(`${arrayName} = [`);
-  if (start < 0) throw new Error(`array ${arrayName} not found`);
-  const end = source.indexOf("];", start);
-  const block = source.slice(start, end);
-  return (block.match(/"([^"]+)"/g) || []).length;
-}
-
-function readPerkProviderCount() {
-  const { PERK_PROVIDERS } = require(path.join(ROOT, "dashboard", "src", "data", "perksData.js"));
-  return PERK_PROVIDERS.length;
-}
-
-function readQuotaSourceCount() {
-  const s = fs.readFileSync(path.join(ROOT, "dashboard", "src", "lib", "limits-providers.js"), "utf8");
-  return countArrayStrings(s, "LIMIT_PROVIDER_IDS");
-}
-
-function readToolCount() {
-  const s = fs.readFileSync(path.join(ROOT, "src", "commands", "init.js"), "utf8");
-  return countArrayStrings(s, "SUPPORTED_PROVIDERS");
-}
+const readPerkProviderCount = () => readPerksData(ROOT).providers.length;
+const readQuotaSourceCount = () => readLimitProviderIds(ROOT).length;
+const readToolCount = () => readSupportedToolIds(ROOT).length;
 
 // 每个 README 的计数断言模式（键=文件名）。措辞改了改这里，别绕过门禁。
 const README_PATTERNS = [

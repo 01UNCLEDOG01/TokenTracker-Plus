@@ -20,13 +20,13 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { readPerksData } = require("./lib/product-facts.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 // 默认校验线上数据；传第一个参数可指向 fixture，供 test/perks-data.test.js 反证门禁真的会红。
 const DATA_PATH = process.argv[2]
   ? path.resolve(ROOT, process.argv[2])
   : path.join(ROOT, "dashboard/src/data/perksData.js");
-const DATA_REL = path.relative(ROOT, DATA_PATH).replace(/\\/g, "/");
 const STALE_DAYS = Number(process.env.PERK_STALE_DAYS || 30);
 const OFFER_KINDS = new Set(["free", "trial", "discount", "paid_promotion", "invite", "new_user", "student", "contest"]);
 const OFFER_STATUSES = new Set(["active", "ended", "pending_verification", "paused"]);
@@ -64,30 +64,7 @@ const warnings = [];
 const fail = (msg) => errors.push(msg);
 const warn = (msg) => warnings.push(msg);
 
-const source = fs.readFileSync(DATA_PATH, "utf8");
-
-function parseArray(literalName) {
-  const start = source.indexOf(`export const ${literalName} = [`);
-  if (start < 0) throw new Error(`${literalName} not found in ${DATA_REL}`);
-  const body = source.slice(start + `export const ${literalName} = `.length);
-  let depth = 0;
-  let end = -1;
-  for (let i = 0; i < body.length; i += 1) {
-    if (body[i] === "[") depth += 1;
-    else if (body[i] === "]") {
-      depth -= 1;
-      if (depth === 0) {
-        end = i;
-        break;
-      }
-    }
-  }
-  if (end < 0) throw new Error(`${literalName} is not balanced in ${DATA_REL}`);
-  return JSON.parse(body.slice(0, end + 1));
-}
-
-const categories = parseArray("PERK_CATEGORIES");
-const rows = parseArray("PERK_PROVIDERS");
+const { categories, providers: rows } = readPerksData(ROOT, DATA_PATH);
 
 const CATEGORY_IDS = new Set(categories.map((c) => c.id));
 const BADGE_TYPES = new Set(["success", "amber", "purple", "blue", "rose", "neutral"]);

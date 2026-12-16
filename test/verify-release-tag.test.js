@@ -6,9 +6,13 @@ const { test } = require("node:test");
 const {
   DEFAULT_REQUIRED_CI_JOBS,
   DEFAULT_REQUIRED_CI_STEPS,
+  SHARDED_REQUIRED_CI_JOBS,
+  SHARDED_REQUIRED_CI_STEPS,
   verifyReleaseTag,
   verifyCiSuccessForSha,
+  verifyCiEvidenceWithEquivalentTree,
   parseArgs,
+  runCli,
 } = require("../scripts/verify-release-tag.cjs");
 
 function createFakeGit({
@@ -217,4 +221,173 @@ test("verify-release-tag: parseArgs handles optional --expected-sha, --require-c
   assert.equal(parsed.expectedSha, "abc123");
   assert.equal(parsed.requireCi, true);
   assert.deepEqual(parsed.requiredJobs, ["jobA", "jobB"]);
+});
+
+function buildShardedJobs({ skipBundledShard2 = false } = {}) {
+  return SHARDED_REQUIRED_CI_JOBS.map((name) => ({
+    name,
+    status: "completed",
+    conclusion: skipBundledShard2 && name === "Windows bundled Node suite (2/2)" ? "skipped" : "success",
+    steps: (SHARDED_REQUIRED_CI_STEPS[name] || []).map((stepName) => ({
+      name: stepName,
+      status: "completed",
+      conclusion: "success",
+    })),
+  }));
+}
+
+test("verify-release-tag: verifyCiSuccessForSha validates sharded-v2 CI layout and rejects skipped bundled shard", async () => {
+  const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
+  const ok = await verifyCiSuccessForSha("o/r", sha, {
+    deps: {
+      fetchJson: createFakeFetchJson({
+        runs: [{ id: 10, head_sha: sha, status: "completed", conclusion: "success" }],
+        jobsByRun: { 10: buildShardedJobs() },
+      }),
+    },
+  });
+  assert.equal(ok.layout, "sharded-v2");
+  assert.equal(ok.jobs.length, SHARDED_REQUIRED_CI_JOBS.length);
+
+  await assert.rejects(
+    verifyCiSuccessForSha("o/r", sha, {
+      deps: {
+        fetchJson: createFakeFetchJson({
+          runs: [{ id: 11, head_sha: sha, status: "completed", conclusion: "success" }],
+          jobsByRun: { 11: buildShardedJobs({ skipBundledShard2: true }) },
+        }),
+      },
+    }),
+    /Windows bundled Node suite \(2\/2\):completed\/skipped/,
+  );
+});
+
+test("verify-release-tag: verifyCiEvidenceWithEquivalentTree reuses ancestor full CI only for identical tree or docs-only delta", async () => {
+  const anc = "1111111111111111111111111111111111111111";
+  const headSameTree = "2222222222222222222222222222222222222222";
+  const headDocsDelta = "3333333333333333333333333333333333333333";
+  const headCodeDelta = "4444444444444444444444444444444444444444";
+
+  const runs = [
+    { id: 20, head_sha: anc, status: "completed", conclusion: "success" },
+    { id: 21, head_sha: headDocsDelta, status: "completed", conclusion: "success" },
+  ];
+  const jobsByRun = {
+    20: buildShardedJobs(),
+    21: [
+      { name: "Docs & fact gates", status: "completed", conclusion: "success", steps: [] },
+      { name: "CI Admission Summary", status: "completed", conclusion: "success", steps: [] },
+    ],
+  };
+
+  const fakeGit = (args) => {
+    if (args[0] === "rev-parse" && args[1] === `${anc}^{tree}`) return "tree-aaa";
+    if (args[0] === "rev-parse" && args[1] === `${headSameTree}^{tree}`) return "tree-aaa";
+    if (args[0] === "rev-parse" && args[1] === `${headDocsDelta}^{tree}`) return "tree-bbb";
+    if (args[0] === "rev-parse" && args[1] === `${headCodeDelta}^{tree}`) return "tree-ccc";
+    if (args[0] === "rev-list") return `${args[4]}\n${anc}`;
+    if (args[0] === "diff" && args[2] === `${anc}..${headDocsDelta}`) return "docs/README.md\nCHANGELOG.md";
+    if (args[0] === "diff" && args[2] === `${anc}..${headCodeDelta}`) return "src/index.js\ndocs/README.md";
+    throw new Error(`Unexpected git args: ${args.join(" ")}`);
+  };
+
+  const sameRes = await verifyCiEvidenceWithEquivalentTree({
+    repo: "o/r",
+    targetSha: headSameTree,
+    git: fakeGit,
+    deps: { fetchJson: createFakeFetchJson({ runs, jobsByRun }) },
+  });
+  assert.equal(sameRes.reuseMode, "identical-tree");
+  assert.equal(sameRes.verifiedSha, anc);
+
+  const docsRes = await verifyCiEvidenceWithEquivalentTree({
+    repo: "o/r",
+    targetSha: headDocsDelta,
+    git: fakeGit,
+    deps: { fetchJson: createFakeFetchJson({ runs, jobsByRun }) },
+  });
+  assert.equal(docsRes.reuseMode, "docs-only-delta");
+  assert.equal(docsRes.verifiedSha, anc);
+
+  await assert.rejects(
+    verifyCiEvidenceWithEquivalentTree({
+      repo: "o/r",
+      targetSha: headCodeDelta,
+      git: fakeGit,
+      deps: { fetchJson: createFakeFetchJson({ runs, jobsByRun }) },
+    }),
+    /No passing CI workflow/,
+  );
+});
+
+test("verify-release-tag: parseArgs default options recognize sharded-v2 layout and real CLI rejects non-matching tag HEAD cleanly", async () => {
+  const { execFileSync } = require("node:child_process");
+  const path = require("node:path");
+  const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
+
+  // Verify real CLI orchestration (runCli -> parseArgs -> verifyReleaseTag) recognizes sharded-v2 layout.
+  const verified = await runCli(["--tag", "v1.59.0", "--require-ci", "--repo", "o/r"], {
+    git: createFakeGit({ tagKind: "tag", targetSha: sha, checkoutHead: sha }),
+    fetchJson: createFakeFetchJson({
+      runs: [{ id: 30, head_sha: sha, status: "completed", conclusion: "success" }],
+      jobsByRun: { 30: buildShardedJobs() },
+    }),
+  });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.ci.layout, "sharded-v2");
+
+  // Verify real CLI process entrypoint exits non-zero cleanly (works even without fetched tags in shallow CI).
+  assert.throws(
+    () => execFileSync(process.execPath, [path.resolve(__dirname, "../scripts/verify-release-tag.cjs"), "--tag", "invalid-tag"], { encoding: "utf8", stdio: "pipe" }),
+    /Invalid or missing --tag/,
+  );
+});
+
+test("verify-release-tag: rejects sharded-v2 run if any required Node shard step was skipped", async () => {
+  const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
+  const jobs = buildShardedJobs();
+  const ubuntuShard2 = jobs.find((j) => j.name === "Ubuntu Node suite (2/2)");
+  ubuntuShard2.steps = ubuntuShard2.steps.map((s) =>
+    s.name === "Run Ubuntu Node shard 2/2" ? { ...s, conclusion: "skipped" } : s,
+  );
+
+  await assert.rejects(
+    verifyCiSuccessForSha("o/r", sha, {
+      deps: {
+        fetchJson: createFakeFetchJson({
+          runs: [{ id: 31, head_sha: sha, status: "completed", conclusion: "success" }],
+          jobsByRun: { 31: jobs },
+        }),
+      },
+    }),
+    /Ubuntu Node suite \(2\/2\) -> Run Ubuntu Node shard 2\/2:completed\/skipped/,
+  );
+});
+
+test("verify-release-tag: equivalent tree reuse never masks a known failed CI run on targetSha", async () => {
+  const anc = "1111111111111111111111111111111111111111";
+  const brokenHead = "5555555555555555555555555555555555555555";
+  const runs = [
+    { id: 40, head_sha: anc, status: "completed", conclusion: "success" },
+    { id: 41, head_sha: brokenHead, status: "completed", conclusion: "failure" },
+  ];
+  const jobsByRun = {
+    40: buildShardedJobs(),
+    41: [],
+  };
+  const fakeGit = (args) => {
+    if (args[0] === "rev-parse" && args[1].endsWith("^{tree}")) return "tree-same";
+    if (args[0] === "rev-list") return `${brokenHead}\n${anc}`;
+    return "";
+  };
+
+  await assert.rejects(
+    verifyCiEvidenceWithEquivalentTree({
+      repo: "o/r",
+      targetSha: brokenHead,
+      git: fakeGit,
+      deps: { fetchJson: createFakeFetchJson({ runs, jobsByRun }) },
+    }),
+    /No passing CI workflow/,
+  );
 });

@@ -69,54 +69,74 @@ const PERK_KEY_FACT_RE = new RegExp(
   "g",
 );
 
-/** 把纯文本段里的关键片段包成 <strong>（捕获组分割：奇数下标=命中片段）。 */
-function renderKeyFacts(seg, keyPrefix) {
-  const parts = seg.split(new RegExp(`(${PERK_KEY_FACT_RE.source})`, "g"));
-  if (parts.length === 1) return seg;
-  return parts.map((part, j) => {
-    if (!part) return null;
-    return j % 2 === 1 ? (
-      <strong key={`${keyPrefix}-${j}`} className="font-semibold text-oai-black dark:text-white">
-        {part}
-      </strong>
-    ) : (
-      part
-    );
-  });
+const PERK_KEY_FACT_CAPTURE_RE = new RegExp(`(${PERK_KEY_FACT_RE.source})`, "g");
+const RICH_TEXT_CACHE = new Map();
+const MAX_RICH_TEXT_CACHE = 512;
+const COLLAPSED_DESC_STYLE = {
+  display: "-webkit-box",
+  WebkitLineClamp: 3,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+};
+
+/** 把纯文本段里的关键片段拆成 AST（复用正则并缓存，避免每次重渲染重新切分）。 */
+function parseKeyFactTokens(seg) {
+  const parts = seg.split(PERK_KEY_FACT_CAPTURE_RE);
+  if (parts.length === 1) return [{ bold: false, text: seg }];
+  const tokens = [];
+  for (let j = 0; j < parts.length; j += 1) {
+    const part = parts[j];
+    if (!part) continue;
+    tokens.push({ bold: j % 2 === 1, text: part });
+  }
+  return tokens;
 }
 
-function renderBoldText(text) {
-  if (!text || typeof text !== "string") return text;
-  // Simpler split by bold markdown
-  const segments = text.split(/(\B\*\*[^*]+\*\*|\*\*[^*]+\*\*)/g);
-  return segments.map((seg, i) => {
-    if (seg.startsWith("**") && seg.endsWith("**") && seg.length > 4) {
-      return (
-        <strong key={i} className="font-semibold text-oai-black dark:text-white">
-          {seg.slice(2, -2)}
-        </strong>
-      );
+function parseRichTextTokens(text) {
+  const cached = RICH_TEXT_CACHE.get(text);
+  if (cached) return cached;
+  const result = [];
+  const warnSegments = text.split(/(⚠️\s*第三方中转[^。]*。)/g);
+  for (const seg of warnSegments) {
+    if (!seg) continue;
+    if (seg.startsWith("⚠️")) {
+      result.push({ warn: true, text: seg });
+      continue;
     }
-    return renderKeyFacts(seg, String(i));
-  });
+    const boldSegments = seg.split(/(\B\*\*[^*]+\*\*|\*\*[^*]+\*\*)/g);
+    for (const part of boldSegments) {
+      if (!part) continue;
+      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+        result.push({ bold: true, text: part.slice(2, -2) });
+      } else {
+        result.push(...parseKeyFactTokens(part));
+      }
+    }
+  }
+  if (RICH_TEXT_CACHE.size >= MAX_RICH_TEXT_CACHE) RICH_TEXT_CACHE.clear();
+  RICH_TEXT_CACHE.set(text, result);
+  return result;
 }
 
-// ⚠️ 安全红线句（「第三方中转聚合站/网关：请求经其服务器转发，勿发送密钥/隐私/
-// 敏感代码…」）自动加粗 + 红色（站主 2026-11-14：聚合站安全性无法保证，这句必须
-// 醒目、不能淹没在 tips 文本里）。只认「⚠️ 第三方中转」开头的整句——Qoder 等卡的
-// ⚠️ 可用性告警保持原样，不跟着变色。警告句内部不再解析加粗（红色即全部强调）。
 function renderRichText(text) {
   if (!text || typeof text !== "string") return text;
-  const segments = text.split(/(⚠️\s*第三方中转[^。]*。)/g);
-  return segments.map((seg, i) => {
-    if (seg.startsWith("⚠️")) {
+  const tokens = parseRichTextTokens(text);
+  return tokens.map((token, i) => {
+    if (token.warn) {
       return (
-        <strong key={"warn-" + i} className="font-semibold text-red-600 dark:text-red-400">
-          {seg}
+        <strong key={`warn-${i}`} className="font-semibold text-red-600 dark:text-red-400">
+          {token.text}
         </strong>
       );
     }
-    return renderBoldText(seg);
+    if (token.bold) {
+      return (
+        <strong key={i} className="font-semibold text-oai-black dark:text-white">
+          {token.text}
+        </strong>
+      );
+    }
+    return token.text;
   });
 }
 
@@ -247,16 +267,7 @@ export function PerkCardDescription({ text }) {
       <p
         ref={textRef}
         className="text-xs leading-relaxed text-oai-gray-600 dark:text-oai-gray-300"
-        style={
-          !expanded
-            ? {
-                display: "-webkit-box",
-                WebkitLineClamp: 3,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }
-            : undefined
-        }
+        style={!expanded ? COLLAPSED_DESC_STYLE : undefined}
       >
         {renderRichText(text)}
       </p>
@@ -337,7 +348,7 @@ const OFFER_ELIGIBILITY_LABELS = {
   invite: () => copy("perks.offer.eligibility.invite"),
 };
 
-export function PerkCard({ item, claims, claimDay, onToggleClaim, onToggleOffer, onAdjustClaimDate, aihot }) {
+export const PerkCard = React.memo(function PerkCard({ item, claims, claimDay, onToggleClaim, onToggleOffer, onAdjustClaimDate, aihot }) {
   const locale = getCopyLocale();
   // 活动截止倒计时：自家人工 endsAt 优先，AIHOT 映射 deal 的最早 ends_at 兜底
   // （AIHOT 列表红字「还剩 N 天」同源数据，2026-11-14 联动）。
@@ -610,7 +621,7 @@ export function PerkCard({ item, claims, claimDay, onToggleClaim, onToggleOffer,
                   {claimable ? (
                     <button
                       type="button"
-                      onClick={() => { if (!claimedAt) onToggleOffer?.(offer); }}
+                      onClick={() => { if (!claimedAt) onToggleOffer?.(offer, item); }}
                       disabled={Boolean(claimedAt)}
                       aria-disabled={Boolean(claimedAt)}
                       aria-pressed={Boolean(claimedAt)}
@@ -672,4 +683,4 @@ export function PerkCard({ item, claims, claimDay, onToggleClaim, onToggleOffer,
       </div>
     </div>
   );
-}
+});
