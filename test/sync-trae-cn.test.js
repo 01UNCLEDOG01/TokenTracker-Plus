@@ -487,3 +487,24 @@ test("native background sync collects the local TRAE CN store without cloud opt-
     assert.equal(fetchCalls, 0, "local reads must not transmit the login token");
   });
 });
+
+test("auto TRAE CN network failure stores a fixed diagnostic classification, not response text", async () => {
+  await withTempTraeEnv(async ({ home, traeCnHome }) => {
+    writeTraeCnStorage(traeCnHome);
+    const sentinel = "NETWORK_SENTINEL_9f3b";
+    const markerPath = path.join(home, ".tokentracker", "tracker", "sync.parse-failures.json");
+    await cmdSync(["--auto", "--source=trae-cn"], {
+      traeCnFetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        json: async () => ({ code: sentinel }),
+      }),
+      traeCnNowMs: NOW_MS,
+    });
+    const marker = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    const entry = marker.failures["TRAE CN"];
+    assert.ok(entry && entry.count >= 1, "auto mode records the failure count");
+    assert.equal(entry.last_message, "TRAE CN usage sync failed");
+    assert.equal(JSON.stringify(marker).includes(sentinel), false, "network response text must not reach disk");
+  });
+});
