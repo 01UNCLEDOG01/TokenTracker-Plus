@@ -4,6 +4,9 @@ const fs = require("node:fs/promises");
 const fssync = require("node:fs");
 const {
   BUCKET_SEPARATOR,
+  addTotals,
+  getHourlyBucket,
+  subtractTotals,
   DEFAULT_MODEL,
   bucketKey,
   initTotals,
@@ -82,9 +85,53 @@ async function retractStaleSourceQueueRows(queuePath, source, keepKeys) {
   return lines.length;
 }
 
+function stageProviderBuckets(buckets, isOwnedBucket) {
+  const staged = {};
+  for (const [key, bucket] of Object.entries(buckets || {})) {
+    staged[key] =
+      bucket && typeof bucket === "object" && isOwnedBucket(key, bucket)
+        ? {
+            ...bucket,
+            totals:
+              bucket.totals && typeof bucket.totals === "object"
+                ? { ...bucket.totals }
+                : bucket.totals,
+          }
+        : bucket;
+  }
+  return staged;
+}
+
+function reconcilePassiveUsageEvent({ event, source, messages, hourlyState, touchedBuckets }) {
+  const previous = messages[event.key];
+  const unchanged = previous
+    && previous.model === event.model
+    && previous.bucketStart === event.bucketStart
+    && totalsKey(previous.totals) === totalsKey(event.totals);
+  if (unchanged) return false;
+
+  if (previous?.model && previous?.bucketStart && previous?.totals) {
+    const oldBucket = getHourlyBucket(hourlyState, source, previous.model, previous.bucketStart);
+    subtractTotals(oldBucket.totals, previous.totals);
+    touchedBuckets.add(bucketKey(source, previous.model, previous.bucketStart));
+  }
+  const bucket = getHourlyBucket(hourlyState, source, event.model, event.bucketStart);
+  addTotals(bucket.totals, event.totals);
+  touchedBuckets.add(bucketKey(source, event.model, event.bucketStart));
+  messages[event.key] = {
+    model: event.model,
+    bucketStart: event.bucketStart,
+    totals: event.totals,
+    updatedAt: new Date().toISOString(),
+  };
+  return true;
+}
+
 module.exports = {
   mergeUsagePrecision: mergeGrokUsagePrecision,
   mergeGrokUsagePrecision,
   clearSourceHourlyBuckets,
   retractStaleSourceQueueRows,
+  stageProviderBuckets,
+  reconcilePassiveUsageEvent,
 };

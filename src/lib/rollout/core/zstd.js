@@ -164,9 +164,35 @@ async function decodeDshZstd(
   return Buffer.concat(parts, total);
 }
 
+const MAX_ZED_THREAD_JSON_BYTES = 32 * 1024 * 1024;
+
+async function decodeZedThreadBlob({ dataType, data }) {
+  const type = (dataType || "").trim().toLowerCase();
+  if (type === "json") {
+    if (data.length > MAX_ZED_THREAD_JSON_BYTES) {
+      throw new Error(`json blob exceeds ${MAX_ZED_THREAD_JSON_BYTES} bytes`);
+    }
+    return data.toString("utf8");
+  }
+  if (type === "zstd") {
+    const zlib = require("node:zlib");
+    const out =
+      typeof zlib.zstdDecompressSync === "function"
+        ? zlib.zstdDecompressSync(data)
+        : Buffer.from(await require("@mongodb-js/zstd").decompress(data));
+    if (out.length > MAX_ZED_THREAD_JSON_BYTES) {
+      throw new Error(`decoded zstd blob exceeds ${MAX_ZED_THREAD_JSON_BYTES} bytes`);
+    }
+    return out.toString("utf8");
+  }
+  throw new Error(`unsupported data_type: ${dataType}`);
+}
+
 module.exports = {
   DEFAULT_ZSTD_TEXT_MAX_BYTES,
   inspectDshZstdFrames,
   decodeDshZstdFrame,
   decodeDshZstd,
+  MAX_ZED_THREAD_JSON_BYTES,
+  decodeZedThreadBlob,
 };

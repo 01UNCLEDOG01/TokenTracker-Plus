@@ -11,6 +11,8 @@ const zstdCore = require("../src/lib/rollout/core/zstd");
 const queueCore = require("../src/lib/rollout/core/queue");
 const jsonlScanCore = require("../src/lib/rollout/core/jsonl-scan");
 const piStyleCore = require("../src/lib/rollout/core/pi-style");
+const sqliteCore = require("../src/lib/rollout/core/sqlite");
+const vscodeRootsCore = require("../src/lib/rollout/core/vscode-roots");
 const goose = require("../src/lib/rollout/adapters/goose");
 const reasonix = require("../src/lib/rollout/adapters/reasonix");
 const muse = require("../src/lib/rollout/adapters/muse");
@@ -21,6 +23,16 @@ const droid = require("../src/lib/rollout/adapters/droid");
 const omp = require("../src/lib/rollout/adapters/omp");
 const piFamily = require("../src/lib/rollout/adapters/pi-family");
 const craft = require("../src/lib/rollout/adapters/craft");
+const kilocode = require("../src/lib/rollout/adapters/kilocode");
+const roocode = require("../src/lib/rollout/adapters/roocode");
+const cline = require("../src/lib/rollout/adapters/cline");
+const zed = require("../src/lib/rollout/adapters/zed");
+const lmstudio = require("../src/lib/rollout/adapters/lmstudio");
+const opensquilla = require("../src/lib/rollout/adapters/opensquilla");
+const unsloth = require("../src/lib/rollout/adapters/unsloth");
+const anythingllm = require("../src/lib/rollout/adapters/anythingllm");
+const devin = require("../src/lib/rollout/adapters/devin");
+const gatewayLocal = require("../src/lib/rollout/adapters/gateway-local");
 
 const ROLLOUT_DIR = path.resolve(__dirname, "../src/lib/rollout");
 const ADAPTERS_DIR = path.join(ROLLOUT_DIR, "adapters");
@@ -33,8 +45,11 @@ test("rollout facade preserves all extracted pure helpers, core primitives, and 
     ["toUtcHalfHourStart", shared.toUtcHalfHourStart],
     ["totalsKey", shared.totalsKey],
     ["addTotals", shared.addTotals],
+    ["normalizeLocalStudioTokens", shared.normalizeLocalStudioTokens],
     ["decodeDshZstd", zstdCore.decodeDshZstd],
     ["inspectDshZstdFrames", zstdCore.inspectDshZstdFrames],
+    ["decodeZedThreadBlob", zstdCore.decodeZedThreadBlob],
+    ["resolveKilocodeRoots", vscodeRootsCore.resolveKilocodeRoots],
     ["resolveGooseDbPath", goose.resolveGooseDbPath],
     ["parseGooseModelName", goose.parseGooseModelName],
     ["parseGooseCreatedAt", goose.parseGooseCreatedAt],
@@ -103,6 +118,43 @@ test("rollout facade preserves all extracted pure helpers, core primitives, and 
     ["resolveCraftWorkspaceRoots", craft.resolveCraftWorkspaceRoots],
     ["resolveCraftSessionFiles", craft.resolveCraftSessionFiles],
     ["resolveCraftDefaultModel", craft.resolveCraftDefaultModel],
+    ["resolveKilocodeTaskFiles", kilocode.resolveKilocodeTaskFiles],
+    ["normalizeKilocodeProviderToModel", kilocode.normalizeKilocodeProviderToModel],
+    ["resolveRoocodeTaskFiles", roocode.resolveRoocodeTaskFiles],
+    ["readRoocodeTaskModel", roocode.readRoocodeTaskModel],
+    ["normalizeRoocodeModel", roocode.normalizeRoocodeModel],
+    ["resolveClineSessionsDir", cline.resolveClineSessionsDir],
+    ["resolveClineSessionsDirs", cline.resolveClineSessionsDirs],
+    ["listClineSessionFiles", cline.listClineSessionFiles],
+    ["resolveClineSessionFiles", cline.resolveClineSessionFiles],
+    ["resolveClineSessionFilesWithStatus", cline.resolveClineSessionFilesWithStatus],
+    ["readClineSessionModel", cline.readClineSessionModel],
+    ["normalizeClineModel", cline.normalizeClineModel],
+    ["resolveZedDbPath", zed.resolveZedDbPath],
+    ["extractZedTotals", zed.extractZedTotals],
+    ["sumZedRequestUsage", zed.sumZedRequestUsage],
+    ["readZedUsage", zed.readZedUsage],
+    ["resolveLmstudioHome", lmstudio.resolveLmstudioHome],
+    ["resolveLmstudioLogFiles", lmstudio.resolveLmstudioLogFiles],
+    ["readLmstudioFileRecords", lmstudio.readLmstudioFileRecords],
+    ["resolveOpenSquillaDbPaths", opensquilla.resolveOpenSquillaDbPaths],
+    ["readOpenSquillaUsageRows", opensquilla.readOpenSquillaUsageRows],
+    ["normalizeOpenSquillaUsageRow", opensquilla.normalizeOpenSquillaUsageRow],
+    ["resolveUnslothDbPath", unsloth.resolveUnslothDbPath],
+    ["readUnslothUsageRows", unsloth.readUnslothUsageRows],
+    ["normalizeUnslothUsageRow", unsloth.normalizeUnslothUsageRow],
+    ["resolveAnythingllmDbPath", anythingllm.resolveAnythingllmDbPath],
+    ["parseAnythingllmTimestamp", anythingllm.parseAnythingllmTimestamp],
+    ["readAnythingllmUsageRows", anythingllm.readAnythingllmUsageRows],
+    ["resolveDevinDbPath", devin.resolveDevinDbPath],
+    ["readDevinUsageRows", devin.readDevinUsageRows],
+    ["resolveAgent2ApiDbPath", gatewayLocal.resolveAgent2ApiDbPath],
+    ["readAgent2ApiGatewayRowsForClient", gatewayLocal.readAgent2ApiGatewayRowsForClient],
+    ["resolveMagpieUsageLogPath", gatewayLocal.resolveMagpieUsageLogPath],
+    ["gatewayClientSource", gatewayLocal.gatewayClientSource],
+    ["gatewayCreditTotals", gatewayLocal.gatewayCreditTotals],
+    ["GATEWAY_ATTRIBUTION_REPAIR_KEY", gatewayLocal.GATEWAY_ATTRIBUTION_REPAIR_KEY],
+    ["AGENT2API_CARD_REBUILD_KEY", gatewayLocal.AGENT2API_CARD_REBUILD_KEY],
   ];
 
   for (const [name, expected] of sameRefChecks) {
@@ -124,6 +176,19 @@ test("rollout facade preserves all extracted pure helpers, core primitives, and 
     "parseDeepaiCodeIncremental",
     "parseMinimaxCodeIncremental",
     "parseCraftIncremental",
+    "parseKilocodeIncremental",
+    "parseRoocodeIncremental",
+    "parseClineIncremental",
+    "parseZedIncremental",
+    "parseLmstudioIncremental",
+    "parseOpenSquillaIncremental",
+    "parseUnslothIncremental",
+    "parseAnythingllmIncremental",
+    "parseDevinIncremental",
+    "parseAgent2ApiIncremental",
+    "parseMagpieIncremental",
+    "repairGatewayClientAttribution",
+    "rebuildAgent2ApiCardFromUnknown",
   ]) {
     assert.equal(typeof rollout[fnName], "function", `rollout.${fnName} must remain exported`);
   }
@@ -131,8 +196,11 @@ test("rollout facade preserves all extracted pure helpers, core primitives, and 
   assert.equal(typeof queueCore.clearSourceHourlyBuckets, "function");
   assert.equal(typeof queueCore.retractStaleSourceQueueRows, "function");
   assert.equal(typeof queueCore.mergeUsagePrecision, "function");
+  assert.equal(typeof queueCore.stageProviderBuckets, "function");
+  assert.equal(typeof queueCore.reconcilePassiveUsageEvent, "function");
   assert.equal(typeof jsonlScanCore.scanOmpLikeTranscript, "function");
   assert.equal(typeof piStyleCore.readPiStyleSessionCwd, "function");
+  assert.equal(typeof sqliteCore.sqliteSidecarFingerprint, "function");
 });
 
 test("extracted rollout submodules have zero circular requires or cross-adapter coupling", () => {
@@ -145,7 +213,7 @@ test("extracted rollout submodules have zero circular requires or cross-adapter 
     }
   }
   walk(ROLLOUT_DIR);
-  assert.ok(files.length >= 14, `expected >= 14 rollout submodule files, found ${files.length}`);
+  assert.ok(files.length >= 26, `expected >= 26 rollout submodule files, found ${files.length}`);
 
   for (const file of files) {
     const src = fs.readFileSync(file, "utf8");
@@ -172,10 +240,16 @@ test("rollout facade still exposes core parsers and cross-module exports", () =>
     "parseKiroIncremental",
     "parseHermesIncremental",
     "parseClineIncremental",
+    "parseRoocodeIncremental",
+    "parseKilocodeIncremental",
     "parseZedIncremental",
     "parseLmstudioIncremental",
+    "parseOpenSquillaIncremental",
+    "parseUnslothIncremental",
+    "parseAnythingllmIncremental",
     "parseDevinIncremental",
     "parseAgent2ApiIncremental",
+    "parseMagpieIncremental",
     "parseDroidIncremental",
     "parseCopilotIncremental",
     "parseCopilotSessionStoreIncremental",

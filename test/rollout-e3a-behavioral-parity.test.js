@@ -8,6 +8,8 @@
  *        Batch 1: goose, reasonix, muse, commandcode
  *        Batch 2: dsh, grok-build, droid
  *        Batch 3: omp/omo, pi/deepai-code/minimax-code, craft
+ *        Batch 4: kilocode, roocode, cline, zed, lmstudio, opensquilla,
+ *                 unsloth, anythingllm, devin, agent2api, magpie
  *   2. Isolated frozen baseline dual-run verification:
  *      Materializes the full frozen tree of pre-E3 main
  *      (04769e61740ac8f5b32ecc816784c65fa852b4e8: src/** + package.json)
@@ -43,26 +45,24 @@ const parityStats = {
 };
 
 let cachedBaselineState;
-function getIsolatedPreE3Baseline() {
-  if (cachedBaselineState !== undefined) return cachedBaselineState;
-
+function loadIsolatedBaseline({ sha = PRE_E3_MAIN_SHA, requireBaseline = REQUIRE_BASELINE, recordStats = true } = {}) {
   let baselineAvailable = false;
   try {
     execFileSync(
       "git",
-      ["cat-file", "-e", `${PRE_E3_MAIN_SHA}:src/lib/rollout.js`],
+      ["cat-file", "-e", `${sha}:src/lib/rollout.js`],
       { cwd: REPO_ROOT, stdio: "ignore" },
     );
     baselineAvailable = true;
   } catch (err) {
-    if (REQUIRE_BASELINE) {
+    if (requireBaseline) {
       throw new Error(
-        `TOKENTRACKER_E3A_REQUIRE_BASELINE=1: pre-E3 baseline commit ${PRE_E3_MAIN_SHA} is unavailable in git history (${err?.message || "missing"})`,
+        `TOKENTRACKER_E3A_REQUIRE_BASELINE=1: pre-E3 baseline commit ${sha} is unavailable in git history (${err?.message || "missing"})`,
       );
     }
-    cachedBaselineState = { module: null, mode: "contract-only (shallow git clone)" };
-    parityStats.mode = cachedBaselineState.mode;
-    return cachedBaselineState;
+    const mode = "contract-only (shallow git clone)";
+    if (recordStats) parityStats.mode = mode;
+    return { module: null, mode };
   }
 
   if (baselineAvailable) {
@@ -106,14 +106,22 @@ function getIsolatedPreE3Baseline() {
       }
     }
 
-    cachedBaselineState = {
+    const result = {
       module: baselineMod,
       mode: "dual-run-isolated-frozen-snapshot",
       snapshotDir: snapDir,
     };
-    parityStats.mode = cachedBaselineState.mode;
-    parityStats.snapshotDir = snapDir;
+    if (recordStats) {
+      parityStats.mode = result.mode;
+      parityStats.snapshotDir = snapDir;
+    }
+    return result;
   }
+}
+
+function getIsolatedPreE3Baseline() {
+  if (cachedBaselineState !== undefined) return cachedBaselineState;
+  cachedBaselineState = loadIsolatedBaseline();
   return cachedBaselineState;
 }
 
@@ -146,8 +154,14 @@ function scrubNonDeterministicFields(value) {
       return;
     }
     for (const [k, v] of Object.entries(node)) {
-      if (k === "checkedAt" || k === "mtimeMs" || k === "lastDbMtimeMs" || k === "configMtimeMs" || k === "lastSeenAt" || k === "ino" || k === "inode") {
-        if (typeof v === "number") node[k] = "<NUM>";
+      if (k === "checkedAt" || k === "mtimeMs" || k === "lastDbMtimeMs" || k === "configMtimeMs" || k === "lastSeenAt" || k === "ino" || k === "inode" || k === "inoExact" || k === "mtimeNs") {
+        if (typeof v === "number" || typeof v === "string") node[k] = "<NUM>";
+      } else if (k === "lmstudio" && v && typeof v === "object" && v.messages && typeof v.messages === "object") {
+        const sortedEntries = Object.values(v.messages).sort((a, b) =>
+          (a?.totals?.input_tokens || 0) - (b?.totals?.input_tokens || 0),
+        );
+        v.messages = Object.fromEntries(sortedEntries.map((entry, idx) => [`lmstudio:<HASH_${idx}>`, entry]));
+        walk(v);
       } else if (k === "updatedAt" || k === "updated_at" || k === "appliedAt") {
         if (typeof v === "string") node[k] = "<ISO>";
       } else if (k === "repo_root_hash") {
@@ -931,8 +945,362 @@ test("E3-A behavioral parity: craft multi-workspace discovery & snapshot rewrite
   assert.equal(last.cache_creation_input_tokens, 25);
 });
 
+test("E3-A behavioral parity: kilocode + roocode task discovery, history model, backfill", async (t) => {
+  const ts1 = Date.UTC(2026, 4, 21, 14, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const kTaskDir = path.join(dir, "User", "globalStorage", "kilocode.kilo-code", "tasks", "t-kilo");
+    const rTaskDir = path.join(dir, "User", "globalStorage", "rooveterinaryinc.roo-cline", "tasks", "t-roo");
+    fs.mkdirSync(kTaskDir, { recursive: true });
+    fs.mkdirSync(rTaskDir, { recursive: true });
+
+    const kMsg = [{
+      type: "say",
+      say: "api_req_started",
+      ts: ts1,
+      text: JSON.stringify({
+        tokensIn: 800,
+        tokensOut: 150,
+        cacheReads: 200,
+        cacheWrites: 40,
+        cost: 0.01,
+        usageMissing: false,
+        inferenceProvider: "Moonshot AI",
+      }),
+    }];
+    const kFile = path.join(kTaskDir, "ui_messages.json");
+    fs.writeFileSync(kFile, JSON.stringify(kMsg));
+
+    fs.writeFileSync(
+      path.join(rTaskDir, "api_conversation_history.json"),
+      "<environment_details>\n<model>claude-3-7-sonnet-20250219</model>\n</environment_details>",
+    );
+    const rFile = path.join(rTaskDir, "ui_messages.json");
+    fs.writeFileSync(rFile, JSON.stringify([{
+      type: "say",
+      say: "api_req_started",
+      ts: ts1,
+      text: JSON.stringify({
+        tokensIn: 1000,
+        tokensOut: 250,
+        cacheReads: 500,
+        cacheWrites: 50,
+        apiProtocol: "anthropic",
+        cost: 0.012,
+      }),
+    }]));
+
+    const env = { HOME: dir, TOKENTRACKER_KILOCODE_ROOTS: dir };
+    const kFiles = api.resolveKilocodeTaskFiles(env);
+    const rFiles = api.resolveRoocodeTaskFiles(env);
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const k1 = await api.parseKilocodeIncremental({ taskFiles: kFiles, cursors, queuePath, env });
+    const r1 = await api.parseRoocodeIncremental({ taskFiles: rFiles, cursors, queuePath });
+
+    // Backfill second entry into kilocode + rerun roocode idempotently
+    kMsg.push({
+      type: "say",
+      say: "api_req_started",
+      ts: ts1 + 5000,
+      text: JSON.stringify({ tokensIn: 100, tokensOut: 20, cacheReads: 0, cacheWrites: 0, inferenceProvider: "Moonshot AI" }),
+    });
+    fs.writeFileSync(kFile, JSON.stringify(kMsg));
+    const k2 = await api.parseKilocodeIncremental({ taskFiles: kFiles, cursors, queuePath, env });
+    const r2 = await api.parseRoocodeIncremental({ taskFiles: rFiles, cursors, queuePath });
+
+    return { steps: [k1, r1, k2, r2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].bucketsQueued, 1);
+  assert.equal(out.steps[1].bucketsQueued, 1);
+  assert.equal(out.steps[2].bucketsQueued, 1);
+  assert.equal(out.steps[3].bucketsQueued, 0);
+  const kiloLast = out.queueRows.filter((r) => r.source === "kilo-code").at(-1);
+  const rooLast = out.queueRows.filter((r) => r.source === "roocode").at(-1);
+  assert.equal(kiloLast.input_tokens, 900);
+  assert.equal(rooLast.model, "claude-3-7-sonnet-20250219");
+  assert.equal(rooLast.input_tokens, 1000);
+});
+
+test("E3-A behavioral parity: cline message fixture, cache split, idempotency", async (t) => {
+  const T0 = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessDir = path.join(dir, ".cline", "data", "sessions", "c1");
+    fs.mkdirSync(sessDir, { recursive: true });
+    fs.writeFileSync(path.join(sessDir, "c1.json"), JSON.stringify({ session_id: "c1", provider: "cline", model: "claude-sonnet-4-6" }));
+    const msgs = [
+      {
+        id: "m1",
+        role: "assistant",
+        ts: T0,
+        modelInfo: { id: "claude-sonnet-4-6", provider: "cline" },
+        metrics: { inputTokens: 1000, outputTokens: 200, cacheReadTokens: 300, cacheWriteTokens: 50, reasoningTokens: 40, cost: 0.02 },
+      },
+    ];
+    fs.writeFileSync(path.join(sessDir, "c1.messages.json"), JSON.stringify({ version: 1, sessionId: "c1", messages: msgs }));
+    const files = api.resolveClineSessionFiles({ HOME: dir, TOKENTRACKER_CLINE_HOME: path.join(dir, ".cline") });
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseClineIncremental({ sessionFiles: files, cursors, queuePath });
+    const s2 = await api.parseClineIncremental({ sessionFiles: files, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  const row = out.queueRows[0];
+  assert.equal(row.source, "cline");
+  assert.equal(row.model, "claude-sonnet-4-6");
+  assert.ok(row.total_tokens > 0);
+});
+
+test("E3-A behavioral parity: zed zstd thread decode, delta growth, reset handling", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "threads.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, summary TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, data_type TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT);");
+    const mkThread = (input, output) => JSON.stringify({
+      version: "0.3.0",
+      title: "zed-test",
+      messages: [],
+      updated_at: "2026-05-01T12:00:00Z",
+      request_token_usage: { req1: { input_tokens: input, output_tokens: output, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } },
+      cumulative_token_usage: {},
+      model: { provider: "zed.dev", model: "claude-sonnet-4" },
+      imported: false,
+    });
+    const z1 = zlib.zstdCompressSync(Buffer.from(mkThread(500, 100)));
+    db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)").run("th1", "", "2026-05-01T12:00:00Z", "zstd", z1, "2026-05-01T12:00:00Z");
+    db.close();
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseZedIncremental({ dbPath, cursors, queuePath });
+
+    const db2 = new DatabaseSync(dbPath);
+    const z2 = zlib.zstdCompressSync(Buffer.from(mkThread(900, 180)));
+    db2.prepare("UPDATE threads SET data = ?, updated_at = ? WHERE id = ?").run(z2, "2026-05-01T12:05:00Z", "th1");
+    db2.close();
+    const s2 = await api.parseZedIncremental({ dbPath, cursors, queuePath });
+
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].bucketsQueued, 1);
+  assert.equal(out.steps[1].bucketsQueued, 1);
+  const last = out.queueRows.at(-1);
+  assert.equal(last.source, "zed");
+  assert.equal(last.input_tokens, 900);
+  assert.equal(last.output_tokens, 180);
+});
+
+test("E3-A behavioral parity: lmstudio chat + append delta + idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const logsDir = path.join(dir, "lmhome", "server-logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+    const logFile = path.join(logsDir, "srv.log");
+    const mkEntry = (id, prompt, outT) => [
+      `[2026-07-09 10:00:00][INFO][local-qwen]`,
+      "Final response: {",
+      `  "id": "${id}",`,
+      `  "model": "local-qwen",`,
+      `  "choices": [{"message":{"content":"x"}}],`,
+      `  "usage": { "prompt_tokens": ${prompt}, "completion_tokens": ${outT}, "total_tokens": ${prompt + outT} }`,
+      "}",
+    ].join("\n") + "\n";
+
+    fs.writeFileSync(logFile, mkEntry("r1", 100, 20));
+    const files = await api.resolveLmstudioLogFiles({ TOKENTRACKER_LMSTUDIO_HOME: path.join(dir, "lmhome") });
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseLmstudioIncremental({ logFiles: files, cursors, queuePath });
+    const s2 = await api.parseLmstudioIncremental({ logFiles: files, cursors, queuePath });
+    fs.appendFileSync(logFile, mkEntry("r2", 50, 10));
+    const s3 = await api.parseLmstudioIncremental({ logFiles: files, cursors, queuePath });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.equal(out.steps[2].eventsAggregated, 1);
+  const last = out.queueRows.at(-1);
+  assert.equal(last.source, "lmstudio");
+  assert.equal(last.input_tokens, 150);
+  assert.equal(last.output_tokens, 30);
+});
+
+test("E3-A behavioral parity: opensquilla SQLite rows, cache split, disappearance retraction", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const schema = `
+      CREATE TABLE usage_events (event_id TEXT PRIMARY KEY, started_at_ms INTEGER NOT NULL, completed_at_ms INTEGER, status TEXT NOT NULL, model TEXT);
+      CREATE TABLE usage_event_items (event_id TEXT NOT NULL, ordinal INTEGER NOT NULL, model TEXT, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL, cache_write_tokens INTEGER NOT NULL, total_tokens INTEGER NOT NULL, PRIMARY KEY (event_id, ordinal));
+    `;
+    const dbPath = path.join(dir, "opensquilla-1.db");
+    const dbPath2 = path.join(dir, "opensquilla-2.db");
+    const db1 = new DatabaseSync(dbPath);
+    db1.exec(schema);
+    db1.exec(`
+      INSERT INTO usage_events VALUES ('e1', 1790867100000, 1790867104000, 'finalized', 'deepseek-v4.1-flash-1017');
+      INSERT INTO usage_event_items VALUES ('e1', 0, 'deepseek-v4.1-flash-1017', 100, 40, 5, 30, 10, 140);
+    `);
+    db1.close();
+    const db2 = new DatabaseSync(dbPath2);
+    db2.exec(schema);
+    db2.exec(`
+      INSERT INTO usage_events VALUES ('e2', 1790867105000, 1790867109000, 'finalized', 'deepseek-v4.1-flash-1017');
+      INSERT INTO usage_event_items VALUES ('e2', 0, 'deepseek-v4.1-flash-1017', 50, 20, 0, 0, 0, 70);
+    `);
+    db2.close();
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseOpenSquillaIncremental({ dbPaths: [dbPath, dbPath2], cursors, queuePath });
+    // Remove first DB while second stays live -> e1 must be retracted cleanly.
+    fs.rmSync(dbPath, { force: true });
+    const s2 = await api.parseOpenSquillaIncremental({ dbPaths: [dbPath, dbPath2], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].bucketsQueued, 1);
+  assert.equal(out.queueRows[0].source, "opensquilla");
+  assert.equal(out.queueRows.at(-1).total_tokens, 70);
+});
+
+test("E3-A behavioral parity: unsloth SQLite chat + API reconciliation", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "studio.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE chat_threads (id TEXT PRIMARY KEY, model_id TEXT);
+      CREATE TABLE chat_messages (id TEXT PRIMARY KEY, thread_id TEXT, role TEXT, content_json TEXT, attachments_json TEXT, metadata_json TEXT, created_at INTEGER);
+      CREATE TABLE api_usage_events (id TEXT PRIMARY KEY, subject TEXT, endpoint TEXT, model TEXT, status TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER, created_at INTEGER);
+      INSERT INTO chat_threads VALUES ('th1', 'qwen-3-8b');
+      INSERT INTO chat_messages VALUES ('msg1', 'th1', 'assistant', '[]', '[]', '{"responseDetails":{"responseModelId":"qwen-3-8b","providerType":"local"},"contextUsage":{"promptTokens":200,"completionTokens":50,"totalTokens":250}}', 1790867100000);
+      INSERT INTO api_usage_events VALUES ('api1', 'u1', '/v1/chat/completions', 'qwen-3-8b', 'ok', 100, 25, 125, 1790867105000);
+    `);
+    db.close();
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseUnslothIncremental({ dbPath, cursors, queuePath });
+    const s2 = await api.parseUnslothIncremental({ dbPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].recordsProcessed, 0);
+  assert.equal(out.queueRows[0].source, "unsloth");
+  assert.equal(out.queueRows[0].input_tokens, 300);
+  assert.equal(out.queueRows[0].output_tokens, 75);
+});
+
+test("E3-A behavioral parity: anythingllm incremental row update & idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "anythingllm.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE workspace_chats (id INTEGER PRIMARY KEY AUTOINCREMENT, workspaceId INTEGER NOT NULL, prompt TEXT NOT NULL, response TEXT NOT NULL, include BOOLEAN DEFAULT true, createdAt DATETIME DEFAULT CURRENT_TIMESTAMP, lastUpdatedAt DATETIME DEFAULT CURRENT_TIMESTAMP);
+      INSERT INTO workspace_chats (workspaceId, prompt, response, include, createdAt, lastUpdatedAt)
+      VALUES (1, 'hi', '{"type":"textResponse","metrics":{"completion_tokens":40,"prompt_tokens":120,"model":"llama-3"}}', 1, '2026-07-01 10:00:00', '2026-07-01 10:00:00');
+    `);
+    db.close();
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseAnythingllmIncremental({ dbPath, cursors, queuePath });
+    const s2 = await api.parseAnythingllmIncremental({ dbPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.equal(out.queueRows[0].source, "anythingllm");
+  assert.equal(out.queueRows[0].input_tokens, 120);
+  assert.equal(out.queueRows[0].output_tokens, 40);
+});
+
+test("E3-A behavioral parity: devin SQLite dedup, project attribution, correction", async (t) => {
+  const T0 = Math.floor(Date.UTC(2026, 6, 15, 10, 5, 0) / 1000);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const repoDir = path.join(dir, "devin-repo");
+    createGitRepo(repoDir, "example/devin-proj");
+    const dbPath = path.join(dir, "sessions.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT, backend_type TEXT, model TEXT, agent_mode TEXT, created_at INTEGER, last_activity_at INTEGER, title TEXT, main_chain_id INTEGER, shell_last_seen_index INTEGER, cogs_json TEXT, workspace_dirs TEXT, hidden INTEGER, metadata TEXT);
+      CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY, session_id TEXT, node_id INTEGER, parent_node_id INTEGER, chat_message TEXT, created_at INTEGER, metadata TEXT);
+    `);
+    db.prepare("INSERT INTO sessions (id, working_directory, model, created_at) VALUES (?, ?, ?, ?)").run("ds1", repoDir, "swe-2-high", T0);
+    const startedIso = new Date(T0 * 1000).toISOString();
+    const chatMsg = JSON.stringify({
+      role: "assistant",
+      message_id: "msg-req-1",
+      content: "x",
+      metadata: {
+        request_id: "req-1",
+        generation_model: "swe-2-high",
+        started_generation_at: startedIso,
+        created_at: startedIso,
+        num_tokens: 90,
+        metrics: { input_tokens: 400, output_tokens: 90, cache_read_tokens: 100, cache_creation_tokens: 20 },
+      },
+    });
+    db.prepare("INSERT INTO message_nodes (row_id, session_id, node_id, chat_message, created_at, metadata) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(1, "ds1", 1, chatMsg, T0, "{}");
+    db.close();
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const projectQueuePath = path.join(dir, "project.queue.jsonl");
+    const cursors = {};
+    const resolver = makePublicRepoResolver("example/devin-proj");
+    const s1 = await api.parseDevinIncremental({ dbPath, cursors, queuePath, projectQueuePath, publicRepoResolver: resolver });
+    const s2 = await api.parseDevinIncremental({ dbPath, cursors, queuePath, projectQueuePath, publicRepoResolver: resolver });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath), projectQueueRows: readJsonl(projectQueuePath) };
+  });
+
+  assert.equal(out.steps[0].bucketsQueued, 1);
+  assert.equal(out.steps[1].recordsProcessed, 0);
+  const row = out.queueRows[0];
+  assert.equal(row.source, "devin");
+  assert.equal(row.input_tokens, 400);
+  assert.equal(row.output_tokens, 90);
+  assert.equal(out.projectQueueRows[0].project_key, "example/devin-proj");
+});
+
+test("E3-A behavioral parity: agent2api + magpie gateway split, client attribution, repairs", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbPath = path.join(dir, "agent2api.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE requests (row_id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, total_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER);");
+    const base = Date.UTC(2026, 9, 13, 9, 5, 0);
+    db.prepare("INSERT INTO requests (ts, client, client_model, model, prompt_tokens, completion_tokens, total_tokens, cache_read_tokens, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(base, null, "glm-5.3-flash", "glm-5.3-flash", 1500, 300, 1800, 500, 200);
+    db.prepare("INSERT INTO requests (ts, client, client_model, model, prompt_tokens, completion_tokens, total_tokens, cache_read_tokens, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(base + 1000, "ZCode", "glm-5.3-flash", "glm-5.3-flash", 400, 40, 440, 0, 200);
+    db.close();
+
+    const magpieLog = path.join(dir, "usage.jsonl");
+    fs.writeFileSync(magpieLog, [
+      JSON.stringify({ t: "2026-10-29T03:41:32.4064335+08:00", agent: "Python-urllib", model: "glm-5.3-flash", served: "glm-5.3-flash", in: 1000, out: 200, cache_read: 5000, cache_write: 300, status: 200 }),
+      JSON.stringify({ t: "2026-10-29T03:41:33.000Z", agent: "deepseek-harness", model: "glm-5.3-flash", served: "glm-5.3-flash", in: 700, out: 70, cache_read: 0, cache_write: 0, status: 200 }),
+    ].join("\n") + "\n");
+
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const a1 = await api.parseAgent2ApiIncremental({ cursors, queuePath, dbPath, env: {} });
+    const m1 = await api.parseMagpieIncremental({ cursors, queuePath, logPath: magpieLog });
+    return { steps: [a1, m1], cursors, queueRows: readJsonl(queuePath) };
+  });
+
+  assert.equal(out.steps[0].bucketsQueued, 2);
+  assert.equal(out.steps[1].eventsAggregated, 1);
+  assert.equal(out.queueRows.find((r) => r.source === "agent2api").input_tokens, 1000);
+  assert.equal(out.queueRows.find((r) => r.source === "magpie").input_tokens, 1000);
+});
+
 test("E3-A behavioral parity accounting: report contract-only vs isolated frozen baseline dual-run", (t) => {
-  const EXPECTED_SCENARIOS = 11;
+  const EXPECTED_SCENARIOS = 20;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED_SCENARIOS} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED_SCENARIOS}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED_SCENARIOS);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
@@ -942,4 +1310,15 @@ test("E3-A behavioral parity accounting: report contract-only vs isolated frozen
       "Every scenario must pass isolated frozen baseline dual-run verification",
     );
   }
+});
+
+test("E3-A mandatory baseline mode fails closed when frozen SHA is unavailable", () => {
+  const missingSha = "0000000000000000000000000000000000000000";
+  assert.throws(
+    () => loadIsolatedBaseline({ sha: missingSha, requireBaseline: true, recordStats: false }),
+    /TOKENTRACKER_E3A_REQUIRE_BASELINE=1: pre-E3 baseline commit/,
+  );
+  const relaxed = loadIsolatedBaseline({ sha: missingSha, requireBaseline: false, recordStats: false });
+  assert.equal(relaxed.module, null);
+  assert.equal(relaxed.mode, "contract-only (shallow git clone)");
 });
