@@ -16,6 +16,7 @@ const {
   evaluateSecurityEvidence,
   fetchCodeqlRuns,
   fetchCommitCheckRuns,
+  fetchPullRequestFiles,
   fetchRunJobs,
   findSecurityGateSelfChanges,
   runSecurityAdmission,
@@ -40,6 +41,7 @@ function prObject(headSha = SHA, overrides = {}) {
     base: { ref: "main", sha: BASE_SHA },
     head: { sha: headSha },
     labels: [],
+    changed_files: 1,
     ...overrides,
   };
 }
@@ -91,7 +93,7 @@ function codeqlCheck(id = 200, overrides = {}) {
 
 function createFakeApi({
   files = ["src/a.js"],
-  pr = prObject(),
+  pr = null,
   prSequence = null,
   mainSha = BASE_SHA,
   mainSequence = null,
@@ -100,6 +102,8 @@ function createFakeApi({
   jobsByRun = {},
 } = {}) {
   const calls = [];
+  const fileEntries = files.map((filename) => (typeof filename === "string" ? { filename } : filename));
+  const resolvedPr = pr || prObject(SHA, { changed_files: fileEntries.length });
   let prCall = 0;
   let mainCall = 0;
   async function fetchJson(apiPath) {
@@ -113,7 +117,10 @@ function createFakeApi({
       return { object: { sha: mainSha } };
     }
     if (apiPath.startsWith(`/repos/${REPO}/pulls/${PR}/files`)) {
-      return files.map((filename) => (typeof filename === "string" ? { filename } : filename));
+      const url = new URL(`https://x${apiPath}`);
+      const page = Number(url.searchParams.get("page")) || 1;
+      const perPage = Number(url.searchParams.get("per_page")) || 100;
+      return fileEntries.slice((page - 1) * perPage, page * perPage);
     }
     if (apiPath === `/repos/${REPO}/pulls/${PR}`) {
       if (Array.isArray(prSequence)) {
@@ -121,7 +128,7 @@ function createFakeApi({
         prCall += 1;
         return next;
       }
-      return pr;
+      return resolvedPr;
     }
     if (apiPath.startsWith(`/repos/${REPO}/actions/workflows/codeql.yml/runs`)) {
       return { workflow_runs: runs };
@@ -332,8 +339,8 @@ test("newer failed independent check beats an older successful check for the sam
     runs: [workflowRun(100)],
     jobsByRun: { 100: [analyzeJob(500)] },
     checkRuns: [
-      codeqlCheck(200, { started_at: "2026-12-17T00:00:00Z", conclusion: "success" }),
-      codeqlCheck(201, { started_at: "2026-12-17T00:05:00Z", conclusion: "failure" }),
+      codeqlCheck(200, { started_at: "2026-12-17T00:00:00Z", completed_at: "2026-12-17T00:00:40Z", conclusion: "success" }),
+      codeqlCheck(201, { started_at: "2026-12-17T00:05:00Z", completed_at: "2026-12-17T00:05:30Z", conclusion: "failure" }),
     ],
   });
   await assert.rejects(runWith(api), /codeql-check-failure/);
@@ -517,6 +524,9 @@ test("gate self-change requires the independent-review label even for docs-only 
   assert.equal(res.ok, true);
   assert.deepEqual(res.selfChangeFiles, [SECURITY_GATE_SELF_CHANGE_FILES[0]]);
   assert.equal(res.selfChangeReviewRequired, true);
+  assert.equal(res.selfChangeReviewVerified, false);
+  assert.equal(res.selfChangeReviewBasis, "review-label-present");
+  assert.equal(res.selfChangeReviewLabelPresent, true);
 
   const ownerAuthored = createFakeApi({
     files: [SECURITY_GATE_SELF_CHANGE_FILES[0]],
@@ -528,6 +538,83 @@ test("gate self-change requires the independent-review label even for docs-only 
   const ownerRes = await runWith(ownerAuthored);
   assert.equal(ownerRes.ok, true);
   assert.equal(ownerRes.selfChangeReviewRequired, true);
+  assert.equal(ownerRes.selfChangeReviewVerified, false);
+  assert.equal(ownerRes.selfChangeReviewBasis, "owner-authored");
+  assert.equal(ownerRes.selfChangeReviewLabelPresent, false);
+});
+
+test("pull request file pagination and changed_files completeness fail closed", async () => {
+  const manyFiles = Array.from({ length: 101 }, (_, i) => `src/file-${i}.js`);
+  const complete = createFakeApi({
+    files: manyFiles,
+    pr: prObject(SHA, { changed_files: 101 }),
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  const ok = await runWith(complete);
+  assert.equal(ok.ok, true);
+  assert.ok(complete.calls.some((p) => p.includes("/pulls/42/files") && p.includes("page=1")));
+  assert.ok(complete.calls.some((p) => p.includes("/pulls/42/files") && p.includes("page=2")));
+
+  const incomplete = createFakeApi({
+    files: ["src/a.js"],
+    pr: prObject(SHA, { changed_files: 2 }),
+    runs: [workflowRun(100)],
+  });
+  await assert.rejects(runWith(incomplete), /Pull request files incomplete: expected 2, got 1/);
+
+  const excessive = createFakeApi({
+    files: ["src/a.js", "src/b.js"],
+    pr: prObject(SHA, { changed_files: 1 }),
+    runs: [workflowRun(100)],
+  });
+  await assert.rejects(runWith(excessive), /Pull request files count mismatch: expected 1, got at least 2/);
+
+  const missingCount = createFakeApi({
+    files: ["src/a.js"],
+    pr: prObject(SHA, { changed_files: undefined }),
+    runs: [workflowRun(100)],
+  });
+  await assert.rejects(runWith(missingCount), /changed_files count is missing or invalid/);
+
+  const malformedEntry = createFakeApi({
+    files: [{ previous_filename: "src/renamed.js" }],
+    pr: prObject(SHA, { changed_files: 1 }),
+    runs: [workflowRun(100)],
+  });
+  await assert.rejects(runWith(malformedEntry), /entry without filename/);
+
+  const client = createFakeApi({ files: ["src/a.js"], pr: prObject(SHA, { changed_files: 1 }) });
+  assert.deepEqual(await fetchPullRequestFiles({ getJson: client.fetchJson }, REPO, PR, 1), ["src/a.js"]);
+});
+
+test("Analyze job requires explicit matching run_id and head_sha", async () => {
+  for (const overrides of [
+    { run_id: undefined },
+    { run_id: null },
+    { run_id: 999 },
+    { head_sha: undefined },
+    { head_sha: OLD_SHA },
+  ]) {
+    const api = createFakeApi({
+      runs: [workflowRun(100)],
+      jobsByRun: { 100: [analyzeJob(500, overrides)] },
+      checkRuns: [codeqlCheck(200)],
+    });
+    await assert.rejects(runWith(api), /analyze-job-missing/);
+  }
+});
+
+test("completed CodeQL check requires a valid completion timestamp", async () => {
+  for (const completed_at of [undefined, null, "not-a-date", "2026-12-17T00:00:05Z"]) {
+    const api = createFakeApi({
+      runs: [workflowRun(100)],
+      jobsByRun: { 100: [analyzeJob(500)] },
+      checkRuns: [codeqlCheck(200, { completed_at })],
+    });
+    await assert.rejects(runWith(api), /codeql-check-timestamps-invalid/);
+  }
 });
 
 test("pagination helpers consume all pages and stop on short pages", async () => {

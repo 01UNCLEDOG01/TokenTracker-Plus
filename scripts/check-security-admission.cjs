@@ -123,16 +123,32 @@ async function fetchMainHead(client, repo) {
   return sha;
 }
 
-async function fetchPullRequestFiles(client, repo, prNumber) {
+async function fetchPullRequestFiles(client, repo, prNumber, expectedChangedFiles) {
+  if (!Number.isInteger(expectedChangedFiles) || expectedChangedFiles < 0) {
+    throw new Error("Pull request changed_files count is missing or invalid");
+  }
   const changed = [];
+  let fileCount = 0;
   for (let page = 1; page <= 50; page += 1) {
     const batch = await client.getJson(`/repos/${repo}/pulls/${prNumber}/files?per_page=100&page=${page}`);
     if (!Array.isArray(batch)) throw new Error("Pull request files response is not an array");
     for (const file of batch) {
-      if (typeof file?.filename === "string" && file.filename) changed.push(file.filename);
+      if (typeof file?.filename !== "string" || !file.filename) {
+        throw new Error("Pull request files response contains an entry without filename");
+      }
+      fileCount += 1;
+      changed.push(file.filename);
       if (typeof file?.previous_filename === "string" && file.previous_filename) changed.push(file.previous_filename);
     }
-    if (batch.length < 100) return changed;
+    if (fileCount > expectedChangedFiles) {
+      throw new Error(`Pull request files count mismatch: expected ${expectedChangedFiles}, got at least ${fileCount}`);
+    }
+    if (batch.length < 100) {
+      if (fileCount !== expectedChangedFiles) {
+        throw new Error(`Pull request files incomplete: expected ${expectedChangedFiles}, got ${fileCount}`);
+      }
+      return changed;
+    }
   }
   throw new Error("Pull request files pagination exceeded 50 pages");
 }
@@ -208,8 +224,8 @@ function evaluateSecurityEvidence({
     (Array.isArray(jobs) ? jobs : []).filter(
       (job) =>
         job?.name === ANALYZE_JOB_NAME &&
-        (!job.head_sha || job.head_sha === expectedSha) &&
-        (!job.run_id || Number(job.run_id) === Number(workflowRun.id)),
+        job.head_sha === expectedSha &&
+        Number(job.run_id) === Number(workflowRun.id),
     ),
     (job) => job?.started_at || job?.completed_at,
   );
@@ -257,6 +273,10 @@ function evaluateSecurityEvidence({
   }
   if (checkRun.status !== "completed") {
     return { state: "pending", reason: `codeql-check-${checkRun.status || "unknown"}`, workflowRun, analyzeJob, checkRun };
+  }
+  const checkCompleted = Date.parse(checkRun.completed_at || "");
+  if (!Number.isFinite(checkCompleted) || checkCompleted < checkStart) {
+    return { state: "fail", reason: "codeql-check-timestamps-invalid", workflowRun, analyzeJob, checkRun };
   }
   if (checkRun.conclusion !== "success") {
     return {
@@ -333,7 +353,7 @@ async function runSecurityAdmission({
     }
 
     if (changedFiles === null) {
-      changedFiles = await fetchPullRequestFiles(client, repo, prNumber);
+      changedFiles = await fetchPullRequestFiles(client, repo, prNumber, pr?.changed_files);
     }
     const labelSet = new Set(
       (Array.isArray(pr.labels) ? pr.labels : []).map((label) =>
@@ -344,13 +364,22 @@ async function runSecurityAdmission({
     const repoOwner = repo.split("/")[0].toLowerCase();
     const prAuthor = String(pr?.user?.login || "").toLowerCase();
     const isOwnerAuthor = pr?.author_association === "OWNER" || (prAuthor && prAuthor === repoOwner);
-    if (selfChanges.length > 0 && !isOwnerAuthor && !labelSet.has(SELF_CHANGE_LABEL)) {
+    const selfLabelPresent = labelSet.has(SELF_CHANGE_LABEL);
+    if (selfChanges.length > 0 && !isOwnerAuthor && !selfLabelPresent) {
       throw new Error(
         `Security gate self-change requires independent review label '${SELF_CHANGE_LABEL}': ${selfChanges.join(", ")}`,
       );
     }
     const selfChangeMeta = selfChanges.length
-      ? { selfChangeFiles: selfChanges, selfChangeReviewRequired: true }
+      ? {
+          selfChangeFiles: selfChanges,
+          selfChangeReviewRequired: true,
+          // This workflow can only detect the self-change and surface metadata.
+          // It cannot verify that a human independent review actually happened.
+          selfChangeReviewVerified: false,
+          selfChangeReviewBasis: isOwnerAuthor ? "owner-authored" : "review-label-present",
+          selfChangeReviewLabelPresent: selfLabelPresent,
+        }
       : {};
     const applicability = classifyCodeqlApplicability(changedFiles);
     if (!applicability.applicable) {
