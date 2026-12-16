@@ -472,10 +472,10 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   const port = await getFreePort();
   // Real cmdServe process (port/health/duplicate semantics unchanged); only the
   // post-listen runtime copy is injected away through the JS API.
-  const entry = path.join(home, "e4b-serve-harness.cjs");
+  const entry = path.join(__dirname, "..", "bin", "tokentracker-cli");
   fs.writeFileSync(entry, [
     `const { cmdServe } = require(${JSON.stringify(path.join(__dirname, "..", "src", "commands", "serve.js"))});`,
-    "cmdServe(process.argv.slice(2), { installLocalRuntime: async () => {} })",
+    "cmdServe(process.argv.slice(3), { installLocalRuntime: async () => {} })",
     "  .catch((error) => { console.error(error); process.exitCode = 1; });",
     "",
   ].join("\n"));
@@ -487,7 +487,7 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
     // separately; killing its wrapper would leave inherited pipes open.
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
   };
-  const args = [entry, "--port", String(port), "--no-sync", "--no-open"];
+  const args = [entry, "serve", "--port", String(port), "--no-sync", "--no-open"];
 
   const first = cp.spawn(process.execPath, args, {
     env,
@@ -496,6 +496,7 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   const firstOutput = collectChildOutput(first);
   t.after(() => {
     if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+    fs.rmSync(entry, { force: true });
   });
 
   await waitForLocalAuth(port, CURRENT_PACKAGE_VERSION);
