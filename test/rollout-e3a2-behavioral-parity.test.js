@@ -657,8 +657,95 @@ test("E3-A.2 Batch9: Hermes SQLite sessions snapshot incremental delta", async (
   assert.ok(out.queueRows.some((r) => r.source === "hermes"));
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 10 scenarios (CodeBuddy + WorkBuddy)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch10: CodeBuddy prompt_tokens cache subtraction + idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const projectDir = path.join(dir, "projects", "encoded-cwd");
+    fs.mkdirSync(projectDir, { recursive: true });
+    const sessionFile = path.join(projectDir, "abc.jsonl");
+    const line = JSON.stringify({
+      type: "message",
+      role: "assistant",
+      uuid: "msg-1",
+      timestamp: 1_777_427_166_667,
+      sessionId: "sess-test",
+      providerData: {
+        model: "hy3-preview-agent",
+        rawUsage: {
+          prompt_tokens: 22223,
+          completion_tokens: 250,
+          total_tokens: 22473,
+          prompt_tokens_details: { cached_tokens: 512, reasoning_tokens: 0 },
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          credit: 0.42,
+        },
+        usage: { requests: 1, inputTokens: 22223, outputTokens: 250, totalTokens: 22473 },
+      },
+      message: {
+        usage: { input_tokens: 22223, output_tokens: 250, total_tokens: 22473 },
+      },
+    });
+    fs.writeFileSync(sessionFile, [JSON.stringify({ type: "topic", topic: "Hello" }), line].join("\n"));
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = { version: 1 };
+    const s1 = await api.parseCodebuddyIncremental({ projectFiles: [sessionFile], cursors, queuePath });
+    const s2 = await api.parseCodebuddyIncremental({ projectFiles: [sessionFile], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "duplicate uuid must not recount");
+  const row = out.queueRows.find((r) => r.source === "codebuddy");
+  assert.ok(row, "codebuddy row expected");
+  assert.equal(row.input_tokens, 21711); // 22223 − 512 cached
+  assert.equal(row.cached_input_tokens, 512);
+  assert.equal(row.output_tokens, 250);
+});
+
+test("E3-A.2 Batch10: WorkBuddy cache_read + cache_creation subtraction and delta", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const projectDir = path.join(dir, "projects", "encoded-cwd");
+    fs.mkdirSync(projectDir, { recursive: true });
+    const sessionFile = path.join(projectDir, "abc.jsonl");
+    const rawUsage = {
+      prompt_tokens: 34869,
+      completion_tokens: 63,
+      total_tokens: 34932,
+      prompt_tokens_details: { cached_tokens: 33554, reasoning_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 0 },
+      cache_read_input_tokens: 33554,
+      cache_creation_input_tokens: 1312,
+    };
+    const line = JSON.stringify({
+      id: "wb-1",
+      type: "function_call",
+      timestamp: Date.UTC(2026, 3, 5, 14, 0, 0),
+      sessionId: "wb-sess",
+      providerData: { model: "auto", requestModelId: "auto", requestModelName: "auto", messageId: "m-wb-1", rawUsage },
+    });
+    fs.writeFileSync(sessionFile, line + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = { version: 1 };
+    const env = { WORKBUDDY_HOME: path.join(dir, "missing-workbuddy-home"), HOME: dir };
+    const s1 = await api.parseWorkbuddyIncremental({ projectFiles: [sessionFile], cursors, queuePath, env });
+    const s2 = await api.parseWorkbuddyIncremental({ projectFiles: [sessionFile], cursors, queuePath, env });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged file must not recount");
+  const row = out.queueRows.find((r) => r.source === "workbuddy");
+  assert.ok(row, "workbuddy row expected");
+  assert.equal(row.input_tokens, 3); // 34869 − 33554 − 1312
+  assert.equal(row.cached_input_tokens, 33554);
+  assert.equal(row.cache_creation_input_tokens, 1312);
+  assert.equal(row.output_tokens, 63);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 18;
+  const EXPECTED = 20;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
