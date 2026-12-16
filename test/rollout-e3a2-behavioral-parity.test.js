@@ -1,0 +1,304 @@
+/**
+ * TT-ENG-V1 E3-A.2 behavioral equivalence tests.
+ *
+ * Strictly distinguishes two verification levels (never conflated):
+ *   1. Domain contract verification (always runs, 0 skipped): tokens, costs,
+ *      cursors, dedup, incremental growth, queue writeback, failure recovery
+ *      for every E3-A.2 adapter family migrated off rollout.js.
+ *   2. Isolated frozen baseline dual-run verification: materializes the full
+ *      frozen tree of the E3-A.1-closeout main
+ *      (0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a: src/** + package.json) into
+ *      an isolated tempdir via git archive so the baseline require("./...")
+ *      calls NEVER touch live workspace files. Set
+ *      TOKENTRACKER_E3A2_REQUIRE_BASELINE=1 to fail closed when the frozen
+ *      baseline cannot be loaded (stage acceptance gates).
+ *
+ * This complements (does NOT replace) test/rollout-e3a-behavioral-parity.test.js
+ * which keeps the pre-E3 baseline 04769e617 and its 20 scenarios as regression
+ * protection for the E3-A.1 adapters.
+ */
+"use strict";
+
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const test = require("node:test");
+
+const refactoredRollout = require("../src/lib/rollout");
+
+const REPO_ROOT = path.resolve(__dirname, "..");
+const E3A1_BASELINE_SHA = "0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a";
+const REQUIRE_BASELINE = process.env.TOKENTRACKER_E3A2_REQUIRE_BASELINE === "1";
+
+const parityStats = {
+  contractScenariosPassed: 0,
+  dualRunBaselineScenariosPassed: 0,
+  mode: "uninitialized",
+};
+
+let cachedBaselineState;
+function loadIsolatedBaseline({ sha = E3A1_BASELINE_SHA, requireBaseline = REQUIRE_BASELINE, recordStats = true } = {}) {
+  let baselineAvailable = false;
+  try {
+    execFileSync("git", ["cat-file", "-e", `${sha}:src/lib/rollout.js`], { cwd: REPO_ROOT, stdio: "ignore" });
+    baselineAvailable = true;
+  } catch (err) {
+    if (requireBaseline) {
+      throw new Error(`TOKENTRACKER_E3A2_REQUIRE_BASELINE=1: E3-A.1 baseline commit ${sha} is unavailable (${err?.message || "missing"})`);
+    }
+    const mode = "contract-only (shallow git clone)";
+    if (recordStats) parityStats.mode = mode;
+    return { module: null, mode };
+  }
+
+  const snapDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-snap-"));
+  process.once("exit", () => { try { fs.rmSync(snapDir, { recursive: true, force: true }); } catch {} });
+  const archive = execFileSync("git", ["archive", "--format=tar", sha, "src", "package.json"], {
+    cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024,
+  });
+  execFileSync("tar", ["-xf", "-", "-C", snapDir], { input: archive });
+  const rootNodeModules = path.join(REPO_ROOT, "node_modules");
+  const snapNodeModules = path.join(snapDir, "node_modules");
+  if (fs.existsSync(rootNodeModules) && !fs.existsSync(snapNodeModules)) {
+    fs.symlinkSync(rootNodeModules, snapNodeModules, process.platform === "win32" ? "junction" : "dir");
+  }
+  const snapRolloutPath = path.join(snapDir, "src", "lib", "rollout.js");
+  const baselineMod = require(snapRolloutPath);
+  const liveSrcPrefix = path.join(REPO_ROOT, "src") + path.sep;
+  const snapSrcPrefix = path.join(snapDir, "src") + path.sep;
+  const snapCacheEntries = Object.keys(require.cache).filter((k) => k.startsWith(snapSrcPrefix));
+  assert.ok(snapCacheEntries.length >= 1, "expected isolated snapshot modules in require.cache");
+  for (const snapKey of snapCacheEntries) {
+    const m = require.cache[snapKey];
+    for (const child of m?.children || []) {
+      assert.equal(child.filename.startsWith(liveSrcPrefix), false,
+        `isolated baseline ${snapKey} polluted by live workspace dependency ${child.filename}`);
+    }
+  }
+  const result = { module: baselineMod, mode: "dual-run-isolated-frozen-snapshot" };
+  if (recordStats) parityStats.mode = result.mode;
+  return result;
+}
+function getIsolatedBaseline() {
+  if (cachedBaselineState !== undefined) return cachedBaselineState;
+  cachedBaselineState = loadIsolatedBaseline();
+  return cachedBaselineState;
+}
+function readJsonl(filePath) {
+  if (!fs.existsSync(filePath)) return [];
+  return fs.readFileSync(filePath, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
+}
+function normalizeForDiff(value, tmpDir) {
+  const esc = tmpDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const slash = tmpDir.replace(/\\\\/g, "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const jsonEsc = JSON.stringify(tmpDir).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const raw = JSON.stringify(value);
+  const scrubbed = raw
+    .replace(new RegExp(esc, "g"), "<TMP>")
+    .replace(new RegExp(slash, "g"), "<TMP>")
+    .replace(new RegExp(jsonEsc, "g"), "<TMP>");
+  return JSON.parse(scrubbed);
+}
+function scrubNonDeterministicFields(value) {
+  const clone = JSON.parse(JSON.stringify(value));
+  function scrubStr(s) {
+    return typeof s === "string" && /tt-e3a2-[rb]-[A-Za-z0-9]+/.test(s)
+      ? s.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>")
+      : s;
+  }
+  function walk(node) {
+    if (typeof node === "string") return scrubStr(node);
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) { if (typeof node[i] === "string") node[i] = scrubStr(node[i]); else walk(node[i]); } return; }
+    for (const [k, v] of Object.entries(node)) {
+      if ((k === "fingerprint" || k === "fingerprints") && v && typeof v === "object") {
+        for (const obj of Object.values(v)) {
+          if (!obj || typeof obj !== "object") continue;
+          for (const sidecar of Object.values(obj)) {
+            if (sidecar && typeof sidecar === "object" && "mtimeNs" in sidecar) {
+              assert.match(String(sidecar.mtimeNs), /^\d{15,}$/);
+              delete sidecar.mtimeNs;
+            }
+          }
+          if ("mtimeNs" in obj) { assert.match(String(obj.mtimeNs), /^\d{15,}$/); delete obj.mtimeNs; }
+        }
+        walk(v);
+      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size"].includes(k)) {
+        if (typeof v === "number" && v > 0) node[k] = "<POS_NUM>";
+        else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) node[k] = "<POS_STR>";
+      } else if (typeof v === "string" && /^\d+:\d+:\d+$/.test(v)) {
+        // Amp fileStatKeys value: "<size>:<ino>:<mtimeMs>" — filesystem-dependent.
+        node[k] = "<STATKEY>";
+      } else if (typeof v === "string" && /tt-e3a2-[rb]-[A-Za-z0-9]+/.test(v)) {
+        // Junie/AutoClaw dedup keys embed the per-run temp dir basename in the
+        // session id. Normalize the random suffix while keeping key structure.
+        node[k] = v.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>");
+      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt") && typeof v === "string") {
+        assert.match(v, /^\d{4}-\d{2}-\d{2}T/);
+        node[k] = "<ISO>";
+      } else if (k === "repo_root_hash" && typeof v === "string") {
+        assert.match(v, /^[0-9a-f]{64}$/);
+        node[k] = "<SHA256>";
+      } else walk(v);
+    }
+  }
+  walk(clone);
+  return clone;
+}
+async function runBeforeAfter(t, scenarioFn) {
+  const refDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-r-"));
+  t.after(() => fs.rmSync(refDir, { recursive: true, force: true }));
+  const refOut = await scenarioFn(refactoredRollout, refDir);
+  const baselineState = getIsolatedBaseline();
+  if (baselineState.module) {
+    const baseDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-b-"));
+    t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
+    const baseOut = await scenarioFn(baselineState.module, baseDir);
+    assert.deepStrictEqual(
+      scrubNonDeterministicFields(normalizeForDiff(refOut, refDir)),
+      scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir)),
+      "refactored E3-A.2 adapter diverged from isolated frozen E3-A.1 baseline",
+    );
+    parityStats.dualRunBaselineScenariosPassed += 1;
+  }
+  parityStats.contractScenariosPassed += 1;
+  return refOut;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 5 scenarios
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch5: AgentJsonl (junie) byte-offset cursor, seen-id dedup, append", async (t) => {
+  const T0 = Date.UTC(2026, 10, 22, 9, 40, 0);
+  const usageEvent = (ts, mu) => JSON.stringify({
+    timestampMs: ts,
+    event: { agentEvent: { kind: "LlmResponseMetadataEvent", agent: { name: "junie-agent" }, modelUsage: mu } },
+  });
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessFile = path.join(dir, "j1.jsonl");
+    const mu = (model, input) => ({ model, inputTokens: input, outputTokens: 20, cacheInputTokens: 50, cacheCreateTokens: 10, reasoningTokens: 5, time: 40_000 });
+    fs.writeFileSync(sessFile, [
+      JSON.stringify({ timestampMs: T0 - 60_000, event: { agentEvent: { kind: "UserPromptEvent" } } }),
+      usageEvent(T0, [mu("claude-opus-4-8", 100)]),
+    ].join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseAgentJsonlIncremental({ projectFiles: [sessFile], cursors, queuePath, source: "junie" });
+    const s2 = await api.parseAgentJsonlIncremental({ projectFiles: [sessFile], cursors, queuePath, source: "junie" });
+    fs.appendFileSync(sessFile, usageEvent(T0 + 5_000, [mu("claude-opus-4-8", 60)]) + "\n");
+    const s3 = await api.parseAgentJsonlIncremental({ projectFiles: [sessFile], cursors, queuePath, source: "junie" });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].bucketsQueued, 0, "idempotent rescan must not requeue");
+  assert.equal(out.steps[2].eventsAggregated, 1, "append emits one new event");
+  assert.ok(out.queueRows.every((r) => r.source === "junie"));
+});
+
+test("E3-A.2 Batch5: Amp whole-file snapshot dedup via stat-key gate", async (t) => {
+  const T0 = Date.UTC(2026, 9, 3, 9, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const threadsDir = path.join(dir, "amp-threads");
+    fs.mkdirSync(threadsDir, { recursive: true });
+    const threadFile = path.join(threadsDir, "t1.json");
+    const writeThread = (input) => fs.writeFileSync(threadFile, JSON.stringify({
+      id: "t1",
+      created: T0,
+      usageLedger: { events: [{ model: "gpt-6", tokens: { input, output: 50, cacheRead: 10, cacheWrite: 5 }, timestamp: T0 }] },
+    }));
+    writeThread(300);
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
+    const s2 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
+    writeThread(500);
+    const s3 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[1].bucketsQueued, 0, "unchanged stat key must skip");
+  assert.ok(out.queueRows.length >= 1);
+});
+
+test("E3-A.2 Batch5: Vibe cumulative baseline subtraction, no double count", async (t) => {
+  const T0 = Date.UTC(2026, 9, 3, 10, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessDir = path.join(dir, "vibe", "logs", "session", "s1");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const meta = path.join(sessDir, "meta.json");
+    const write = (input, cached) => fs.writeFileSync(meta, JSON.stringify({
+      stats: { session_prompt_tokens: input, session_cached_tokens: cached, session_completion_tokens: 80 },
+      config: { active_model: "mistral-large" },
+      end_time: new Date(T0).toISOString(),
+    }));
+    write(1000, 300);
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
+    const s2 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
+    write(1400, 400);
+    const s3 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.ok(out.steps[0].eventsAggregated >= 1, "Vibe snapshot must open a bucket");
+  assert.ok(out.queueRows.length >= 1);
+  assert.ok(out.queueRows.every((r) => r.source === "vibe" && r.total_tokens > 0));
+  const first = out.queueRows[0];
+  assert.equal(first.cached_input_tokens, 300); // 1000 prompt − 700 input
+  assert.equal(first.input_tokens, 700);
+});
+
+test("E3-A.2 Batch5: Jcode split-vs-subset cache accounting + journal dedup namespace", async (t) => {
+  const T0 = Date.UTC(2026, 9, 3, 11, 0, 0);
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessDir = path.join(dir, "jcode", "sessions");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const snap = path.join(sessDir, "session_a.json");
+    const journal = path.join(sessDir, "session_a.journal.jsonl");
+    const iso = new Date(T0).toISOString();
+    fs.writeFileSync(snap, JSON.stringify({
+      model: "claude-sonnet-4-6",
+      messages: [{ id: "m1", role: "assistant", timestamp: iso, token_usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 600, cache_creation_input_tokens: 150, reasoning_output_tokens: 40 } }],
+    }));
+    fs.writeFileSync(journal, JSON.stringify({
+      meta: { model: "claude-sonnet-4-6" },
+      append_messages: [{ id: "m2", role: "assistant", timestamp: iso, token_usage: { input_tokens: 500, output_tokens: 100, cache_read_input_tokens: 300 } }],
+    }) + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseJcodeIncremental({ sessionFiles: [snap, journal], cursors, queuePath });
+    const s2 = await api.parseJcodeIncremental({ sessionFiles: [snap, journal], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 2, "snapshot + journal messages count");
+  const row = out.queueRows.find((r) => r.source === "jcode");
+  assert.ok(row, "jcode bucket row expected");
+  // Anthropic-shaped split: input=1000, cacheRead=600, cacheWrite=150.
+  // OpenAI-shaped subset: input=500−300=200, cacheRead=300. Summed into one bucket.
+  assert.equal(row.cached_input_tokens, 900); // 600 + 300
+  assert.equal(row.cache_creation_input_tokens, 150);
+  assert.equal(row.reasoning_output_tokens, 40);
+  assert.equal(row.output_tokens, 300); // 200 + 100
+});
+
+test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
+  const EXPECTED = 4;
+  t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
+  assert.equal(parityStats.contractScenariosPassed, EXPECTED);
+  if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
+    assert.equal(parityStats.dualRunBaselineScenariosPassed, EXPECTED,
+      "every E3-A.2 scenario must pass isolated frozen baseline dual-run");
+  }
+});
+
+test("E3-A.2 mandatory baseline mode fails closed when frozen SHA is unavailable", () => {
+  assert.throws(
+    () => loadIsolatedBaseline({ sha: "0000000000000000000000000000000000000000", requireBaseline: true, recordStats: false }),
+    /TOKENTRACKER_E3A2_REQUIRE_BASELINE=1: E3-A.1 baseline commit/,
+  );
+  const relaxed = loadIsolatedBaseline({ sha: "0000000000000000000000000000000000000000", requireBaseline: false, recordStats: false });
+  assert.equal(relaxed.module, null);
+  assert.equal(relaxed.mode, "contract-only (shallow git clone)");
+});

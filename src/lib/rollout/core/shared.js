@@ -557,6 +557,21 @@ function normalizeLocalStudioTokens(usage) {
   };
 }
 
+// Timestamp parser shared by the Jcode and Copilot-session-state adapters.
+// Kept in core to avoid cross-adapter coupling (E3-A invariant 0).
+function jcodeTimestampMs(raw, fallbackMs) {
+  if (typeof raw === "string" && raw.trim()) {
+    let text = raw.trim();
+    // Naive local timestamps are UTC in this format; Date.parse would read
+    // them as local time and skew half-hour buckets across time zones.
+    if (/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(text) && !/(Z|[+-]\d{2}:?\d{2})$/.test(text)) text += "Z";
+    const parsed = Date.parse(text);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  if (Number.isFinite(Number(raw)) && Number(raw) > 0) return Number(raw);
+  return fallbackMs;
+}
+
 module.exports = {
   DEFAULT_SOURCE,
   DEFAULT_MODEL,
@@ -597,4 +612,5 @@ module.exports = {
   parseIsoTimestampMs,
   statAndReadFileIfChangedSync,
   normalizeLocalStudioTokens,
+  jcodeTimestampMs,
 };
