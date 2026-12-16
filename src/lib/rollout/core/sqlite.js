@@ -27,9 +27,11 @@ function sqliteSidecarFingerprint(dbPath) {
     try {
       const stat = fssync.statSync(filePath, { bigint: true });
       const inoExact = formatCopilotStatScalar(stat?.ino);
+      const mtimeNs = formatCopilotStatScalar(stat?.mtimeNs);
       out[suffix || "db"] = {
         size: Number(stat.size),
         mtimeMs: Number(stat.mtimeMs),
+        ...(mtimeNs !== null ? { mtimeNs } : {}),
         dev: Number(stat.dev),
         ino: Number(stat.ino),
         ...(inoExact !== null ? { inoExact } : {}),

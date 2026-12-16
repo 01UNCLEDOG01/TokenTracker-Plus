@@ -145,7 +145,7 @@ function normalizeForDiff(value, tmpDir) {
   return JSON.parse(scrubbed);
 }
 
-function scrubNonDeterministicFields(value) {
+function scrubNonDeterministicFields(value, { isBaseline = false } = {}) {
   const clone = JSON.parse(JSON.stringify(value));
   function walk(node) {
     if (!node || typeof node !== "object") return;
@@ -154,18 +154,63 @@ function scrubNonDeterministicFields(value) {
       return;
     }
     for (const [k, v] of Object.entries(node)) {
-      if (k === "checkedAt" || k === "mtimeMs" || k === "lastDbMtimeMs" || k === "configMtimeMs" || k === "lastSeenAt" || k === "ino" || k === "inode" || k === "inoExact" || k === "mtimeNs") {
-        if (typeof v === "number" || typeof v === "string") node[k] = "<NUM>";
+      if (k === "fingerprint" && v && typeof v === "object") {
+        // Post-E3.1 precision fix adds nanosecond mtimeNs to SQLite sidecar fingerprints
+        // while keeping size, mtimeMs, dev, ino, inoExact unchanged.
+        for (const sidecar of Object.values(v)) {
+          if (sidecar && typeof sidecar === "object" && "mtimeNs" in sidecar) {
+            assert.match(String(sidecar.mtimeNs), /^\d{15,}$/, "fingerprint mtimeNs must be nanosecond scalar");
+            delete sidecar.mtimeNs;
+          }
+        }
+        walk(v);
+      } else if (k === "fingerprints" && v && typeof v === "object") {
+        for (const fpObj of Object.values(v)) {
+          if (!fpObj || typeof fpObj !== "object") continue;
+          for (const sidecar of Object.values(fpObj)) {
+            if (sidecar && typeof sidecar === "object" && "mtimeNs" in sidecar) {
+              assert.match(String(sidecar.mtimeNs), /^\d{15,}$/, "fingerprints mtimeNs must be nanosecond scalar");
+              delete sidecar.mtimeNs;
+            }
+          }
+        }
+        walk(v);
+      } else if (
+        k === "checkedAt" ||
+        k === "mtimeMs" ||
+        k === "lastDbMtimeMs" ||
+        k === "configMtimeMs" ||
+        k === "lastSeenAt" ||
+        k === "ino" ||
+        k === "inode" ||
+        k === "inoExact" ||
+        k === "mtimeNs"
+      ) {
+        // Never mask sentinel values (-1 incomplete tail, 0 missing/zero)!
+        if (typeof v === "number" && v > 0) {
+          node[k] = "<POS_NUM>";
+        } else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) {
+          node[k] = "<POS_STR>";
+        }
       } else if (k === "lmstudio" && v && typeof v === "object" && v.messages && typeof v.messages === "object") {
+        for (const msgKey of Object.keys(v.messages)) {
+          assert.match(msgKey, /^lmstudio:[A-Za-z0-9+/=_-]+$/);
+        }
         const sortedEntries = Object.values(v.messages).sort((a, b) =>
-          (a?.totals?.input_tokens || 0) - (b?.totals?.input_tokens || 0),
+          String(a?.model || "").localeCompare(String(b?.model || "")) ||
+          String(a?.bucketStart || "").localeCompare(String(b?.bucketStart || "")) ||
+          (a?.totals?.input_tokens || 0) - (b?.totals?.input_tokens || 0) ||
+          (a?.totals?.output_tokens || 0) - (b?.totals?.output_tokens || 0) ||
+          (a?.totals?.total_tokens || 0) - (b?.totals?.total_tokens || 0),
         );
         v.messages = Object.fromEntries(sortedEntries.map((entry, idx) => [`lmstudio:<HASH_${idx}>`, entry]));
         walk(v);
-      } else if (k === "updatedAt" || k === "updated_at" || k === "appliedAt") {
-        if (typeof v === "string") node[k] = "<ISO>";
-      } else if (k === "repo_root_hash") {
-        if (typeof v === "string") node[k] = "<HASH>";
+      } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt") && typeof v === "string") {
+        assert.match(v, /^\d{4}-\d{2}-\d{2}T/);
+        node[k] = "<ISO>";
+      } else if (k === "repo_root_hash" && typeof v === "string") {
+        assert.match(v, /^[0-9a-f]{64}$/);
+        node[k] = "<SHA256>";
       } else {
         walk(v);
       }
