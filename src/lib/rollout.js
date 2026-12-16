@@ -1,117 +1,21 @@
-const { claudeUserIdentity, collectClaudeForkAliases } = require("./claude-user-identity");
-const { canonicalModelName } = require("./model-canonical");
-const fs = require("node:fs/promises");
-const fssync = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const readline = require("node:readline");
 const { once } = require("node:events");
-const { isDeepStrictEqual } = require("node:util");
 
-const crypto = require("node:crypto");
-const { ensureDir, writeJson, chmod600IfPossible } = require("./fs");
-const { isTccProtectedPath } = require("./git-outcomes");
-const { physicalJsonlRecords } = require("./jsonl-lines");
-const {
-  resolveAutoClawSessionFiles,
-  resolveColaSessionFiles,
-  toAgentSessionRecord,
-  resolveJunieSessionFiles,
-  toJunieRecords,
-  resolveOpenCodeReviewSessionFiles,
-  toOpenCodeReviewRecord,
-  resolveAmpThreadFiles,
-  parseAmpThreadUsage,
-} = require("./agent-jsonl-sessions");
-const {
-  resolveCoworkChatFiles,
-  toCoworkSessionRecord,
-} = require("./cowork-sessions");
-const { readSqliteJsonRows, readSqliteJsonRowsAsync } = require("./sqlite-reader");
 const wsl = require("./wsl-probe");
-const { resolveInstallPaths } = require("./install-resolver");
-const { expandHome } = require("./scan-roots");
 const {
-  consumeUsageDelta,
-  createUsageDeltaState,
-  snapshotUsageBaselines,
-} = require("./codex-token-usage");
+  resolveTraeCnLocalDbPath,
+} = require("./trae-db");
 const {
-  applyCodexModelEvent,
-  createCodexModelAttributionState,
-  currentCodexModel,
-  snapshotCodexModelAttributionState,
-} = require("./codex-model-attribution");
-const {
-  CODEX_SERVICE_TIER_MARKER,
-  readCodexServiceTier,
-  isPriorityServiceTier,
-  isUltrafastServiceTier,
-} = require("./codex-service-tier");
-const {
-  awaitsCompactedLine,
-  createCompactionResponseIds,
-  createUsageRecordState,
-  extractTokenUsageRecord,
-  isCodexTurnEndEvent,
-  isRecordOnly,
-  noteLineAfterUsageRecord,
-  noteTokenCount,
-  noteTurnEnd,
-  noteUsageRecord,
-  snapshotUsageRecordState,
-  takeCompactionOnTokenCount,
-} = require("./codex-usage-record");
-const {
-  DEVIN_TABLE_PROBE_SQL,
-  devinUsageSql,
-  buildDevinUsageEvents,
-} = require("./devin-usage");
-const { USD_TICKS_PER_USD, normalizeGrokUsage } = require("./grok-usage");
-const { resolveTraeDbPaths, readTraeUsageRows, resolveTraeCnLocalDbPath, readTraeCnUsageRows } = require("./trae-db");
-const { normalizeTraeUsage, normalizeTraeModel, traeTimestamp } = require("./trae-usage");
-
-const {
-  DEFAULT_SOURCE,
-  DEFAULT_MODEL,
-  BUCKET_SEPARATOR,
   toNonNegativeInt,
-  toNonNegativeNumber,
-  firstPresentNonNegativeInt,
-  firstPositiveOrPresentNonNegativeInt,
   coerceEpochMs,
-  safeReadDir,
-  expandHomePath,
-  normalizeNonNegativeNumber,
-  normalizeSourceInput,
   normalizeModelInput,
   bucketKey,
-  projectBucketKey,
   groupBucketKey,
-  parseBucketKey,
   toUtcHalfHourStart,
-  initTotals,
-  PRIORITY_SUBSET_FIELDS,
-  ULTRAFAST_SUBSET_FIELDS,
-  SPEED_TIER_SUBSET_FIELDS,
-  addPriorityUsage,
-  addUltrafastUsage,
-  prioritySubsetOf,
   addTotals,
   subtractTotals,
   totalsKey,
-  cloneTotals,
   getHourlyBucket,
-  getProjectBucket,
-  findDshJsonProperty,
-  parseDshJsonString,
-  parseDshJsonNumber,
-  parseDshUsageSlice,
-  normalizeMessageKeyPart,
-  parseIsoTimestampMs,
-  statAndReadFileIfChangedSync,
-  jcodeTimestampMs,
-  normalizeQoderState,
   isAllZeroUsage,
   sameGeminiTotals,
   diffGeminiTotals,
@@ -148,57 +52,27 @@ const {
   resolveGooseDbPath,
   parseGooseModelName,
   parseGooseCreatedAt,
-  readGooseSessionsFromSqlite,
   createGooseAdapter,
 } = require("./rollout/adapters/goose");
 const {
-  reasonixHomeCandidates,
   resolveReasonixHome,
-  REASONIX_SCAN_MAX_DEPTH,
-  collectReasonixTelemetryFiles,
   resolveReasonixTelemetryFiles,
-  readReasonixSnapshot,
-  normalizeReasonixTotals,
-  diffReasonixTotals,
-  reasonixTimestamp,
   normalizeReasonixModel,
-  addReasonixDelta,
   createReasonixAdapter,
 } = require("./rollout/adapters/reasonix");
 const {
   resolveMuseHome,
-  collectMuseSessionFiles,
   resolveMuseSessionFiles,
-  resolveMuseDefaultModel,
-  museRangeFingerprint,
-  museHeadFingerprint,
-  musePrefixFingerprint,
-  museResumeLooksAppendOnly,
-  isMuseSubagentSessionFile,
   createMuseAdapter,
 } = require("./rollout/adapters/muse");
 const {
-  COMMAND_CODE_SOURCE,
-  COMMAND_CODE_STATE_VERSION,
-  COMMAND_CODE_FILE_CACHE_VERSION,
-  COMMAND_CODE_HEADER_MAX_BYTES,
-  COMMAND_CODE_HOME_DIR,
-  COMMAND_CODE_PROJECTS_DIR,
   isCommandCodeSessionLogName,
   resolveCommandCodeHome,
   resolveCommandCodeHomes,
   resolveCommandCodeSessionFiles,
-  isCommandCodePathMissing,
-  readCommandCodeDirectory,
   normalizeCommandCodeModelName,
   commandCodeUsageToTotals,
-  isCompleteCommandCodeRecord,
-  extractCommandCodeLine,
   extractCommandCodeSessionUsage,
-  compactCommandCodeMessage,
-  expandCommandCodeTotals,
-  normalizeCommandCodeState,
-  readCommandCodeSessionSnapshot,
   createCommandCodeAdapter,
 } = require("./rollout/adapters/commandcode");
 const {
@@ -222,12 +96,6 @@ const {
   createGrokBuildAdapter,
 } = require("./rollout/adapters/grok-build");
 const {
-  mergeGrokUsagePrecision,
-  clearSourceHourlyBuckets,
-  retractStaleSourceQueueRows,
-  stageProviderBuckets,
-} = require("./rollout/core/queue");
-const {
   decodeDshZstd,
   inspectDshZstdFrames,
   decodeZedThreadBlob,
@@ -245,31 +113,16 @@ const {
   createDshAdapter,
 } = require("./rollout/adapters/dsh");
 const {
-  OMP_LIKE_MAX_RECORD_BYTES,
-  OMP_USAGE_KEY_BYTES,
-  scanOmpLikeTranscript,
-  trackJsonlTerminatedTail,
-} = require("./rollout/core/jsonl-scan");
-const {
-  PI_STYLE_HEADER_SCAN_MAX_BYTES,
-  decidePiCodingAgentDirOwner,
-  collectPiStyleSessionFiles,
-  collectPiStyleSubagentFiles,
-  readPiStyleSessionCwd,
-} = require("./rollout/core/pi-style");
-const {
   resolveOmpHome,
   resolveOmpAgentDir,
   resolveOmpSessionFiles,
   resolveOmpSubagentFiles,
   resolveOmpDefaultModel,
-  resolveOmpFileCwd,
   resolveOmoHome,
   resolveOmoAgentDir,
   resolveOmoSessionFiles,
   resolveOmoSubagentFiles,
   resolveOmoDefaultModel,
-  resolveOmoFileCwd,
   createOmpAdapter,
 } = require("./rollout/adapters/omp");
 const {
@@ -299,13 +152,8 @@ const {
   createCraftAdapter,
 } = require("./rollout/adapters/craft");
 const {
-  sqliteStringLiteral,
   formatCopilotStatScalar,
   sqliteSidecarFingerprint,
-  sameSqliteFingerprint,
-  devinSqliteFingerprint,
-  sqliteDbContainsIds,
-  sampleRecentKeys,
 } = require("./rollout/core/sqlite");
 const {
   resolveKilocodeRoots,
@@ -378,21 +226,11 @@ const {
 } = require("./rollout/adapters/gateway-local");
 // E3-A.2 Batch 5: AgentJsonl/Amp/Vibe/Jcode passive readers.
 const {
-  AGENT_JSONL_VARIANTS,
-  AMP_MAX_SEEN_IDS,
   createAgentJsonlAdapter,
 } = require("./rollout/adapters/agent-jsonl");
 const {
-  VIBE_SOURCE,
-  VIBE_DEFAULT_MODEL,
-  VIBE_MAX_SESSION_DEPTH,
-  JCODE_SOURCE,
-  JCODE_MAX_SEEN_IDS,
   resolveVibeSessionFiles,
-  resolveJcodeHome,
   resolveJcodeSessionFiles,
-  jcodeSessionKey,
-  jcodeDeltaFromUsage,
   createVibeJcodeAdapter,
 } = require("./rollout/adapters/vibe-jcode");
 // E3-A.2 Batch 6: ClaudeScience / CursorApi / TRAE + TRAE-CN adapters.
@@ -636,10 +474,6 @@ const { normalizeGeminiTokens, createGeminiAdapter } = require("./rollout/adapte
 
 
 
-function defaultRunWsl(args, { utf16 = false } = {}) {
-  return wsl.defaultRunWsl(args, { utf16 });
-}
-
 // Parse `wsl.exe -l -v` output into [{ name, version, isDefault }]. The default
 // distro is prefixed with `*`; the VERSION column (1 or 2) decides which UNC
 // alias to try first (simonlpaige, #87).
@@ -651,35 +485,6 @@ function parseWslListVerbose(raw) {
 // they have one primary distro plus extras.
 function probeWslDistros(deps = {}) {
   return wsl.probeWslDistros(deps);
-}
-
-// Probe each WSL distro for ~/.hermes via UNC. The Linux username rarely equals
-// %USERNAME%, so we ask the distro directly with `whoami` rather than guessing
-// (simonlpaige, #87).
-
-function pickWin32ProviderPath({ env = process.env, nativeValue, wslProviderDir, wslValue, deps = {} }) {
-  const paths = resolveInstallPaths({ nativeValue, wslDir: wslProviderDir, wslValue }, env, deps);
-  return paths.native || paths.wsl;
-}
-
-function resolveAllWin32ProviderPaths({ env = process.env, nativeValue, wslProviderDir, wslValue, deps = {} }) {
-  return resolveInstallPaths({ nativeValue, wslDir: wslProviderDir, wslValue }, env, deps);
-}
-
-
-
-// sqliteStringLiteral moved to src/lib/rollout/core/sqlite.js
-
-// UNC paths (\\wsl$\Ubuntu\..., \\wsl.localhost\..., \\server\share\...) make
-// sqlite3.exe fail with "database is locked (5)" on Windows because the Plan 9
-// / SMB bridge can't grant the locks SQLite asks for — even after `wsl
-// --shutdown`. Detect those paths so we can snapshot the DB locally first.
-function isUncPath(p) {
-  return wsl.isUncPath(p);
-}
-
-function snapshotSqliteDb(dbPath) {
-  return wsl.snapshotSqliteDb(dbPath);
 }
 
 
