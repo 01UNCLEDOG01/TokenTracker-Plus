@@ -5,7 +5,7 @@ const { OfficialAccountError, ERROR_CATEGORIES } = require('./errors');
 const { canonicalStringify } = require('./lossless-json');
 
 const PROTOCOL_VERSION = 'codex-app-server-stdio-account-usage/v1';
-const SNAPSHOT_SCHEMA_VERSION = 'official-account-usage/v1';
+const SNAPSHOT_SCHEMA_VERSION = 'official-account-usage/v2';
 const SUMMARY_FIELDS = Object.freeze([
   'lifetimeTokens',
   'peakDailyTokens',
@@ -78,43 +78,62 @@ function extractIdentity(accountReadResponse) {
   const override = routing && typeof routing.accountRoutingOverride === 'string'
     ? routing.accountRoutingOverride
     : null;
-  const desktopUserId = account && typeof account.userId === 'string' && account.userId.length > 0
-    ? account.userId
-    : null;
 
+  // R01: The official protocol exposes workspaceRouting.chatgptAccountId and
+  // backendOrigin, but does not prove whether chatgptAccountId is unique per
+  // member, per workspace, or per ChatGPT account. account.userId is not part of
+  // the documented contract and is intentionally ignored for identity.
+  // Therefore observed hashes are kept for local display/isolation only and
+  // mergeEligible is ALWAYS false until a verified identity contract exists.
   const workspaceAlias = aliasFor('workspace', chatgptAccountId, 12);
-  const accountAlias = desktopUserId
-    ? aliasFor('account', desktopUserId, 12)
-    : aliasFor('account', chatgptAccountId, 12);
+  const accountAlias = aliasFor('account', chatgptAccountId, 12);
   const backendOriginHash = aliasFor('backend-origin', originHost || backendOrigin, 12);
-  const workspaceScopeKey = workspaceAlias && backendOriginHash
-    ? aliasFor('workspace-scope', `${workspaceAlias}\u0000${backendOriginHash}`, 16)
+  const observedScopeHash = workspaceAlias && backendOriginHash
+    ? aliasFor('observed-scope', `${workspaceAlias}\u0000${backendOriginHash}`, 16)
     : null;
 
-  const workspaceIdentityStable = Boolean(chatgptAccountId && backendOrigin && originHost);
-  const accountIdentityStable = Boolean(desktopUserId || chatgptAccountId);
-  const mergeEligible = workspaceIdentityStable && accountIdentityStable;
+  const workspaceIdentityStable = false;
+  const accountIdentityStable = false;
+  const mergeEligible = false;
+  const mergeBlockedReason = observedScopeHash
+    ? 'workspace_or_member_identity_not_proven'
+    : 'routing_identity_missing';
 
   return {
     accountType: account.type,
     planType: typeof account.planType === 'string' ? account.planType : null,
     requiresOpenaiAuth: accountReadResponse.requiresOpenaiAuth,
     accountAlias,
-    accountIdentitySource: desktopUserId
-      ? 'account.userId'
-      : 'workspaceRouting.chatgptAccountId (workspace-scoped fallback)',
+    accountIdentitySource: 'workspaceRouting.chatgptAccountId',
     accountIdentityStable,
     workspaceAlias,
     workspaceIdentitySource: 'workspaceRouting.chatgptAccountId',
     workspaceIdentityStable,
-    workspaceScopeKey,
+    // Never expose the observed hash as a verified cross-device scope key.
+    workspaceScopeKey: null,
+    observedScopeHash,
     backendOriginHash,
     accountRoutingOverride: override,
-    identityStability: mergeEligible ? 'protocol-required-workspace-routing' : 'unverified',
+    identityStability: 'unverified',
     mergeEligible,
+    mergeBlockedReason,
     // Non-identity metadata only. Never hashed as an identifier.
     displayPlan: typeof account.planType === 'string' ? account.planType : null
   };
+}
+
+function identityContextFingerprint(identity) {
+  return canonicalStringify({
+    accountType: identity.accountType,
+    planType: identity.planType,
+    requiresOpenaiAuth: identity.requiresOpenaiAuth,
+    accountAlias: identity.accountAlias,
+    accountIdentitySource: identity.accountIdentitySource,
+    workspaceAlias: identity.workspaceAlias,
+    workspaceIdentitySource: identity.workspaceIdentitySource,
+    backendOriginHash: identity.backendOriginHash,
+    observedScopeHash: identity.observedScopeHash
+  });
 }
 
 function normalizeNonNegativeInteger(value, fieldName) {
@@ -334,9 +353,11 @@ function buildSnapshotCore({ identity, usage }) {
       workspaceIdentitySource: identity.workspaceIdentitySource,
       workspaceIdentityStable: identity.workspaceIdentityStable,
       workspaceScopeKey: identity.workspaceScopeKey,
+      observedScopeHash: identity.observedScopeHash,
       backendOriginHash: identity.backendOriginHash,
       identityStability: identity.identityStability,
-      mergeEligible: identity.mergeEligible
+      mergeEligible: identity.mergeEligible,
+      mergeBlockedReason: identity.mergeBlockedReason
     },
     officialTimezoneStatus: 'unknown',
     summary: usage.summary,
@@ -356,6 +377,7 @@ module.exports = {
   sha256Hex,
   aliasFor,
   extractIdentity,
+  identityContextFingerprint,
   extractUsage,
   computeCoverage,
   computeConsistency,

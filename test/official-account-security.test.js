@@ -56,7 +56,7 @@ test('security: prototype sources never access auth files, cloud backends, shell
 test('security: only read-only account protocol methods and refreshToken:false are sent', () => {
   const clientSource = fs.readFileSync(path.join(ROOT, 'src', 'lib', 'official-account', 'app-server-client.js'), 'utf8');
   const methods = Array.from(clientSource.matchAll(/REQUEST_IDS\.\w+,\s*'([^']+)'/g)).map((m) => m[1]);
-  assert.deepEqual(methods.sort(), ['account/read', 'account/usage/read', 'initialize']);
+  assert.deepEqual(methods.sort(), ['account/read', 'account/read', 'account/usage/read', 'initialize']);
   assert.match(clientSource, /refreshToken: false/);
   assert.doesNotMatch(clientSource, /threadId\s*:/);
   assert.match(clientSource, /shell:\s*false/);

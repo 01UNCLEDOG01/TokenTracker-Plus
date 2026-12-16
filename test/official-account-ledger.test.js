@@ -37,8 +37,9 @@ test('ledger creates immutable snapshots, deduplicates multi-device repeats and 
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
     const first = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = first.workspaceScopeKey;
+    assert.ok(scope, 'verified local installation scope exists');
     assert.equal(first.status, 'current');
     assert.equal(first.headChanged, true);
     const filesAfterFirst = listSnapshotFiles(dir, scope);
@@ -63,8 +64,8 @@ test('history upward revision applies immediately while retaining old snapshots 
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
-    append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const first = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = first.workspaceScopeKey;
     const up = append(ledger, {
       usageOptions: { dates: [['2026-01-01', 1000], ['2026-01-02', 4000]] },
       capturedAt: '2026-01-03T00:00:00.000Z',
@@ -90,8 +91,8 @@ test('downward revision requires corroboration and never uses MAX to hide the re
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
-    append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const seed = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = seed.workspaceScopeKey;
 
     const downwardUsage = { dates: [['2026-01-01', 900], ['2026-01-02', 2500]] };
     const first = append(ledger, {
@@ -135,14 +136,14 @@ test('history window shrink is pending until corroborated, retains removed dates
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
-    append(ledger, {
+    const seed = append(ledger, {
       usageOptions: {
         dates: [['2026-01-01', 100], ['2026-01-02', 200], ['2026-01-03', 300]]
       },
       capturedAt: '2026-01-04T00:00:00.000Z',
       receivedAt: '2026-01-04T00:00:10.000Z'
     });
+    const scope = seed.workspaceScopeKey;
     const shrunk = { dates: [['2026-01-02', 200], ['2026-01-03', 300]] };
     const first = append(ledger, {
       usageOptions: shrunk,
@@ -172,10 +173,10 @@ test('missing days inside an observed window are counted and never converted to 
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
     const result = append(ledger, {
       usageOptions: { dates: [['2026-01-01', 100], ['2026-01-03', 300]] }
     });
+    const scope = result.workspaceScopeKey;
     assert.equal(result.status, 'current');
     const view = ledger.getCurrentView(scope, { now: new Date('2026-01-02T01:00:00Z') });
     assert.equal(view.snapshot.coverage.missingDaysWithinWindow, 1);
@@ -191,8 +192,8 @@ test('old snapshot replay, client clock skew and same-capture-time conflict neve
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
-    append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const first = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = first.workspaceScopeKey;
     const current = append(ledger, {
       usageOptions: { dates: [['2026-01-01', 1000], ['2026-01-02', 3500]] },
       capturedAt: '2026-01-03T00:00:00.000Z',
@@ -274,8 +275,9 @@ test('different accounts/workspaces remain isolated and planType or model does n
     const idA = extractIdentity(syntheticAccountRead({ chatgptAccountId: 'acct_alpha', planType: 'plus' }));
     const idB = extractIdentity(syntheticAccountRead({ chatgptAccountId: 'acct_beta', planType: 'business' }));
     const idSamePlan = extractIdentity(syntheticAccountRead({ chatgptAccountId: 'acct_alpha', planType: 'business' }));
-    assert.equal(idA.workspaceScopeKey, idSamePlan.workspaceScopeKey);
-    assert.notEqual(idA.workspaceScopeKey, idB.workspaceScopeKey);
+    assert.equal(idA.observedScopeHash, idSamePlan.observedScopeHash);
+    assert.notEqual(idA.observedScopeHash, idB.observedScopeHash);
+    assert.equal(idA.workspaceScopeKey, null);
     assert.notEqual(idA.workspaceAlias, idB.workspaceAlias);
 
     ledger.appendSnapshot({ ...ledgerInput({ identityOptions: { chatgptAccountId: 'acct_alpha', planType: 'plus' }, usageOptions: { dates: [['2026-01-01', 111]] }, capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' }) });
@@ -285,7 +287,8 @@ test('different accounts/workspaces remain isolated and planType or model does n
     const values = views.map((v) => v.snapshot.summary.lifetimeTokens).sort();
     assert.deepEqual(values, ['111', '999']);
     for (const v of views) {
-      assert.equal(v.snapshot.identity.merge_eligible, true);
+      assert.equal(v.snapshot.identity.merge_eligible, false);
+      assert.equal(v.snapshot.identity.identity_stability, 'unverified');
       assert.equal(v.snapshot.identity.workspace_scope_key, v.workspaceScopeKey);
     }
   } finally {
@@ -297,8 +300,8 @@ test('null fields, empty response and inconsistent payloads are stored but never
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
-    append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const first = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = first.workspaceScopeKey;
 
     const nullResult = append(ledger, {
       usageOptions: {
@@ -348,8 +351,8 @@ test('cache corruption is quarantined and recovered from immutable snapshots/sta
   const dir = makeTempDir();
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
-    const scope = scopeOf();
     const first = append(ledger, { capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' });
+    const scope = first.workspaceScopeKey;
 
     // Corrupt head
     fs.writeFileSync(ledger.headFile(scope), '{broken head', 'utf8');
@@ -495,7 +498,6 @@ test('long-term cumulative growth with large integers remains exact across many 
   try {
     const ledger = new OfficialAccountLedger({ dataDir: dir });
     const identity = extractIdentity(syntheticAccountRead({ chatgptAccountId: 'acct_synthetic_growth' }));
-    const scope = identity.workspaceScopeKey;
     const base = 900719925474000n;
     const buckets = [];
     let lastResult;
@@ -527,6 +529,9 @@ test('long-term cumulative growth with large integers remains exact across many 
     }
     const expected = (base * 40n).toString();
     assert.equal(lastResult.status, 'current');
+    const scope = lastResult.workspaceScopeKey;
+    assert.ok(scope);
+    assert.equal(listSnapshotFiles(dir, scope).length, 40);
     const view = ledger.getCurrentView(scope, { now: new Date('2026-03-20T00:00:00Z') });
     assert.equal(view.snapshot.summary.lifetimeTokens, expected);
     assert.equal(view.snapshot.summary.peakDailyTokens, base.toString());

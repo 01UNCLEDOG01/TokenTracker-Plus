@@ -4,7 +4,7 @@ const { OfficialAccountError, ERROR_CATEGORIES, isOfficialAccountError, category
 const { OfficialAccountLedger } = require('./ledger');
 const { AppServerClient } = require('./app-server-client');
 const { discoverCodexBinary } = require('./binary-discovery');
-const { extractIdentity, extractUsage, PROTOCOL_VERSION } = require('./whitelist');
+const { extractIdentity, identityContextFingerprint, extractUsage, PROTOCOL_VERSION } = require('./whitelist');
 const { runWithRetry, defaultSleep } = require('./retry');
 
 /**
@@ -17,7 +17,11 @@ class OfficialAccountAdapter {
       throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'dataDir is required');
     }
     this.now = options.now || (() => new Date());
-    this.ledger = options.ledger || new OfficialAccountLedger({ dataDir: options.dataDir, now: this.now });
+    this.ledger = options.ledger || new OfficialAccountLedger({
+      dataDir: options.dataDir,
+      now: this.now,
+      atomicWriteJson: options.atomicWriteJson
+    });
     this.binaryOptions = options.binaryOptions || {};
     this.discoverBinaryImpl = options.discoverBinaryImpl || ((opts) => discoverCodexBinary({ ...this.binaryOptions, ...opts }));
     this.clientFactory = options.clientFactory || ((selected) => {
@@ -176,6 +180,43 @@ class OfficialAccountAdapter {
         };
       }
       const identity = extractIdentity(raw.account);
+      const meta = raw.metadata || {};
+      if (!raw.accountConfirm) {
+        throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'account/read confirmation response missing');
+      }
+      const confirmIdentity = extractIdentity(raw.accountConfirm);
+      if (Number.isInteger(meta.accountUpdatedNotifications) && meta.accountUpdatedNotifications > 0) {
+        // Real Codex versions emit account/updated with {authMode, planType}
+        // as a metadata refresh, so a notification alone is not proof of an
+        // external switch. It is safe to accept only when its non-sensitive
+        // metadata is fully recognized and consistent with both identity reads.
+        if (meta.accountUpdatedUnrecognizedShape) {
+          throw new OfficialAccountError(ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED, 'Unrecognized account/updated notification shape during read');
+        }
+        const authModes = Array.isArray(meta.accountUpdatedAuthModes) ? meta.accountUpdatedAuthModes : [];
+        for (const mode of authModes) {
+          if (mode !== 'chatgpt') {
+            throw new OfficialAccountError(ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED, 'account/updated authentication mode changed during read');
+          }
+        }
+        const plans = Array.isArray(meta.accountUpdatedPlanTypes) ? meta.accountUpdatedPlanTypes : [];
+        for (const plan of plans) {
+          if (plan !== null && identity.planType !== null && plan !== identity.planType) {
+            throw new OfficialAccountError(ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED, 'account/updated plan metadata changed during read');
+          }
+        }
+        // Codex 0.178 Desktop emits "workspaceRoutingReady" when routing is
+        // initialized; any other reason is treated as an unverified change.
+        const reasons = Array.isArray(meta.accountUpdatedReasons) ? meta.accountUpdatedReasons : [];
+        for (const reason of reasons) {
+          if (reason !== 'workspaceRoutingReady') {
+            throw new OfficialAccountError(ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED, 'account/updated reason is not a recognized benign refresh');
+          }
+        }
+      }
+      if (identityContextFingerprint(identity) !== identityContextFingerprint(confirmIdentity)) {
+        throw new OfficialAccountError(ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED, 'Account identity changed between usage read and confirmation');
+      }
       const usage = extractUsage(raw.usage);
       if (this._generation !== generation) {
         return {
@@ -186,7 +227,6 @@ class OfficialAccountAdapter {
           generationNow: this._generation
         };
       }
-      const meta = raw.metadata || {};
       const receivedDate = this.now();
       const capturedMs = capturedAt
         ? Date.parse(capturedAt)
@@ -252,10 +292,14 @@ class OfficialAccountAdapter {
           planType: identity.planType,
           accountType: identity.accountType,
           accountIdentitySource: identity.accountIdentitySource,
+          accountIdentityStable: identity.accountIdentityStable,
           workspaceAlias: identity.workspaceAlias,
-          workspaceScopeKey: identity.workspaceScopeKey,
+          workspaceIdentityStable: identity.workspaceIdentityStable,
+          workspaceScopeKey: appendResult.workspaceScopeKey || null,
+          observedScopeHash: identity.observedScopeHash,
           identityStability: identity.identityStability,
-          mergeEligible: identity.mergeEligible
+          mergeEligible: identity.mergeEligible,
+          mergeBlockedReason: identity.mergeBlockedReason
         },
         usage: {
           summary: usage.summary,
@@ -276,12 +320,23 @@ class OfficialAccountAdapter {
           exitCode: meta.exitCode ?? null,
           exitSignal: meta.exitSignal ?? null,
           stderrBytes: Number.isInteger(meta.stderrBytes) ? meta.stderrBytes : null,
-          serverRequestsIgnored: Number.isInteger(meta.serverRequestsIgnored) ? meta.serverRequestsIgnored : 0
+          serverRequestsIgnored: Number.isInteger(meta.serverRequestsIgnored) ? meta.serverRequestsIgnored : 0,
+          accountContextConfirmed: true,
+          accountUpdatedNotifications: Number.isInteger(meta.accountUpdatedNotifications) ? meta.accountUpdatedNotifications : 0,
+          accountUpdatedMetadataConsistent: Number.isInteger(meta.accountUpdatedNotifications) && meta.accountUpdatedNotifications > 0
         }
       };
     } catch (err) {
       const error = this._redactedError(err);
       this.ledger.markAttempt({ ok: false, errorCategory: error.category, at: this.now() });
+      if (error.category === ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED) {
+        return {
+          ok: false,
+          discarded: true,
+          error,
+          metadata: { attempts: attemptCount, clientKind: selected.kind, clientVersion: selected.version }
+        };
+      }
       return { ok: false, error, metadata: { attempts: attemptCount, clientKind: selected.kind, clientVersion: selected.version } };
     }
   }

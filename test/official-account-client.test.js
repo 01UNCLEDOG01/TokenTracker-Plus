@@ -61,9 +61,10 @@ test('identity extraction keeps only aliases and protocol metadata, never email 
   assert.equal(id.accountType, 'chatgpt');
   assert.equal(id.planType, 'plus');
   assert.equal(id.workspaceIdentitySource, 'workspaceRouting.chatgptAccountId');
-  assert.equal(id.accountIdentitySource, 'account.userId');
-  assert.equal(id.identityStability, 'protocol-required-workspace-routing');
-  assert.equal(id.mergeEligible, true);
+  assert.equal(id.accountIdentitySource, 'workspaceRouting.chatgptAccountId');
+  assert.equal(id.identityStability, 'unverified');
+  assert.equal(id.mergeEligible, false);
+  assert.equal(id.workspaceScopeKey, null);
   const serialized = JSON.stringify(id);
   assert.equal(serialized.includes('raw-workspace-id-xyz'), false);
   assert.equal(serialized.includes('raw-user-id-xyz'), false);
@@ -71,7 +72,8 @@ test('identity extraction keeps only aliases and protocol metadata, never email 
   assert.equal(serialized.includes('email'), false);
 
   const nested = extractIdentity(syntheticAccountRead({ routingTopLevel: false }));
-  assert.equal(nested.mergeEligible, true);
+  assert.equal(nested.mergeEligible, false);
+  assert.equal(nested.identityStability, 'unverified');
 
   const missingRouting = extractIdentity({
     account: { type: 'chatgpt', email: null, planType: 'plus' },
@@ -84,7 +86,8 @@ test('identity extraction keeps only aliases and protocol metadata, never email 
   // planType is metadata and does not alter workspace identity for the same account ID.
   const plus = extractIdentity(syntheticAccountRead({ planType: 'plus' }));
   const business = extractIdentity(syntheticAccountRead({ planType: 'business' }));
-  assert.equal(plus.workspaceScopeKey, business.workspaceScopeKey);
+  assert.equal(plus.observedScopeHash, business.observedScopeHash);
+  assert.equal(plus.workspaceScopeKey, null);
 });
 
 test('identity extraction rejects null account and API key authentication', () => {
@@ -169,14 +172,18 @@ test('AppServerClient executes the read-only protocol sequence with exact ids an
   const result = await client.readAccountAndUsage();
   assert.equal(result.account.requiresOpenaiAuth, true);
   assert.equal(result.usage.summary.lifetimeTokens, 3500);
-  assert.equal(result.metadata.protocolSequence.join(','), 'initialize,initialized,account/read,account/usage/read');
+  assert.equal(result.metadata.protocolSequence.join(','), 'initialize,initialized,account/read,account/usage/read,account/read:confirm');
+  assert.equal(result.accountConfirm.requiresOpenaiAuth, true);
+  assert.equal(result.metadata.accountUpdatedNotifications, 0);
   assert.equal(result.metadata.exitCode, 0);
   assert.equal(fake.state.spawnCalls[0].args.join(' '), 'app-server --stdio');
   assert.equal(fake.state.spawnCalls[0].spawnOptions.shell, false);
   assert.equal(fake.state.initializedNotificationCount, 1);
-  const accountReq = fake.state.requests.find((r) => r.method === 'account/read');
+  const accountReq = fake.state.requests.find((r) => r.method === 'account/read' && r.id === 2);
   assert.equal(accountReq.id, 2);
   assert.equal(accountReq.params.refreshToken, false);
+  const confirmReq = fake.state.requests.find((r) => r.method === 'account/read' && r.id === 8);
+  assert.equal(confirmReq.params.refreshToken, false);
   const usageReq = fake.state.requests.find((r) => r.method === 'account/usage/read');
   assert.equal(usageReq.id, 7);
   assert.equal(Object.prototype.hasOwnProperty.call(usageReq, 'params'), false);

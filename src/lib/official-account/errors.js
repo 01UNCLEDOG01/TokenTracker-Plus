@@ -26,6 +26,7 @@ const ERROR_CATEGORIES = Object.freeze({
   IDENTITY_UNVERIFIED: 'identity_unverified',
   DISABLED: 'disabled',
   STALE_GENERATION: 'stale_generation',
+  ACCOUNT_CONTEXT_CHANGED: 'account_context_changed',
   LEDGER_IO_ERROR: 'ledger_io_error',
   CORRUPT_CACHE: 'corrupt_cache',
   UNKNOWN: 'unknown'

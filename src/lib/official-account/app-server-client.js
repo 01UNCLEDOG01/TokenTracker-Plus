@@ -13,7 +13,8 @@ const CLIENT_INFO = Object.freeze({
 const REQUEST_IDS = Object.freeze({
   initialize: 1,
   accountRead: 2,
-  accountUsageRead: 7
+  accountUsageRead: 7,
+  accountReadConfirm: 8
 });
 
 /**
@@ -79,6 +80,11 @@ class AppServerClient {
         pending: new Map(),
         nextSeq: 1,
         serverRequestsIgnored: 0,
+        accountUpdatedNotifications: 0,
+        accountUpdatedAuthModes: [],
+        accountUpdatedPlanTypes: [],
+        accountUpdatedReasons: [],
+        accountUpdatedUnrecognizedShape: false,
         exited: false,
         exitInfo: null,
         killTimer: null,
@@ -176,12 +182,18 @@ class AppServerClient {
             initializeUserAgentPresent: Boolean(value.initialize && typeof value.initialize.userAgent === 'string'),
             initializePlatformKnown: Boolean(value.initialize && (value.initialize.platformFamily || value.initialize.platformOs)),
             initializeCodexHomePresent: Boolean(value.initialize && value.initialize.codexHome),
-            protocolSequence: ['initialize', 'initialized', 'account/read', 'account/usage/read']
+            accountUpdatedNotifications: state.accountUpdatedNotifications,
+            accountUpdatedAuthModes: state.accountUpdatedAuthModes.slice(0, 5),
+            accountUpdatedPlanTypes: state.accountUpdatedPlanTypes.slice(0, 5),
+            accountUpdatedReasons: state.accountUpdatedReasons.slice(0, 5),
+            accountUpdatedUnrecognizedShape: state.accountUpdatedUnrecognizedShape,
+            protocolSequence: ['initialize', 'initialized', 'account/read', 'account/usage/read', 'account/read:confirm']
           };
           resolve({
             initialize: value.initialize,
             account: value.account,
             usage: value.usage,
+            accountConfirm: value.accountConfirm,
             metadata
           });
         });
@@ -222,6 +234,27 @@ class AppServerClient {
             entry.reject(new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'RPC response missing result'));
           } else {
             entry.resolve(msg.result);
+          }
+          return;
+        }
+        // Server notification: account/updated indicates external account/session change.
+        if (typeof msg.method === 'string' && (msg.id === undefined || msg.id === null)) {
+          if (msg.method === 'account/updated') {
+            state.accountUpdatedNotifications += 1;
+            const params = msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params) ? msg.params : {};
+            const allowedKeys = new Set(['authMode', 'planType', 'reason']);
+            for (const key of Object.keys(params)) {
+              if (!allowedKeys.has(key)) state.accountUpdatedUnrecognizedShape = true;
+            }
+            if (Object.prototype.hasOwnProperty.call(params, 'authMode')) {
+              state.accountUpdatedAuthModes.push(typeof params.authMode === 'string' ? params.authMode.slice(0, 32) : null);
+            }
+            if (Object.prototype.hasOwnProperty.call(params, 'planType')) {
+              state.accountUpdatedPlanTypes.push(typeof params.planType === 'string' ? params.planType.slice(0, 32) : null);
+            }
+            if (Object.prototype.hasOwnProperty.call(params, 'reason')) {
+              state.accountUpdatedReasons.push(typeof params.reason === 'string' ? params.reason.slice(0, 64) : null);
+            }
           }
           return;
         }
@@ -350,10 +383,22 @@ class AppServerClient {
           );
           if (state.settled) return;
 
+          // Post-read identity confirmation. If an external switch happened
+          // between account/read and account/usage/read this read will observe
+          // a changed identity; the adapter refuses to attribute usage.
+          const accountConfirm = await request(
+            REQUEST_IDS.accountReadConfirm,
+            'account/read',
+            { refreshToken: false },
+            this.requestTimeoutMs
+          );
+          if (state.settled) return;
+
           succeed({
             initialize: init,
             account,
             usage,
+            accountConfirm,
             executableKind: this.executableKind || null,
             clientVersion: this.clientVersion || null
           });

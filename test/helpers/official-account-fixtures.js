@@ -263,6 +263,20 @@ function createFakeSpawn(options = {}) {
               ch.emitJson({ id: 7, result: options.usageResponse || syntheticUsage() });
             }
           }
+          return;
+        }
+        if (msg.id === 8 && msg.method === 'account/read') {
+          if (options.accountConfirmError) {
+            ch.emitJson({ id: 8, error: options.accountConfirmError });
+          } else if (options.accountConfirmRawLine) {
+            ch.emitRaw(options.accountConfirmRawLine);
+          } else {
+            ch.emitJson({
+              id: 8,
+              result: options.accountConfirmResponse || options.accountResponse || syntheticAccountRead()
+            });
+          }
+          return;
         }
       }
     }, 5000 + state.children.length);

@@ -271,13 +271,14 @@ test('stale, error and pending revision states surface non-destructive banners a
   try {
     const pendingDir = makeTempDir();
     const ledger2 = new OfficialAccountLedger({ dataDir: pendingDir });
-    ledger2.appendSnapshot(ledgerInput({ capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' }));
+    const pendingFirst = ledger2.appendSnapshot(ledgerInput({ capturedAt: '2026-01-02T00:00:00.000Z', receivedAt: '2026-01-02T00:00:10.000Z' }));
+    const pendingScope = pendingFirst.workspaceScopeKey;
     ledger2.appendSnapshot(ledgerInput({
       usageOptions: { dates: [['2026-01-01', 500], ['2026-01-02', 1000]] },
       capturedAt: '2026-01-03T00:00:00.000Z',
       receivedAt: '2026-01-03T00:00:10.000Z'
     }));
-    const pendingView = ledger2.getCurrentView(scope, { now: new Date('2026-01-03T01:00:00Z') });
+    const pendingView = ledger2.getCurrentView(pendingScope, { now: new Date('2026-01-03T01:00:00Z') });
     const pendingVm = buildView(pendingView);
     assert.equal(pendingVm.status.pendingRevision.kind, 'downward_revision');
     assert.equal(pendingVm.status.reconcile.code, 'pending_revision_confirmation');
