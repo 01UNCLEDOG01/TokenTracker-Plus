@@ -212,8 +212,108 @@ test("E3-C helpers: path-based projections over a temporary queue file", compare
   }
 }));
 
+test("E3-C queue-upload: readQueueBatch matches frozen baseline", compare("read-queue-batch", async (_h, syncMod) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3c-readbatch-"));
+  const queuePath = path.join(dir, "queue.jsonl");
+  try {
+    const rows = [
+      { source: "p", model: "m1", hour_start: "2026-01-01T00:00:00Z", input_tokens: 10, output_tokens: 2, total_tokens: 12, conversation_count: 1 },
+      { source: "p", model: "m1", hour_start: "2026-01-01T00:00:00Z", input_tokens: 4, output_tokens: 1, total_tokens: 5, conversation_count: 2 },
+      { kind: "account_session_state", source: "p", session_id: "s1", snapshot_verified_at: "2026-01-01T00:00:00Z", input_tokens: 3, total_tokens: 3 },
+      { kind: "account_session_state", source: "p", session_id: "s1", snapshot_verified_at: "2026-01-02T00:00:00Z", input_tokens: 9, total_tokens: 9 },
+      { kind: "account_sync_watermark", source: "p" },
+      { kind: "account_session_state", source: "p", session_id: "s2", snapshot_verified_at: "2026-01-01T00:00:00Z", input_tokens: 2, total_tokens: 2 },
+    ];
+    fs.writeFileSync(queuePath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const first = await syncMod.readQueueBatch(queuePath, 0, 3);
+    const rest = await syncMod.readQueueBatch(queuePath, first.nextOffset, 10);
+    return { first, rest, eof: await syncMod.readQueueBatch(queuePath, 1e12, 10) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+
+test("E3-C queue-upload: drain success advances offsets and clears in-flight marker", compare("drain-success", async (_h, syncMod) => {
+  const http = require("node:http");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3c-drain-ok-"));
+  const queuePath = path.join(dir, "queue.jsonl");
+  const statePath = path.join(dir, "queue.state.json");
+  const markerPath = path.join(dir, "upload.inflight.json");
+  let requestCount = 0;
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      requestCount += 1;
+      const parsed = JSON.parse(body);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ inserted: (parsed.hourly || []).length, skipped: 0 }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    fs.writeFileSync(queuePath, [
+      { source: "p", model: "m1", hour_start: "2026-01-01T00:00:00Z", total_tokens: 5 },
+      { kind: "account_session_state", source: "p", session_id: "s1", snapshot_verified_at: "2026-01-01T00:00:00Z", total_tokens: 5 },
+      { source: "p", model: "m2", hour_start: "2026-01-01T00:30:00Z", total_tokens: 7 },
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const result = await syncMod.drainQueueToCloud({
+      baseUrl: `http://127.0.0.1:${server.address().port}`, anonKey: "anon", deviceToken: "tok",
+      queuePath, queueStatePath: statePath, maxBatches: 5, batchSize: 2, maxDurationMs: 5000,
+    });
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return { result, requestCount, offset: state.offset, cloudBaselineOffset: state.cloudBaselineOffset, markerExists: fs.existsSync(markerPath) };
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+
+test("E3-C queue-upload: mid-drain HTTP failure freezes offset and voids baseline (negative)", compare("drain-failure", async (_h, syncMod) => {
+  const http = require("node:http");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3c-drain-fail-"));
+  const queuePath = path.join(dir, "queue.jsonl");
+  const statePath = path.join(dir, "queue.state.json");
+  let requestCount = 0;
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      requestCount += 1;
+      if (requestCount === 1) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ inserted: 1, skipped: 0 }));
+      } else {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ code: "TEST_FAIL" }));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    fs.writeFileSync(queuePath, [
+      { source: "p", model: "m1", hour_start: "2026-01-01T00:00:00Z", total_tokens: 5 },
+      { source: "p", model: "m2", hour_start: "2026-01-01T00:30:00Z", total_tokens: 7 },
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    let error;
+    try {
+      await syncMod.drainQueueToCloud({
+        baseUrl: `http://127.0.0.1:${server.address().port}`, anonKey: "anon", deviceToken: "tok",
+        queuePath, queueStatePath: statePath, maxBatches: 5, batchSize: 1, maxDurationMs: 5000,
+      });
+    } catch (err) {
+      error = { status: err.status, code: err.code, message: err.message, uploadResult: err.uploadResult };
+    }
+    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    return { error, requestCount, offset: state.offset, cloudBaselineOffset: state.cloudBaselineOffset ?? null };
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+
 test("E3-C baseline accounting: report contract vs isolated frozen baseline dual-run", (t) => {
-  const expected = 7;
+  const expected = 10;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${expected} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${expected}`);
   assert.equal(parityStats.contractScenariosPassed, expected);
   if (REQUIRE_BASELINE) assert.equal(parityStats.dualRunBaselineScenariosPassed, expected);
