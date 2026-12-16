@@ -160,4 +160,3 @@ test("env overrides with spaces count real files across Windows/macOS path bound
     assert.match(human.stdout, provider.one, `${provider.name} env override line`);
   }
 });
-
