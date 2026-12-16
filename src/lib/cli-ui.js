@@ -5,8 +5,6 @@ const BOLD = "\x1b[1m";
 const DIM = "\x1b[2m";
 const CYAN = "\x1b[36m";
 const GREEN = "\x1b[32m";
-const YELLOW = "\x1b[33m";
-const BLUE = "\x1b[34m";
 const UNDERLINE = "\x1b[4m";
 
 const SPINNER_FRAMES = ["|", "/", "-", "\\"];
@@ -41,13 +39,6 @@ function color(text, token) {
 
 function underline(text) {
   return `${UNDERLINE}${text}${RESET}`;
-}
-
-async function promptEnter(message) {
-  if (!isInteractive()) return;
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  await new Promise((resolve) => rl.question(message, () => resolve()));
-  rl.close();
 }
 
 async function promptMenu({ message, options, defaultIndex = 0 }) {
@@ -165,15 +156,12 @@ module.exports = {
   DIM,
   CYAN,
   GREEN,
-  YELLOW,
-  BLUE,
   RESET,
   color,
   underline,
   renderBox,
   isInteractive,
   promptMenu,
-  promptEnter,
   createSpinner,
   formatSummaryLine,
 };

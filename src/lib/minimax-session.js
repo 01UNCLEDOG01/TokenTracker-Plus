@@ -21,7 +21,6 @@ const readline = require("node:readline");
 const { readSqliteJsonRows } = require("./sqlite-reader");
 
 
-const MINIMAX_SESSION_SOURCE = "minimax-code";
 const MIN_TIMESTAMP_MS = Date.UTC(2020, 0, 1);
 const MAX_ACTIVE_GAP_MS = 30 * 60 * 1000;
 
@@ -329,7 +328,6 @@ async function readMinimaxCodeSession(filePath, { runtimeDbPath } = {}) {
 }
 
 module.exports = {
-  MINIMAX_SESSION_SOURCE,
   resolveMinimaxRuntimeDbPath,
   discoverMinimaxSessionFiles,
   readMinimaxCodeSession,

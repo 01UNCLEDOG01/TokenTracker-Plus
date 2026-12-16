@@ -91,4 +91,4 @@ function resolveTeleagentDbPaths({ env = process.env, home = os.homedir(), deps 
   return out;
 }
 
-module.exports = { resolveTeleagentDbPaths, TELEAGENT_DB_RELATIVE_PATH: path.join(REL_DATA, REL_USERS), TELEAGENT_DB_FILE: DB_FILE };
+module.exports = { resolveTeleagentDbPaths };

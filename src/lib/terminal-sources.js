@@ -156,10 +156,6 @@ function listUnresolvedSources() {
   return [...new Set([...CANDIDATE_SOURCES.keys(), ...warnedUnknown])].sort();
 }
 
-function resetTerminalSourceWarningsForTests() {
-  warnedUnknown.clear();
-}
-
 module.exports = {
   TERMINAL_SOURCES,
   NON_TERMINAL_SOURCES,
@@ -167,5 +163,4 @@ module.exports = {
   isTerminalSource,
   classifySource,
   listUnresolvedSources,
-  resetTerminalSourceWarningsForTests,
 };

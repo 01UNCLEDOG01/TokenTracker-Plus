@@ -14,7 +14,6 @@ const {
   consumeUsageDelta,
   createUsageDeltaState,
   snapshotUsageBaselines,
-  totalsReset,
 } = require("./codex-token-usage");
 const {
   emptyTotals,
@@ -401,17 +400,6 @@ function discoverCodexSessionFiles(rootDirs, options = {}) {
   return entries.sort((a, b) => a.filePath.localeCompare(b.filePath));
 }
 
-async function listCodexSessionFiles(baseDir) {
-  const rolloutFiles = await listRolloutFiles(baseDir).catch(() => []);
-  const allJsonlFiles = listJsonlFiles(baseDir);
-  if (allJsonlFiles.length === 0) return rolloutFiles;
-  if (rolloutFiles.length === 0) return allJsonlFiles;
-
-  const merged = new Set(rolloutFiles);
-  for (const filePath of allJsonlFiles) merged.add(filePath);
-  return Array.from(merged).sort((a, b) => a.localeCompare(b));
-}
-
 // ---------------------------------------------------------------------------
 // Token count extraction
 // ---------------------------------------------------------------------------
@@ -483,12 +471,6 @@ function normalizeUsage(u) {
     out.cache_creation_input_tokens +
     out.output_tokens;
   return out;
-}
-
-function pickDelta(lastUsage, totalUsage, prevTotals) {
-  const state = createUsageDeltaState({ lastTotal: prevTotals });
-  const delta = consumeUsageDelta(state, lastUsage, totalUsage);
-  return delta ? normalizeUsage(delta) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1474,11 +1456,8 @@ module.exports = {
   extractSkillNameFromFunctionCall,
   formatToolDisplayName,
   normalizeToolName,
-  pickDelta,
   normalizeUsage,
-  totalsReset,
   listJsonlFiles,
-  listCodexSessionFiles,
   discoverCodexSessionFiles,
   rolloutPathDay,
   isConservativeRangeCandidate,

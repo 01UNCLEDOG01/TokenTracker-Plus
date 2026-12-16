@@ -74,4 +74,4 @@ function resolveLoomyDbPaths({ env = process.env, home = os.homedir(), deps = {}
   return out;
 }
 
-module.exports = { resolveLoomyDbPaths, LOOMY_DB_RELATIVE_PATH: REL_DB };
+module.exports = { resolveLoomyDbPaths };
