@@ -34,6 +34,7 @@ jobs:
       shard_count: ${{ steps.classify.outputs.shard_count }}
       has_macos_changes: ${{ steps.classify.outputs.has_macos_changes }}
       run_e3b_baseline: ${{ steps.classify.outputs.run_e3b_baseline }}
+      run_e3d_baseline: ${{ steps.classify.outputs.run_e3d_baseline }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -169,6 +170,14 @@ jobs:
             git fetch --depth=1 --no-tags origin 0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a
           fi
           TOKENTRACKER_E3B_REQUIRE_BASELINE=1 node --test test/ark-plan-limits-e3b-parity.test.js
+
+      - name: Run E3-D mandatory baseline parity (Linux)
+        if: matrix.shard == 1 && needs.detect.outputs.run_e3d_baseline == 'true'
+        run: |
+          if ! git cat-file -e d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e:src/lib/local-api.js 2>/dev/null; then
+            git fetch --depth=1 --no-tags origin d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e
+          fi
+          TOKENTRACKER_E3D_REQUIRE_BASELINE=1 node --test test/local-api-e3d-behavioral-parity.test.js
 
   windows-package:
     name: Windows package & .NET tests
