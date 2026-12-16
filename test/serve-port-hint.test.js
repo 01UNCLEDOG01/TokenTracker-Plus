@@ -470,17 +470,24 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({ proxy: { mode: "off" }, telemetry: false }));
 
   const port = await getFreePort();
-  const entry = path.join(__dirname, "..", "bin", "tracker.js");
+  // Real cmdServe process (port/health/duplicate semantics unchanged); only the
+  // post-listen runtime copy is injected away through the JS API.
+  const entry = path.join(home, "e4b-serve-harness.cjs");
+  fs.writeFileSync(entry, [
+    `const { cmdServe } = require(${JSON.stringify(path.join(__dirname, "..", "src", "commands", "serve.js"))});`,
+    "cmdServe(process.argv.slice(2), { installLocalRuntime: async () => {} })",
+    "  .catch((error) => { console.error(error); process.exitCode = 1; });",
+    "",
+  ].join("\n"));
   const env = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
-    TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY: "1",
     // The port contract owns the direct child. Proxy relaunch is covered
     // separately; killing its wrapper would leave inherited pipes open.
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
   };
-  const args = [entry, "serve", "--port", String(port), "--no-sync", "--no-open"];
+  const args = [entry, "--port", String(port), "--no-sync", "--no-open"];
 
   const first = cp.spawn(process.execPath, args, {
     env,

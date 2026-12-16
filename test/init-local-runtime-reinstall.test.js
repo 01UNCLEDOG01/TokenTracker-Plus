@@ -44,6 +44,20 @@ function runTracker(args, env) {
   });
 }
 
+// Child-process harness: keeps process isolation and the real CLI env contract
+// while injecting a no-op runtime installer through the JS API.
+async function writeInitHarness(tmp) {
+  const harness = path.join(tmp, "e4b-init-harness.cjs");
+  await fs.writeFile(harness, [
+    `const { cmdInit } = require(${JSON.stringify(path.join(repoRoot, "src", "commands", "init.js"))});`,
+    `cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", process.env.TT_TEST_BASE_URL], {`,
+    "  installLocalRuntime: async () => {},",
+    "}).catch((error) => { console.error(error); process.exitCode = 1; });",
+    "",
+  ].join("\n"), "utf8");
+  return harness;
+}
+
 function runLocalTracker(trackerBinPath, args, env) {
   return spawnSync(process.execPath, [trackerBinPath, ...args], {
     cwd: repoRoot,
@@ -81,10 +95,11 @@ test("init first sync keeps local data and credentials without uploading when no
       delete env.TOKENTRACKER_SKIP_FIRST_SYNC;
       delete env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID;
       // This fixture asserts local data/credential preservation, not the
-      // installed runtime copy; use the existing test-only escape hatch.
-      env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY = "1";
+      // installed runtime copy; skip it via the JS DI harness, not an env flag.
+      env.TT_TEST_BASE_URL = baseUrl;
+      const harness = await writeInitHarness(tmp);
       const result = await new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [path.join(repoRoot, "bin", "tracker.js"), "init", "--yes", "--no-auth", "--no-open", "--base-url", `http://127.0.0.1:${server.address().port}`], { cwd: repoRoot, env });
+        const child = spawn(process.execPath, [harness], { cwd: repoRoot, env });
         let output = "";
         child.stdout.on("data", (chunk) => { output += chunk; });
         child.stderr.on("data", (chunk) => { output += chunk; });

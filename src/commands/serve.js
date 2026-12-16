@@ -75,7 +75,7 @@ function getLocalServerUrl(port) {
   return `http://${LOCAL_BIND_HOST}:${port}`;
 }
 
-async function cmdServe(argv) {
+async function cmdServe(argv, options = {}) {
   markStartupStage("serve-start");
   const opts = parseArgs(argv);
 
@@ -341,7 +341,7 @@ async function cmdServe(argv) {
   // do not wait for thousands of file operations.
   try {
     const { installLocalTrackerApp, repairRuntimeIntegrations } = require("./init");
-    await installLocalTrackerApp({ appDir: path.join(trackerDir, "app") });
+    await (options.installLocalRuntime || installLocalTrackerApp)({ appDir: path.join(trackerDir, "app") });
     const repairResult = await repairRuntimeIntegrations({ trackerDir, binDir, safeMode: true });
     for (const warning of repairResult?.warnings || []) {
       process.stdout.write(

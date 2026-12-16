@@ -50,6 +50,10 @@ test("production install has no environment-variable dependency-copy bypass", ()
   const source = fsSync.readFileSync(path.join(repoRoot, "src", "commands", "init.js"), "utf8");
   assert.equal(source.includes("TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY"), false,
     "W08 must not add a production environment-variable bypass for dependency copy");
+  assert.equal(source.includes("TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY"), false,
+    "E4-B must not keep a production environment-variable bypass for the runtime copy");
+  assert.match(source, /installLocalRuntime = installLocalTrackerApp/,
+    "runtime install must remain injectable through the JS API only");
   assert.match(source, /copyRuntimeDependencies\(\{ from: nodeModulesFrom, to: nodeModulesTo, copyFileTree \}\)/,
     "production install must always call the dependency copy step");
 });

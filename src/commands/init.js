@@ -182,6 +182,9 @@ const SUPPORTED_PROVIDERS = [
 async function cmdInit(argv, options = {}) {
   const opts = parseArgs(argv);
   const home = options.home || os.homedir();
+  // JS-only DI seam: callers that exercise config/hook/notify wiring can inject
+  // a no-op runtime installer. No environment variable can skip a real install.
+  const installLocalRuntime = options.installLocalRuntime || installLocalTrackerApp;
   if (opts.anonKeyFile) opts.anonKey = (await fs.readFile(opts.anonKeyFile, "utf8")).trim();
 
   const { rootDir, trackerDir, binDir } = await resolveTrackerPaths({ home });
@@ -252,6 +255,7 @@ async function cmdInit(argv, options = {}) {
       trackerBinPath,
       runtime,
       existingConfig,
+      installLocalRuntime,
     });
   } catch (err) {
     spinner.stop();
@@ -377,6 +381,7 @@ async function runSetup({
   trackerBinPath,
   runtime,
   existingConfig,
+  installLocalRuntime = installLocalTrackerApp,
 }) {
   await ensureDir(trackerDir);
   await ensureDir(binDir);
@@ -385,7 +390,7 @@ async function runSetup({
   const installedAt = existingConfig?.installedAt || new Date().toISOString();
   let pendingBrowserAuth = false;
 
-  await installLocalTrackerApp({ appDir });
+  await installLocalRuntime({ appDir });
 
   const existingPlainConfig =
     existingConfig && typeof existingConfig === "object" && !Array.isArray(existingConfig)
@@ -2327,10 +2332,6 @@ async function installLocalTrackerApp({
   packageRoot = path.resolve(__dirname, "../.."),
   copyFileTree = fs.cp,
 } = {}) {
-  // Test-only escape hatch: skip the runtime copy when a test only exercises
-  // hook/config/notify wiring. Kept from the original upstream fixture design;
-  // no new environment-variable bypass was introduced by W08.
-  if (process.env.TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY === "1") return;
   // Copy the current package's runtime (bin + src) into ~/.tokentracker so notify can run sync without npx.
   // `packageRoot`/`copyFileTree` are dependency-injection seams for fixtures;
   // production callers use the real package root and real fs copies.
