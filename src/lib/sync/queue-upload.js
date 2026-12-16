@@ -202,38 +202,46 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
   // Open once, then inspect the opened file handle (fstat). Avoids the
   // stat-then-open-by-path TOCTOU window flagged by CodeQL js/file-system-race;
   // the size and bytes always come from the same descriptor.
-  const handle = await fs.open(queuePath, "r").catch(() => null);
-  if (!handle) return empty;
-  const st = await handle.stat().catch(() => null);
-  if (!st || !st.isFile() || startOffset >= st.size) {
-    await handle.close();
-    return empty;
-  }
-
-  const bucketMap = new Map();
-  // Account session states (kind: "account_session_state") are queue
-  // control records, not usage rows: collect them separately so they ride
-  // the same upload (after the bucket rows in file order) without entering
-  // the bucket stream. Keyed by (source, session_id), use the strictly newer
-  // snapshot_verified_at and retain the first row on ties, matching account
-  // truth even after a clock rollback. Only one observation per session may
-  // reach the ingest batch (duplicates would affect one ON CONFLICT row twice).
-  // snapshot_verified_at rides along verbatim from the ORIGINAL fetch, so a
-  // transport retry never fakes logical freshness.
-  //
-  // Batching: session-state records count toward the SAME per-batch record
-  // cap (maxBuckets) as bucket rows. The ingest edge rejects a request with
-  // more than 500 states (HTTP 400); before they counted, a states-heavy
-  // queue (a fresh device's first 30-day TRAE sync appends one record per
-  // observed session) was read in ONE uncapped batch - the 400 left the
-  // queue offset untouched and every retry re-read the identical oversized
-  // request, a permanent upload failure. The configured batch is capped at
-  // MAX_INGEST_BUCKETS=500, so every request stays within the edge limit.
-  const sessionStateMap = new Map();
-  const sessionStateStamps = new Map();
-  let offset = startOffset;
-  let linesRead = 0;
+  let handle;
   try {
+    handle = await fs.open(queuePath, "r");
+  } catch (err) {
+    // Missing / non-regular paths are the documented empty-batch cases
+    // (baseline stat() returned null or !isFile()). Every other open failure
+    // (permissions, I/O, descriptor exhaustion) must propagate to the caller.
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EISDIR")) return empty;
+    throw err;
+  }
+  let primaryError = null;
+  try {
+    // fstat failures are real read failures: let them propagate, but always
+    // release the descriptor before returning the error to the caller.
+    const st = await handle.stat();
+    if (!st.isFile() || startOffset >= st.size) return empty;
+
+    const bucketMap = new Map();
+    // Account session states (kind: "account_session_state") are queue
+    // control records, not usage rows: collect them separately so they ride
+    // the same upload (after the bucket rows in file order) without entering
+    // the bucket stream. Keyed by (source, session_id), use the strictly newer
+    // snapshot_verified_at and retain the first row on ties, matching account
+    // truth even after a clock rollback. Only one observation per session may
+    // reach the ingest batch (duplicates would affect one ON CONFLICT row twice).
+    // snapshot_verified_at rides along verbatim from the ORIGINAL fetch, so a
+    // transport retry never fakes logical freshness.
+    //
+    // Batching: session-state records count toward the SAME per-batch record
+    // cap (maxBuckets) as bucket rows. The ingest edge rejects a request with
+    // more than 500 states (HTTP 400); before they counted, a states-heavy
+    // queue (a fresh device's first 30-day TRAE sync appends one record per
+    // observed session) was read in ONE uncapped batch - the 400 left the
+    // queue offset untouched and every retry re-read the identical oversized
+    // request, a permanent upload failure. The configured batch is capped at
+    // MAX_INGEST_BUCKETS=500, so every request stays within the edge limit.
+    const sessionStateMap = new Map();
+    const sessionStateStamps = new Map();
+    let offset = startOffset;
+    let linesRead = 0;
     for await (const record of iterateQueueLines(handle, startOffset, st.size)) {
       // A producer may still be writing the last row; retry it once complete.
       if (!record.complete) break;
@@ -305,16 +313,25 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
       bucketMap.set(`${source}|${model}|${hourStart}`, bucket);
       linesRead += 1;
       if (linesRead >= maxBuckets) break;
+
     }
 
+    return {
+      buckets: Array.from(bucketMap.values()),
+      sessionStates: Array.from(sessionStateMap.values()),
+      nextOffset: offset,
+    };
+  } catch (err) {
+    primaryError = err;
+    throw err;
   } finally {
-    await handle.close();
+    try {
+      await handle.close();
+    } catch (closeErr) {
+      // Preserve the primary open/read/fstat error; surface a close-only error.
+      if (!primaryError) throw closeErr;
+    }
   }
-  return {
-    buckets: Array.from(bucketMap.values()),
-    sessionStates: Array.from(sessionStateMap.values()),
-    nextOffset: offset,
-  };
 }
 
 module.exports = {
