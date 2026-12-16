@@ -367,4 +367,3 @@ test("evaluateSecurityEvidence is pure and requires exact SHA/event/app matches"
   assert.equal(wrongEvent.state, "pending");
   assert.equal(wrongEvent.reason, "codeql-workflow-missing");
 });
-
