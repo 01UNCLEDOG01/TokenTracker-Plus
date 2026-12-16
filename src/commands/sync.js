@@ -1,4 +1,13 @@
 const {
+  warnProviderParseFailure,
+  setAutoParseFailureLogDir,
+  acquireSyncLock,
+  recordSyncSkip,
+  clearSyncSkip,
+  createCursorCommitThrottle,
+  CURSOR_CHECKPOINT_INTERVAL_MS,
+} = require("../lib/sync/run-guards");
+const {
   scheduleAutoRetry,
   buildAutoRetryScript,
   clearAutoRetry,
@@ -389,12 +398,8 @@ const CODEX_USAGE_LINEAGE_REPAIR_KEY = "codexUsageLineageRepair_2026_07_v2";
 const CODEX_BACKGROUND_LINEAGE_SCAN_MAX_BYTES = 1024 * 1024;
 const DROID_DUP_SESSION_REPAIR_KEY = "droidDupSessionInflationRepair_2026_06";
 const CODEX_COLD_SCAN_AUDIT_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const NOTIFY_LOCK_WAIT_MS = 130_000;
-const NOTIFY_LOCK_POLL_MS = 5_000;
 // Local API sync requests have a 120-second child-process budget. Reserve at
 // least 30 seconds for parsing, persistence, and the response after contention.
-const PRIORITY_LOCK_WAIT_MS = 90_000;
-const PRIORITY_LOCK_POLL_MS = 250;
 const CODEX_COLD_SCAN_AUDIT_MAX_SYNCS = 288;
 // 0.57.0 mis-attributed mimocode's mirrored Claude/claude-mem history to
 // source=mimo (read the whole DB instead of only providerID=mimo rows). This
@@ -427,140 +432,15 @@ const BACKGROUND_AUTO_SYNC_SOURCES = new Set([
 
 // D1（审计 2026-10-25）：auto（钩子触发）是生产最常见路径，stderr 没人看——
 // 解析失败至少落一份标记文件，status / 人工排查能发现「数字变少」的原因。
-let autoParseFailureLogDir = null;
-
-function recordAutoParseFailure(label, err) {
-  if (!autoParseFailureLogDir) return;
-  try {
-    const fssync = require("node:fs");
-    const markerPath = path.join(autoParseFailureLogDir, "sync.parse-failures.json");
-    let state = {};
-    try {
-      state = JSON.parse(fssync.readFileSync(markerPath, "utf8"));
-    } catch {
-      state = {};
-    }
-    if (!state || typeof state !== "object") state = {};
-    const at = new Date().toISOString();
-    const failures = state.failures && typeof state.failures === "object" ? state.failures : {};
-    const entry = failures[label] && typeof failures[label] === "object" ? failures[label] : {};
-    entry.count = Number(entry.count || 0) + 1;
-    entry.last_message = String((err && err.message) || err).slice(0, 500);
-    entry.last_at = at;
-    failures[label] = entry;
-    state.updatedAt = at;
-    state.failures = failures;
-    fssync.writeFileSync(markerPath, JSON.stringify(state, null, 2));
-  } catch {
-    // 诊断标记写不进去也不能干扰主流程。
-  }
-}
-
-function warnProviderParseFailure(label, err, opts) {
-  if (opts?.auto) {
-    recordAutoParseFailure(label, err);
-    return;
-  }
-  process.stderr.write(`${label} sync: ${err && err.message ? err.message : err}\n`);
-}
-
-function setAutoParseFailureLogDir(dir) {
-  autoParseFailureLogDir = dir;
-}
-
-async function acquireSyncLock(
-  lockPath,
-  opts,
-  {
-    notifyWaitMs = NOTIFY_LOCK_WAIT_MS,
-    notifyPollMs = NOTIFY_LOCK_POLL_MS,
-    priorityWaitMs = PRIORITY_LOCK_WAIT_MS,
-    priorityPollMs = PRIORITY_LOCK_POLL_MS,
-  } = {},
-) {
-  const waitsForPriority = Boolean(opts.waitForLock || opts.drain || opts.publishAccount);
-  let lock = await openLock(lockPath, {
-    quietIfLocked: opts.auto || waitsForPriority,
-  });
-  if (lock) return lock;
-
-  if (waitsForPriority) {
-    const deadline = Date.now() + Math.max(0, priorityWaitMs);
-    while (!lock && Date.now() < deadline) {
-      const remaining = deadline - Date.now();
-      await sleep(Math.min(Math.max(1, priorityPollMs), remaining));
-      lock = await openLock(lockPath, { quietIfLocked: true });
-    }
-    if (!lock) {
-      const error = new Error(
-        "SYNC_BUSY: another sync is still running; no refresh was performed",
-      );
-      error.code = "SYNC_BUSY";
-      throw error;
-    }
-    return lock;
-  }
-
-  if (!opts.fromNotify || notifyWaitMs <= 0) return null;
-
-  // One low-frequency waiter coalesces every notify that lands behind an
-  // active native/background sync. This avoids both losing the final Codex
-  // turn and spawning a fleet of idle retry processes during a long scan.
-  const waiter = await openLock(`${lockPath}.notify-wait`, {
-    quietIfLocked: true,
-  });
-  if (!waiter) return null;
-
-  try {
-    const deadline = Date.now() + notifyWaitMs;
-    while (!lock && Date.now() < deadline) {
-      const remaining = deadline - Date.now();
-      await sleep(Math.min(Math.max(1, notifyPollMs), remaining));
-      lock = await openLock(lockPath, { quietIfLocked: true });
-    }
-    return lock;
-  } finally {
-    await waiter.release();
-  }
-}
-
-const SYNC_SKIP_MARKER = "sync.skip.json";
 // Mid-run cursor checkpoint cadence (see createCursorCommitThrottle). 30s
 // bounds the worst-case lost progress of a killed run to half a minute while
 // keeping the atomic 20MB+ cursors write rare enough not to matter on a
 // ten-minute cadence.
-const CURSOR_CHECKPOINT_INTERVAL_MS = 30_000;
-
 // A skipped sync used to exit 0 with no output whatsoever, so lock debris left
 // by a killed run stalled every parse for a day with no visible signal and
 // nothing for `tokentracker status` to report (issue #431). Leave a queryable
 // marker that separates ordinary contention (`lock_busy`) from a lease whose
 // owner is gone (`lock_debris`, the state that needs attention).
-async function recordSyncSkip(trackerDir, lockPath) {
-  const holder = await inspectLock(lockPath);
-  const reason = holder.exists && holder.pid && !holder.alive ? "lock_debris" : "lock_busy";
-  const detail = !holder.exists
-    ? "sync lock could not be acquired"
-    : holder.pid
-      ? `sync lock held by pid ${holder.pid} (${holder.alive ? "running" : "not running"})`
-      : "sync lock has no owner record";
-  await writeJson(path.join(trackerDir, SYNC_SKIP_MARKER), {
-    reason,
-    detail,
-    at: new Date().toISOString(),
-    lockPath,
-  });
-  return `Sync skipped: ${reason} — ${detail}\n`;
-}
-
-async function clearSyncSkip(trackerDir) {
-  try {
-    await fs.unlink(path.join(trackerDir, SYNC_SKIP_MARKER));
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-}
-
 // Mid-run cursor checkpoints. A full --all-local-sources sync can outlive the
 // Windows host's ten-minute background deadline (stale cursors force slow
 // rescans), and a run that dies before the tail commit loses every parser's
@@ -571,34 +451,6 @@ async function clearSyncSkip(trackerDir) {
 // serialization keeps two atomic writes from interleaving, and a failed
 // checkpoint is swallowed because the tail commit is the one that surfaces
 // real write failures.
-function createCursorCommitThrottle({ commit, intervalMs = 30_000, clock = Date.now } = {}) {
-  let inFlight = null;
-  let lastAt = 0;
-  const run = async () => {
-    try {
-      await commit();
-    } catch { /* best-effort — the tail commit surfaces real failures */ }
-  };
-  return {
-    async checkpoint(force = false) {
-      if (inFlight) await inFlight;
-      const now = clock();
-      if (!force && now - lastAt < intervalMs) return;
-      lastAt = now;
-      const pending = run();
-      inFlight = pending;
-      try {
-        await pending;
-      } finally {
-        if (inFlight === pending) inFlight = null;
-      }
-    },
-    get lastAt() {
-      return lastAt;
-    },
-  };
-}
-
 async function cmdSync(argv, context = {}) {
   context = context && typeof context === "object" ? context : {};
   const opts = parseArgs(argv);

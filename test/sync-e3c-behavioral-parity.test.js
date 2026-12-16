@@ -343,8 +343,46 @@ test("E3-C auto-retry: scheduleAutoRetry writes payload without spawning and is 
   }
 }));
 
+test("E3-C run-guards: cursor commit throttle timing matches frozen baseline", compare("cursor-throttle", async (_h, syncMod) => {
+  let now = 1000;
+  let commits = 0;
+  const throttle = syncMod.createCursorCommitThrottle({
+    commit: async () => { commits += 1; },
+    intervalMs: 30_000,
+    clock: () => now,
+  });
+  const log = [];
+  await throttle.checkpoint();
+  log.push({ commits, lastAt: throttle.lastAt });
+  now += 1000;
+  await throttle.checkpoint();
+  log.push({ commits, lastAt: throttle.lastAt });
+  now += 30_000;
+  await throttle.checkpoint();
+  log.push({ commits, lastAt: throttle.lastAt });
+  await throttle.checkpoint(true);
+  log.push({ commits, lastAt: throttle.lastAt });
+  return log;
+}));
+
+test("E3-C run-guards: parse failure marker records counts without leaking error text", compare("parse-failure-log", async (_h, syncMod) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3c-parsefail-"));
+  try {
+    syncMod.setAutoParseFailureLogDir(dir);
+    syncMod.warnProviderParseFailure("codex", new Error("boom-1"), { auto: true });
+    syncMod.warnProviderParseFailure("codex", new Error("boom-2"), { auto: true });
+    const state = JSON.parse(fs.readFileSync(path.join(dir, "sync.parse-failures.json"), "utf8"));
+    delete state.updatedAt;
+    for (const failure of Object.values(state.failures || {})) delete failure.last_at;
+    return state;
+  } finally {
+    syncMod.setAutoParseFailureLogDir(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}));
+
 test("E3-C baseline accounting: report contract vs isolated frozen baseline dual-run", (t) => {
-  const expected = 12;
+  const expected = 14;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${expected} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${expected}`);
   assert.equal(parityStats.contractScenariosPassed, expected);
   if (REQUIRE_BASELINE) assert.equal(parityStats.dualRunBaselineScenariosPassed, expected);
