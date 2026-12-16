@@ -220,10 +220,6 @@ function loadZcodeProviderAvailabilityState({ home, env, nowMs = Date.now() } = 
   }
 }
 
-function loadZcodeProviderAvailability({ home, env, nowMs } = {}) {
-  return loadZcodeProviderAvailabilityState({ home, env, nowMs }).items;
-}
-
 /**
  * Decode routing identifiers from a complete team selection for the given family.
  * Returns null for personal, malformed, or legacy project-only selections.
@@ -1394,7 +1390,6 @@ module.exports = {
   resolveZcodeBillingBaseUrl,
   resolveZcodeAppVersion,
   isZcodeInstalled,
-  loadZcodeProviderAvailability,
   loadZcodeSelectedPlanProviderKeys,
   loadZcodeCredential,
   loadZcodeLoginAccountId,
