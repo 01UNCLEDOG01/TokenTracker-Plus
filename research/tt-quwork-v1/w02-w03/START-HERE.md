@@ -8,5 +8,6 @@
   - `screenshots/dashboard-quwork-tool.png`
   - `screenshots/sessions-quwork-filter.png`
 - 冻结资产清单：`FREEZE.json`、`SHA256SUMS.txt`
+- PR #27 复审补正交付：`PR27-CORRIGENDUM.md`、`PR27-FREEZE.json`、`evidence/P2-01-model-route-trace.json`、`evidence/PR27-CORRIGENDUM-TESTS.json`
 
 前序 W00-L/W01-L 冻结资产位于上级目录 `research/tt-quwork-v1/01`–`09`、`FREEZE.json`、`SHA256SUMS.txt`，本阶段未改动其原件。
