@@ -489,8 +489,84 @@ test("E3-A.2 Batch7: CodeArts SQLite session attribution + project queue", async
   assert.ok(out.projectRows.some((r) => r.project_key === "example/codearts-proj"));
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 8 scenarios (Qoder DB + Qoder new JSONL)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch8: Qoder DB assistant calls aggregate once per request, idempotent", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const dbMessages = [
+      {
+        row_id: 2, id: "assistant-1", session_id: "session-1", request_id: "request-1",
+        gmt_create: 1_784_681_696_263,
+        token_info: JSON.stringify({ prompt_tokens: 56_880, cached_tokens: 0, completion_tokens: 773 }),
+        model_info: JSON.stringify({ model_key: "quest-ultimate" }),
+      },
+      {
+        row_id: 4, id: "assistant-2", session_id: "session-1", request_id: "request-1",
+        gmt_create: 1_784_681_701_844,
+        token_info: JSON.stringify({ prompt_tokens: 57_855, cached_tokens: 56_878, completion_tokens: 186 }),
+        model_info: "{}",
+        record_extra: JSON.stringify({ modelConfig: { key: "quest-ultimate" } }),
+      },
+    ];
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseQoderDbIncremental({ dbMessages, cursors, queuePath });
+    const s2 = await api.parseQoderDbIncremental({ dbMessages, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].messagesProcessed, 2);
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.equal(out.steps[1].bucketsQueued, 0);
+  const qoder = out.queueRows.find((r) => r.source === "qoder" && r.model === "quest-ultimate");
+  assert.ok(qoder);
+  assert.equal(qoder.input_tokens, 56_880 + 977); // second call: 57_855 − 56_878
+  assert.equal(qoder.cached_input_tokens, 56_878);
+  assert.equal(qoder.total_tokens, 56_880 + 773 + 57_855 + 186);
+});
+
+test("E3-A.2 Batch8: QoderNew JSONL credit usage aggregation and idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessionFile = path.join(dir, "proj", "sess1.jsonl");
+    fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+    const baseRecord = (credits, ts, msgId) => ({
+      type: "assistant",
+      timestamp: ts,
+      uuid: msgId,
+      sessionId: "sess-1",
+      cwd: "/tmp/proj",
+      message: {
+        id: msgId,
+        role: "assistant",
+        model: "qmodel_38max",
+        content: [{ type: "tool_use", name: "Read" }],
+        usage: { credits, billable: true, input_tokens: 0, output_tokens: 0 },
+      },
+    });
+    fs.writeFileSync(sessionFile, [
+      baseRecord(1.5, "2026-08-30T11:00:00.000Z", "m1"),
+      baseRecord(2.0, "2026-08-30T11:15:00.000Z", "m2"),
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseQoderNewIncremental({ sessionFiles: [sessionFile], cursors, queuePath, sourceKey: "qoder", cursorKey: "qoderNew" });
+    const s2 = await api.parseQoderNewIncremental({ sessionFiles: [sessionFile], cursors, queuePath, sourceKey: "qoder", cursorKey: "qoderNew" });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].messagesProcessed, 2);
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.equal(out.steps[1].bucketsQueued, 0);
+  const row = out.queueRows.find((r) => r.source === "qoder");
+  assert.ok(row, "credits-billed messages still enqueue a conversation row");
+  assert.equal(row.total_tokens, 0);
+  assert.equal(row.conversation_count, 2);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 13;
+  const EXPECTED = 15;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
