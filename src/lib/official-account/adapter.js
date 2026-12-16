@@ -98,7 +98,7 @@ class OfficialAccountAdapter {
     if (isOfficialAccountError(err) && err.details) {
       const details = {};
       if (Number.isInteger(err.details.rpcCode)) details.rpcCode = err.details.rpcCode;
-      if (err.details.code && typeof err.details.code === 'string') details.code = err.details.code.slice(0, 32);
+      if (err.details.code && typeof err.details.code === 'string') details.code = err.details.code.slice(0, 64);
       if (Number.isInteger(err.details.exitCode)) details.exitCode = err.details.exitCode;
       if (typeof err.details.exitSignal === 'string') details.exitSignal = err.details.exitSignal.slice(0, 32);
       base.details = details;
@@ -107,7 +107,13 @@ class OfficialAccountAdapter {
   }
 
   sync({ signal, binary, capturedAt } = {}) {
-    if (!this.isEnabled()) {
+    let enabled;
+    try {
+      enabled = this.isEnabled();
+    } catch (err) {
+      return Promise.resolve({ ok: false, error: this._redactedError(err) });
+    }
+    if (!enabled) {
       return Promise.resolve({ ok: false, error: { category: ERROR_CATEGORIES.DISABLED } });
     }
     if (this._inflight && this._inflight.generation === this._generation) {
@@ -255,6 +261,59 @@ class OfficialAccountAdapter {
         now: receivedDate
       });
 
+      // P1-02: another process may have disabled or unbound the workspace
+      // while the official read was in flight. The ledger re-checked control
+      // state under its lock; discard without marking attempt/success so no
+      // active workspace or head attribution is rewritten.
+      if (appendResult.status === 'disabled') {
+        return {
+          ok: false,
+          discarded: true,
+          status: 'disabled',
+          headChanged: false,
+          error: { category: ERROR_CATEGORIES.DISABLED },
+          generationAtStart: generation,
+          generationNow: this._generation,
+          workspaceScopeKey: null,
+          snapshotId: null,
+          contentHash: null,
+          capturedAt: capturedIso,
+          receivedAt: receivedIso,
+          metadata: {
+            attempts: attemptCount,
+            clientKind: selected.kind,
+            clientVersion: selected.version,
+            protocolVersion: PROTOCOL_VERSION,
+            durationMs: Number.isFinite(meta.durationMs) ? meta.durationMs : null,
+            accountContextConfirmed: true
+          }
+        };
+      }
+      if (appendResult.status === 'unbound_ignored') {
+        return {
+          ok: true,
+          discarded: true,
+          status: 'unbound_ignored',
+          headChanged: false,
+          workspaceScopeKey: appendResult.workspaceScopeKey || null,
+          snapshotId: appendResult.snapshotId || null,
+          contentHash: appendResult.contentHash || null,
+          reason: appendResult.reason || null,
+          generationAtStart: generation,
+          generationNow: this._generation,
+          capturedAt: capturedIso,
+          receivedAt: receivedIso,
+          metadata: {
+            attempts: attemptCount,
+            clientKind: selected.kind,
+            clientVersion: selected.version,
+            protocolVersion: PROTOCOL_VERSION,
+            durationMs: Number.isFinite(meta.durationMs) ? meta.durationMs : null,
+            accountContextConfirmed: true
+          }
+        };
+      }
+
       const scopeForSuccess = appendResult.workspaceScopeKey &&
         appendResult.status !== 'unassigned_identity' &&
         appendResult.status !== 'unbound_ignored'
@@ -346,7 +405,11 @@ class OfficialAccountAdapter {
           metadata: { attempts: attemptCount, clientKind: selected.kind, clientVersion: selected.version }
         };
       }
-      this.ledger.markAttempt({ ok: false, errorCategory: error.category, at: this.now() });
+      const anchorUnpersisted = error.category === ERROR_CATEGORIES.LEDGER_IO_ERROR &&
+        error.details && error.details.code === 'INSTALLATION_ANCHOR_PERSIST_FAILED';
+      if (!anchorUnpersisted) {
+        this.ledger.markAttempt({ ok: false, errorCategory: error.category, at: this.now() });
+      }
       if (error.category === ERROR_CATEGORIES.ACCOUNT_CONTEXT_CHANGED) {
         return {
           ok: false,

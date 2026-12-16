@@ -423,6 +423,12 @@ class OfficialAccountLedger {
     return null;
   }
 
+  _installationAnchorError() {
+    return new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Failed to persist installation identity anchor', {
+      code: 'INSTALLATION_ANCHOR_PERSIST_FAILED'
+    });
+  }
+
   _ensureInstallationFile(fallbackId) {
     const existing = this._readInstallationIdFromFile();
     if (existing) return existing;
@@ -434,40 +440,66 @@ class OfficialAccountLedger {
     };
     const contents = `${JSON.stringify(payload, null, 2)}\n`;
     const tmp = `${this.installationFile}.tmp.${process.pid}.${crypto.randomUUID()}`;
+    let createdTarget = false;
     try {
-      fs.writeFileSync(tmp, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-      // First-writer-wins: an installation identity is never silently replaced.
-      fs.linkSync(tmp, this.installationFile);
-      return id;
-    } catch (err) {
-      if (err && (err.code === 'EPERM' || err.code === 'EXDEV' || err.code === 'ENOSYS' || err.code === 'EOPNOTSUPP')) {
-        try {
-          const fd = fs.openSync(this.installationFile, 'wx', 0o600);
-          try { fs.writeFileSync(fd, contents, 'utf8'); } finally { fs.closeSync(fd); }
-          return id;
-        } catch (fallbackErr) {
-          if (fallbackErr && fallbackErr.code === 'EEXIST') {
-            return this._readInstallationIdFromFile() || id;
-          }
-          // Keep the in-memory id stable even if an unwritable installation
-          // file prevents persisting the anchor.
-          return id;
-        }
-      }
-      if (err && err.code === 'EEXIST') {
-        return this._readInstallationIdFromFile() || id;
-      }
-      // On filesystems where hard links are unavailable, fall back to atomic
-      // exclusive write.
       try {
-        fs.writeFileSync(this.installationFile, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-        return id;
-      } catch (fallbackErr) {
-        if (fallbackErr && fallbackErr.code === 'EEXIST') {
-          return this._readInstallationIdFromFile() || id;
+        fs.writeFileSync(tmp, contents, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          const raced = this._readInstallationIdFromFile();
+          if (raced) return raced;
         }
-        return id;
+        throw this._installationAnchorError();
       }
+
+      let fallbackNeeded = false;
+      try {
+        // First-writer-wins: an installation identity is never silently replaced.
+        fs.linkSync(tmp, this.installationFile);
+        return id;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          const raced = this._readInstallationIdFromFile();
+          if (raced) return raced;
+          throw this._installationAnchorError();
+        }
+        if (err && (err.code === 'EPERM' || err.code === 'EXDEV' || err.code === 'ENOSYS' || err.code === 'EOPNOTSUPP' || err.code === 'ENOTSUP')) {
+          fallbackNeeded = true;
+        } else {
+          throw this._installationAnchorError();
+        }
+      }
+
+      if (!fallbackNeeded) throw this._installationAnchorError();
+      // On filesystems where hard links are unavailable, fall back to atomic
+      // exclusive write. A partial target must never be treated as an anchor.
+      let fd;
+      try {
+        fd = fs.openSync(this.installationFile, 'wx', 0o600);
+        createdTarget = true;
+        fs.writeFileSync(fd, contents, 'utf8');
+        fs.closeSync(fd);
+        fd = undefined;
+      } catch (fallbackErr) {
+        if (fd !== undefined) {
+          try { fs.closeSync(fd); } catch (_) {}
+        }
+        if (fallbackErr && fallbackErr.code === 'EEXIST') {
+          const raced = this._readInstallationIdFromFile();
+          if (raced) return raced;
+        }
+        if (createdTarget) {
+          try { fs.unlinkSync(this.installationFile); } catch (_) {}
+        }
+        throw this._installationAnchorError();
+      }
+
+      const persisted = this._readInstallationIdFromFile();
+      if (persisted !== id) {
+        try { fs.unlinkSync(this.installationFile); } catch (_) {}
+        throw this._installationAnchorError();
+      }
+      return id;
     } finally {
       try { fs.unlinkSync(tmp); } catch (_) {}
     }
@@ -785,6 +817,35 @@ class OfficialAccountLedger {
       throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'identity and usage are required');
     }
     const scopeKey = this.resolveScopeKey(identity, state);
+    // P1-02: control state is authoritative at commit time under the ledger
+    // lock. A read started before a cross-process disable/unbind must not
+    // commit a new snapshot, change a head, or claim attribution afterwards.
+    if (!state.enabled) {
+      return {
+        status: 'disabled',
+        headChanged: false,
+        snapshotId: null,
+        contentHash: null,
+        workspaceScopeKey: null,
+        reason: 'disabled_control_state'
+      };
+    }
+    if (scopeKey && state.unbound_workspaces && Object.prototype.hasOwnProperty.call(state.unbound_workspaces, scopeKey)) {
+      this.appendRevisionLog(scopeKey, {
+        event: 'snapshot_ignored_workspace_unbound',
+        snapshot_id: null,
+        content_hash: null,
+        head_changed: false
+      });
+      return {
+        status: 'unbound_ignored',
+        headChanged: false,
+        snapshotId: null,
+        contentHash: null,
+        workspaceScopeKey: scopeKey,
+        reason: 'workspace_unbound_explicit_rebind_required'
+      };
+    }
     const { core, contentHash, trustState, receivedIso, capturedIso } = this.buildSnapshotRecord({
       identity,
       usage,
@@ -820,7 +881,6 @@ class OfficialAccountLedger {
 
       const head = this.readHead(scopeKey, { recovering: true, excludeSnapshotId: snapshotId });
       if (head && head.unbound_at) {
-        this.saveState(state);
         this.appendRevisionLog(scopeKey, {
           event: 'snapshot_ignored_workspace_unbound',
           snapshot_id: snapshotId,
@@ -1004,7 +1064,6 @@ class OfficialAccountLedger {
 
     let head = this.readHead(scopeKey, { recovering: true, excludeSnapshotId: snapshotId });
     if (head && head.unbound_at) {
-      this.saveState(state);
       this.appendRevisionLog(scopeKey, {
         event: 'snapshot_ignored_workspace_unbound',
         snapshot_id: snapshotId,
@@ -1401,12 +1460,17 @@ class OfficialAccountLedger {
     return this._withLock(() => {
       const state = this.loadState();
       const ts = nowIso(at || this.now());
+      const scopeUnbound = Boolean(
+        scopeKey && state.unbound_workspaces &&
+        Object.prototype.hasOwnProperty.call(state.unbound_workspaces, scopeKey)
+      );
+      const scopeUsable = Boolean(scopeKey && state.enabled && !scopeUnbound);
       state.last_attempt_at = ts;
       state.last_error_category = null;
       state.last_error_at = null;
-      if (scopeKey) state.active_workspace_scope_key = scopeKey;
+      if (scopeUsable) state.active_workspace_scope_key = scopeKey;
       this.saveState(state);
-      if (scopeKey) {
+      if (scopeUsable) {
         const head = this._readHeadUnlocked(scopeKey);
         if (head && !head.unbound_at) {
           head.last_success_at = ts;
