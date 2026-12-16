@@ -8,17 +8,6 @@ const { classifyCiRisk, isDocsPath } = require("./lib/ci-risk.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
-const HIGH_RISK_PATH_PATTERNS = [
-  /^src\/lib\/(rollout|local-api|badge-thresholds|sqlite-reader|pricing|cost|cloud-.*|insforge-.*|supabase-.*|backup|usage-limits).*\.js$/,
-  /^src\/commands\/(sync|serve|init)\.js$/,
-  /^supabase\//,
-  /^supabase-candidates\//,
-  /^migrations\//,
-  /^scripts\/self-host\//,
-  /^scripts\/verify-release-tag\.cjs$/,
-  /^\.github\/workflows\/release-windows\.yml$/,
-];
-
 function normalizeChangedPath(p) {
   return String(p || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
@@ -291,7 +280,6 @@ function main() {
 }
 
 module.exports = {
-  HIGH_RISK_PATH_PATTERNS,
   classifyRiskPaths,
   buildStepsForTier,
 };

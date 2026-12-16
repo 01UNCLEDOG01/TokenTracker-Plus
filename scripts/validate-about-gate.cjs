@@ -180,6 +180,4 @@ async function main() {
   console.log("[ABOUT-GATE] PASSED.");
 }
 
-module.exports.__test = { checkAbout, checkLandingPage, checkPackageJson };
-
 if (require.main === module) main();

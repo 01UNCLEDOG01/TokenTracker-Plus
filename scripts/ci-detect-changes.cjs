@@ -26,18 +26,6 @@ function shouldRunE3bBaseline(changedFiles, decision) {
   });
 }
 
-function parseGitDiffFiles(baseRef, headRef = "HEAD", cwd = ROOT) {
-  const raw = execFileSync("git", ["diff", "--name-only", `${baseRef}...${headRef}`], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
 function detectChangedFilesFromEnv(env = process.env, deps = {}) {
   const eventName = env.GITHUB_EVENT_NAME || "";
   const ref = env.GITHUB_REF || "";
@@ -155,7 +143,6 @@ function main() {
 }
 
 module.exports = {
-  parseGitDiffFiles,
   detectChangedFilesFromEnv,
   shouldRunE3bBaseline,
 };
