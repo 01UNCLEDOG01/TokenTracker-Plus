@@ -154,6 +154,37 @@ async function parseFiles(files, cursors, root, extra = {}) {
   return { result, rows: latestRows, rawRows: rows, queuePath, projectQueuePath };
 }
 
+function makeProjectDir(tmp) {
+  const projectDir = path.join(tmp, "proj");
+  fs.mkdirSync(path.join(projectDir, ".git"), { recursive: true });
+  fs.writeFileSync(
+    path.join(projectDir, ".git", "config"),
+    '[remote "origin"]\n\turl = https://github.com/example/quwork-project.git\n',
+  );
+  return projectDir;
+}
+
+const PROJECT_OPTIONS = {
+  publicRepoResolver: async ({ projectRef }) => ({
+    status: "public_verified",
+    projectKey: "example/quwork-project",
+    projectRef,
+  }),
+};
+
+function readLatestProjectRows(tmp) {
+  const p = path.join(tmp, "project-queue.jsonl");
+  if (!fs.existsSync(p)) return [];
+  const rows = fs.readFileSync(p, "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse);
+  const latest = new Map();
+  for (const row of rows) latest.set(`${row.source}|${row.project_key}|${row.hour_start}`, row);
+  return [...latest.values()];
+}
+
+function sumRows(rows, field) {
+  return rows.reduce((sum, row) => sum + (row[field] || 0), 0);
+}
+
 test("resolves the verified QuWork default path and environment overrides", () => {
   const tmp = makeTmp();
   const restore = withHome(tmp);
@@ -643,6 +674,181 @@ test("trusted project rewrite subtracts old project bucket and is idempotent", a
   assert.equal(repeat.result.eventsAggregated, 0);
   assert.equal(repeat.result.bucketsQueued, 0);
   assert.deepEqual(fs.readFileSync(path.join(tmp, "project-queue.jsonl")), pBefore);
+});
+
+test("concurrent same-size rewrite during read defers both ledgers and retries cleanly", async () => {
+  const tmp = makeTmp();
+  const home = path.join(tmp, "home");
+  const projectDir = makeProjectDir(tmp);
+  const file = writeSessionFile(home, "proj", "sess-stable-rewrite", "session.v4.jsonl", [
+    headerLine("sess-stable-rewrite", projectDir),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
+    usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 2000 }),
+    usageMessageLine({ seq: 4, input: 50, output: 10, cacheRead: 0, time: T0 + 3000 }),
+  ].join("\n") + "\n");
+  const replacementText = [
+    headerLine("sess-stable-rewrite", projectDir),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 500, output: 40, cacheRead: 0, time: T0 + 20 * 60 * 1000 }),
+    usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 21 * 60 * 1000 }),
+    usageMessageLine({ seq: 4, input: 77, output: 10, cacheRead: 0, time: T0 + 22 * 60 * 1000 }),
+  ].join("\n") + "\n";
+  assert.equal(
+    Buffer.byteLength(replacementText, "utf8"),
+    Buffer.byteLength(fs.readFileSync(file, "utf8"), "utf8"),
+    "fixture must keep an identical byte length",
+  );
+  const files = await resolveQuWorkSessionFiles(envFor(home));
+  const cursors = {};
+  const opts = { ...PROJECT_OPTIONS };
+
+  // Stable read: baseline is accepted once in both ledgers.
+  const first = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(first.result.eventsAggregated, 3);
+  assert.equal(first.result.deferredMigrations, 0);
+  assert.equal(sumRows(first.rows, "input_tokens"), 350);
+  assert.equal(sumRows(first.rows, "output_tokens"), 40);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 350);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "output_tokens"), 40);
+
+  // Make the file look changed, then rewrite to an equal-length different
+  // transcript immediately after the first read. The post-decode verification
+  // read must detect the digest/size/time mismatch and defer.
+  const touched = new Date(Date.now() + 5000);
+  fs.utimesSync(file, touched, touched);
+  let fired = false;
+  const hooks = {
+    afterFirstRead: async () => {
+      if (fired) return;
+      fired = true;
+      fs.writeFileSync(file, replacementText);
+    },
+  };
+  const concurrent = await parseFiles(files, cursors, tmp, { ...opts, snapshotTestHooks: hooks });
+  assert.equal(fired, true, "hook must fire during the read");
+  assert.equal(concurrent.result.eventsAggregated, 0);
+  assert.equal(concurrent.result.deferredMigrations, 1);
+  assert.equal(sumRows(concurrent.rows, "input_tokens"), 350, "hourly ledger unchanged");
+  assert.equal(sumRows(concurrent.rows, "output_tokens"), 40);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 350, "project ledger unchanged");
+  assert.equal(sumRows(readLatestProjectRows(tmp), "output_tokens"), 40);
+
+  // Retry on the settled file: trusted replacement subtracts the old hourly
+  // and project contributions and applies the new cross-bucket transcript once.
+  const retry = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(retry.result.eventsAggregated, 3);
+  assert.equal(retry.result.deferredMigrations, 0);
+  assert.equal(sumRows(retry.rows, "input_tokens"), 777);
+  assert.equal(sumRows(retry.rows, "output_tokens"), 70);
+  assert.equal(sumRows(retry.rows, "conversation_count"), 3);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 777);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "output_tokens"), 70);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "conversation_count"), 3);
+
+  const repeat = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(repeat.result.bucketsQueued, 0);
+  assert.equal(sumRows(repeat.rows, "input_tokens"), 777);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 777);
+});
+
+test("concurrent append during read defers and retries without double counting", async () => {
+  const tmp = makeTmp();
+  const home = path.join(tmp, "home");
+  const projectDir = makeProjectDir(tmp);
+  const file = writeSessionFile(home, "proj", "sess-stable-append", "session.v4.jsonl", [
+    headerLine("sess-stable-append", projectDir),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
+  ].join("\n") + "\n");
+  const appendedLine = usageMessageLine({ seq: 3, input: 200, output: 20, cacheRead: 0, time: T0 + 2000 });
+  const files = await resolveQuWorkSessionFiles(envFor(home));
+  const cursors = {};
+  const opts = { ...PROJECT_OPTIONS };
+
+  await parseFiles(files, cursors, tmp, opts);
+  const touched = new Date(Date.now() + 5000);
+  fs.utimesSync(file, touched, touched);
+  let fired = false;
+  const hooks = {
+    afterFirstRead: async () => {
+      if (fired) return;
+      fired = true;
+      fs.appendFileSync(file, `${appendedLine}\n`);
+    },
+  };
+  const concurrent = await parseFiles(files, cursors, tmp, { ...opts, snapshotTestHooks: hooks });
+  assert.equal(fired, true);
+  assert.equal(concurrent.result.eventsAggregated, 0);
+  assert.equal(concurrent.result.deferredMigrations, 1);
+  assert.equal(sumRows(concurrent.rows, "input_tokens"), 100);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 100);
+
+  const retry = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(retry.result.eventsAggregated, 1);
+  assert.equal(retry.result.deferredMigrations, 0);
+  assert.equal(sumRows(retry.rows, "input_tokens"), 300);
+  assert.equal(sumRows(retry.rows, "output_tokens"), 30);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 300);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "output_tokens"), 30);
+
+  const repeat = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(sumRows(repeat.rows, "input_tokens"), 300);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 300);
+});
+
+test("concurrent atomic file replacement during read defers and retries as a full replacement", async () => {
+  const tmp = makeTmp();
+  const home = path.join(tmp, "home");
+  const projectDir = makeProjectDir(tmp);
+  const file = writeSessionFile(home, "proj", "sess-stable-replace", "session.v4.jsonl", [
+    headerLine("sess-stable-replace", projectDir),
+    contextLine(1),
+    usageMessageLine({ seq: 2, input: 100, output: 10, cacheRead: 0, time: T0 + 1000 }),
+  ].join("\n") + "\n");
+  const replacementPath = path.join(path.dirname(file), "session.v4.jsonl.next");
+  const replacementText = [
+    headerLine("sess-stable-replace", projectDir),
+    contextLine(1),
+    usageMessageLine({ seq: 5, input: 500, output: 40, cacheRead: 0, time: T0 + 5000 }),
+  ].join("\n") + "\n";
+  const files = await resolveQuWorkSessionFiles(envFor(home));
+  const cursors = {};
+  const opts = { ...PROJECT_OPTIONS };
+
+  await parseFiles(files, cursors, tmp, opts);
+  const touched = new Date(Date.now() + 5000);
+  fs.utimesSync(file, touched, touched);
+  let fired = false;
+  const hooks = {
+    afterFirstRead: async () => {
+      if (fired) return;
+      fired = true;
+      fs.writeFileSync(replacementPath, replacementText);
+      fs.renameSync(replacementPath, file);
+    },
+  };
+  const concurrent = await parseFiles(files, cursors, tmp, { ...opts, snapshotTestHooks: hooks });
+  assert.equal(fired, true);
+  assert.equal(concurrent.result.eventsAggregated, 0);
+  assert.equal(concurrent.result.deferredMigrations, 1);
+  assert.equal(sumRows(concurrent.rows, "input_tokens"), 100);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 100);
+
+  const retry = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(retry.result.eventsAggregated, 1);
+  assert.equal(retry.result.deferredMigrations, 0);
+  assert.equal(sumRows(retry.rows, "input_tokens"), 500, "old contribution must be replaced, not added");
+  assert.equal(sumRows(retry.rows, "output_tokens"), 40);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 500);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "output_tokens"), 40);
+
+  const repeat = await parseFiles(files, cursors, tmp, opts);
+  assert.equal(repeat.result.eventsAggregated, 0);
+  assert.equal(sumRows(repeat.rows, "input_tokens"), 500);
+  assert.equal(sumRows(readLatestProjectRows(tmp), "input_tokens"), 500);
 });
 
 test("session analytics and the QuWork ledger converge after equal-length rewrite and append", async () => {

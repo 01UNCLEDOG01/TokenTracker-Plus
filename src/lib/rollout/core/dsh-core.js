@@ -118,6 +118,34 @@ function dshSessionMetadata(stat) {
   };
 }
 
+// Internal snapshot identity: wider than the persisted cursor shape so a
+// same-size in-place rewrite or atomic path replacement cannot masquerade as
+// the bytes we read. Never persisted as-is.
+function dshSnapshotMetadata(stat) {
+  const num = (value) => (Number.isFinite(value) ? value : 0);
+  return {
+    dev: num(stat?.dev),
+    ino: num(stat?.ino),
+    size: num(stat?.size),
+    mtimeMs: num(stat?.mtimeMs),
+    ctimeMs: num(stat?.ctimeMs),
+    birthtimeMs: num(stat?.birthtimeMs),
+  };
+}
+
+function sameDshSnapshotMetadata(left, right) {
+  return Boolean(
+    left &&
+    right &&
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ctimeMs === right.ctimeMs &&
+    left.birthtimeMs === right.birthtimeMs,
+  );
+}
+
 function sameDshSessionMetadata(previous, current) {
   return Boolean(
     previous &&
@@ -254,7 +282,9 @@ function dshReplacementRejectionReason({
     if (seenSeqs.has(delta.seq)) return "replacement-duplicate-seq";
     seenSeqs.add(delta.seq);
   }
-  if (!(Number(snapshot?.mtimeMs) > 0)) return "replacement-unstable-snapshot";
+  if (snapshot?.stable !== true || snapshot?.unstable === true) {
+    return "replacement-unstable-snapshot";
+  }
   return null;
 }
 
@@ -394,23 +424,44 @@ function storedDshProjectContributions(state) {
   return storedDshContributions({ contributions: state.projectContributions });
 }
 
-// Open, inspect and read through one handle so a path replacement cannot make
-// the metadata describe a different file from the bytes we parse.
+// Read a file snapshot that can prove it matches one stable on-disk artifact:
+// metadata is captured through the read handle before and after the read, the
+// decoded candidate is re-opened and byte-compared against the path after
+// decoding, and the identity/size/time tuple must agree at every boundary.
+// A same-size in-place rewrite, append or atomic replacement during the read
+// yields unstable:true; callers defer it instead of replacing a contribution.
 async function readDshSessionSnapshot(
   filePath,
-  { maxOutputBytes = DSH_SESSION_TEXT_MAX_BYTES, previous = null } = {},
+  { maxOutputBytes = DSH_SESSION_TEXT_MAX_BYTES, previous = null, testHooks = null } = {},
 ) {
-  const handle = await fs.open(filePath, "r").catch(() => null);
+  const unstable = (initialMetadata) => ({
+    ...initialMetadata,
+    unchanged: false,
+    text: null,
+    stable: false,
+    unstable: true,
+  });
+  let handle = await fs.open(filePath, "r").catch(() => null);
   if (!handle) return null;
   try {
     const initialStat = await handle.stat().catch(() => null);
     if (!initialStat || !initialStat.isFile()) return null;
     const initialMetadata = dshSessionMetadata(initialStat);
+    const initialFullMetadata = dshSnapshotMetadata(initialStat);
     if (initialMetadata.size > DSH_SESSION_LOG_MAX_BYTES) {
       throw new Error(`DeepSeek Harness session log exceeds ${DSH_SESSION_LOG_MAX_BYTES} bytes`);
     }
     if (sameDshSessionMetadata(previous, initialMetadata)) {
-      return { ...initialMetadata, unchanged: true, text: null };
+      const pathStat = await fs.stat(filePath).catch(() => null);
+      if (
+        pathStat &&
+        pathStat.isFile() &&
+        sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(pathStat))
+      ) {
+        return { ...initialMetadata, unchanged: true, text: null, stable: true };
+      }
+      // The path no longer denotes the inode/version we opened; read the
+      // replacement as a changed snapshot instead of returning stale data.
     }
     const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0
       ? maxOutputBytes
@@ -419,6 +470,22 @@ async function readDshSessionSnapshot(
     if (data.length > DSH_SESSION_LOG_MAX_BYTES) {
       throw new Error(`DeepSeek Harness session log exceeds ${DSH_SESSION_LOG_MAX_BYTES} bytes`);
     }
+    const afterReadStat = await handle.stat().catch(() => null);
+    if (
+      !afterReadStat ||
+      !afterReadStat.isFile() ||
+      data.length !== initialFullMetadata.size ||
+      !sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(afterReadStat))
+    ) {
+      return unstable(initialMetadata);
+    }
+    // Close the read handle before async decode so a concurrent writer (which
+    // on Windows may need the handle closed to atomically replace the path)
+    // can race the verification step, and so the hook point is deterministic.
+    await handle.close().catch(() => {});
+    handle = null;
+    await testHooks?.afterFirstRead?.({ filePath, phase: "after-first-read" });
+
     let text;
     if (filePath.endsWith(".zstd")) {
       if (data.length === 0) text = "";
@@ -439,16 +506,44 @@ async function readDshSessionSnapshot(
       }
       text = data.toString("utf8");
     }
+    await testHooks?.afterDecode?.({ filePath, phase: "after-decode" });
 
-    const finalStat = await handle.stat().catch(() => initialStat);
-    const metadata = dshSessionMetadata(finalStat);
-    // If Harness appended while this handle was being read, force a retry on
-    // the next sync unless the bytes consumed reached the final compressed/raw
-    // file size. This avoids acknowledging a tail that was never parsed.
-    if (metadata.size !== data.length) metadata.mtimeMs = -1;
-    return { ...metadata, unchanged: false, text };
+    // Content consistency proof after async decode: re-open by path, require
+    // identical full metadata around the verification read, identical length
+    // and an identical SHA-256 digest of the exact bytes we will parse.
+    let verified = false;
+    const verifyHandle = await fs.open(filePath, "r").catch(() => null);
+    if (verifyHandle) {
+      try {
+        const verifyBefore = await verifyHandle.stat().catch(() => null);
+        if (
+          verifyBefore &&
+          verifyBefore.isFile() &&
+          sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyBefore))
+        ) {
+          const verifyData = await verifyHandle.readFile();
+          const verifyAfter = await verifyHandle.stat().catch(() => null);
+          verified = Boolean(
+            verifyAfter &&
+            verifyAfter.isFile() &&
+            verifyData.length === initialFullMetadata.size &&
+            sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyAfter)) &&
+            dshContentDigest(verifyData) === dshContentDigest(data),
+          );
+        }
+      } finally {
+        await verifyHandle.close().catch(() => {});
+      }
+    }
+    if (!verified) return unstable(dshSessionMetadata(afterReadStat));
+    return {
+      ...dshSessionMetadata(afterReadStat),
+      unchanged: false,
+      text,
+      stable: true,
+    };
   } finally {
-    await handle.close().catch(() => {});
+    if (handle) await handle.close().catch(() => {});
   }
 }
 
@@ -784,7 +879,15 @@ function createDshAdapter({
     return routes;
   };
 
-  async function parseDshIncremental({ sessionFiles, cursors, queuePath, projectQueuePath, publicRepoResolver, onProgress }) {
+  async function parseDshIncremental({
+    sessionFiles,
+    cursors,
+    queuePath,
+    projectQueuePath,
+    publicRepoResolver,
+    onProgress,
+    snapshotTestHooks = null,
+  }) {
     await ensureDir(path.dirname(queuePath));
     if (!cursors || typeof cursors !== "object") cursors = {};
     if (!cursors[cursorKey] || typeof cursors[cursorKey] !== "object") cursors[cursorKey] = {};
@@ -900,6 +1003,7 @@ function createDshAdapter({
       try {
         snapshot = await readDshSessionSnapshot(filePath, {
           previous: needsLedgerBackfill || needsProjectBackfill ? null : prev,
+          testHooks: snapshotTestHooks,
         });
         if (!snapshot) {
           // A resolver-selected replacement can disappear between discovery and
@@ -907,6 +1011,16 @@ function createDshAdapter({
           // contribution. This is deliberately separate from a thrown read
           // error because a missing path returns null from the snapshot helper.
           deferStaleMigrationPaths(filePath, "replacement-missing");
+          reportProgress(idx, recordsProcessed, eventsAggregated, total);
+          continue;
+        }
+        if (snapshot.unstable) {
+          // A file changed while being read (same-size rewrite, append, atomic
+          // replacement) cannot prove which bytes belong to the ledger. Defer
+          // without touching old contributions; a later clean read retries.
+          deferredFilePaths.add(filePath);
+          deferredMigrationPaths.set(filePath, "snapshot-unstable");
+          deferStaleMigrationPaths(filePath, "snapshot-unstable");
           reportProgress(idx, recordsProcessed, eventsAggregated, total);
           continue;
         }
