@@ -706,6 +706,41 @@ test("E3-B parity: cache roundtrip, expiry and identity guard for both providers
     }, { home: undatedHome, nowMs: nowMs - 13 * 3600_000 });
     result.undated = coding.readArkCodingPlanLimitsCache({ home: undatedHome, nowMs });
 
+    // Historical cache shape compatibility: raw JSON payload written in the
+    // pre-refactor field order/shape must still be readable by both providers.
+    const legacyHome = path.join(home, "legacy-cache-shape");
+    const legacyTrackerDir = path.join(legacyHome, ".tokentracker", "tracker");
+    fs.mkdirSync(legacyTrackerDir, { recursive: true });
+    const legacyWindow = { used_percent: 33, reset_at: iso(nowMs + 3600_000), unit: "calls" };
+    fs.writeFileSync(path.join(legacyTrackerDir, "ark-coding-plan-limits-cache.json"), JSON.stringify({
+      plan_label: "Lite",
+      product: "coding-plan",
+      profile_identity: "legacy-coding:1",
+      primary_window: legacyWindow,
+      secondary_window: null,
+      tertiary_window: null,
+      cached_at: iso(nowMs - 1000),
+    }, null, 2));
+    fs.writeFileSync(path.join(legacyTrackerDir, "ark-agent-plan-limits-cache.json"), JSON.stringify({
+      plan_label: "Medium",
+      product: "agent-plan",
+      profile_identity: "legacy-agent:2",
+      primary_window: { used_percent: 44, reset_at: iso(nowMs + 3600_000), unit: "calls" },
+      secondary_window: null,
+      tertiary_window: null,
+      cached_at: iso(nowMs - 1000),
+    }, null, 2));
+    result.legacyCodingRead = coding.readArkCodingPlanLimitsCache({
+      home: legacyHome,
+      nowMs,
+      profileIdentity: "legacy-coding:1",
+    });
+    result.legacyAgentRead = agent.readArkAgentPlanLimitsCache({
+      home: legacyHome,
+      nowMs,
+      profileIdentity: "legacy-agent:2",
+    });
+
     return result;
   });
 
@@ -733,6 +768,12 @@ test("E3-B parity: cache roundtrip, expiry and identity guard for both providers
   assert.equal(out.expiredAll, null);
   assert.equal(out.undated.primary_window, null);
   assert.equal(out.undated.secondary_window.used_percent, 20);
+  assert.equal(out.legacyCodingRead.cached, true);
+  assert.equal(out.legacyCodingRead.plan_label, "Lite");
+  assert.equal(out.legacyCodingRead.primary_window.used_percent, 33);
+  assert.equal(out.legacyAgentRead.cached, true);
+  assert.equal(out.legacyAgentRead.plan_label, "Medium");
+  assert.equal(out.legacyAgentRead.primary_window.used_percent, 44);
 });
 
 test("E3-B parity: fetch success path, tier lookup and CLI options for both providers", async (t) => {
@@ -1290,8 +1331,310 @@ test("E3-B parity: drained provider budget returns plan-specific timeout without
   assert.deepEqual(out.agentArkSpawns, []);
 });
 
+test("E3-B parity: concurrent Coding/Agent isolation across shared home, caches, unsubscribe, identity, fallback and budgets", async (t) => {
+  const out = await runParityScenario(t, async ({ coding, agent, home, nowMs }) => {
+    const setup = (name) => {
+      const dir = path.join(home, name);
+      fs.mkdirSync(path.join(dir, ".arkcli"), { recursive: true });
+      return dir;
+    };
+    const seed = (mod, writeName, dir, { planLabel, profileIdentity, percent }) => {
+      mod[writeName]({
+        configured: true,
+        plan_label: planLabel,
+        product: planLabel === "Lite" ? "coding-plan" : "agent-plan",
+        profile_identity: profileIdentity,
+        primary_window: { used_percent: percent, reset_at: iso(nowMs + 3600_000), unit: "calls" },
+      }, { home: dir, nowMs });
+    };
+    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    // A. Same home, same mock response containing BOTH products, concurrent calls.
+    const concurrentHome = setup("concurrent");
+    const combinedUsage = {
+      viewer: { auth_method: "sso", user_id: "shared-user", profile: "shared-profile" },
+      items: [
+        {
+          product: "coding-plan",
+          edition: "personal",
+          subscribed: true,
+          periods: [
+            { label: "session", percent: 31, reset_at: iso(nowMs + 3 * 3600_000) },
+            { label: "weekly", percent: 12, reset_at: iso(nowMs + 3 * 86400_000) },
+            { label: "monthly", percent: 5, reset_at: iso(nowMs + 20 * 86400_000) },
+          ],
+        },
+        {
+          product: "agent-plan",
+          edition: "personal",
+          subscribed: true,
+          periods: [
+            { label: "5h", percent: 7, reset_at: iso(nowMs + 3 * 3600_000) },
+            { label: "weekly", percent: 22, reset_at: iso(nowMs + 3 * 86400_000) },
+            { label: "monthly", percent: 9, reset_at: iso(nowMs + 20 * 86400_000) },
+            { label: "daily", percent: 50, reset_at: iso(nowMs + 12 * 3600_000) },
+          ],
+        },
+      ],
+    };
+    const combinedPlans = {
+      plans: [
+        { key: "coding-plan", tier: "pro" },
+        { key: "agent-plan", tier: "medium" },
+      ],
+    };
+    const sharedRunner = makeMockRunner({
+      usageBodies: { default: combinedUsage },
+      plansStdout: JSON.stringify(combinedPlans),
+      profileStdout: { profile: "shared-profile", user_id: "shared-user" },
+    });
+    const delayedSharedRunner = async (command, args, options) => {
+      await delay(5);
+      return sharedRunner(command, args, options);
+    };
+    const [codingConcurrent, agentConcurrent] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({ commandRunner: delayedSharedRunner, home: concurrentHome, nowMs }),
+      agent.fetchArkAgentPlanLimits({ commandRunner: delayedSharedRunner, home: concurrentHome, nowMs }),
+    ]);
+    const concurrentFiles = snapshotCacheFiles(concurrentHome);
+    const concurrentCaches = Object.fromEntries(
+      Object.entries(concurrentFiles).map(([name, raw]) => [name, JSON.parse(raw)]),
+    );
+
+    // B. Different cache files in same home do not cross-read or overwrite.
+    const cacheHome = setup("cache-isolation");
+    seed(coding, "writeArkCodingPlanLimitsCache", cacheHome, { planLabel: "Lite", profileIdentity: "coding:1", percent: 11 });
+    seed(agent, "writeArkAgentPlanLimitsCache", cacheHome, { planLabel: "Medium", profileIdentity: "agent:2", percent: 22 });
+    const cacheIsolation = {
+      codingRead: coding.readArkCodingPlanLimitsCache({ home: cacheHome, nowMs }),
+      agentRead: agent.readArkAgentPlanLimitsCache({ home: cacheHome, nowMs }),
+      files: snapshotCacheFiles(cacheHome),
+    };
+
+    // C. Single-product unsubscribe while sibling succeeds concurrently.
+    const unsubHome = setup("unsubscribe");
+    seed(coding, "writeArkCodingPlanLimitsCache", unsubHome, { planLabel: "Lite", profileIdentity: "shared-profile:shared-user", percent: 33 });
+    seed(agent, "writeArkAgentPlanLimitsCache", unsubHome, { planLabel: "Medium", profileIdentity: "shared-profile:shared-user", percent: 44 });
+    const codingUnsubBody = {
+      viewer: combinedUsage.viewer,
+      items: [{ product: "coding-plan", subscribed: false }],
+    };
+    const agentLiveBody = {
+      viewer: combinedUsage.viewer,
+      items: [{
+        product: "agent-plan",
+        subscribed: true,
+        tier: "max",
+        periods: [{ label: "5h", percent: 15, reset_at: iso(nowMs + 3 * 3600_000) }],
+      }],
+    };
+    const [codingUnsubResult, agentLiveResult] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({
+        commandRunner: makeMockRunner({ usageBodies: { default: codingUnsubBody } }),
+        home: unsubHome,
+        nowMs,
+      }),
+      agent.fetchArkAgentPlanLimits({
+        commandRunner: makeMockRunner({ usageBodies: { default: agentLiveBody } }),
+        home: unsubHome,
+        nowMs,
+      }),
+    ]);
+    const unsubFiles = snapshotCacheFiles(unsubHome);
+
+    // D. Identity mismatch refuses only mismatched product cache; sibling match serves stale.
+    const identityHome = setup("identity");
+    seed(coding, "writeArkCodingPlanLimitsCache", identityHome, { planLabel: "Lite", profileIdentity: "coding-a:1", percent: 41 });
+    seed(agent, "writeArkAgentPlanLimitsCache", identityHome, { planLabel: "Medium", profileIdentity: "agent-a:2", percent: 26 });
+    const identityBefore = snapshotCacheFiles(identityHome);
+    const [codingIdentityResult, agentIdentityResult] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({
+        commandRunner: makeMockRunner({
+          usageError: new Error("ETIMEDOUT"),
+          usageStatus: null,
+          profileStdout: { profile: "coding-a", user_id: "1" },
+        }),
+        home: identityHome,
+        nowMs,
+      }),
+      agent.fetchArkAgentPlanLimits({
+        commandRunner: makeMockRunner({
+          usageError: new Error("ETIMEDOUT"),
+          usageStatus: null,
+          profileStdout: { profile: "agent-b", user_id: "9" },
+        }),
+        home: identityHome,
+        nowMs,
+      }),
+    ]);
+    const identityAfter = snapshotCacheFiles(identityHome);
+
+    // E. Concurrent failure fallback serves each product's own stale cache.
+    const fallbackHome = setup("fallback");
+    seed(coding, "writeArkCodingPlanLimitsCache", fallbackHome, { planLabel: "Lite", profileIdentity: "coding-f:1", percent: 51 });
+    seed(agent, "writeArkAgentPlanLimitsCache", fallbackHome, { planLabel: "Medium", profileIdentity: "agent-f:2", percent: 62 });
+    const [codingFallback, agentFallback] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({
+        commandRunner: makeMockRunner({ usageError: new Error("ETIMEDOUT"), usageStatus: null, profileStatus: 127 }),
+        home: fallbackHome,
+        nowMs,
+      }),
+      agent.fetchArkAgentPlanLimits({
+        commandRunner: makeMockRunner({ usageError: new Error("ETIMEDOUT"), usageStatus: null, profileStatus: 127 }),
+        home: fallbackHome,
+        nowMs,
+      }),
+    ]);
+
+    // F. Independent request budgets: one tiny budget times out without affecting sibling normal budget.
+    const budgetHome = setup("budget");
+    const tinyCodingRunner = makeMockRunner({
+      usageBodies: { default: codingUsageBody({ nowMs, withTier: true }) },
+    });
+    const normalAgentRunner = makeMockRunner({
+      usageBodies: { default: agentUsageBody({ nowMs, withTier: true }) },
+    });
+    const [tinyCodingResult, normalAgentResult] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({
+        commandRunner: tinyCodingRunner,
+        home: budgetHome,
+        nowMs,
+        providerTimeoutMs: 1_500,
+      }),
+      agent.fetchArkAgentPlanLimits({
+        commandRunner: async (command, args, options) => {
+          await delay(15);
+          return normalAgentRunner(command, args, options);
+        },
+        home: budgetHome,
+        nowMs,
+        providerTimeoutMs: 15_000,
+      }),
+    ]);
+    const normalCodingRunner = makeMockRunner({
+      usageBodies: { default: codingUsageBody({ nowMs, withTier: true }) },
+    });
+    const tinyAgentRunner = makeMockRunner({
+      usageBodies: { default: agentUsageBody({ nowMs, withTier: true }) },
+    });
+    const [normalCodingResult, tinyAgentResult] = await Promise.all([
+      coding.fetchArkCodingPlanLimits({
+        commandRunner: async (command, args, options) => {
+          await delay(15);
+          return normalCodingRunner(command, args, options);
+        },
+        home: budgetHome,
+        nowMs,
+        providerTimeoutMs: 15_000,
+      }),
+      agent.fetchArkAgentPlanLimits({
+        commandRunner: tinyAgentRunner,
+        home: budgetHome,
+        nowMs,
+        providerTimeoutMs: 1_500,
+      }),
+    ]);
+
+    return {
+      codingConcurrent,
+      agentConcurrent,
+      concurrentCaches,
+      distinctConstants: {
+        periodWindow: coding.ARK_PERIOD_WINDOW !== agent.ARK_PERIOD_WINDOW,
+        personalProducts: coding.ARK_PERSONAL_PRODUCTS !== agent.ARK_PERSONAL_PRODUCTS,
+        productPriority: coding.ARK_PRODUCT_PRIORITY !== agent.ARK_PRODUCT_PRIORITY,
+      },
+      cacheIsolation,
+      codingUnsubResult,
+      agentLiveResult,
+      unsubFiles,
+      codingIdentityResult,
+      agentIdentityResult,
+      identityFilesUnchanged: JSON.stringify(identityBefore) === JSON.stringify(identityAfter),
+      codingFallback,
+      agentFallback,
+      budget: {
+        tinyCodingResult,
+        tinyCodingArkSpawns: tinyCodingRunner.calls.filter((c) => /arkcli/i.test(c.command)).length,
+        normalAgentResult,
+        normalAgentUsageTimeout: normalAgentRunner.calls.find((c) => c.args[0] === "usage")?.options?.timeout,
+        normalCodingResult,
+        normalCodingUsageTimeout: normalCodingRunner.calls.find((c) => c.args[0] === "usage")?.options?.timeout,
+        tinyAgentResult,
+        tinyAgentArkSpawns: tinyAgentRunner.calls.filter((c) => /arkcli/i.test(c.command)).length,
+      },
+    };
+  });
+
+  assert.equal(out.codingConcurrent.configured, true);
+  assert.equal(out.codingConcurrent.product, "coding-plan");
+  assert.equal(out.codingConcurrent.plan_label, "Pro");
+  assert.equal(out.codingConcurrent.primary_window.used_percent, 31);
+  assert.equal(out.agentConcurrent.configured, true);
+  assert.equal(out.agentConcurrent.product, "agent-plan");
+  assert.equal(out.agentConcurrent.plan_label, "Medium");
+  assert.equal(out.agentConcurrent.primary_window.used_percent, 7);
+  assert.equal(out.agentConcurrent.secondary_window.used_percent, 22);
+  assert.deepEqual(Object.keys(out.concurrentCaches).sort(), [
+    "ark-agent-plan-limits-cache.json",
+    "ark-coding-plan-limits-cache.json",
+  ]);
+  assert.equal(out.concurrentCaches["ark-coding-plan-limits-cache.json"].product, "coding-plan");
+  assert.equal(out.concurrentCaches["ark-coding-plan-limits-cache.json"].plan_label, "Pro");
+  assert.equal(out.concurrentCaches["ark-coding-plan-limits-cache.json"].primary_window.used_percent, 31);
+  assert.equal(out.concurrentCaches["ark-agent-plan-limits-cache.json"].product, "agent-plan");
+  assert.equal(out.concurrentCaches["ark-agent-plan-limits-cache.json"].plan_label, "Medium");
+  assert.equal(out.concurrentCaches["ark-agent-plan-limits-cache.json"].primary_window.used_percent, 7);
+  assert.deepEqual(out.distinctConstants, { periodWindow: true, personalProducts: true, productPriority: true });
+
+  assert.equal(out.cacheIsolation.codingRead.primary_window.used_percent, 11);
+  assert.equal(out.cacheIsolation.agentRead.primary_window.used_percent, 22);
+  assert.equal(out.cacheIsolation.codingRead.plan_label, "Lite");
+  assert.equal(out.cacheIsolation.agentRead.plan_label, "Medium");
+  assert.deepEqual(Object.keys(out.cacheIsolation.files).sort(), [
+    "ark-agent-plan-limits-cache.json",
+    "ark-coding-plan-limits-cache.json",
+  ]);
+
+  assert.deepEqual(out.codingUnsubResult, { configured: false });
+  assert.equal(out.agentLiveResult.configured, true);
+  assert.equal(out.agentLiveResult.plan_label, "Max");
+  assert.equal(out.agentLiveResult.primary_window.used_percent, 15);
+  assert.deepEqual(Object.keys(out.unsubFiles), ["ark-agent-plan-limits-cache.json"]);
+
+  assert.equal(out.codingIdentityResult.cached, true);
+  assert.equal(out.codingIdentityResult.primary_window.used_percent, 41);
+  assert.equal(out.agentIdentityResult.stale, undefined);
+  assert.match(out.agentIdentityResult.error, /ETIMEDOUT/);
+  assert.equal(out.identityFilesUnchanged, true);
+
+  assert.equal(out.codingFallback.cached, true);
+  assert.equal(out.codingFallback.primary_window.used_percent, 51);
+  assert.equal(out.codingFallback.plan_label, "Lite");
+  assert.equal(out.agentFallback.cached, true);
+  assert.equal(out.agentFallback.primary_window.used_percent, 62);
+  assert.equal(out.agentFallback.plan_label, "Medium");
+
+  assert.deepEqual(out.budget.tinyCodingResult, {
+    configured: true,
+    error: "Ark Coding Plan provider timed out before arkcli could run.",
+  });
+  assert.equal(out.budget.tinyCodingArkSpawns, 0);
+  assert.equal(out.budget.normalAgentResult.configured, true);
+  assert.equal(out.budget.normalAgentResult.plan_label, "Medium");
+  assert.equal(out.budget.normalAgentUsageTimeout, 10_000);
+  assert.equal(out.budget.normalCodingResult.configured, true);
+  assert.equal(out.budget.normalCodingResult.plan_label, "Lite");
+  assert.equal(out.budget.normalCodingUsageTimeout, 10_000);
+  assert.deepEqual(out.budget.tinyAgentResult, {
+    configured: true,
+    error: "Ark Agent Plan provider timed out before arkcli could run.",
+  });
+  assert.equal(out.budget.tinyAgentArkSpawns, 0);
+});
+
 test("E3-B parity accounting: report contract-only vs isolated frozen baseline dual-run", (t) => {
-  const EXPECTED_SCENARIOS = 9;
+  const EXPECTED_SCENARIOS = 10;
   t.diagnostic(
     `mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED_SCENARIOS} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED_SCENARIOS}`,
   );
