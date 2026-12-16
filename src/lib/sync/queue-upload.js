@@ -3,6 +3,7 @@
 // from src/commands/sync.js. Function bodies are byte-identical to the baseline
 // except the relocated lazy require of ../local-api (was ../lib/local-api).
 const fs = require("node:fs/promises");
+const { constants: fsConstants } = require("node:fs");
 const path = require("node:path");
 const { functionUrlFor, fetchFunctionResponse } = require("../function-url");
 const { parseRetryAfterMs } = require("../upload-throttle");
@@ -24,6 +25,10 @@ async function safeStatSize(p) {
 const INGEST_SLUG = "tokentracker-ingest";
 
 const MAX_INGEST_BUCKETS = 500;
+// Non-blocking read so an unexpected FIFO/device-shaped queue path cannot park
+// the single-handle open. Windows has no O_NONBLOCK (0), where the fstat check
+// below still rejects non-regular files immediately after open.
+const QUEUE_OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
 
 async function markUploadInFlight(queueStatePath) {
   try {
@@ -204,12 +209,23 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
   // the size and bytes always come from the same descriptor.
   let handle;
   try {
-    handle = await fs.open(queuePath, "r");
+    handle = await fs.open(queuePath, QUEUE_OPEN_FLAGS);
   } catch (err) {
     // Missing / non-regular paths are the documented empty-batch cases
     // (baseline stat() returned null or !isFile()). Every other open failure
     // (permissions, I/O, descriptor exhaustion) must propagate to the caller.
     if (err && (err.code === "ENOENT" || err.code === "ENOTDIR" || err.code === "EISDIR")) return empty;
+    // A non-regular path can fail open before fstat (e.g. socket ENXIO or an
+    // unreadable FIFO EACCES). Match the baseline stat(!isFile) -> empty result
+    // without re-opening; a real regular-file failure still propagates.
+    if (err && ["EACCES", "EPERM", "EOPNOTSUPP", "ENXIO"].includes(err.code)) {
+      try {
+        const st = await fs.stat(queuePath);
+        if (!st.isFile()) return empty;
+      } catch {
+        // Keep the original open error if the type probe itself fails.
+      }
+    }
     throw err;
   }
   let primaryError = null;
