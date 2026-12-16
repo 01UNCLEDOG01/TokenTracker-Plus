@@ -210,14 +210,6 @@ function discoverOmpSessionFiles(env = process.env, incomplete = []) {
   return files;
 }
 
-function discoverOmpSubagentFiles(env = process.env) {
-  try {
-    return resolveOmpSubagentFiles(env);
-  } catch {
-    return [];
-  }
-}
-
 function fingerprintContent(content) {
   // In-memory only: never written to the sidecar.
   return crypto.createHash("sha256").update(JSON.stringify(content ?? null)).digest("hex");
@@ -472,7 +464,6 @@ async function readOmpSessions(mainFiles, options = {}) {
 
 module.exports = {
   discoverOmpSessionFiles,
-  discoverOmpSubagentFiles,
   ompSessionDependencies,
   ompSubagentFilesForMain,
   readOmpSessions,

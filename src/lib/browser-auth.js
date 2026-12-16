@@ -4,26 +4,6 @@ const cp = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-async function beginBrowserAuth({ baseUrl, dashboardUrl, timeoutMs, open }) {
-  const nonce = crypto.randomBytes(16).toString("hex");
-  const callbackPath = `/tokentracker/callback/${nonce}`;
-  const authUrl = dashboardUrl ? new URL("/", dashboardUrl) : new URL("/auth/sign-up", baseUrl);
-  const postAuthRedirect = resolvePostAuthRedirect({ dashboardUrl, authUrl });
-  const { callbackUrl, waitForCallback } = await startLocalCallbackServer({
-    callbackPath,
-    timeoutMs,
-    redirectUrl: postAuthRedirect,
-  });
-  authUrl.searchParams.set("redirect", callbackUrl);
-  if (dashboardUrl && baseUrl) {
-    authUrl.searchParams.set("base_url", baseUrl);
-  }
-
-  if (open !== false) openInBrowser(authUrl.toString());
-
-  return { authUrl: authUrl.toString(), waitForCallback };
-}
-
 async function startLocalCallbackServer({ callbackPath, timeoutMs, redirectUrl }) {
   let resolved = false;
   let resolveResult;
@@ -370,7 +350,6 @@ function resolvePostAuthRedirect({ dashboardUrl, authUrl }) {
 }
 
 module.exports = {
-  beginBrowserAuth,
   hasGraphicalSession,
   isCommandAvailable,
   isWslSession,

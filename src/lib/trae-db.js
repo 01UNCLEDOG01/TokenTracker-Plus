@@ -167,12 +167,6 @@ async function projectUsage(queryRows) {
   });
 }
 
-async function readTraeCnLocalRows(dbPath, { lastId = 0, env = process.env, waitImpl, guardImpl } = {}) {
-  const watermark = Number.isSafeInteger(lastId) && lastId > 0 ? lastId : 0;
-  return readStableTraeSnapshot(dbPath, env,
-    queryRows => projectTraeCnLocalRows(queryRows, watermark), waitImpl, guardImpl);
-}
-
 // ── TRAE CN per-request usage (the merged app's own request log) ──
 // `chat_turn.context.token_usage` only carries the last LLM call of a turn;
 // an agent turn can issue dozens of calls (verified: one 137-call turn whose
@@ -487,7 +481,7 @@ async function readTraeCnRequestSessionRows(dbPath, { env = process.env, waitImp
 }
 
 module.exports = {
-  resolveTraeDbPaths, readTraeUsageRows, resolveTraeCnLocalDbPath, readTraeCnLocalRows, readTraeCnUsageRows, readTraeSessionRows, readTraeCnRequestSessionRows,
+  resolveTraeDbPaths, readTraeUsageRows, resolveTraeCnLocalDbPath, readTraeCnUsageRows, readTraeSessionRows, readTraeCnRequestSessionRows,
   // Test seam: the exact_* split extraction and its identity validation.
   extractRequestUsageFields,
   // Test seam: the fallback warning is once-per-process; tests reset it to

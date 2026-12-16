@@ -216,5 +216,4 @@ module.exports = {
   discoverInstanceCa,
   readCachedInstanceCa,
   isPrivateHost,
-  isInstanceTlsTrustError: isTlsTrustError,
 };
