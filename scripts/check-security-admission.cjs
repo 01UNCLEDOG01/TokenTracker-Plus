@@ -1,13 +1,42 @@
 #!/usr/bin/env node
 "use strict";
 
-const { classifyCodeqlApplicability } = require("./lib/codeql-applicability.cjs");
+const { classifyCodeqlApplicability, normalizeRepoPath } = require("./lib/codeql-applicability.cjs");
 
 const ANALYZE_JOB_NAME = "Analyze (javascript-typescript)";
 const CODEQL_CHECK_NAME = "CodeQL";
 const CODEQL_CHECK_APP = "github-advanced-security";
+const SELF_CHANGE_LABEL = "security-gate-review-approved";
+const SECURITY_GATE_SELF_CHANGE_FILES = Object.freeze([
+  ".github/workflows/security-admission.yml",
+  ".github/workflows/codeql.yml",
+  "scripts/check-security-admission.cjs",
+  "scripts/lib/codeql-applicability.cjs",
+]);
+const ASSOCIATION_GRACE_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_ATTEMPTS = 40;
 const DEFAULT_INTERVAL_MS = 15000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 20000;
+const MAX_PAGES = 50;
+
+function findSecurityGateSelfChanges(changedFiles) {
+  if (!Array.isArray(changedFiles)) return [];
+  const gateSet = new Set(SECURITY_GATE_SELF_CHANGE_FILES);
+  return [...new Set(changedFiles.map(normalizeRepoPath).filter(Boolean))]
+    .filter((file) => gateSet.has(file) || file.startsWith(".github/codeql/"))
+    .sort();
+}
+
+function pullRequestContextMatches(item, { prNumber, expectedSha, baseSha }) {
+  const entries = Array.isArray(item?.pull_requests) ? item.pull_requests : [];
+  return entries.some(
+    (entry) =>
+      Number(entry?.number) === Number(prNumber) &&
+      entry?.head?.sha === expectedSha &&
+      entry?.base?.ref === "main" &&
+      entry?.base?.sha === baseSha,
+  );
+}
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,16 +58,25 @@ function newestBy(items, getTimestamp) {
 }
 
 function latestWorkflowRun(runs) {
-  return newestBy(runs, (r) => r?.created_at || r?.updated_at);
+  return newestBy(runs, (r) => r?.run_started_at || r?.created_at || r?.updated_at);
 }
 
-function createGitHubClient({ token, apiUrl = "https://api.github.com", fetchImpl = globalThis.fetch } = {}) {
+function createGitHubClient({
+  token,
+  apiUrl = "https://api.github.com",
+  fetchImpl = globalThis.fetch,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+} = {}) {
   if (typeof fetchImpl !== "function") throw new Error("fetch is unavailable in this runtime");
   if (!token) throw new Error("GITHUB_TOKEN is required");
   const base = String(apiUrl || "https://api.github.com").replace(/\/+$/, "");
   return {
     async getJson(apiPath) {
       let res;
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller
+        ? setTimeout(() => controller.abort(), timeoutMs)
+        : null;
       try {
         res = await fetchImpl(`${base}${apiPath}`, {
           headers: {
@@ -47,9 +85,15 @@ function createGitHubClient({ token, apiUrl = "https://api.github.com", fetchImp
             Authorization: `Bearer ${token}`,
             "X-GitHub-Api-Version": "2022-11-28",
           },
+          ...(controller ? { signal: controller.signal } : {}),
         });
       } catch (err) {
+        if (controller?.signal?.aborted) {
+          throw new Error(`GitHub API request timed out after ${timeoutMs}ms for ${apiPath}`);
+        }
         throw new Error(`GitHub API request failed for ${apiPath}: ${err?.message || err}`);
+      } finally {
+        if (timer) clearTimeout(timer);
       }
       if (!res || typeof res.status !== "number") {
         throw new Error(`GitHub API returned an invalid response for ${apiPath}`);
@@ -72,6 +116,13 @@ async function fetchPullRequest(client, repo, prNumber) {
   return pr;
 }
 
+async function fetchMainHead(client, repo) {
+  const data = await client.getJson(`/repos/${repo}/git/ref/heads/main`);
+  const sha = String(data?.object?.sha || "").toLowerCase();
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("main branch ref SHA is missing");
+  return sha;
+}
+
 async function fetchPullRequestFiles(client, repo, prNumber) {
   const changed = [];
   for (let page = 1; page <= 50; page += 1) {
@@ -86,39 +137,65 @@ async function fetchPullRequestFiles(client, repo, prNumber) {
   throw new Error("Pull request files pagination exceeded 50 pages");
 }
 
+async function fetchPages(client, buildPath, arrayKey, label, maxPages = MAX_PAGES) {
+  const all = [];
+  for (let page = 1; page <= maxPages; page += 1) {
+    const data = await client.getJson(buildPath(page));
+    const batch = data?.[arrayKey];
+    if (!Array.isArray(batch)) throw new Error(`${label} response missing ${arrayKey}`);
+    all.push(...batch);
+    if (batch.length < 100) return all;
+  }
+  throw new Error(`${label} pagination exceeded ${maxPages} pages`);
+}
+
 async function fetchCodeqlRuns(client, repo, expectedSha) {
-  const data = await client.getJson(
-    `/repos/${repo}/actions/workflows/codeql.yml/runs?head_sha=${encodeURIComponent(expectedSha)}&per_page=100`,
+  const runs = await fetchPages(
+    client,
+    (page) => `/repos/${repo}/actions/workflows/codeql.yml/runs?head_sha=${encodeURIComponent(expectedSha)}&per_page=100&page=${page}`,
+    "workflow_runs",
+    "CodeQL workflow runs",
   );
-  if (!Array.isArray(data?.workflow_runs)) throw new Error("CodeQL workflow runs response missing workflow_runs");
-  return data.workflow_runs.filter(
-    (run) => run?.head_sha === expectedSha && run?.event === "pull_request",
-  );
+  return runs.filter((run) => run?.head_sha === expectedSha && run?.event === "pull_request");
 }
 
 async function fetchRunJobs(client, repo, runId) {
-  const data = await client.getJson(
-    `/repos/${repo}/actions/runs/${encodeURIComponent(String(runId))}/jobs?per_page=100`,
+  return fetchPages(
+    client,
+    (page) => `/repos/${repo}/actions/runs/${encodeURIComponent(String(runId))}/jobs?per_page=100&page=${page}`,
+    "jobs",
+    `Jobs for run ${runId}`,
+    20,
   );
-  if (!Array.isArray(data?.jobs)) throw new Error(`Jobs response missing for run ${runId}`);
-  return data.jobs;
 }
 
 async function fetchCommitCheckRuns(client, repo, expectedSha) {
-  const data = await client.getJson(
-    `/repos/${repo}/commits/${encodeURIComponent(expectedSha)}/check-runs?per_page=100`,
+  return fetchPages(
+    client,
+    (page) => `/repos/${repo}/commits/${encodeURIComponent(expectedSha)}/check-runs?per_page=100&page=${page}`,
+    "check_runs",
+    "Check runs",
   );
-  if (!Array.isArray(data?.check_runs)) throw new Error("Check runs response missing check_runs");
-  return data.check_runs;
 }
 
-function evaluateSecurityEvidence({ expectedSha, runs, jobsByRun, checkRuns } = {}) {
+function evaluateSecurityEvidence({
+  expectedSha,
+  prNumber,
+  baseSha,
+  runs,
+  jobsByRun,
+  checkRuns,
+} = {}) {
   if (!expectedSha) return { state: "fail", reason: "missing-expected-sha" };
+  if (!prNumber || !baseSha) return { state: "fail", reason: "missing-pr-context" };
   const matchingRuns = (Array.isArray(runs) ? runs : []).filter(
     (run) => run?.head_sha === expectedSha && run?.event === "pull_request",
   );
   const workflowRun = latestWorkflowRun(matchingRuns);
   if (!workflowRun) return { state: "pending", reason: "codeql-workflow-missing" };
+  if (!pullRequestContextMatches(workflowRun, { prNumber, expectedSha, baseSha })) {
+    return { state: "fail", reason: "codeql-workflow-context-mismatch", workflowRun };
+  }
   if (workflowRun.status !== "completed") {
     return { state: "pending", reason: `codeql-workflow-${workflowRun.status || "unknown"}`, workflowRun };
   }
@@ -129,7 +206,10 @@ function evaluateSecurityEvidence({ expectedSha, runs, jobsByRun, checkRuns } = 
   const jobs = jobsByRun?.[workflowRun.id] ?? jobsByRun?.[String(workflowRun.id)] ?? [];
   const analyzeJob = newestBy(
     (Array.isArray(jobs) ? jobs : []).filter(
-      (job) => job?.name === ANALYZE_JOB_NAME && (!job.head_sha || job.head_sha === expectedSha),
+      (job) =>
+        job?.name === ANALYZE_JOB_NAME &&
+        (!job.head_sha || job.head_sha === expectedSha) &&
+        (!job.run_id || Number(job.run_id) === Number(workflowRun.id)),
     ),
     (job) => job?.started_at || job?.completed_at,
   );
@@ -145,17 +225,36 @@ function evaluateSecurityEvidence({ expectedSha, runs, jobsByRun, checkRuns } = 
       analyzeJob,
     };
   }
+  const analyzeStart = Date.parse(analyzeJob.started_at || "");
+  const analyzeEnd = Date.parse(analyzeJob.completed_at || "");
+  if (!Number.isFinite(analyzeStart) || !Number.isFinite(analyzeEnd) || analyzeEnd < analyzeStart) {
+    return { state: "fail", reason: "analyze-job-timestamps-invalid", workflowRun, analyzeJob };
+  }
 
+  const candidateChecks = (Array.isArray(checkRuns) ? checkRuns : []).filter(
+    (check) =>
+      check?.head_sha === expectedSha &&
+      check?.name === CODEQL_CHECK_NAME &&
+      check?.app?.slug === CODEQL_CHECK_APP,
+  );
   const checkRun = newestBy(
-    (Array.isArray(checkRuns) ? checkRuns : []).filter(
-      (check) =>
-        check?.head_sha === expectedSha &&
-        check?.name === CODEQL_CHECK_NAME &&
-        check?.app?.slug === CODEQL_CHECK_APP,
-    ),
+    candidateChecks,
     (check) => check?.started_at || check?.completed_at,
   );
   if (!checkRun) return { state: "pending", reason: "codeql-check-missing", workflowRun, analyzeJob };
+  const checkStart = Date.parse(checkRun.started_at || "");
+  if (!Number.isFinite(checkStart)) {
+    return { state: "fail", reason: "codeql-check-timestamps-invalid", workflowRun, analyzeJob, checkRun };
+  }
+  if (checkStart < analyzeStart) {
+    return { state: "pending", reason: "codeql-check-awaiting-current-run", workflowRun, analyzeJob, checkRun };
+  }
+  if (checkStart > analyzeEnd + ASSOCIATION_GRACE_MS) {
+    return { state: "fail", reason: "codeql-check-outside-run-window", workflowRun, analyzeJob, checkRun };
+  }
+  if (!pullRequestContextMatches(checkRun, { prNumber, expectedSha, baseSha })) {
+    return { state: "fail", reason: "codeql-check-context-mismatch", workflowRun, analyzeJob, checkRun };
+  }
   if (checkRun.status !== "completed") {
     return { state: "pending", reason: `codeql-check-${checkRun.status || "unknown"}`, workflowRun, analyzeJob, checkRun };
   }
@@ -181,6 +280,15 @@ function assertPrMatchesHead(pr, expectedSha, prNumber) {
   const actual = pr?.head?.sha;
   if (actual !== expectedSha) {
     throw new Error(`PR #${prNumber} head moved: expected ${expectedSha}, got ${actual || "missing"}`);
+  }
+}
+
+async function assertFinalContext(client, repo, prNumber, expectedSha, baseSha) {
+  const pr = await fetchPullRequest(client, repo, prNumber);
+  assertPrMatchesHead(pr, expectedSha, prNumber);
+  const mainSha = await fetchMainHead(client, repo);
+  if (mainSha !== baseSha) {
+    throw new Error(`main moved: expected ${baseSha}, got ${mainSha || "missing"}`);
   }
 }
 
@@ -211,21 +319,42 @@ async function runSecurityAdmission({
         token: env.GITHUB_TOKEN,
         apiUrl: env.GITHUB_API_URL || "https://api.github.com",
         fetchImpl,
+        timeoutMs: positiveInt(env.SECURITY_ADMISSION_REQUEST_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS),
       });
 
   let changedFiles = null;
   let lastPending = "unclassified";
+  let baseSha = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const pr = await fetchPullRequest(client, repo, prNumber);
     assertPrMatchesHead(pr, expectedSha, prNumber);
+    if (baseSha === null) {
+      baseSha = await fetchMainHead(client, repo);
+    }
 
     if (changedFiles === null) {
       changedFiles = await fetchPullRequestFiles(client, repo, prNumber);
     }
+    const labelSet = new Set(
+      (Array.isArray(pr.labels) ? pr.labels : []).map((label) =>
+        String(label?.name ?? label ?? "").trim().toLowerCase(),
+      ),
+    );
+    const selfChanges = findSecurityGateSelfChanges(changedFiles);
+    const repoOwner = repo.split("/")[0].toLowerCase();
+    const prAuthor = String(pr?.user?.login || "").toLowerCase();
+    const isOwnerAuthor = pr?.author_association === "OWNER" || (prAuthor && prAuthor === repoOwner);
+    if (selfChanges.length > 0 && !isOwnerAuthor && !labelSet.has(SELF_CHANGE_LABEL)) {
+      throw new Error(
+        `Security gate self-change requires independent review label '${SELF_CHANGE_LABEL}': ${selfChanges.join(", ")}`,
+      );
+    }
+    const selfChangeMeta = selfChanges.length
+      ? { selfChangeFiles: selfChanges, selfChangeReviewRequired: true }
+      : {};
     const applicability = classifyCodeqlApplicability(changedFiles);
     if (!applicability.applicable) {
-      const finalPr = await fetchPullRequest(client, repo, prNumber);
-      assertPrMatchesHead(finalPr, expectedSha, prNumber);
+      await assertFinalContext(client, repo, prNumber, expectedSha, baseSha);
       return {
         ok: true,
         mode: "not-applicable",
@@ -234,6 +363,7 @@ async function runSecurityAdmission({
         pr: Number(prNumber),
         attempts: attempt,
         excludedFiles: applicability.excludedFiles,
+        ...selfChangeMeta,
       };
     }
 
@@ -244,11 +374,17 @@ async function runSecurityAdmission({
       jobsByRun[newestRun.id] = await fetchRunJobs(client, repo, newestRun.id);
     }
     const checkRuns = await fetchCommitCheckRuns(client, repo, expectedSha);
-    const verdict = evaluateSecurityEvidence({ expectedSha, runs, jobsByRun, checkRuns });
+    const verdict = evaluateSecurityEvidence({
+      expectedSha,
+      prNumber: Number(prNumber),
+      baseSha,
+      runs,
+      jobsByRun,
+      checkRuns,
+    });
 
     if (verdict.state === "pass") {
-      const finalPr = await fetchPullRequest(client, repo, prNumber);
-      assertPrMatchesHead(finalPr, expectedSha, prNumber);
+      await assertFinalContext(client, repo, prNumber, expectedSha, baseSha);
       return {
         ok: true,
         mode: "codeql-verified",
@@ -256,6 +392,7 @@ async function runSecurityAdmission({
         sha: expectedSha,
         pr: Number(prNumber),
         attempts: attempt,
+        ...selfChangeMeta,
         evidence: {
           workflowRunId: verdict.workflowRun?.id ?? null,
           workflowRunUrl: verdict.workflowRun?.html_url ?? null,
@@ -293,11 +430,17 @@ module.exports = {
   ANALYZE_JOB_NAME,
   CODEQL_CHECK_NAME,
   CODEQL_CHECK_APP,
+  SELF_CHANGE_LABEL,
+  SECURITY_GATE_SELF_CHANGE_FILES,
+  ASSOCIATION_GRACE_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_INTERVAL_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  findSecurityGateSelfChanges,
   latestWorkflowRun,
   createGitHubClient,
   fetchPullRequest,
+  fetchMainHead,
   fetchPullRequestFiles,
   fetchCodeqlRuns,
   fetchRunJobs,

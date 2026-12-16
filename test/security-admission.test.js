@@ -10,20 +10,38 @@ const {
   isCodeqlIgnoredPath,
 } = require("../scripts/lib/codeql-applicability.cjs");
 const {
+  SECURITY_GATE_SELF_CHANGE_FILES,
+  SELF_CHANGE_LABEL,
   createGitHubClient,
   evaluateSecurityEvidence,
+  fetchCodeqlRuns,
+  fetchCommitCheckRuns,
+  fetchRunJobs,
+  findSecurityGateSelfChanges,
   runSecurityAdmission,
 } = require("../scripts/check-security-admission.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const SHA = "a".repeat(40);
 const OLD_SHA = "b".repeat(40);
+const BASE_SHA = "c".repeat(40);
+const NEW_BASE_SHA = "d".repeat(40);
 const REPO = "owner/repo";
 const PR = "42";
 const BASE_ENV = { GITHUB_REPOSITORY: REPO, PR_NUMBER: PR, EXPECTED_HEAD_SHA: SHA };
 
+function prRef(headSha = SHA, baseSha = BASE_SHA) {
+  return { number: Number(PR), head: { sha: headSha }, base: { ref: "main", sha: baseSha } };
+}
+
 function prObject(headSha = SHA, overrides = {}) {
-  return { state: "open", base: { ref: "main" }, head: { sha: headSha }, ...overrides };
+  return {
+    state: "open",
+    base: { ref: "main", sha: BASE_SHA },
+    head: { sha: headSha },
+    labels: [],
+    ...overrides,
+  };
 }
 
 function workflowRun(id = 100, overrides = {}) {
@@ -34,7 +52,9 @@ function workflowRun(id = 100, overrides = {}) {
     status: "completed",
     conclusion: "success",
     created_at: "2026-12-17T00:00:00Z",
+    run_started_at: "2026-12-17T00:00:00Z",
     html_url: "https://example.test/run",
+    pull_requests: [prRef(SHA)],
     ...overrides,
   };
 }
@@ -42,11 +62,13 @@ function workflowRun(id = 100, overrides = {}) {
 function analyzeJob(id = 500, overrides = {}) {
   return {
     id,
+    run_id: 100,
     name: "Analyze (javascript-typescript)",
     head_sha: SHA,
     status: "completed",
     conclusion: "success",
     started_at: "2026-12-17T00:00:00Z",
+    completed_at: "2026-12-17T00:01:00Z",
     ...overrides,
   };
 }
@@ -59,18 +81,37 @@ function codeqlCheck(id = 200, overrides = {}) {
     status: "completed",
     conclusion: "success",
     app: { slug: "github-advanced-security" },
-    started_at: "2026-12-17T00:00:00Z",
-    completed_at: "2026-12-17T00:01:00Z",
+    started_at: "2026-12-17T00:00:10Z",
+    completed_at: "2026-12-17T00:00:50Z",
     details_url: "https://example.test/check",
+    pull_requests: [prRef(SHA)],
     ...overrides,
   };
 }
 
-function createFakeApi({ files = ["src/a.js"], pr = prObject(), prSequence = null, runs = [], checkRuns = [], jobsByRun = {} } = {}) {
+function createFakeApi({
+  files = ["src/a.js"],
+  pr = prObject(),
+  prSequence = null,
+  mainSha = BASE_SHA,
+  mainSequence = null,
+  runs = [],
+  checkRuns = [],
+  jobsByRun = {},
+} = {}) {
   const calls = [];
   let prCall = 0;
+  let mainCall = 0;
   async function fetchJson(apiPath) {
     calls.push(apiPath);
+    if (apiPath === `/repos/${REPO}/git/ref/heads/main`) {
+      if (Array.isArray(mainSequence)) {
+        const next = mainSequence[Math.min(mainCall, mainSequence.length - 1)];
+        mainCall += 1;
+        return { object: { sha: next } };
+      }
+      return { object: { sha: mainSha } };
+    }
     if (apiPath.startsWith(`/repos/${REPO}/pulls/${PR}/files`)) {
       return files.map((filename) => (typeof filename === "string" ? { filename } : filename));
     }
@@ -171,7 +212,8 @@ test("docs-only PR passes without querying CodeQL or checks", async () => {
   assert.equal(res.ok, true);
   assert.equal(res.mode, "not-applicable");
   assert.equal(res.sha, SHA);
-  assert.ok(api.calls.every((p) => p.includes(`/pulls/${PR}`)), `unexpected API calls: ${api.calls.join(", ")}`);
+  assert.ok(!api.calls.some((p) => p.includes("/actions/") || p.includes("/check-runs")));
+  assert.ok(api.calls.every((p) => p.includes(`/pulls/${PR}`) || p === `/repos/${REPO}/git/ref/heads/main`));
 });
 
 test("code PR passes only when workflow, Analyze job and independent CodeQL check all succeed", async () => {
@@ -349,9 +391,11 @@ test("closed PR, non-main base or mismatched expected SHA fails closed", async (
   await assert.rejects(runWith(api), /head moved/);
 });
 
-test("evaluateSecurityEvidence is pure and requires exact SHA/event/app matches", () => {
+test("evaluateSecurityEvidence is pure and requires exact SHA/PR/base/event/app matches", () => {
+  const context = { prNumber: Number(PR), baseSha: BASE_SHA };
   const ok = evaluateSecurityEvidence({
     expectedSha: SHA,
+    ...context,
     runs: [workflowRun(100)],
     jobsByRun: { 100: [analyzeJob(500)] },
     checkRuns: [codeqlCheck(200)],
@@ -360,10 +404,171 @@ test("evaluateSecurityEvidence is pure and requires exact SHA/event/app matches"
 
   const wrongEvent = evaluateSecurityEvidence({
     expectedSha: SHA,
+    ...context,
     runs: [workflowRun(100, { event: "push" })],
     jobsByRun: { 100: [analyzeJob(500)] },
     checkRuns: [codeqlCheck(200)],
   });
   assert.equal(wrongEvent.state, "pending");
   assert.equal(wrongEvent.reason, "codeql-workflow-missing");
+
+  const wrongBase = evaluateSecurityEvidence({
+    expectedSha: SHA,
+    ...context,
+    runs: [workflowRun(100, { pull_requests: [prRef(SHA, OLD_SHA)] })],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  assert.equal(wrongBase.state, "fail");
+  assert.equal(wrongBase.reason, "codeql-workflow-context-mismatch");
+});
+
+test("main branch update during wait blocks even when head and old-base evidence were green", async () => {
+  const api = createFakeApi({
+    mainSequence: [BASE_SHA, NEW_BASE_SHA],
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  await assert.rejects(runWith(api), /main moved: expected .* got /);
+});
+
+test("evidence from an old base is rejected after main advances", async () => {
+  const api = createFakeApi({
+    mainSha: NEW_BASE_SHA,
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  await assert.rejects(runWith(api), /codeql-workflow-context-mismatch/);
+});
+
+test("same-SHA rerun awaits a check started by the current Analyze job window", async () => {
+  const oldCheck = codeqlCheck(200, {
+    started_at: "2026-12-17T00:00:10Z",
+    completed_at: "2026-12-17T00:00:50Z",
+    conclusion: "failure",
+  });
+  const pendingApi = createFakeApi({
+    runs: [workflowRun(101, { run_started_at: "2026-12-17T00:10:00Z" })],
+    jobsByRun: {
+      101: [analyzeJob(501, { run_id: 101, started_at: "2026-12-17T00:10:00Z", completed_at: "2026-12-17T00:11:00Z" })],
+    },
+    checkRuns: [oldCheck],
+  });
+  await assert.rejects(runWith(pendingApi), /timed out after 2 attempts.*codeql-check-awaiting-current-run/);
+
+  const freshCheck = codeqlCheck(202, {
+    started_at: "2026-12-17T00:10:10Z",
+    completed_at: "2026-12-17T00:10:50Z",
+  });
+  const freshApi = createFakeApi({
+    runs: [workflowRun(101, { run_started_at: "2026-12-17T00:10:00Z" })],
+    jobsByRun: {
+      101: [analyzeJob(501, { run_id: 101, started_at: "2026-12-17T00:10:00Z", completed_at: "2026-12-17T00:11:00Z" })],
+    },
+    checkRuns: [oldCheck, freshCheck],
+  });
+  const res = await runWith(freshApi);
+  assert.equal(res.ok, true);
+  assert.equal(res.evidence.checkRunId, 202);
+});
+
+test("Analyze job from another workflow run is not accepted", async () => {
+  const api = createFakeApi({
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500, { run_id: 999 })] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  await assert.rejects(runWith(api), /analyze-job-missing/);
+});
+
+test("gate self-change requires the independent-review label even for docs-only changes", async () => {
+  const gateFiles = [
+    SECURITY_GATE_SELF_CHANGE_FILES[0],
+    ".github/workflows/codeql.yml",
+    "scripts/check-security-admission.cjs",
+    ".github/codeql/custom.yml",
+  ];
+  for (const file of gateFiles) {
+    assert.deepEqual(findSecurityGateSelfChanges([file]), [file]);
+    const blocked = createFakeApi({
+      files: [file],
+      runs: [workflowRun(100)],
+      jobsByRun: { 100: [analyzeJob(500)] },
+      checkRuns: [codeqlCheck(200)],
+    });
+    await assert.rejects(runWith(blocked), /Security gate self-change requires independent review label/);
+  }
+
+  const approved = createFakeApi({
+    files: [SECURITY_GATE_SELF_CHANGE_FILES[0]],
+    pr: prObject(SHA, { labels: [{ name: SELF_CHANGE_LABEL }] }),
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  const res = await runWith(approved);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.selfChangeFiles, [SECURITY_GATE_SELF_CHANGE_FILES[0]]);
+  assert.equal(res.selfChangeReviewRequired, true);
+
+  const ownerAuthored = createFakeApi({
+    files: [SECURITY_GATE_SELF_CHANGE_FILES[0]],
+    pr: prObject(SHA, { user: { login: "owner" }, author_association: "OWNER" }),
+    runs: [workflowRun(100)],
+    jobsByRun: { 100: [analyzeJob(500)] },
+    checkRuns: [codeqlCheck(200)],
+  });
+  const ownerRes = await runWith(ownerAuthored);
+  assert.equal(ownerRes.ok, true);
+  assert.equal(ownerRes.selfChangeReviewRequired, true);
+});
+
+test("pagination helpers consume all pages and stop on short pages", async () => {
+  const calls = [];
+  const client = {
+    getJson: async (apiPath) => {
+      calls.push(apiPath);
+      if (apiPath.includes("/commits/")) {
+        const page = Number(new URL(`https://x${apiPath}`).searchParams.get("page"));
+        return { check_runs: page === 1 ? Array.from({ length: 100 }, (_, i) => ({ id: i })) : [{ id: 100 }] };
+      }
+      if (apiPath.includes("/actions/workflows/codeql.yml/runs")) {
+        const page = Number(new URL(`https://x${apiPath}`).searchParams.get("page"));
+        return { workflow_runs: page === 1 ? Array.from({ length: 100 }, () => ({ head_sha: SHA, event: "pull_request" })) : [] };
+      }
+      if (apiPath.includes("/actions/runs/")) {
+        const page = Number(new URL(`https://x${apiPath}`).searchParams.get("page"));
+        return { jobs: page === 1 ? Array.from({ length: 100 }, (_, i) => ({ id: i })) : [{ id: 100 }] };
+      }
+      throw new Error(`unexpected ${apiPath}`);
+    },
+  };
+  assert.equal((await fetchCommitCheckRuns(client, REPO, SHA)).length, 101);
+  assert.equal((await fetchCodeqlRuns(client, REPO, SHA)).length, 100);
+  assert.equal((await fetchRunJobs(client, REPO, 5)).length, 101);
+  assert.ok(calls.some((p) => p.includes("page=2")));
+});
+
+test("GitHub client times out a hung request and fails closed", async () => {
+  const client = createGitHubClient({
+    token: "fixture-token",
+    timeoutMs: 10,
+    fetchImpl: (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new Error("aborted")));
+      }),
+  });
+  await assert.rejects(client.getJson("/hung"), /timed out after 10ms/);
+});
+
+test("workflow failure/cancelled conclusions block immediately", async () => {
+  for (const conclusion of ["failure", "cancelled", "timed_out", "skipped"]) {
+    const api = createFakeApi({
+      runs: [workflowRun(100, { conclusion })],
+      checkRuns: [codeqlCheck(200)],
+    });
+    await assert.rejects(runWith(api), new RegExp(`codeql-workflow-${conclusion}`));
+  }
 });
