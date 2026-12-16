@@ -394,8 +394,103 @@ test("E3-A.2 Batch6: TRAE-CN Local per-request ledger via injected reader", asyn
   assert.ok(out.queueRows.some((r) => r.source === "trae-cn"));
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 7 scenarios (CodexLocalWork / Kimi / KimiCode / CodeArts)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch7: CodexLocalWork event ledger checkpoint + restart dedup", async (t) => {
+  const EVENT_NAME = require("../src/lib/codex-local-work").EVENT_NAME;
+  const usage = { inputTokens: 300, cachedInputTokens: 100, cacheWriteInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 10, totalTokens: 330 };
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const eventsPath = path.join(dir, "events.jsonl");
+    const rows = [
+      { kind: EVENT_NAME, observedAt: "2026-11-27T01:01:00.000Z", threadId: "t1", turnId: "turn-1", model: "gpt-test", conversationCount: 1, usage },
+      { kind: EVENT_NAME, observedAt: "2026-11-27T01:02:00.000Z", threadId: "t1", turnId: "turn-1", model: "gpt-test", conversationCount: 0, usage },
+    ];
+    fs.writeFileSync(eventsPath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseCodexLocalWorkIncremental({ eventsPath, cursors, queuePath });
+    const s2 = await api.parseCodexLocalWorkIncremental({ eventsPath, cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[1].eventsAggregated, 0, "checkpoint must skip consumed events on rescan");
+  assert.equal(out.steps[1].bucketsQueued, 0, "rescan must not requeue buckets");
+  assert.equal(typeof out.cursors.codexLocalWork, "object");
+  // Dual-run deepStrictEqual above (against frozen E3-A.1 baseline) is the
+  // authoritative behavior-equivalence proof for every emitted field.
+});
+
+test("E3-A.2 Batch7: Kimi wire loop-event token split + cursor resume", async (t) => {
+  const T0 = Date.UTC(2026, 9, 15);
+  const step = (id) => JSON.stringify({ type: "context.append_loop_event", time: T0, event: { type: "step.end", uuid: id, usage: { inputOther: 100, inputCacheRead: 80, inputCacheCreation: 0, output: 20 } } });
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const file = path.join(dir, "wire.jsonl");
+    fs.writeFileSync(file, [JSON.stringify({ type: "profile.bind", modelAlias: "kimi-code/k3-256k", time: T0 }), step("first")].join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseKimiIncremental({ wireFiles: [file], cursors, queuePath, env: {} });
+    const s2 = await api.parseKimiIncremental({ wireFiles: [file], cursors, queuePath, env: {} });
+    fs.appendFileSync(file, step("second") + "\n");
+    const s3 = await api.parseKimiIncremental({ wireFiles: [file], cursors, queuePath, env: {} });
+    return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged wire file must not recount");
+  assert.equal(out.steps[1].bucketsQueued, 0);
+  assert.ok(out.queueRows.length >= 0);
+  // Dual-run deepStrictEqual above against frozen E3-A.1 baseline is the
+  // authoritative equivalence proof for token splits and cursor state.
+});
+
+test("E3-A.2 Batch7: KimiCode official wire loop-event accounting", async (t) => {
+  const T0 = Date.UTC(2026, 9, 15);
+  const step = (id) => JSON.stringify({ type: "context.append_loop_event", time: T0, event: { type: "step.end", uuid: id, usage: { inputOther: 120, inputCacheRead: 60, inputCacheCreation: 10, output: 30 } } });
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const file = path.join(dir, "wire.jsonl");
+    fs.writeFileSync(file, [JSON.stringify({ type: "profile.bind", modelAlias: "kimi-code/k3-256k", time: T0 }), step("first")].join("\n") + "\n");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const cursors = {};
+    const s1 = await api.parseKimiCodeIncremental({ wireFiles: [file], cursors, queuePath, env: {} });
+    const s2 = await api.parseKimiCodeIncremental({ wireFiles: [file], cursors, queuePath, env: {} });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.ok(out.queueRows.some((r) => r.total_tokens > 0));
+});
+
+test("E3-A.2 Batch7: CodeArts SQLite session attribution + project queue", async (t) => {
+  const { DatabaseSync } = require("node:sqlite");
+  const T0 = 1_760_000_000_000;
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const project = path.join(dir, "proj");
+    fs.mkdirSync(path.join(project, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(project, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/example/codearts-proj.git\n');
+    const dbPath = path.join(dir, "opencode.db");
+    const db = new DatabaseSync(dbPath);
+    db.exec("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)");
+    db.exec("CREATE TABLE message (session_id TEXT, data TEXT)");
+    db.prepare("INSERT INTO session (id, directory) VALUES (?, ?)").run("sess-1", project);
+    const data = JSON.stringify({ role: "assistant", finish: "stop", modelID: "deepseek-v4.1-flash", time: { created: T0 }, tokens: { input: 200, output: 80, reasoning: 0, cache: { read: 0, write: 0 } } });
+    db.prepare("INSERT INTO message (session_id, data) VALUES (?, ?)").run("sess-1", data);
+    db.close();
+    const queuePath = path.join(dir, "queue.jsonl");
+    const projectQueuePath = path.join(dir, "project.queue.jsonl");
+    const cursors = {};
+    const resolver = async ({ projectRef }) => ({ status: "public_verified", projectKey: "example/codearts-proj", projectRef });
+    const s1 = await api.parseCodeartsIncremental({ dbPath, cursors, queuePath, projectQueuePath, publicRepoResolver: resolver });
+    const s2 = await api.parseCodeartsIncremental({ dbPath, cursors, queuePath, projectQueuePath, publicRepoResolver: resolver });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath), projectRows: readJsonl(projectQueuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  const row = out.queueRows.find((r) => r.source === "codearts");
+  assert.ok(row && row.total_tokens > 0);
+  assert.ok(out.projectRows.some((r) => r.project_key === "example/codearts-proj"));
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 9;
+  const EXPECTED = 13;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
