@@ -11,25 +11,29 @@ const { installLocalTrackerApp } = require("../src/commands/init");
 
 const repoRoot = path.join(__dirname, "..");
 
-function skipRuntimeDepsCopy(t) {
-  const previous = process.env.TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY;
-  process.env.TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY = "1";
-  t.after(() => {
-    if (previous === undefined) delete process.env.TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY;
-    else process.env.TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY = previous;
+function lightDependencyCopier(t, { skipDashboard = false } = {}) {
+  const links = [];
+  t.after(async () => {
+    for (const link of links) {
+      try {
+        const st = await fs.lstat(link);
+        if (st.isSymbolicLink()) await fs.unlink(link);
+      } catch {}
+    }
   });
-}
-
-async function withEnv(name, value, fn) {
-  const previous = process.env[name];
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-  try {
-    return await fn();
-  } finally {
-    if (previous === undefined) delete process.env[name];
-    else process.env[name] = previous;
-  }
+  return async (source, destination, options) => {
+    if (skipDashboard && path.resolve(String(source)) === path.join(repoRoot, "dashboard", "dist")) {
+      return; // reinstall fixture does not exercise dashboard assets
+    }
+    if (path.resolve(String(source)) === path.join(repoRoot, "node_modules")) {
+      // Real, lightweight dependency tree: link to the checked-out packages
+      // instead of copying 100+ MB; never dereference during cleanup.
+      await fs.symlink(source, destination, process.platform === "win32" ? "junction" : "dir");
+      links.push(destination);
+      return;
+    }
+    return fs.cp(source, destination, options);
+  };
 }
 
 function runTracker(args, env) {
@@ -98,70 +102,54 @@ test("init first sync keeps local data and credentials without uploading when no
   }
 });
 
-test("init can rerun from installed local runtime without self-deleting app source", { timeout: 600_000 }, async () => {
+test("init can rerun from installed local runtime without self-deleting app source", { timeout: 600_000 }, async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-init-local-runtime-"));
-  // The reinstall/data-protection assertions do not inspect the copied
-  // dependency tree; skip that large copy and link the source dependency
-  // tree so the installed tracker can still execute.
-  await withEnv("TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY", "1", async () => {
-    const env = {
-      ...process.env,
-      HOME: tmp,
-      USERPROFILE: tmp,
-      APPDATA: path.join(tmp, "AppData", "Roaming"),
-      LOCALAPPDATA: path.join(tmp, "AppData", "Local"),
-      CODEX_HOME: path.join(tmp, ".codex"),
-      OPENCODE_CONFIG_DIR: path.join(tmp, ".config", "opencode"),
-    };
-    delete env.TOKENTRACKER_DEVICE_TOKEN;
-    const installedNodeModules = path.join(tmp, ".tokentracker", "tracker", "app", "node_modules");
+  const env = {
+    ...process.env,
+    HOME: tmp,
+    USERPROFILE: tmp,
+    APPDATA: path.join(tmp, "AppData", "Roaming"),
+    LOCALAPPDATA: path.join(tmp, "AppData", "Local"),
+    CODEX_HOME: path.join(tmp, ".codex"),
+    OPENCODE_CONFIG_DIR: path.join(tmp, ".config", "opencode"),
+  };
+  delete env.TOKENTRACKER_DEVICE_TOKEN;
+  const installedAppDir = path.join(tmp, ".tokentracker", "tracker", "app");
+  const installedNodeModules = path.join(installedAppDir, "node_modules");
+  const copyFileTree = lightDependencyCopier(t, { skipDashboard: true });
+  try {
+    await fs.mkdir(env.CODEX_HOME, { recursive: true });
+    await fs.writeFile(path.join(env.CODEX_HOME, "config.toml"), "# empty\n", "utf8");
+
+    // First install uses injected file-tree copier (real src/dashboard copy,
+    // lightweight real dependency link); production path is unchanged.
+    await installLocalTrackerApp({ appDir: installedAppDir, copyFileTree });
+    const trackerBinPath = path.join(installedAppDir, "bin", "tracker.js");
+    await fs.stat(trackerBinPath);
+
+    const secondInit = runLocalTracker(
+      trackerBinPath,
+      ["init", "--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon],
+      env,
+    );
+    assert.equal(
+      secondInit.status,
+      0,
+      `expected local runtime init to succeed\nstdout://n${secondInit.stdout}//nstderr://n${secondInit.stderr}`,
+    );
+    await fs.stat(path.join(installedAppDir, "src", "commands", "init.js"));
+  } finally {
+    // Never let recursive rm follow the link into the source checkout.
     try {
-      await fs.mkdir(env.CODEX_HOME, { recursive: true });
-      await fs.writeFile(path.join(env.CODEX_HOME, "config.toml"), "# empty\n", "utf8");
-
-      const firstInit = runTracker(
-        ["init", "--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon],
-        env,
-      );
-      assert.equal(
-        firstInit.status,
-        0,
-        `expected first init to succeed\nstdout:\n${firstInit.stdout}\nstderr:\n${firstInit.stderr}`,
-      );
-
-      const trackerBinPath = path.join(tmp, ".tokentracker", "tracker", "app", "bin", "tracker.js");
-      await fs.stat(trackerBinPath);
-      await fs.symlink(
-        path.join(repoRoot, "node_modules"),
-        installedNodeModules,
-        process.platform === "win32" ? "junction" : "dir",
-      );
-
-      const secondInit = runLocalTracker(
-        trackerBinPath,
-        ["init", "--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon],
-        env,
-      );
-      assert.equal(
-        secondInit.status,
-        0,
-        `expected local runtime init to succeed\nstdout:\n${secondInit.stdout}\nstderr:\n${secondInit.stderr}`,
-      );
-
-      await fs.stat(path.join(tmp, ".tokentracker", "tracker", "app", "src", "commands", "init.js"));
-    } finally {
-      // Never let recursive rm follow the link into the source checkout.
-      try {
-        const st = await fs.lstat(installedNodeModules);
-        if (st.isSymbolicLink()) await fs.unlink(installedNodeModules);
-      } catch {}
-      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    }
-  });
+      const st = await fs.lstat(installedNodeModules);
+      if (st.isSymbolicLink()) await fs.unlink(installedNodeModules);
+    } catch {}
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });
 
 test("installLocalTrackerApp replaces stale installed runtime and writes a package marker", async (t) => {
-  skipRuntimeDepsCopy(t);
+  const copyFileTree = lightDependencyCopier(t);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-runtime-refresh-"));
   try {
     const appDir = path.join(tmp, "app");
@@ -170,7 +158,7 @@ test("installLocalTrackerApp replaces stale installed runtime and writes a packa
     await fs.writeFile(path.join(appDir, "src", "lib", "cursor-config.js"), "stale parser\n", "utf8");
     await fs.writeFile(path.join(appDir, "bin", "tracker.js"), "stale bin\n", "utf8");
 
-    await installLocalTrackerApp({ appDir });
+    await installLocalTrackerApp({ appDir, copyFileTree });
 
     const copiedParser = await fs.readFile(path.join(appDir, "src", "lib", "cursor-config.js"), "utf8");
     const marker = JSON.parse(await fs.readFile(path.join(appDir, "package.json"), "utf8"));
@@ -190,7 +178,6 @@ test("installLocalTrackerApp replaces stale installed runtime and writes a packa
 });
 
 test("runtime refresh accepts a source package without a lockfile", async (context) => {
-  skipRuntimeDepsCopy(context);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-runtime-no-lock-"));
   const originalRead = fs.readFile.bind(fs);
   const sourceLock = path.join(repoRoot, "package-lock.json");
@@ -213,7 +200,6 @@ test("runtime refresh accepts a source package without a lockfile", async (conte
 });
 
 test("runtime refresh reports a destination lockfile write failure", async (context) => {
-  skipRuntimeDepsCopy(context);
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-runtime-lock-error-"));
   const appDir = path.join(tmp, "app");
   const destinationLock = path.join(appDir, "package-lock.json");
