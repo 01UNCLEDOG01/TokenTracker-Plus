@@ -134,6 +134,16 @@ const {
   deriveProjectKeyFromRef,
   CLAUDE_MEM_OBSERVER_PROJECT_REF,
 } = require("./rollout/core/project");
+// E3-A.2 Batch 14e: discovery helpers + install-ownership probes.
+const {
+  listClaudeProjectFiles,
+  listGeminiSessionFiles,
+  listOpencodeMessageFiles,
+} = require("./rollout/core/discovery");
+const {
+  gooseInstallOwnsCursor,
+  zedInstallOwnsCursor,
+} = require("./rollout/core/install-ownership");
 const {
   resolveGooseDbPath,
   parseGooseModelName,
@@ -558,37 +568,6 @@ const { normalizeGeminiTokens, createGeminiAdapter } = require("./rollout/adapte
 
 
 
-async function listClaudeProjectFiles(projectsDir) {
-  const out = [];
-  await walkClaudeProjects(projectsDir, out);
-  out.sort((a, b) => a.localeCompare(b));
-  return out;
-}
-
-async function listGeminiSessionFiles(tmpDir) {
-  const out = [];
-  const roots = await safeReadDir(tmpDir);
-  for (const root of roots) {
-    if (!root.isDirectory()) continue;
-    const chatsDir = path.join(tmpDir, root.name, "chats");
-    const chats = await safeReadDir(chatsDir);
-    for (const entry of chats) {
-      if (!entry.isFile()) continue;
-      if (!entry.name.startsWith("session-") || !entry.name.endsWith(".json")) continue;
-      out.push(path.join(chatsDir, entry.name));
-    }
-  }
-  out.sort((a, b) => a.localeCompare(b));
-  return out;
-}
-
-async function listOpencodeMessageFiles(storageDir) {
-  const out = [];
-  const messageDir = path.join(storageDir, "message");
-  await walkOpencodeMessages(messageDir, out);
-  out.sort((a, b) => a.localeCompare(b));
-  return out;
-}
 
 
 
@@ -635,55 +614,12 @@ async function listOpencodeMessageFiles(storageDir) {
 
 
 
-function isNonEmptyObject(v) {
-  return Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0);
-}
 
 
-function isFiniteNumber(v) {
-  return typeof v === "number" && Number.isFinite(v);
-}
 
-async function walkClaudeProjects(dir, out) {
-  const entries = await safeReadDir(dir);
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkClaudeProjects(fullPath, out);
-      continue;
-    }
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) out.push(fullPath);
-  }
-}
 
-async function walkOpencodeMessages(dir, out) {
-  const entries = await safeReadDir(dir);
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      await walkOpencodeMessages(fullPath, out);
-      continue;
-    }
-    if (entry.isFile() && entry.name.startsWith("msg_") && entry.name.endsWith(".json"))
-      out.push(fullPath);
-  }
-}
 
-// ---------------------------------------------------------------------------
-// OpenCode SQLite DB reader
-//
-// Four real database shapes exist in the wild (see PR #501 / opencode2):
-//   A  pure v1:        `message`(data) + `session_message`(empty) [+ `session`]
-//   B  beta-17887:     `session_message`(data) + `session_v2`
-//   C  upstream v2:    `session_message`(data) + `session`
-//   D  transitional:   `message`(old data) + `session_message`(new data)
-//
-// The reader must serve all four without firing a doomed SQL at type A (an
-// empty `session_message` table still EXISTS — querying it with a JOIN against
-// `session_v2` that does not exist throws "no such table" every sync, and the
-// old code silently swallowed that error). The combined probe below answers
-// both "is there v2 data?" and "which session table exists?" in one round-trip.
-// ---------------------------------------------------------------------------
+
 
 
 
@@ -763,293 +699,7 @@ function snapshotSqliteDb(dbPath) {
 // Sample the most recently inserted keys — most likely to still exist in the
 // DB (providers may delete old sessions, which would blind the probe).
 
-function gooseInstallOwnsCursor(dbPath, flatState, sqliteOptions) {
-  return sqliteDbContainsIds(dbPath, "sessions", sampleRecentKeys(flatState?.sessionTotals), sqliteOptions);
-}
 
-function zedInstallOwnsCursor(dbPath, flatState, sqliteOptions) {
-  return sqliteDbContainsIds(dbPath, "threads", sampleRecentKeys(flatState?.threadTotals), sqliteOptions);
-}
-
-
-
-// Kiro CLI request_ids live inside the conversations_v2 JSON payload, not in
-// an id column — probe via json_each instead of sqliteDbContainsIds.
-
-
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Kimi — passive JSONL reader (~/.kimi/sessions/**/wire.jsonl)
-// No hook installation needed; Kimi writes wire.jsonl automatically.
-
-
-
-// Bug-4: canonical UUID shape — 8-4-4-4-12 hex groups. The looser
-// /^[0-9a-f-]{36}\.json$/ form accepted `36 hyphens`.json or 36 hex with
-// no hyphens. kiro-cli writes proper UUIDs; lock to the canonical shape.
-// The directory prefix and direct messages.jsonl child are the stable
-// contract. Do not assume the suffix will always remain a UUID: Kiro has
-// already changed this layout once, and an opaque non-empty session id is
-// sufficient to keep discovery both bounded and forward-compatible.
-
-// Lists both Kiro CLI session layouts:
-//   legacy: ~/.kiro/sessions/cli/{uuid}.json
-//   2.13+:  ~/.kiro/sessions/{workspaceHash}/sess_{uuid}/messages.jsonl
-//
-// Legacy .json files are rewritten atomically per turn. The 2.13+ JSONL is
-// append-only and may be read while a session is active. Only the direct
-// messages.jsonl child is accepted; sub-executions and arbitrary nested JSONL
-// files are intentionally excluded.
-//
-// TASK-014: env.HOME is honored (symmetric with resolveKiroCliDbPath) so
-// callers can redirect to a tmp home for hermetic tests/CI.
-
-// Build char-count maps from a .jsonl sibling file. Lets us approximate
-// per-turn tokens when the live session's input_token_count /
-// output_token_count fields are 0 (kiro-cli does not persist real token
-// counts; billing is credit-based).
-//
-// Returns:
-//   byMessage:       message_id -> assistant+toolUse char count
-//   messageKind:     message_id -> jsonl event kind
-//   turnPromptChars: turn_index -> input chars attributed to that turn
-//
-// Input attribution: Kiro CLI's turn.message_ids only records
-// AssistantMessage / ToolResults ids, NEVER the user Prompt id. So the
-// Prompt event is invisible if you look it up by message_id. To recover
-// the per-turn user input, we walk the jsonl in timestamp order and buffer
-// Prompt chars until the next AssistantMessage that belongs to a turn
-// (turnMessageIds provides that mapping). The first such AssistantMessage
-// "claims" the buffered Prompt chars for its turn, and the buffer resets.
-// Later cycles within the same turn (Assistant → ToolResults → Assistant)
-// do not re-attribute.
-
-// Extract flat per-turn records from a live session .json + its .jsonl
-// sibling. Returns [{ request_id, model_id, request_start_timestamp_ms,
-// input_tokens, output_tokens }]. We use the same request_id dedup slot as
-// the SQLite path so mutations (turn rewritten on next flush) go through
-// the subtract-old/add-new path in parseKiroCliIncremental.
-
-
-
-// Kiro CLI 2.13+ writes event-sourced sessions under
-// ~/.kiro/sessions/<workspaceHash>/sess_<uuid>/messages.jsonl. The records do
-// not carry token counts, but user/assistant text, tool_result payloads, turn
-// boundaries, timestamps, and assistant reasoningModelId are sufficient for
-// the same 4 chars/token approximation used by the legacy CLI reader.
-// tool_result content counts as INPUT: tool output (file reads, command
-// output, search results) is fed back to the model as context on the next
-// request — skipping it undercounted tool-heavy sessions by ~67% (#366).
-
-
-// Canonicalize a Kiro-CLI-emitted model id so IDE and CLI rows collapse when
-// they refer to the same underlying Bedrock model. Examples:
-//   anthropic.claude-sonnet-4-20250514-v1:0  -> claude-sonnet-4
-//   claude-opus-4.6                           -> claude-opus-4.6
-//   claude-sonnet-4.5                         -> claude-sonnet-4.5
-//   auto                                      -> null (caller uses 'kiro-cli-agent')
-//   <unknown/falsy>                           -> null (caller falls back to 'kiro-cli-agent')
-//
-// "auto" is treated as unknown because Kiro CLI's auto-routing does not
-// expose the underlying Bedrock model id in the session file. Returning
-// null lets pricing fall into the kiro-cli-agent bucket (sonnet-4 rates)
-// rather than the literal "auto" string which matches Cursor's composer-1
-// pricing by accident.
-
-// Read Kiro CLI requests using SQL-side json_extract so we don't pull the
-// full (93 MB-ish) conversations_v2 blob back through sqlite3 -json.
-//
-// D-1: also surfaces `user_turn_metadata.continuation_id` so the cross-
-// source retraction pass (parseKiroCliIncremental) can match whichever
-// UUID kiro-cli used as the session link. The SQL column
-// `conversation_id` and the inner JSON `continuation_id` are different
-// UUIDs on observed data; covering both means retraction fires whichever
-// side matches the live session's `session_id`.
-
-
-// TASK-004 + TASK-010 + Bug-1: shared end-of-run clamp + cap for
-// parseKiroCliIncremental. Centralized so the main path AND the
-// retraction-only early-return path both apply the same guarantees.
-// Mutates hourlyState bucket totals in place (clamp) and returns a new
-// capped requestState object (cap).
-
-
-// Back-compat path: per-session .json files (the old fixture shape). Emits
-// exact tokens if the fixture happens to carry them (which the test fixture
-// does). Used only by the test/rollout-parser.test.js fixture tests.
-
-// ─────────────────────────────────────────────────────────────────────────────
-
-
-
-// Modern CodeBuddy writes token usage into providerData.rawUsage on JSONL
-// records. Older IDE installs may have no usable JSONL usage and rely on the
-// extension log fallback below. Keep the sniff bounded: it is used by the
-// guarded historical migration to decide whether a JSONL rebuild is safe.
-
-// Legacy IDE extension logs and modern JSONL records do not share an id. Keep
-// a bounded, source-neutral fingerprint ledger so a log line can be matched to
-// the JSONL round-trip it mirrors without collapsing legitimate same-second
-// requests. The ledger is persisted in the CodeBuddy cursor because the two
-// sources can arrive on different syncs.
-
-
-
-
-
-
-
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// WorkBuddy — passive JSONL reader (~/.workbuddy/projects/<cwd>/**/*.jsonl)
-//
-// Tencent's WorkBuddy is a Claude-Code fork in the same "buddy" family as
-// CodeBuddy, but it differs from CodeBuddy's reader in three load-bearing ways
-// (each verified against real ~/.workbuddy logs, NOT assumed from CodeBuddy):
-//
-//   1. Usage lives on `function_call` records too — not only on
-//      `type=="message" and role=="assistant"`. Each LLM round-trip (whether it
-//      ends in a tool call or a text reply) carries its own providerData.rawUsage.
-//      We therefore aggregate EVERY record that has providerData.rawUsage and
-//      dedup per response id, instead of filtering by record type.
-//
-//   2. Sub-agent traffic is nested two levels deeper:
-//        ~/.workbuddy/projects/<cwd>/<sessionId>.jsonl                  (main)
-//        ~/.workbuddy/projects/<cwd>/<sessionId>/subagents/agent-*.jsonl (sub)
-//      CodeBuddy's resolver only globs the top level, so we recurse to pick up
-//      sub-agent usage (tool-results/*.txt are naturally skipped — not .jsonl).
-//
-//   3. rawUsage is OpenAI/DeepSeek-shaped and prompt_tokens is the FULL prompt
-//      (cache reads + cache writes + genuinely-new input). The cache split is
-//      mirrored two ways depending on which upstream the auto-router picked:
-//        • Anthropic-style: cache_read_input_tokens / cache_creation_input_tokens
-//        • DeepSeek/OpenAI-style: prompt_tokens_details.cached_tokens /
-//          prompt_cache_hit_tokens  (cache_creation_input_tokens then 0)
-//      Reasoning is reported inside completion_tokens (verified:
-//      rawUsage.total_tokens === prompt_tokens + completion_tokens).
-//
-//   Token math lives in workbuddyUsageFromRawUsage() — one authority shared by
-//   this collector and the per-conversation session scanner, so the two views of
-//   one transcript cannot drift.
-//
-//   model is the auto-router placeholder ("auto") — WorkBuddy does not expose
-//   the underlying model in the log, so we emit it verbatim.
-//
-//   4. Completed ~/.workbuddy/traces/**/trace_*.json summaries expose aggregate
-//      modelInfo input/output/cache totals. They are a fallback only when the
-//      session has no detailed JSONL usage. The current SQLite session_usage
-//      table exposes bounded context-window state (`used`/`size`) plus credits,
-//      not billable token columns, so SQLite-only rows are ignored rather than
-//      mislabelled as input usage. A future schema with explicit token columns
-//      is accepted by workbuddySqliteUsageSnapshot.
-// ─────────────────────────────────────────────────────────────────────────────
-
-// WorkBuddy writes the per-round-trip usage of every LLM call into an
-// OpenAI/DeepSeek-shaped `providerData.rawUsage`. This is the single authority
-// that turns it into the queue's token fields, so the hourly collector and the
-// per-conversation session scanner can never disagree about the same transcript.
-//
-// `prompt_tokens` is the FULL prompt (cache reads + cache writes + genuinely
-// new input), so BOTH cache terms are subtracted to keep input_tokens pure —
-// the naive `prompt_tokens - cacheRead` double-counts cache writes, and
-// WorkBuddy writes cache heavily. `completion_tokens` already INCLUDES
-// reasoning (verified: total_tokens == prompt_tokens + completion_tokens).
-// The cache split is mirrored differently depending on which upstream the
-// auto-router picked — Anthropic-style `cache_read_input_tokens` /
-// `cache_creation_input_tokens` vs DeepSeek/OpenAI-style `*_details` and
-// `prompt_cache_write_tokens` — hence the max() on each side.
-
-// WorkBuddy ships two regional builds that keep their data in sibling homes:
-//   ~/.workbuddy     — Tencent CN build (models: hy*/glm*/deepseek-*/auto)
-//   ~/.workbuddy-ai  — international build (models: gpt-5.6-*, gpt-6-*)
-// Both write byte-identical JSONL, so every reader below is shared and only
-// the home directory (and the bucket source key) differs. `variant` is also
-// the source key written into hourly buckets, so the two builds stay
-// separable in the dashboard and never share dedup state.
-
-// WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are two installed
-// products with two data dirs, and neither writes into the other's session
-// logs - verified on this machine: zero overlap in jsonl names, trace names and
-// parsed session ids. Scanning only the domestic dir silently drops every
-// international session. An explicit WORKBUDDY_HOME still means "this one".
-
-
-
-
-
-// Recursively collect every *.jsonl under ~/.workbuddy/projects so that
-// per-session conversation logs AND their nested subagents/agent-*.jsonl files
-// are both discovered. WorkBuddy also writes completed trace summaries under
-// ~/.workbuddy/traces/<pid>/trace_*.json. Those summaries are useful only when
-// the detailed JSONL for a session is absent, so they are returned as typed
-// entries and parsed after JSONL (JSONL remains authoritative when both exist).
-
-// JSONL first is intentional: trace summaries are a lossy fallback and must not
-// win over a detailed rawUsage record on the same session.
-
-// Recursively collect every *.jsonl under one build's projects dir so that
-// per-session conversation logs AND their nested subagents/agent-*.jsonl files
-// are both discovered. Completed trace summaries under <home>/traces come back
-// as typed entries and sort after the JSONL. The variant argument selects the
-// build, so a caller that wants both editions asks for both (see ...All).
-
-// The session layer and the credit ledger scan both builds in one pass and have
-// no variant argument, so they ask for every home that exists on this machine.
-// WorkBuddy's current session_usage table stores context-window state in
-// `used`/`size` and model credit dollars in `credit_json`; neither is a token
-// accounting breakdown. Only consume a SQLite row when a future schema (or a
-// newer installation) exposes explicit cumulative token columns. This keeps
-// the fallback forward-compatible without treating a context snapshot as
-// billable usage.
-
-// WorkBuddy writes OpenAI/DeepSeek-shaped rawUsage on every LLM round-trip.
-// The totals pass and the project pass below need the same breakdown, so the
-// arithmetic lives here once. Callers treat total_tokens === 0 as "no billable
-// usage": every component is non-negative, so that is equivalent to testing
-// each field for zero.
-
-// WorkBuddy stamps `cwd` on its records rather than in a session header, and a
-// session can open with a record that lacks it while later appends omit it
-// altogether. Resolve it from a bounded prefix of the file so every record in
-// the incremental window is attributed, not just the ones that happen to carry
-// their own cwd. A file with no recoverable cwd stays outside project
-// attribution — there is nothing to attribute it to.
-
-
-
-// ─────────────────────────────────────────────────────────────────────────────
-// GitHub Copilot CLI session-state lane (~/.copilot/session-state/...)
-//
-// Each session writes <session-id>/events.jsonl (plus occasional stray *.jsonl
-// at the root): an event stream whose usage_record events carry one LLM turn's
-// tokens. Input is INCLUSIVE — input = inputTokens − cacheRead − cacheWrite —
-// and reasoning is an independent bucket. session.shutdown carries cumulative
-// modelMetrics that would need running-peak differencing across syncs; only
-// usage_record lanes count for now, so sessions that never emit usage_record
-// are not covered (deliberate v1 scope, matching the OTel lane's opt-in
-// nature). Buckets join the existing `copilot` source so both lanes aggregate.
-// ─────────────────────────────────────────────────────────────────────────────
-
-
-
-
-// omp / omo resolvers & pi-style helpers extracted to src/lib/rollout/adapters/omp.js and core/pi-style.js
-
-// kilocode, roocode, cline, zed, lmstudio, opensquilla, unsloth, anythingllm, devin, agent2api/magpie adapters extracted to src/lib/rollout/adapters/
-
-// Goose adapter extracted to src/lib/rollout/adapters/goose.js
-// Droid adapter extracted to src/lib/rollout/adapters/droid.js
-
-// Kilocode parser extracted to src/lib/rollout/adapters/kilocode.js
-
-// omp / omo / pi-family / craft adapters extracted to src/lib/rollout/adapters/
-// Defense in depth for invariant 2 (no double-count). Two explicit overrides
-// pointing at the same path (e.g. TOKENTRACKER_OMP_AGENT_DIR === TOKENTRACKER_PI_AGENT_DIR,
-// or TOKENTRACKER_OMP_AGENT_DIR === PI_CODING_AGENT_DIR with ~/.pi present) bypass
-// the install-signal disambiguator and would otherwise have both providers scan
-// the same sessions directory under different `source` tags.
 function piAgentDirCollidesWithOmp(env = process.env) {
   const piAgentDir = resolvePiAgentDir(env);
   const ompAgentDir = resolveOmpAgentDir(env);
@@ -1345,7 +995,6 @@ const [T_SESSION, T_MODEL, T_BUCKET, T_MODIFIED, T_STORE, T_INPUT, T_CACHED, T_W
 // and counting those rows diluted the self-observed hit rate to 0.1%.
 // Bumping the version forces one full rebuild so the signal lands for every
 // historical bucket.
-const TRAE_CN_FULL_RESCAN_MS = 24 * 60 * 60 * 1000;
 
 
 // Store identity changes when the database file is replaced (reinstall,
