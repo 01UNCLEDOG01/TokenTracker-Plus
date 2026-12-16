@@ -72,9 +72,6 @@ const {
   resolvePrimeAgentSessionFiles,
   resolveDeepaiCodeSessionsDir,
   resolveDeepaiCodeSessionFiles,
-  resolveJunieSessionFiles,
-  resolveOpenCodeReviewSessionFiles,
-  resolveAmpThreadFiles,
   resolvePrimeAgentDir,
   resolveCraftSessionFiles,
   resolveCraftConfigDir,
@@ -117,6 +114,11 @@ const {
   probeWslDistros,
   resolveZcodeInstallPaths,
 } = require("../lib/rollout");
+const {
+  resolveJunieSessionFiles,
+  resolveOpenCodeReviewSessionFiles,
+  resolveAmpThreadFiles,
+} = require("../lib/agent-jsonl-sessions");
 const {
   TRAE_CN_USAGE_ENV,
   isTraeCnUsageEnabled,
@@ -597,21 +599,21 @@ async function cmdStatus(argv = []) {
     ? path.resolve(String(process.env.TOKENTRACKER_JUNIE_HOME))
     : path.join(home, ".junie", "sessions");
   const junieInstalled = fssync.existsSync(junieSessionsDir);
-  const junieFiles = junieInstalled ? resolveJunieSessionFiles(process.env) : [];
+  const junieFiles = junieInstalled ? resolveJunieSessionFiles({ env: process.env, home }) : [];
 
   // OpenCodeReview — passive scan only (no hooks).
   const ocrSessionsDir = process.env.TOKENTRACKER_OPENCODE_REVIEW_HOME
     ? path.resolve(String(process.env.TOKENTRACKER_OPENCODE_REVIEW_HOME))
     : path.join(home, ".opencodereview", "sessions");
   const opencodeReviewInstalled = fssync.existsSync(ocrSessionsDir);
-  const opencodeReviewFiles = opencodeReviewInstalled ? resolveOpenCodeReviewSessionFiles(process.env) : [];
+  const opencodeReviewFiles = opencodeReviewInstalled ? resolveOpenCodeReviewSessionFiles({ env: process.env, home }) : [];
 
   // Amp (Sourcegraph) — passive scan of whole-file JSON threads.
   const ampThreadsDir = process.env.TOKENTRACKER_AMP_HOME
     ? path.resolve(String(process.env.TOKENTRACKER_AMP_HOME))
     : path.join(home, ".local", "share", "amp", "threads");
   const ampInstalled = fssync.existsSync(ampThreadsDir);
-  const ampFiles = ampInstalled ? resolveAmpThreadFiles(process.env) : [];
+  const ampFiles = ampInstalled ? resolveAmpThreadFiles({ env: process.env, home }) : [];
 
   // Craft Agents — passive scan only (no hooks).
   const craftConfigDir = resolveCraftConfigDir(process.env);
