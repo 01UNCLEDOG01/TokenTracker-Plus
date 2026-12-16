@@ -81,10 +81,6 @@ export function getCurrencySymbol(code: any): string {
   return CURRENCY_META[key]?.symbol ?? "$";
 }
 
-export function getCurrencyLabelKey(code: CurrencyCode): string {
-  return CURRENCY_META[code]?.labelKey ?? CURRENCY_META.USD.labelKey;
-}
-
 export function getSupportedCurrencies(): Array<{
   code: CurrencyCode;
   symbol: string;

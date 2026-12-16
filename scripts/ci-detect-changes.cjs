@@ -8,17 +8,22 @@ const { classifyCiRisk } = require("./lib/ci-risk.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const ZERO_SHA = /^0+$/;
+const E3B_BASELINE_PATTERNS = [
+  /^src\/lib\/ark-(?:coding-plan|agent-plan)-limits\.js$/,
+  /^src\/lib\/ark-plan-limits-shared\.js$/,
+  /^test\/ark-(?:coding-plan-limits|agent-plan-limits|plan-limits-e3b-parity)\.test\.js$/,
+  /^\.github\/workflows\/ci\.yml$/,
+];
 
-function parseGitDiffFiles(baseRef, headRef = "HEAD", cwd = ROOT) {
-  const raw = execFileSync("git", ["diff", "--name-only", `${baseRef}...${headRef}`], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
+function shouldRunE3bBaseline(changedFiles, decision) {
+  if (!decision?.matrix?.runUbuntuNode) return false;
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return decision.profile === "full" || decision.profile === "core-high-risk";
+  }
+  return changedFiles.some((file) => {
+    const normalized = String(file || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    return E3B_BASELINE_PATTERNS.some((re) => re.test(normalized));
   });
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
 }
 
 function detectChangedFilesFromEnv(env = process.env, deps = {}) {
@@ -127,6 +132,7 @@ function main() {
     run_windows_bundled_node: decision.matrix.runWindowsBundledNode,
     shard_count: decision.matrix.shardCount,
     has_macos_changes: decision.hasMacosChanges,
+    run_e3b_baseline: shouldRunE3bBaseline(detection.changedFiles, decision),
   };
 
   writeGithubOutput(process.env.GITHUB_OUTPUT, outputs);
@@ -137,8 +143,8 @@ function main() {
 }
 
 module.exports = {
-  parseGitDiffFiles,
   detectChangedFilesFromEnv,
+  shouldRunE3bBaseline,
 };
 
 if (require.main === module) main();

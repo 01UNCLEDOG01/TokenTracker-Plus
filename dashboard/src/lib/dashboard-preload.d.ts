@@ -77,7 +77,6 @@ export interface LeaderboardPreloadOptions {
 }
 
 export const DASHBOARD_PRELOAD_TARGETS: readonly DashboardPreloadTarget[];
-export const DASHBOARD_PRELOAD_STATUSES: readonly DashboardPreloadStatus[];
 
 export function resetDashboardPreload(options?: { leaderboardMaxEntries?: number }): void;
 export function markDashboardMainContentVisible(): void;

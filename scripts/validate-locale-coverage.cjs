@@ -3,7 +3,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { parseCsv, readCopyRegistry: readSharedCopyRegistry } = require("./lib/copy-csv.cjs");
+const { readCopyRegistry: readSharedCopyRegistry } = require("./lib/copy-csv.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const COPY_PATH = path.join(ROOT, "dashboard", "src", "content", "copy.csv");
@@ -393,6 +393,5 @@ module.exports = {
   findTerminologyViolations,
   hasUnlocalizedUiTerm,
   isAllowedSourceIdentical,
-  parseCsv,
   readCopyRegistry,
 };

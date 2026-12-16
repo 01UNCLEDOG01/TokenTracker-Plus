@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { classifyCiRisk } = require("../scripts/lib/ci-risk.cjs");
-const { detectChangedFilesFromEnv } = require("../scripts/ci-detect-changes.cjs");
+const { detectChangedFilesFromEnv, shouldRunE3bBaseline } = require("../scripts/ci-detect-changes.cjs");
 
 test("docs-only PR routes exclusively to docs-gate without heavy jobs", () => {
   const res = classifyCiRisk(["README.md", "docs/SUPABASE-DEPLOY.md"], {
@@ -158,4 +158,22 @@ test("workflow_dispatch, tag push, and windows-full-test label consistently enab
   assert.equal(labelDocs.isDocsOnly, false);
   assert.equal(labelDocs.profile, "full");
   assert.equal(labelDocs.matrix.runWindowsBundledNode, true);
+});
+
+
+test("E3-B mandatory baseline gate runs only for Ark/CI changes on Node matrix", () => {
+  const arkDecision = classifyCiRisk(["src/lib/ark-coding-plan-limits.js"], { eventName: "pull_request" });
+  assert.equal(shouldRunE3bBaseline(["src/lib/ark-coding-plan-limits.js"], arkDecision), true);
+  assert.equal(shouldRunE3bBaseline(["src/lib/ark-plan-limits-shared.js"], arkDecision), true);
+  assert.equal(shouldRunE3bBaseline(["test/ark-plan-limits-e3b-parity.test.js"], arkDecision), true);
+  assert.equal(shouldRunE3bBaseline(["src/lib/zed-parser.js"], arkDecision), false);
+
+  const docsDecision = classifyCiRisk(["README.md"], { eventName: "pull_request" });
+  assert.equal(shouldRunE3bBaseline(["README.md"], docsDecision), false);
+
+  const workflowDecision = classifyCiRisk([".github/workflows/ci.yml"], { eventName: "pull_request" });
+  assert.equal(shouldRunE3bBaseline([".github/workflows/ci.yml"], workflowDecision), true);
+
+  const failedDecision = classifyCiRisk([], { detectionFailed: true, eventName: "pull_request" });
+  assert.equal(shouldRunE3bBaseline(null, failedDecision), true);
 });

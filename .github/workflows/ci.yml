@@ -33,6 +33,7 @@ jobs:
       run_windows_bundled_node: ${{ steps.classify.outputs.run_windows_bundled_node }}
       shard_count: ${{ steps.classify.outputs.shard_count }}
       has_macos_changes: ${{ steps.classify.outputs.has_macos_changes }}
+      run_e3b_baseline: ${{ steps.classify.outputs.run_e3b_baseline }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -160,6 +161,14 @@ jobs:
           fi
           TOKENTRACKER_E3A_REQUIRE_BASELINE=1 node --test test/rollout-e3a-behavioral-parity.test.js
           TOKENTRACKER_E3A2_REQUIRE_BASELINE=1 node --test test/rollout-e3a2-behavioral-parity.test.js
+
+      - name: Run E3-B mandatory baseline parity (Linux)
+        if: matrix.shard == 1 && needs.detect.outputs.run_e3b_baseline == 'true'
+        run: |
+          if ! git cat-file -e 0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a:src/lib/ark-coding-plan-limits.js 2>/dev/null; then
+            git fetch --depth=1 --no-tags origin 0f16c24d5bbbc99a3ca46d4aa5cb418cef2c8d3a
+          fi
+          TOKENTRACKER_E3B_REQUIRE_BASELINE=1 node --test test/ark-plan-limits-e3b-parity.test.js
 
   windows-package:
     name: Windows package & .NET tests

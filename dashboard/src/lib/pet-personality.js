@@ -1,5 +1,3 @@
-export const PET_CHARACTER_IDS = ["clawd", "bot", "sprout", "byte", "ember"];
-
 /**
  * How a character is drawn. Explicit because it used to be inferred from the
  * absence of a sprite atlas — which meant "no atlas" was the same thing as
