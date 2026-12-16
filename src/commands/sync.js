@@ -1,4 +1,33 @@
 const {
+  readCodexFileSnapshot,
+  sameCodexFileSnapshot,
+  validateCodexRebuildFileSnapshots,
+  scanCodexUsageLineages,
+  scanForForkedCodexRollout,
+  scanForInterleavedCodexUsage,
+  projectUsageKeysFromQueuePath,
+  countMalformedCodexProjectQueueRows,
+} = require("../lib/sync/codex-scan");
+const {
+  codexLegacyUnknownHours,
+  planCodexLegacyUnknownRetractions,
+  isCodexHistoryCovered,
+  zcodeHourStartMs,
+  zcodeHourFromMainBucketKey,
+  zcodeHourFromProjectBucketKey,
+  zcodeHourFromGroupQueuedKey,
+  zcodePreserveBeforeMsFromFloor,
+  zcodeHourIsPreWindow,
+  zcodeTotalsDominate,
+  zcodeRowTotals,
+  codebuddyZeroUsageRow,
+  codebuddyUsageRowKey,
+  isWorkbuddyFamilySource,
+  isWorkbuddyFamilyBucketKey,
+  buildGrokRepairRowsFromSnapshots,
+  serializeGrokRepairRow,
+} = require("../lib/sync/repair-planning");
+const {
   warnProviderParseFailure,
   setAutoParseFailureLogDir,
   acquireSyncLock,
@@ -4733,51 +4762,6 @@ async function writeOpenclawSignal(trackerDir) {
 // the cloud may already hold rows past it, and reasserting would let the
 // overlay count those rows twice. Withholding the watermark only ever makes the
 // overlay under-report.
-function buildGrokRepairRowsFromSnapshots(sessionSnapshots) {
-  if (!sessionSnapshots || typeof sessionSnapshots !== "object") return [];
-
-  const buckets = new Map();
-  for (const snapshot of Object.values(sessionSnapshots)) {
-    if (!snapshot || typeof snapshot !== "object") continue;
-    const totalTokens = Math.trunc(normalizeGrokRepairNumber(snapshot.totalTokens));
-    if (totalTokens <= 0) continue;
-
-    const hourStart = toGrokRepairHalfHourStart(
-      snapshot.lastEventTimestamp || snapshot.updatedAt,
-    );
-    if (!hourStart) continue;
-
-    const model = normalizeGrokRepairModel(snapshot.model);
-    const key = bucketKey("grok", model, hourStart);
-    let totals = buckets.get(key);
-    if (!totals) {
-      totals = {
-        source: "grok",
-        model,
-        hour_start: hourStart,
-        input_tokens: 0,
-        cached_input_tokens: 0,
-        cache_creation_input_tokens: 0,
-        output_tokens: 0,
-        reasoning_output_tokens: 0,
-        total_tokens: 0,
-        billable_total_tokens: 0,
-        conversation_count: 0,
-      };
-      buckets.set(key, totals);
-    }
-    addGrokRepairTotals(
-      totals,
-      estimateGrokRepairTotals(totalTokens, snapshot.messageCount),
-    );
-  }
-
-  return Array.from(buckets.values()).sort((a, b) => {
-    const timeCompare = a.hour_start.localeCompare(b.hour_start);
-    return timeCompare || a.model.localeCompare(b.model);
-  });
-}
-
 function applyGrokRepairHourlyState(cursors, rows) {
   const hourly = cursors.hourly && typeof cursors.hourly === "object" ? cursors.hourly : {};
   const buckets = hourly.buckets && typeof hourly.buckets === "object" ? hourly.buckets : {};
@@ -4848,22 +4832,6 @@ function hasAppliedGrokRepairMigration(value) {
     return value.rowsWritten != null || value.rowsRemoved != null;
   }
   return false;
-}
-
-function serializeGrokRepairRow(row) {
-  return JSON.stringify({
-    source: "grok",
-    model: normalizeGrokRepairModel(row.model),
-    hour_start: row.hour_start,
-    input_tokens: row.input_tokens || 0,
-    cached_input_tokens: row.cached_input_tokens || 0,
-    cache_creation_input_tokens: row.cache_creation_input_tokens || 0,
-    output_tokens: row.output_tokens || 0,
-    reasoning_output_tokens: row.reasoning_output_tokens || 0,
-    total_tokens: row.total_tokens || 0,
-    billable_total_tokens: row.billable_total_tokens || 0,
-    conversation_count: row.conversation_count || 0,
-  });
 }
 
 async function backupExistingFile(filePath) {
@@ -5020,38 +4988,6 @@ async function resetUploadOffsetForZcodeRepair(queueStatePath, note) {
   return true;
 }
 
-function zcodeHourStartMs(hourStart) {
-  if (typeof hourStart !== "string" || !hourStart.trim()) return null;
-  const ms = Date.parse(hourStart);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-function zcodeHourFromMainBucketKey(key) {
-  if (typeof key !== "string" || !key.startsWith("zcode|")) return null;
-  const parts = key.split("|");
-  return parts.length >= 3 ? parts.slice(2).join("|") : null;
-}
-
-function zcodeHourFromProjectBucketKey(key) {
-  if (typeof key !== "string") return null;
-  const marker = "|zcode|";
-  const idx = key.indexOf(marker);
-  if (idx < 0) return null;
-  const hour = key.slice(idx + marker.length);
-  return hour || null;
-}
-
-function zcodeHourFromGroupQueuedKey(key) {
-  if (typeof key !== "string" || !key.startsWith("zcode|")) return null;
-  return key.slice("zcode|".length) || null;
-}
-
-function zcodeHourIsPreWindow(hourStart, preserveBeforeMs) {
-  if (!Number.isFinite(preserveBeforeMs)) return false;
-  const hourMs = zcodeHourStartMs(hourStart);
-  return hourMs != null && hourMs < preserveBeforeMs;
-}
-
 // Per-install rebuild floor. Prefer native model_usage MIN(started_at) when the
 // native schema exists — an ancient legacy message does not prove continuous
 // coverage through pruned native gaps (#828).
@@ -5112,13 +5048,6 @@ function resolveZcodeRebuildFloorMs(dbPaths = []) {
 // Wipe starts at the half-hour bucket that contains the first live message so
 // that bucket is rebuilt (not preserved) and cannot be double-counted after
 // cursors.zcode is cleared.
-function zcodePreserveBeforeMsFromFloor(floorMs) {
-  if (!Number.isFinite(floorMs)) return null;
-  const iso = toUtcHalfHourStart(floorMs);
-  const ms = iso ? Date.parse(iso) : floorMs;
-  return Number.isFinite(ms) ? ms : null;
-}
-
 function hasZcodeCursorHistory(cursors) {
   return hasZcodeCursorState(cursors);
 }
@@ -5322,24 +5251,6 @@ async function repairZcodeUsageMigration({
     rebuildFloorMs: preserveBeforeMs,
   };
   return true;
-}
-
-function zcodeRowTotals(row) {
-  return {
-    input_tokens: Number(row?.input_tokens) || 0,
-    cached_input_tokens: Number(row?.cached_input_tokens) || 0,
-    cache_creation_input_tokens: Number(row?.cache_creation_input_tokens) || 0,
-    output_tokens: Number(row?.output_tokens) || 0,
-    reasoning_output_tokens: Number(row?.reasoning_output_tokens) || 0,
-    total_tokens: Number(row?.total_tokens) || 0,
-    conversation_count: Number(row?.conversation_count) || 0,
-  };
-}
-
-function zcodeTotalsDominate(candidate, baseline) {
-  if (!candidate) return false;
-  if (!baseline) return (candidate.total_tokens || 0) > 0;
-  return (candidate.total_tokens || 0) > (baseline.total_tokens || 0);
 }
 
 async function collectZcodeQueuePeaks(filePath, { beforeMs = null } = {}) {
@@ -5712,69 +5623,9 @@ async function applyCloudConversationsBackfill({ cursors, queueStatePath }) {
 // before model attribution existed). Those queue totals were historically
 // emitted under the hour's model row(s); the observed upgrade then re-emitted
 // them as a second "unknown" row.
-function codexLegacyUnknownHours(hourlyState) {
-  const buckets = hourlyState?.buckets;
-  if (!buckets || typeof buckets !== "object") return new Set();
-  const modelsByHour = new Map();
-  for (const key of Object.keys(buckets)) {
-    if (!buckets[key]?.totals) continue;
-    const parts = String(key).split("|");
-    if (parts[0] !== "codex") continue;
-    const hourStart = parts.slice(2).join("|");
-    if (!hourStart) continue;
-    let models = modelsByHour.get(hourStart);
-    if (!models) {
-      models = new Set();
-      modelsByHour.set(hourStart, models);
-    }
-    models.add(parts[1]);
-  }
-  const legacy = new Set();
-  for (const [hourStart, models] of modelsByHour) {
-    if (models.size === 1 && models.has("unknown")) legacy.add(hourStart);
-  }
-  return legacy;
-}
-
-const CODEX_UNKNOWN_DUP_FIELDS = [
-  "input_tokens",
-  "cached_input_tokens",
-  "cache_creation_input_tokens",
-  "output_tokens",
-  "reasoning_output_tokens",
-  "total_tokens",
-  "conversation_count",
-];
-
 // An unknown row is a #927 duplicate only when its counters are identical to
 // either the sum of the hour's model rows or a single model row. Genuine
 // unattributed tokens mixed with model rows do not match, so they stay.
-function planCodexLegacyUnknownRetractions(legacyHours, rowsByHour) {
-  const retract = [];
-  for (const hourStart of legacyHours) {
-    const rows = rowsByHour.get(hourStart);
-    if (!rows) continue;
-    const unknown = rows.get("unknown");
-    if (!unknown || (Number(unknown.total_tokens) || 0) <= 0) continue;
-    const models = [...rows.entries()].filter(
-      ([model, row]) => model !== "unknown" && (Number(row?.total_tokens) || 0) > 0,
-    );
-    if (models.length === 0) continue;
-    const sum = {};
-    for (const field of CODEX_UNKNOWN_DUP_FIELDS) {
-      sum[field] = models.reduce((total, [, row]) => total + (Number(row?.[field]) || 0), 0);
-    }
-    const matchesSum = CODEX_UNKNOWN_DUP_FIELDS.every(
-      (field) => (Number(unknown[field]) || 0) === sum[field],
-    );
-    const matchesSingle = models.some(([, row]) => CODEX_UNKNOWN_DUP_FIELDS.every(
-      (field) => (Number(unknown[field]) || 0) === (Number(row?.[field]) || 0),
-    ));
-    if (matchesSum || matchesSingle) retract.push(hourStart);
-  }
-  return retract;
-}
-
 // One-time #927 follow-up. Appends zero retractions for the duplicated unknown
 // rows so queue readers (last-wins per source/model/hour) drop them; the model
 // rows that already carry the same totals remain untouched. The stale unknown
@@ -6002,29 +5853,6 @@ async function migrateRolloutCumulativeDeltaBuckets({ cursors, queuePath, rollou
   cursors.migrations[ROLLOUT_CUMULATIVE_DELTA_MIGRATION_KEY] = new Date().toISOString();
 }
 
-function codebuddyUsageRowKey(row) {
-  if (!row || row.source !== "codebuddy") return null;
-  const model = typeof row.model === "string" && row.model ? row.model : "unknown";
-  const hourStart = typeof row.hour_start === "string" && row.hour_start ? row.hour_start : null;
-  return hourStart ? bucketKey("codebuddy", model, hourStart) : null;
-}
-
-function codebuddyZeroUsageRow(model, hourStart) {
-  return {
-    source: "codebuddy",
-    model: model || "unknown",
-    hour_start: hourStart,
-    input_tokens: 0,
-    cached_input_tokens: 0,
-    cache_creation_input_tokens: 0,
-    output_tokens: 0,
-    reasoning_output_tokens: 0,
-    total_tokens: 0,
-    billable_total_tokens: 0,
-    conversation_count: 0,
-  };
-}
-
 // Issue #403 historical repair. Before the JSONL usage fix, CodeBuddy could
 // ingest the same round-trip once from ~/.codebuddy/projects and once from the
 // IDE extension log. The forward resolver now disables logs whenever any JSONL
@@ -6242,14 +6070,6 @@ async function repairCodebuddyLogJsonlOverlap({
 // WorkBuddy (workbuddy.cn) and WorkBuddy AI (workbuddy.ai) are separate
 // sources now, but they share one collector pass and one repair routine, so
 // every "is this a WorkBuddy row/bucket" test has to accept both.
-function isWorkbuddyFamilySource(value) {
-  return value === "workbuddy" || value === "workbuddy-ai";
-}
-
-function isWorkbuddyFamilyBucketKey(key) {
-  return isWorkbuddyFamilySource(String(key || "").split("|")[0]);
-}
-
 async function repairWorkbuddyContextUsage({
   cursors,
   queuePath,
@@ -7010,180 +6830,6 @@ async function repairCodexInterleavedUsageInflation({
   });
 }
 
-async function scanForInterleavedCodexUsage(
-  rolloutFiles,
-  { maxLineageScanBytes = Infinity } = {},
-) {
-  let affected = false;
-  let remainingBytes = Number.isFinite(maxLineageScanBytes)
-    ? Math.max(0, maxLineageScanBytes)
-    : Infinity;
-  const fileSnapshots = new Map();
-  const seenPaths = new Set();
-
-  for (const entry of Array.isArray(rolloutFiles) ? rolloutFiles : []) {
-    const fp = typeof entry === "string" ? entry : entry?.path;
-    const src = typeof entry === "string" ? "codex" : String(entry?.source || "codex");
-    if (!fp || src !== "codex" || seenPaths.has(fp)) continue;
-    seenPaths.add(fp);
-
-    const lineage = await scanCodexUsageLineages(fp, remainingBytes);
-    if (lineage.indeterminate) {
-      return { affected: false, indeterminate: true, fileSnapshots: new Map() };
-    }
-    affected ||= lineage.affected;
-    fileSnapshots.set(fp, lineage.fileSnapshot);
-    if (Number.isFinite(remainingBytes)) {
-      remainingBytes = Math.max(0, remainingBytes - lineage.bytesRead);
-    }
-  }
-  return { affected, indeterminate: false, fileSnapshots };
-}
-
-async function scanCodexUsageLineages(filePath, maxBytes = Infinity) {
-  let stream = null;
-  try {
-    const before = await readCodexFileSnapshot(filePath);
-    const state = createUsageDeltaState();
-    const byteLimit = Number.isFinite(maxBytes) ? Math.max(0, maxBytes) : Infinity;
-    let bytesRead = 0;
-    let affected = false;
-    const isCompressed = typeof filePath === "string" && /\.jsonl\.zstd?$/i.test(filePath);
-    if (isCompressed) {
-      // Honor the background-sync lineage budget against compressed size so a
-      // pending repair with large archives stays bounded and returns
-      // indeterminate until a full sync can finish the scan.
-      if (!(byteLimit > 0) || before.size > byteLimit) {
-        return { affected: false, indeterminate: true };
-      }
-      const snapshot = await readCodexRolloutSnapshot(filePath);
-      if (!snapshot) return { affected: false, indeterminate: true };
-      for (const raw of snapshot.lines) {
-        const line = typeof raw === "string" ? raw : "";
-        if (!line.trim()) continue;
-        let obj;
-        try {
-          obj = JSON.parse(line);
-        } catch (_e) {
-          return { affected: false, indeterminate: true };
-        }
-        const token = extractTokenCount(obj);
-        const info = token?.info;
-        if (!info || typeof info !== "object") continue;
-        consumeUsageDelta(state, info.last_token_usage, info.total_token_usage);
-        if (state.sawInterleaved || state.sawDivergentCumulative) {
-          affected = true;
-        }
-      }
-      bytesRead = snapshot.size;
-    } else {
-      stream = fssync.createReadStream(filePath, { highWaterMark: 32 * 1024 });
-      for await (const record of physicalJsonlRecords(stream, {
-        maxPhysicalBytes: byteLimit,
-      })) {
-        const { line } = record;
-        bytesRead += record.physicalBytes;
-        if (bytesRead > byteLimit) return { affected: false, indeterminate: true };
-        if (!line.trim()) continue;
-        let obj;
-        try {
-          obj = JSON.parse(line);
-        } catch (_e) {
-          return { affected: false, indeterminate: true };
-        }
-        const token = extractTokenCount(obj);
-        const info = token?.info;
-        if (!info || typeof info !== "object") continue;
-        consumeUsageDelta(state, info.last_token_usage, info.total_token_usage);
-        if (state.sawInterleaved || state.sawDivergentCumulative) {
-          affected = true;
-        }
-      }
-    }
-    const after = await readCodexFileSnapshot(filePath);
-    if (!sameCodexFileSnapshot(before, after)) {
-      return { affected: false, indeterminate: true };
-    }
-    return {
-      affected,
-      indeterminate: false,
-      bytesRead,
-      fileSnapshot: after,
-    };
-  } catch (_e) {
-    return { affected: false, indeterminate: true };
-  } finally {
-    if (stream) stream.destroy();
-  }
-}
-
-async function readCodexFileSnapshot(filePath) {
-  const stat = await fs.stat(filePath);
-  return {
-    size: Number(stat.size),
-    mtimeMs: Number(stat.mtimeMs),
-    ctimeMs: Number(stat.ctimeMs),
-    ino: Number(stat.ino),
-    dev: Number(stat.dev),
-  };
-}
-
-function sameCodexFileSnapshot(left, right) {
-  return Boolean(
-    left &&
-      right &&
-      left.size === right.size &&
-      left.mtimeMs === right.mtimeMs &&
-      left.ctimeMs === right.ctimeMs &&
-      left.ino === right.ino &&
-      left.dev === right.dev
-  );
-}
-
-async function validateCodexRebuildFileSnapshots(rebuiltFiles, expectedSnapshots) {
-  for (const [filePath, expected] of expectedSnapshots) {
-    let actual;
-    try {
-      actual = await readCodexFileSnapshot(filePath);
-    } catch (_e) {
-      return { ok: false, reason: "a scanned rollout became unreadable during rebuild" };
-    }
-    if (!sameCodexFileSnapshot(expected, actual)) {
-      return { ok: false, reason: "a scanned rollout changed during rebuild" };
-    }
-    const rebuiltCursor = rebuiltFiles?.[filePath];
-    if (!rebuiltCursor) {
-      return { ok: false, reason: "the rebuild omitted a scanned rollout cursor" };
-    }
-    if (Number(rebuiltCursor.offset) !== expected.size) {
-      return { ok: false, reason: "the rebuild did not consume a scanned rollout through EOF" };
-    }
-  }
-  return { ok: true };
-}
-
-function isCodexHistoryCovered(cursors, rolloutFiles) {
-  const scannedPaths = new Set();
-  const scannedSessionIds = new Set();
-  for (const entry of Array.isArray(rolloutFiles) ? rolloutFiles : []) {
-    const fp = typeof entry === "string" ? entry : entry?.path;
-    const src = typeof entry === "string" ? "codex" : String(entry?.source || "codex");
-    if (!fp || src !== "codex") continue;
-    scannedPaths.add(fp);
-    const id = codexSessionIdFromPath(fp);
-    if (id) scannedSessionIds.add(id);
-  }
-  if (!cursors.files || typeof cursors.files !== "object") return true;
-  for (const fp of Object.keys(cursors.files)) {
-    if (!isCodexSessionCursorPath(fp)) continue;
-    if (scannedPaths.has(fp)) continue;
-    const id = codexSessionIdFromPath(fp);
-    if (id && scannedSessionIds.has(id)) continue;
-    return false;
-  }
-  return true;
-}
-
 // Scans codex rollout heads for the fork marker. The child session_meta (with
 // forked_from_id) is the FIRST line of a forked rollout — observed at byte
 // offset ≤169 across every local sample — so a bounded head read is
@@ -7193,88 +6839,6 @@ function isCodexHistoryCovered(cursors, rolloutFiles) {
 // {forked:true} on a hit, {forked:false, indeterminate:false} only when every
 // candidate was inspected, {forked:false, indeterminate:true} when any head
 // read failed — the caller must not finalize "no forks" off a failed read.
-async function scanForForkedCodexRollout(rolloutFiles) {
-  const HEAD_BYTES = 65536;
-  let indeterminate = false;
-  for (const entry of Array.isArray(rolloutFiles) ? rolloutFiles : []) {
-    const fp = typeof entry === "string" ? entry : entry?.path;
-    const src = typeof entry === "string" ? "codex" : String(entry?.source || "codex");
-    if (!fp || src !== "codex") continue;
-    let fh = null;
-    try {
-      if (typeof fp === "string" && /\.jsonl\.zstd?$/i.test(fp)) {
-        const snapshot = await readCodexRolloutSnapshot(fp);
-        if (!snapshot) {
-          indeterminate = true;
-          continue;
-        }
-        // Fork marker is in early session_meta; scan a bounded prefix of lines.
-        let head = "";
-        for (const raw of snapshot.lines) {
-          head += (typeof raw === "string" ? raw : "") + "\n";
-          if (head.length >= HEAD_BYTES) break;
-        }
-        if (head.includes('"forked_from_id"')) {
-          return { forked: true, indeterminate: false };
-        }
-        continue;
-      }
-      fh = await fs.open(fp, "r");
-      const buf = Buffer.alloc(HEAD_BYTES);
-      const { bytesRead } = await fh.read(buf, 0, HEAD_BYTES, 0);
-      if (buf.toString("utf8", 0, bytesRead).includes('"forked_from_id"')) {
-        return { forked: true, indeterminate: false };
-      }
-    } catch (_e) {
-      indeterminate = true;
-    } finally {
-      if (fh) await fh.close().catch(() => {});
-    }
-  }
-  return { forked: false, indeterminate };
-}
-
-async function projectUsageKeysFromQueuePath(queuePath, source) {
-  if (typeof queuePath !== "string" || !queuePath) return [];
-  const keys = [];
-  try {
-    await streamQueueScan(queuePath, (row) => {
-      const key = projectUsageKeyFromFields({
-        projectKey: row?.project_key,
-        source: row?.source,
-        hourStart: row?.hour_start,
-      });
-      if (key && row?.source === source) keys.push(key);
-      return true;
-    });
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-    return [];
-  }
-  return keys;
-}
-
-async function countMalformedCodexProjectQueueRows(queuePath) {
-  if (typeof queuePath !== "string" || !queuePath) return 0;
-  let count = 0;
-  try {
-    await streamQueueScan(queuePath, (row) => {
-      if (row?.source !== "codex") return true;
-      const key = projectUsageKeyFromFields({
-        projectKey: row?.project_key,
-        source: row?.source,
-        hourStart: row?.hour_start,
-      });
-      if (!key) count += 1;
-      return true;
-    });
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-    return 0;
-  }
-  return count;
-}
-
 // One-time repair (#204): when the SAME Droid session id existed in two folders
 // under ~/.factory/sessions, parseDroidIncremental's cumulative-delta loop made the
 // lower-count file look like a reset and re-emitted each duplicate's full total on
