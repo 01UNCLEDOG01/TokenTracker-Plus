@@ -553,34 +553,57 @@ function mergeNewStepsIntoFrozen(committedSql, generatedSql, additions) {
  * frozen hosted init. No other generated file is written when the frozen init
  * shows unexpected drift.
  */
+function writeViaHandle(fd, text) {
+  const buffer = Buffer.from(text, "utf8");
+  fs.ftruncateSync(fd, 0);
+  let written = 0;
+  while (written < buffer.length) {
+    written += fs.writeSync(fd, buffer, written, buffer.length - written, 0);
+  }
+}
+
 function writeGeneratedInit(outArg, sql) {
-  if (path.resolve(outArg) !== DEFAULT_OUT || !fs.existsSync(outArg)) {
+  if (path.resolve(outArg) !== DEFAULT_OUT) {
     fs.writeFileSync(outArg, sql, "utf8");
     return { action: "write", kind: "fresh-file" };
   }
-  const committed = fs.readFileSync(outArg, "utf8");
-  const decision = classifyFrozenInitDelta(sql, committed);
-  if (decision.kind === "unexpected-drift") {
-    throw new Error(`[FROZEN_INIT_DRIFT] ${decision.reasons.join("; ")}; frozen init was not written`);
+  // Keep one descriptor from classification through write so a concurrent
+  // path replacement cannot turn a read-then-write into a TOCTOU race.
+  let fd;
+  try {
+    fd = fs.openSync(outArg, "r+");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    fs.writeFileSync(outArg, sql, { flag: "wx" });
+    return { action: "write", kind: "fresh-file" };
   }
-  if (decision.kind === "historical-exception") {
-    console.log(
-      `Frozen init unchanged (${decision.knownExceptions.length} known historical CRLF checksum exception(s))`,
-    );
-    return { action: "skip", kind: decision.kind };
+  try {
+    const committed = fs.readFileSync(fd, "utf8");
+    const decision = classifyFrozenInitDelta(sql, committed);
+    if (decision.kind === "unexpected-drift") {
+      throw new Error(`[FROZEN_INIT_DRIFT] ${decision.reasons.join("; ")}; frozen init was not written`);
+    }
+    if (decision.kind === "historical-exception") {
+      console.log(
+        `Frozen init unchanged (${decision.knownExceptions.length} known historical CRLF checksum exception(s))`,
+      );
+      return { action: "skip", kind: decision.kind };
+    }
+    if (decision.kind === "unchanged") {
+      console.log("Frozen init unchanged (generated SQL byte-identical)");
+      return { action: "skip", kind: decision.kind };
+    }
+    if (decision.kind === "eol-only") {
+      console.log("Frozen init unchanged (line-ending-only difference)");
+      return { action: "skip", kind: decision.kind };
+    }
+    const merged = mergeNewStepsIntoFrozen(committed, sql, decision.additions);
+    writeViaHandle(fd, merged);
+    console.log(`Frozen init updated (${decision.additions.length} new migration step(s): ${decision.additions.join(", ")})`);
+    return { action: "write", kind: decision.kind };
+  } finally {
+    fs.closeSync(fd);
   }
-  if (decision.kind === "unchanged") {
-    console.log("Frozen init unchanged (generated SQL byte-identical)");
-    return { action: "skip", kind: decision.kind };
-  }
-  if (decision.kind === "eol-only") {
-    console.log("Frozen init unchanged (line-ending-only difference)");
-    return { action: "skip", kind: decision.kind };
-  }
-  const merged = mergeNewStepsIntoFrozen(committed, sql, decision.additions);
-  fs.writeFileSync(outArg, merged, "utf8");
-  console.log(`Frozen init updated (${decision.additions.length} new migration step(s): ${decision.additions.join(", ")})`);
-  return { action: "write", kind: decision.kind };
 }
 
 if (require.main === module) {
