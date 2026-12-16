@@ -8,7 +8,7 @@
  * database, or another worktree.
  */
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { execFileSync, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -123,8 +123,9 @@ test("E4-B W03: a real migration-source drift is rejected and is not silently pr
   assert.ok(drifted.diffs.some((line) => line.includes(INIT_NAME) && line.includes("content mismatch")));
 });
 
-test("E4-B W03: a newly added manifest step is generated into the init migration", (t) => {
+test("E4-B W03: a newly added manifest step is merged into the frozen init without rewriting frozen bytes", (t) => {
   const dir = makeFixture(t);
+  const before = generated(dir, INIT_NAME);
   const manifestPath = path.join(dir, "scripts", "self-host", "manifest.cjs");
   const marker = "  ];\n}\nmodule.exports={root,read,functionSql,privateFunctions,steps};";
   const text = fs.readFileSync(manifestPath, "utf8");
@@ -136,8 +137,24 @@ test("E4-B W03: a newly added manifest step is generated into the init migration
   );
 
   const output = buildMigrationsCli(dir);
-  assert.match(output, /Wrote Supabase migration/);
-  assert.match(generated(dir, INIT_NAME).toString("utf8"), /99-e4b-w03-probe/);
+  assert.match(output, /Frozen init updated \(1 new migration step\(s\): 99-e4b-w03-probe\)/);
+  const after = generated(dir, INIT_NAME).toString("utf8");
+  assert.match(after, /99-e4b-w03-probe/);
+  // Existing frozen header, footer and every existing step block are preserved.
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const beforeParts = mod.splitInitMigration(before.toString("utf8"));
+  const afterParts = mod.splitInitMigration(after);
+  assert.equal(afterParts.header, beforeParts.header);
+  assert.equal(afterParts.footer, beforeParts.footer);
+  assert.equal(afterParts.blocks.length, beforeParts.blocks.length + 1);
+  const afterById = new Map(afterParts.blocks.map((block) => [block.id, block.text]));
+  for (const block of beforeParts.blocks) {
+    assert.equal(afterById.get(block.id), block.text, `frozen step ${block.id} was rewritten`);
+  }
+  for (const step of Object.keys(mod.HISTORICAL_HOSTED_CRLF_CHECKSUMS)) {
+    assert.ok(afterById.get(step).includes(`v_checksum <> '${mod.HISTORICAL_HOSTED_CRLF_CHECKSUMS[step]}'`),
+      `${step} historical checksum shape was rewritten`);
+  }
   assert.equal(requireFrom(dir, "scripts/check-edge-generated.cjs").runCheck({
     checkMigrations: true,
     rootDir: dir,
@@ -186,4 +203,144 @@ test("E4-B W03: isolated PGlite fresh init and historical-ledger upgrade accept 
     "SELECT checksum FROM public.tokentracker_self_host_installations WHERE step = '39-leaderboard-canonical-usage'",
   )).rows;
   assert.equal(after[0].checksum, historical);
+});
+
+test("E4-B W09: classifier separates the four generation outcomes before any write", (t) => {
+  const dir = makeFixture(t);
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const committed = generated(dir, INIT_NAME).toString("utf8");
+  const canonical = mod.buildSupabaseMigrationSql();
+
+  assert.equal(mod.classifyFrozenInitDelta(committed, committed).kind, "unchanged");
+  assert.equal(mod.classifyFrozenInitDelta(committed, committed.replace(/\n/g, "\r\n")).kind, "eol-only");
+  const historical = mod.classifyFrozenInitDelta(canonical, committed);
+  assert.equal(historical.kind, "historical-exception");
+  assert.equal(historical.knownExceptions.length, 2);
+
+  const syntheticBlock = [
+    "DO $install$ DECLARE v_checksum text; BEGIN",
+    "  SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = '99-classifier-probe';",
+    "  IF FOUND AND v_checksum <> '0000000000000000000000000000000000000000000000000000000000000000' THEN",
+    "    RAISE EXCEPTION 'Installed step has changed: %', '99-classifier-probe';",
+    "  END IF;",
+    "END $install$;",
+  ].join("\n");
+  const withNewStep = canonical.replace("UPDATE public.tokentracker_cloud_policy",
+    syntheticBlock + "\n\nUPDATE public.tokentracker_cloud_policy");
+  const added = mod.classifyFrozenInitDelta(withNewStep, committed);
+  assert.equal(added.kind, "new-steps");
+  assert.deepEqual(added.additions, ["99-classifier-probe"]);
+
+  const parts = mod.splitInitMigration(committed);
+  const frozen40 = parts.blocks.find((block) => block.id === "40-trae-coverage-cursor-decouple");
+  const tamperedStep = committed.replace(frozen40.text, frozen40.text.replace(/[a-f0-9]{64}/, "f".repeat(64)));
+  const stepDrift = mod.classifyFrozenInitDelta(canonical, tamperedStep);
+  assert.equal(stepDrift.kind, "unexpected-drift");
+  assert.ok(stepDrift.reasons.some((reason) => reason.includes("changed frozen step: 40-")));
+
+  const headerDrift = mod.classifyFrozenInitDelta(canonical,
+    committed.replace("-- TokenTracker Plus Supabase initialization migration", "-- Tampered initialization migration"));
+  assert.ok(headerDrift.reasons.some((reason) => reason.includes("header drift")));
+  const missingFrozenStep = mod.classifyFrozenInitDelta(canonical, committed.replace(frozen40.text, ""));
+  assert.equal(missingFrozenStep.kind, "unexpected-drift");
+  assert.ok(missingFrozenStep.reasons.some((reason) => reason.includes("out-of-order new steps: 40-")));
+
+  const canonicalWithout40 = canonical.replace(mod.splitInitMigration(canonical).blocks
+    .find((block) => block.id === "40-trae-coverage-cursor-decouple").text, "");
+  const generatedRemoval = mod.classifyFrozenInitDelta(canonicalWithout40, committed);
+  assert.ok(generatedRemoval.reasons.some((reason) => reason.includes("removed frozen steps: 40-")));
+});
+
+test("E4-B W09: an Edge-only source change leaves migration generation untouched", (t) => {
+  const dir = makeFixture(t);
+  const before = generated(dir, INIT_NAME);
+  fs.writeFileSync(
+    path.join(dir, "dashboard", "edge-patches", "cloud", "e4b-w09-probe.ts"),
+    "export const E4B_W09_PROBE = 1;\n",
+    "utf8",
+  );
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const canonicalBefore = mod.buildSupabaseMigrationSql();
+  const output = buildMigrationsCli(dir);
+  // Migration output is independent of Edge sources: the only difference from
+  // the frozen file remains the pre-existing historical checksum exception.
+  assert.equal(mod.buildSupabaseMigrationSql(), canonicalBefore);
+  assert.match(output, /Frozen init unchanged \(2 known historical CRLF checksum exception\(s\)\)/);
+  assert.ok(generated(dir, INIT_NAME).equals(before));
+  const { runCheck } = requireFrom(dir, "scripts/check-edge-generated.cjs");
+  assert.equal(runCheck({ rootDir: dir }).ok, false);
+  execFileSync(process.execPath, ["scripts/supabase/build-functions.cjs"], {
+    cwd: dir,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  assert.equal(runCheck({ rootDir: dir }).ok, true);
+});
+
+test("E4-B W09: frozen step drift aborts the build before any generated file is written", (t) => {
+  const dir = makeFixture(t);
+  const before = {
+    init: generated(dir, INIT_NAME),
+    supplemental: generated(dir, SUPPLEMENTAL_NAME),
+    leaderboard: generated(dir, LEADERBOARD_NAME),
+  };
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const parts = mod.splitInitMigration(before.init.toString("utf8"));
+  const frozen40 = parts.blocks.find((block) => block.id === "40-trae-coverage-cursor-decouple");
+  const tampered = before.init.toString("utf8").replace(frozen40.text, frozen40.text.replace(/[a-f0-9]{64}/, "f".repeat(64)));
+  fs.writeFileSync(path.join(dir, "supabase", "migrations", INIT_NAME), tampered, "utf8");
+
+  const result = spawnSync(process.execPath, ["scripts/supabase/build-migrations.cjs"], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /\[FROZEN_INIT_DRIFT\]/);
+  assert.match(result.stderr, /changed frozen step: 40-trae-coverage-cursor-decouple/);
+  assert.equal(fs.readFileSync(path.join(dir, "supabase", "migrations", INIT_NAME), "utf8"), tampered);
+  assert.ok(generated(dir, SUPPLEMENTAL_NAME).equals(before.supplemental));
+  assert.ok(generated(dir, LEADERBOARD_NAME).equals(before.leaderboard));
+});
+
+test("E4-B W09: a missing frozen init is generated fresh and supports clean install plus historical upgrade", async (t) => {
+  const { PGlite } = require("@electric-sql/pglite");
+  const dir = makeFixture(t);
+  const initPath = path.join(dir, "supabase", "migrations", INIT_NAME);
+  fs.rmSync(initPath);
+  assert.match(buildMigrationsCli(dir), /Wrote Supabase migration/);
+  const sql = fs.readFileSync(initPath, "utf8");
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE ROLE service_role BYPASSRLS;
+    CREATE SCHEMA auth;
+    CREATE TABLE auth.users (id uuid PRIMARY KEY);
+    CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+      SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+  `);
+  await db.exec(sql);
+  await db.exec(sql);
+  const source = path.join(dir, "migrations", STEP39_SOURCE);
+  const expectedLf = crypto.createHash("sha256")
+    .update(mod.normalizeLineEndings(fs.readFileSync(source, "utf8")).replace(/\bproject_admin\b/g, "service_role"))
+    .digest("hex");
+  const fresh = (await db.query(
+    "SELECT checksum FROM public.tokentracker_self_host_installations WHERE step = '39-leaderboard-canonical-usage'",
+  )).rows;
+  assert.equal(fresh[0].checksum, expectedLf);
+
+  const historical = mod.HISTORICAL_HOSTED_CRLF_CHECKSUMS["39-leaderboard-canonical-usage"];
+  await db.query(
+    "UPDATE public.tokentracker_self_host_installations SET checksum = $1 WHERE step = '39-leaderboard-canonical-usage'",
+    [historical],
+  );
+  await db.exec(sql);
+  const upgraded = (await db.query(
+    "SELECT checksum FROM public.tokentracker_self_host_installations WHERE step = '39-leaderboard-canonical-usage'",
+  )).rows;
+  assert.equal(upgraded[0].checksum, historical);
 });

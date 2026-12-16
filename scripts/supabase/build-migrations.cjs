@@ -395,43 +395,200 @@ function buildSupabaseLeaderboardSql() {
   ].join("\n\n") + "\n";
 }
 
+const INSTALL_BLOCK_START = "DO $install$ DECLARE v_checksum text; BEGIN";
+const INSTALL_BLOCK_END = "END $install$;";
+
 /**
- * Writes the generated init migration without disturbing the frozen hosted
- * checksum shape. The canonical generator deliberately emits LF checksums plus
- * the historical CRLF aliases (see acceptedChecksumsForStep), while the frozen
- * file keeps the CRLF-only shape that already-installed hosted databases
- * recorded. compareTrees/compareInitMigration classify that single difference
- * as a known historical exception; reuse the same classification here so a
- * routine build leaves the frozen bytes alone. Any other difference (including
- * a real source drift) still falls through to a normal write, and the separate
- * check:migrations-generated gate remains fail-closed.
+ * Splits an init migration into its fixed header, per-step install blocks and
+ * footer. The step id is the only stable key: block order may change when a
+ * new manifest step is appended, and the frozen file may legitimately keep a
+ * historical checksum shape that the canonical generator no longer emits.
  */
-function writeGeneratedInit(outArg, sql) {
-  const writesFrozenInit = path.resolve(outArg) === DEFAULT_OUT;
-  if (writesFrozenInit && fs.existsSync(outArg)) {
-    const { compareInitMigration } = require("../check-edge-generated.cjs");
+function splitInitMigration(sql) {
+  const normalized = normalizeLineEndings(sql);
+  const parts = normalized.split(INSTALL_BLOCK_START);
+  if (parts.length < 2) throw new Error("init migration has no install blocks");
+  const header = parts.shift();
+  const blocks = [];
+  let footer = "";
+  for (const part of parts) {
+    const endAt = part.indexOf(INSTALL_BLOCK_END);
+    if (endAt < 0) throw new Error("init migration has an unterminated install block");
+    const text = INSTALL_BLOCK_START + part.slice(0, endAt + INSTALL_BLOCK_END.length);
+    const idMatch = /WHERE step = '([^']+)';/.exec(text);
+    if (!idMatch) throw new Error("install block has no step id");
+    blocks.push({ id: idMatch[1], text });
+    const rest = part.slice(endAt + INSTALL_BLOCK_END.length);
+    if (rest.trim()) footer = rest;
+  }
+  const ids = blocks.map((block) => block.id);
+  if (new Set(ids).size !== ids.length) throw new Error("init migration has duplicate step ids");
+  return { header, footer, blocks };
+}
+
+/**
+ * Classifies a generated init migration against the frozen file BEFORE any
+ * write. Four outcomes are distinguished:
+ *   - unchanged / eol-only: Edge sources cannot change migration output; skip.
+ *   - historical-exception: step 39/41 only use the historical CRLF checksum
+ *     shape that installed hosted databases recorded; skip and keep the bytes.
+ *   - new-steps: only step blocks missing from the frozen file were added;
+ *     merge those blocks into the frozen file, preserving all existing bytes.
+ *   - unexpected-drift: a frozen block, the header, the footer, or a step was
+ *     altered/removed; refuse to write (the CLI exits non-zero).
+ *
+ * The classification is a pure function of the two SQL strings; the later
+ * check:migrations-generated gate remains an independent fail-closed check.
+ */
+function classifyFrozenInitDelta(generatedSql, committedSql) {
+  const outcome = {
+    kind: "unexpected-drift",
+    additions: [],
+    knownExceptions: [],
+    reasons: [],
+  };
+  let gen;
+  let cur;
+  try {
+    gen = splitInitMigration(generatedSql);
+    cur = splitInitMigration(committedSql);
+  } catch (error) {
+    outcome.reasons.push(`unparsable init migration: ${error.message}`);
+    return outcome;
+  }
+
+  if (normalizeLineEndings(generatedSql) === normalizeLineEndings(committedSql)) {
+    outcome.kind = String(generatedSql) === String(committedSql) ? "unchanged" : "eol-only";
+    return outcome;
+  }
+  if (gen.header !== cur.header) outcome.reasons.push("header drift");
+  if (gen.footer !== cur.footer) outcome.reasons.push("footer drift");
+
+  const genIds = new Set(gen.blocks.map((block) => block.id));
+  const curById = new Map(cur.blocks.map((block) => [block.id, block]));
+  const removed = cur.blocks.filter((block) => !genIds.has(block.id)).map((block) => block.id);
+  if (removed.length) outcome.reasons.push(`removed frozen steps: ${removed.join(", ")}`);
+  outcome.additions = gen.blocks.filter((block) => !curById.has(block.id)).map((block) => block.id);
+  // A legitimate new manifest step is appended at the end of the manifest
+  // sequence (the generator may still append its own trailing 34b grant step).
+  // A frozen step missing from the committed file would appear as an addition
+  // in the middle of that sequence; reject it instead of silently writing it.
+  const manifestIds = new Set(require("../self-host/manifest.cjs").steps().map((step) => step.id));
+  const additionIds = new Set(outcome.additions);
+  let sawAddition = false;
+  for (const block of gen.blocks) {
+    if (additionIds.has(block.id)) sawAddition = true;
+    else if (sawAddition && manifestIds.has(block.id)) {
+      outcome.reasons.push(`out-of-order new steps: ${outcome.additions.join(", ")}`);
+      break;
+    }
+  }
+
+  const { compareInitMigration } = require("../check-edge-generated.cjs");
+  for (const block of gen.blocks) {
+    const committedBlock = curById.get(block.id);
+    if (!committedBlock) continue;
     const delta = compareInitMigration(
-      Buffer.from(sql, "utf8"),
-      fs.readFileSync(outArg),
+      Buffer.from(block.text, "utf8"),
+      Buffer.from(committedBlock.text, "utf8"),
       { HISTORICAL_HOSTED_CRLF_CHECKSUMS },
       { ignoreEol: true },
     );
-    if (delta.diffs.length === 0 && delta.knownHistoricalExceptions.length > 0) {
-      console.log(
-        `Frozen init unchanged (${delta.knownHistoricalExceptions.length} known historical CRLF checksum exception(s))`,
-      );
-      return false;
+    if (delta.diffs.length) outcome.reasons.push(`changed frozen step: ${block.id}`);
+    for (const exception of delta.knownHistoricalExceptions) outcome.knownExceptions.push(exception.step);
+  }
+
+  if (outcome.reasons.length) return outcome;
+  if (outcome.additions.length) outcome.kind = "new-steps";
+  else if (outcome.knownExceptions.length) outcome.kind = "historical-exception";
+  else outcome.kind = "eol-only";
+  return outcome;
+}
+
+/** Inserts only new step blocks into the frozen file, keeping existing bytes. */
+function mergeNewStepsIntoFrozen(committedSql, generatedSql, additions) {
+  const cur = splitInitMigration(committedSql);
+  const genById = new Map(splitInitMigration(generatedSql).blocks.map((block) => [block.id, block]));
+  const eol = committedSql.includes("\r\n") ? "\r\n" : "\n";
+  const genBlocks = splitInitMigration(generatedSql).blocks;
+  const newBlocks = additions.map((id) => {
+    const block = genById.get(id);
+    if (!block) throw new Error(`missing generated block for new step ${id}`);
+    return block.text.replace(/\n/g, eol);
+  });
+  const blocksText = newBlocks.join(eol + eol) + eol + eol;
+
+  // Insert before the next step that already exists in the frozen file, so
+  // the merged order matches the generator (e.g. before its trailing 34b step).
+  const additionIds = new Set(additions);
+  let sawAddition = false;
+  let anchorId = null;
+  for (const block of genBlocks) {
+    if (additionIds.has(block.id)) sawAddition = true;
+    else if (sawAddition && cur.blocks.some((existing) => existing.id === block.id)) {
+      anchorId = block.id;
+      break;
     }
   }
-  fs.writeFileSync(outArg, sql, "utf8");
-  return true;
+  if (anchorId) {
+    const anchorSelect = `WHERE step = '${anchorId}';`;
+    const anchorAt = committedSql.indexOf(anchorSelect);
+    const blockStart = anchorAt < 0 ? -1 : committedSql.lastIndexOf(INSTALL_BLOCK_START, anchorAt);
+    if (blockStart >= 0) {
+      return committedSql.slice(0, blockStart) + blocksText + committedSql.slice(blockStart);
+    }
+  }
+
+  const endAt = committedSql.lastIndexOf(INSTALL_BLOCK_END);
+  if (endAt < 0) throw new Error("frozen init has no install block terminator");
+  const insertAt = endAt + INSTALL_BLOCK_END.length;
+  const prefix = committedSql.slice(0, insertAt);
+  const suffix = committedSql.slice(insertAt);
+  const separator = suffix.startsWith(eol + eol) ? "" : eol + eol;
+  return prefix + separator + blocksText.replace(/(\r?\n\r?\n)$/, "") + suffix;
+}
+
+/**
+ * Writes generated migrations with an explicit pre-write decision for the
+ * frozen hosted init. No other generated file is written when the frozen init
+ * shows unexpected drift.
+ */
+function writeGeneratedInit(outArg, sql) {
+  if (path.resolve(outArg) !== DEFAULT_OUT || !fs.existsSync(outArg)) {
+    fs.writeFileSync(outArg, sql, "utf8");
+    return { action: "write", kind: "fresh-file" };
+  }
+  const committed = fs.readFileSync(outArg, "utf8");
+  const decision = classifyFrozenInitDelta(sql, committed);
+  if (decision.kind === "unexpected-drift") {
+    throw new Error(`[FROZEN_INIT_DRIFT] ${decision.reasons.join("; ")}; frozen init was not written`);
+  }
+  if (decision.kind === "historical-exception") {
+    console.log(
+      `Frozen init unchanged (${decision.knownExceptions.length} known historical CRLF checksum exception(s))`,
+    );
+    return { action: "skip", kind: decision.kind };
+  }
+  if (decision.kind === "unchanged") {
+    console.log("Frozen init unchanged (generated SQL byte-identical)");
+    return { action: "skip", kind: decision.kind };
+  }
+  if (decision.kind === "eol-only") {
+    console.log("Frozen init unchanged (line-ending-only difference)");
+    return { action: "skip", kind: decision.kind };
+  }
+  const merged = mergeNewStepsIntoFrozen(committed, sql, decision.additions);
+  fs.writeFileSync(outArg, merged, "utf8");
+  console.log(`Frozen init updated (${decision.additions.length} new migration step(s): ${decision.additions.join(", ")})`);
+  return { action: "write", kind: decision.kind };
 }
 
 if (require.main === module) {
   const outArg = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT;
   fs.mkdirSync(path.dirname(outArg), { recursive: true });
   const sql = buildSupabaseMigrationSql();
-  if (writeGeneratedInit(outArg, sql)) {
+  const decision = writeGeneratedInit(outArg, sql); // fail closed before any other generated file is written
+  if (decision.action === "write" && decision.kind === "fresh-file") {
     console.log(`Wrote Supabase migration (${sql.length} bytes) to ${outArg}`);
   }
   if (!process.argv[2]) {
@@ -452,4 +609,7 @@ module.exports = {
   buildSupabaseSupplementalSql,
   buildSupabaseLeaderboardSql,
   adaptSqlForSupabase,
+  splitInitMigration,
+  classifyFrozenInitDelta,
+  mergeNewStepsIntoFrozen,
 };
