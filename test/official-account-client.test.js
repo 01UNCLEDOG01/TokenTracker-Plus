@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const {
   parseLosslessJson
 } = require('../src/lib/official-account/lossless-json');
@@ -542,12 +543,12 @@ test('adapter sync result never contains email, raw account identifiers or crede
     ]) {
       assert.equal(text.includes(forbidden), false, `result leaked ${forbidden}`);
     }
-    const snapDir = `${dir}\\snapshots`;
+    const snapDir = path.join(dir, 'snapshots');
     assert.equal(require('fs').existsSync(snapDir), true);
     const allFiles = [];
     const walk = (d) => {
       for (const e of require('fs').readdirSync(d, { withFileTypes: true })) {
-        const p = `${d}\\${e.name}`;
+        const p = path.join(d, e.name);
         if (e.isDirectory()) walk(p); else allFiles.push(p);
       }
     };

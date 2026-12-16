@@ -4130,6 +4130,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         }
         const action = typeof body?.action === "string" ? body.action : "";
         const scopeKey = typeof body?.workspaceScopeKey === "string" ? body.workspaceScopeKey.trim() : "";
+        const scopeKeyIsSafe = /^[A-Za-z0-9_-]{1,128}$/.test(scopeKey)
+          && !["__proto__", "constructor", "prototype"].includes(scopeKey);
         try {
           if (action === "enable") {
             officialAccountService.enable({ scheduleDelayMs: body?.sync === true ? 0 : undefined });
@@ -4164,7 +4166,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             return true;
           }
           if (action === "unbind") {
-            if (!scopeKey || scopeKey.length > 128) {
+            if (!scopeKeyIsSafe) {
               json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
               return true;
             }
@@ -4173,7 +4175,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             return true;
           }
           if (action === "rebind") {
-            if (!scopeKey || scopeKey.length > 128) {
+            if (!scopeKeyIsSafe) {
               json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
               return true;
             }
@@ -4182,7 +4184,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             return true;
           }
           if (action === "select") {
-            if (!scopeKey || scopeKey.length > 128) {
+            if (!scopeKeyIsSafe) {
               json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
               return true;
             }

@@ -146,9 +146,9 @@ test('B01: dead-PID and old-corrupt locks are reclaimed; fresh corrupt lock is n
     let ran = false;
     ledger._withLock(() => { ran = true; });
     assert.equal(ran, true);
-    assert.equal(fs.existsSync(ledger.lockFile), false);
+    assert.throws(() => fs.lstatSync(ledger.lockFile), { code: 'ENOENT' });
 
-    fs.writeFileSync(ledger.lockFile, '{partially-written', 'utf8');
+    fs.writeFileSync(ledger.lockFile, '{partially-written', { encoding: 'utf8', flag: 'wx' });
     assert.equal(ledger._isLockStale(), false, 'fresh corrupt/partial lock is not stolen');
     assert.throws(() => ledger._withLock(() => false), isLockTimeout);
     const old = new Date(Date.now() - 5000);
@@ -458,6 +458,25 @@ test('B02: multi-process readers and writers observe monotonic control state wit
     const finalState = new OfficialAccountLedger({ dataDir: dir }).loadState();
     assert.equal(Number.isInteger(finalState.control_revision), true);
     assert.equal(finalState.control_revision >= 30, true);
+  } finally {
+    rmTempDir(dir);
+  }
+});
+
+test('B02: unbind and rebind reject unsafe workspace scope keys without mutating controls', () => {
+  const dir = makeTempDir('tt-oai-b02-safe-scope-');
+  try {
+    const ledger = new OfficialAccountLedger({ dataDir: dir });
+    ledger.appendSnapshot(ledgerInput({ workspaceScopeKey: 'workspace_scope_safe_1' }));
+    for (const bad of ['__proto__', 'constructor', 'prototype', 'bad.key', 'bad/slash', 'a'.repeat(129)]) {
+      const unbound = ledger.unbindWorkspace(bad);
+      assert.equal(unbound.unbound, false);
+      assert.equal(unbound.reason, 'scope_invalid');
+      assert.equal(ledger.rebindWorkspace(bad), null);
+    }
+    assert.deepEqual(ledger.loadState().unbound_workspaces, {});
+    assert.equal(ledger.unbindWorkspace('workspace_scope_safe_1').unbound, true);
+    assert.equal(ledger.loadState().unbound_workspaces.workspace_scope_safe_1 !== undefined, true);
   } finally {
     rmTempDir(dir);
   }

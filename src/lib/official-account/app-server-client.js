@@ -277,7 +277,8 @@ class AppServerClient {
           rejectReq(err);
           fail(err);
         }, timeoutMs);
-        if (timer.unref) timer.unref();
+        // Keep the request/total timeout timers ref'ed while the read is in flight:
+        // an unresolved read must never let the event loop drain and abandon its promise.
         state.pending.set(id, { resolve: resolveReq, reject: rejectReq, timer, method });
         try {
           const msg = params === undefined ? { id, method } : { id, method, params };
@@ -303,7 +304,7 @@ class AppServerClient {
       state.totalTimer = setTimeout(() => {
         fail(new OfficialAccountError(ERROR_CATEGORIES.TIMEOUT, 'Operation exceeded total timeout'));
       }, this.totalTimeoutMs);
-      if (state.totalTimer.unref) state.totalTimer.unref();
+      // Ref'ed while the read is active; cleared in cleanup() on settle/failure.
 
       if (child.stdout && typeof child.stdout.on === 'function') {
         child.stdout.on('data', (chunk) => {

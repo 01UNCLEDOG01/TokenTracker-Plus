@@ -26,6 +26,16 @@ const CLOCK_SKEW_TOLERANCE_MS = 1000;
 const CROSS_DEVICE_CONSISTENCY = 'not_guaranteed_without_server_order';
 const LOCK_STALE_MS = 30 * 1000;
 const LOCK_WAIT_MS = 15 * 1000;
+// Scope keys are generated as 16-char hex hashes or test/legacy workspace_scope_* names.
+// Never allow arbitrary property names (including __proto__/constructor/prototype) to
+// reach an object-keyed control map.
+const SAFE_SCOPE_KEY_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const UNSAFE_SCOPE_KEYS = Object.freeze(['__proto__', 'constructor', 'prototype']);
+function isSafeScopeKey(value) {
+  return typeof value === 'string'
+    && SAFE_SCOPE_KEY_RE.test(value)
+    && !UNSAFE_SCOPE_KEYS.includes(value);
+}
 const LOWER_IS_DOWNWARD_SUMMARY_FIELDS = Object.freeze([
   'lifetimeTokens',
   'peakDailyTokens',
@@ -1456,9 +1466,14 @@ class OfficialAccountLedger {
       if (!scopeKey) {
         return { unbound: false, workspaceScopeKey: null, snapshotsRetained: true, reason: 'scope_required' };
       }
+      if (!isSafeScopeKey(scopeKey)) {
+        return { unbound: false, workspaceScopeKey: null, snapshotsRetained: true, reason: 'scope_invalid' };
+      }
       const now = nowIso(options.now || this.now());
       const state = this.loadState();
-      state.unbound_workspaces = { ...(state.unbound_workspaces || {}), [scopeKey]: now };
+      const unboundEntries = Object.entries(state.unbound_workspaces || {}).filter(([key]) => key !== scopeKey);
+      unboundEntries.push([scopeKey, now]);
+      state.unbound_workspaces = Object.fromEntries(unboundEntries);
       if (state.active_workspace_scope_key === scopeKey) state.active_workspace_scope_key = null;
       this.saveState(state);
       const head = this._readHeadUnlocked(scopeKey);
@@ -1479,12 +1494,12 @@ class OfficialAccountLedger {
 
   rebindWorkspace(scopeKey, options = {}) {
     return this._withLock(() => {
-      if (!scopeKey) return null;
+      if (!scopeKey || !isSafeScopeKey(scopeKey)) return null;
       const state = this.loadState();
       if (state.unbound_workspaces && Object.prototype.hasOwnProperty.call(state.unbound_workspaces, scopeKey)) {
-        const next = { ...state.unbound_workspaces };
-        delete next[scopeKey];
-        state.unbound_workspaces = next;
+        state.unbound_workspaces = Object.fromEntries(
+          Object.entries(state.unbound_workspaces).filter(([key]) => key !== scopeKey)
+        );
         this.saveState(state);
       }
       const head = this._readHeadUnlocked(scopeKey);
