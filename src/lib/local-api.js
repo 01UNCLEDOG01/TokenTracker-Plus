@@ -57,6 +57,13 @@ const {
   queueRowFoldKey,
 } = require("./local-api/helpers");
 const { handleMachineId, handleProviderStatus } = require("./local-api/routes");
+const { handleLocalLeaderboard } = require("./local-api/leaderboard");
+const { handleDaily, handleHourly, handleMonthly } = require("./local-api/trends");
+const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
+const { handleSessionInsights } = require("./local-api/sessions");
+const { handleSkillQuery } = require("./local-api/skills");
+const { sendPetCatalog, sendPetPreferences } = require("./local-api/pets");
+const { handleGithubStars, sendQueueRevision, sendTelemetryPreference } = require("./local-api/diagnostics");
 
 const instanceFetchFor = (baseUrl) => (url, init) => instanceFetch(url, init, { baseUrl });
 
@@ -3699,22 +3706,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // page (with a 5-minute cache and 6s timeout in provider-status.js) and we
     // return a Statuspage.io-shaped payload the existing dashboard parser reads.
     if (p === "/api/github-stars") {
-      // Star count for the dashboard pill, proxied through the local server:
-      // optional local token (github-stars.js) + one shared cache, so the
-      // webviews never burn the anonymous api.github.com budget themselves.
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
-      try {
-        const { fetchGithubStarsServer } = require("./github-stars");
-        const info = await fetchGithubStarsServer();
-        json(res, info || { stars: null, fetchedAt: null, source: "unavailable" });
-      } catch (error) {
-        json(res, { error: `GitHub star fetch error: ${error?.message || error}` }, 502);
-      }
-      return true;
+      return handleGithubStars({ req, res, json });
     }
     if (p === "/api/deepseek-status") {
       return handleProviderStatus({ req, res, provider: "deepseek", label: "DeepSeek", json, fetchProviderServiceStatus });
@@ -3821,18 +3813,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         json(res, { error: "Unauthorized" }, 401);
         return true;
       }
-      let stat;
-      try { stat = fs.statSync(qp); }
-      catch {
-        json(res, { revision: "" });
-        return true;
-      }
-      json(res, {
-        revision: `${stat.mtimeMs}:${stat.size}:${readAccountUploadState()}`,
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
-      });
-      return true;
+      return sendQueueRevision({ res, json, qp, readAccountUploadState });
     }
 
     // --- local Codex-compatible pet assets and package import ---
@@ -4873,13 +4854,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- usage-daily ---
     if (p === "/functions/tokentracker-usage-daily") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const daily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
-      json(res, { from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily });
-      return true;
+      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay });
     }
 
     // --- outcomes (opt-in quality-per-dollar / Effective Tokens; sidecar) ---
@@ -4924,33 +4899,16 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- metadata-only Claude/Codex session efficiency ---
     if (p === "/functions/tokentracker-session-insights") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const refresh = ["1", "true"].includes(url.searchParams.get("refresh"));
-      try {
-        const { buildSessionAnalytics, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
-        // Streamed during the warm-up window — see readSessionSidecarRows().
-        const sessions = sessionsWarmupInFlight()
-          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
-          : await buildSessionAnalytics({ force: refresh });
-        applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
-        for (const session of sessions) applyWallClockSpeed(session);
-        const wantsCsv = url.searchParams.get("format") === "csv";
-        const includeSessions = wantsCsv || ["1", "true"].includes(url.searchParams.get("include_sessions"));
-        const result = summarizeSessions(sessions, { from, to, includeSessions, ...getTimeZoneContext(url) });
-        if (wantsCsv) {
-          const content = sessionsToCsv(result.sessions);
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/csv; charset=utf-8");
-          res.setHeader("Content-Disposition", "attachment; filename=tokentracker-sessions.csv");
-          res.end(content);
-          return true;
-        }
-        json(res, { from, to, ...result });
-      } catch (error) {
-        json(res, { available: false, error: error?.message || "Session analytics failed" }, 500);
-      }
-      return true;
+      return handleSessionInsights({
+          url,
+          res,
+          json,
+          qp,
+          sessionsWarmupInFlight,
+          readSessionSidecarRows,
+          loadSessionQueueRows,
+          getTimeZoneContext,
+        });
     }
 
     // --- metadata-only session browser (LOCAL ONLY) ---
@@ -5429,28 +5387,17 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- project-usage-summary ---
     if (p === "/functions/tokentracker-project-usage-summary") {
-      // Use the per-project bucket log that rollout.js emits — it already
-      // carries the actual tokens attributed to each (project_key, source,
-      // hour_start). Falling back to "session-file count × total tokens"
-      // (the old behavior) produced pure fiction: every short-and-hot
-      // project got the same weight as every long-and-cold one.
-      const limitParam = Number(url.searchParams.get("limit"));
-      const limit = Number.isFinite(limitParam) && limitParam > 0
-        ? Math.min(Math.floor(limitParam), PROJECT_USAGE_MAX_ENTRIES)
-        : PROJECT_USAGE_MAX_ENTRIES;
-      const { timeZoneContext, from, to, projectRows } =
-        await readProjectUsageContext(qp, url);
-      // The 707MB project queue makes this the heaviest single request in the
-      // dashboard's fan-out (measured 3.6s all-time). Memoized per (queue
-      // generation, params) — see the read-memo note near AGGREGATION_BATCH_ROWS.
-      const entries = await projectSummaryReadMemo(
-        projectRows,
-        `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${limit}`,
-        () => computeProjectUsageEntries({ projectRows, timeZoneContext, from, to, limit, qp }),
-      );
-
-      json(res, { generated_at: new Date().toISOString(), entries });
-      return true;
+      return handleProjectSummary({
+          url,
+          res,
+          json,
+          qp,
+          PROJECT_USAGE_MAX_ENTRIES,
+          readProjectUsageContext,
+          projectSummaryReadMemo,
+          timeZoneContextKey,
+          computeProjectUsageEntries,
+        });
     }
 
     // --- project-usage-detail ---
@@ -5458,94 +5405,16 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // per-source breakdown, and aggregate stats. Everything comes from the
     // local project bucket log — no external requests, no git access.
     if (p === "/functions/tokentracker-project-usage-detail") {
-      const projectKey = url.searchParams.get("project_key") || "";
-      if (!projectKey) {
-        json(res, { error: "missing_project_key" }, 400);
-        return true;
-      }
-      const { from, to, timeZoneContext, dayInRange, projectRows } =
-        await readProjectUsageContext(qp, url);
-
-      const emptyMeasures = () => ({
-        total_tokens: 0,
-        billable_total_tokens: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        cached_input_tokens: 0,
-        cache_creation_input_tokens: 0,
-        reasoning_output_tokens: 0,
-        conversation_count: 0,
-      });
-      const addMeasures = (acc, row) => {
-        acc.total_tokens += Number(row.total_tokens || 0);
-        acc.billable_total_tokens += Number(
-          row.billable_total_tokens ?? row.total_tokens ?? 0,
-        );
-        acc.input_tokens += Number(row.input_tokens || 0);
-        acc.output_tokens += Number(row.output_tokens || 0);
-        acc.cached_input_tokens += Number(row.cached_input_tokens || 0);
-        acc.cache_creation_input_tokens += Number(row.cache_creation_input_tokens || 0);
-        acc.reasoning_output_tokens += Number(row.reasoning_output_tokens || 0);
-        acc.conversation_count += Number(row.conversation_count || 0);
-      };
-
-      let projectRef = "";
-      const totals = emptyMeasures();
-      const byDay = new Map();
-      const bySource = new Map();
-      let rangeTotalTokens = 0;
-      let processed = 0;
-      for (const row of projectRows) {
-        if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-        const day = rowDayKey(row, timeZoneContext);
-        if (!dayInRange(day)) continue;
-        rangeTotalTokens += Number(row.total_tokens || 0);
-        if (row.project_key !== projectKey) continue;
-        if (!projectRef && row.project_ref) projectRef = row.project_ref;
-        addMeasures(totals, row);
-
-        const src = row.source || "unknown";
-        if (day) {
-          // `models` keyed by source (project rows carry no model column) —
-          // it feeds TrendMonitor's stacked-segment slot so the modal chart
-          // colors by provider exactly like the dashboard's Usage Trend.
-          if (!byDay.has(day)) byDay.set(day, { day, ...emptyMeasures(), models: {} });
-          const dayAgg = byDay.get(day);
-          addMeasures(dayAgg, row);
-          dayAgg.models[src] = (dayAgg.models[src] || 0) + Number(row.total_tokens || 0);
-        }
-
-        if (!bySource.has(src)) {
-          bySource.set(src, {
-            source: src,
-            total_tokens: 0,
-            conversation_count: 0,
-            dayKeys: new Set(),
-          });
-        }
-        const srcAgg = bySource.get(src);
-        srcAgg.total_tokens += Number(row.total_tokens || 0);
-        srcAgg.conversation_count += Number(row.conversation_count || 0);
-        if (day) srcAgg.dayKeys.add(day);
-      }
-
-      json(res, {
-        generated_at: new Date().toISOString(),
-        from,
-        to,
-        project_key: projectKey,
-        project_ref: projectRef,
-        totals,
-        days_active: byDay.size,
-        // All-project total over the same range so the client can render
-        // "share of everything you tracked" without a second request.
-        range_total_tokens: rangeTotalTokens,
-        daily: Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day)),
-        sources: Array.from(bySource.values())
-          .sort((a, b) => b.total_tokens - a.total_tokens)
-          .map(({ dayKeys, ...src }) => ({ ...src, days_active: dayKeys.size })),
-      });
-      return true;
+      return handleProjectDetail({
+          url,
+          res,
+          json,
+          qp,
+          readProjectUsageContext,
+          AGGREGATION_BATCH_ROWS,
+          yieldToRequests,
+          rowDayKey,
+        });
     }
 
     // --- user-status (stub) ---
@@ -5751,15 +5620,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // DO_NOT_TRACK / config.json `"telemetry": false` turn off dashboard
     // analytics together with the daily heartbeat (src/lib/telemetry.js).
     if (p === "/functions/tokentracker-telemetry-pref") {
-      const { isTelemetryDisabled } = require("./telemetry");
-      let config = {};
-      try {
-        config = JSON.parse(fs.readFileSync(path.join(path.dirname(qp), "config.json"), "utf8")) || {};
-      } catch {
-        config = {};
-      }
-      json(res, { disabled: isTelemetryDisabled({ env: process.env, config }) });
-      return true;
+      return sendTelemetryPreference({ res, json, qp });
     }
 
     // --- machine-id (stable per-machine device identity for cloud sync) ---
@@ -5772,50 +5633,23 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- usage-hourly (stub for day-view) ---
     if (p === "/functions/tokentracker-usage-hourly") {
-      const day = url.searchParams.get("day") || new Date().toISOString().slice(0, 10);
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const data = await aggregateHourlyByDay(rows, day, timeZoneContext);
-      json(res, { day, scope, excluded_sources: excludedSources, data });
-      return true;
+      return handleHourly({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateHourlyByDay });
     }
 
     // --- usage-monthly (stub for trend view) ---
     if (p === "/functions/tokentracker-usage-monthly") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const byMonth = new Map();
-      let processed = 0;
-      for (const row of rows) {
-        if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-        if (!row.hour_start) continue;
-        const day = rowDayKey(row, timeZoneContext);
-        if (!day || day < from || day > to) continue;
-        const month = day.slice(0, 7);
-        if (!byMonth.has(month))
-          byMonth.set(month, { month, total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: 0 });
-        const monthAcc = byMonth.get(month);
-        monthAcc.total_cost_usd = (monthAcc.total_cost_usd || 0) + foldTraeRowCost(row, computeRowCost(row));
-        const a = byMonth.get(month);
-        a.total_tokens += row.total_tokens || 0;
-        a.billable_total_tokens += row.billable_total_tokens ?? row.total_tokens ?? 0;
-        a.input_tokens += row.input_tokens || 0;
-        a.output_tokens += row.output_tokens || 0;
-        a.cached_input_tokens += row.cached_input_tokens || 0;
-        a.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
-        a.reasoning_output_tokens += row.reasoning_output_tokens || 0;
-        a.conversation_count += row.conversation_count || 0;
-
-        if (!a.models) {
-          a.models = {};
-        }
-        const model = row.model || "unknown";
-        a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
-      }
-      json(res, { from, to, scope, excluded_sources: excludedSources, data: Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month)) });
-      return true;
+      return handleMonthly({
+          url,
+          res,
+          json,
+          getTimeZoneContext,
+          scopedRowsForUrl,
+          AGGREGATION_BATCH_ROWS,
+          yieldToRequests,
+          rowDayKey,
+          foldTraeRowCost,
+          computeRowCost,
+        });
     }
 
     // --- Codex-compatible pet manager ---
@@ -5824,16 +5658,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const pets = require("./pet-packages");
       try {
         if (method === "GET") {
-          if (url.searchParams.get("scope") === "codex") {
-            const importable = pets.listCodexImportablePets();
-            json(res, { importable, codexDetected: importable.length > 0 });
-            return true;
-          }
-          json(res, {
-            pets: pets.listInstalledPets(),
-            hiddenBuiltinIds: pets.readHiddenBuiltinIds(),
-          });
-          return true;
+          return sendPetCatalog({ url, res, json, pets });
         }
         if (method === "POST") {
           if (!isAuthorizedLocalMutation(req)) {
@@ -5869,119 +5694,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const skills = require("./skills-manager");
       try {
         if (method === "GET") {
-          const mode = url.searchParams.get("mode") || "installed";
-          if (mode === "installed") {
-            json(res, { targets: skills.targetList(), skills: skills.listInstalledSkills() });
-            return true;
-          }
-          if (mode === "repos") {
-            json(res, { repos: skills.listRepos() });
-            return true;
-          }
-          if (mode === "discover") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.discoverSkills({ force }));
-            return true;
-          }
-          if (mode === "search") {
-            const data = await skills.searchSkillsSh(
-              url.searchParams.get("q") || "",
-              Number(url.searchParams.get("limit") || 20),
-              Number(url.searchParams.get("offset") || 0),
-            );
-            json(res, data);
-            return true;
-          }
-          if (mode === "popular") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.fetchPopularSkillsSh({ force }));
-            return true;
-          }
-          if (mode === "updates") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.checkUpdates({ force }));
-            return true;
-          }
-          if (mode === "activity") {
-            const limit = Number(url.searchParams.get("limit") || 50);
-            json(res, { activity: skills.readActivity(limit) });
-            return true;
-          }
-          if (mode === "skill_usage") {
-            const force = url.searchParams.get("force") === "1";
-            const usage = await require("./skill-usage").scanSkillUsage({ force });
-            await ensurePricingLoaded();
-            // Join raw per-skill aggregates against installed skills so we can
-            // separate user-installed skills (where "dead weight" = unused) from
-            // Claude Code built-in tools (bash/agent/…), which dominate the logs
-            // and are NOT uninstallable. Cost is priced per-model (source=claude).
-            const installed = skills.listInstalledSkills();
-            const skillDirectoryLeaf = (value) =>
-              String(value || "").replace(/\\/g, "/").split("/").filter(Boolean).pop()?.trim().toLowerCase() || "";
-            const leafCounts = new Map();
-            for (const s of installed) {
-              const leaf = skillDirectoryLeaf(s.directory);
-              if (leaf) leafCounts.set(leaf, (leafCounts.get(leaf) || 0) + 1);
-            }
-            const installedByDirectory = new Map();
-            const installedByLeaf = new Map();
-            const nameCounts = new Map();
-            const installedByName = new Map();
-            for (const s of installed) {
-              const dir = String(s.directory || "").trim().toLowerCase();
-              if (dir) installedByDirectory.set(dir, s);
-              const leaf = skillDirectoryLeaf(s.directory);
-              if (leaf && leafCounts.get(leaf) === 1) installedByLeaf.set(leaf, s);
-              const name = String(s.name || "").trim().toLowerCase();
-              if (name) {
-                nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
-                if (!installedByName.has(name)) installedByName.set(name, s);
-              }
-            }
-            const findInstalledSkill = (value) => {
-              const norm = String(value || "").trim().toLowerCase();
-              if (!norm) return null;
-              if (installedByDirectory.has(norm)) return installedByDirectory.get(norm);
-              if (installedByLeaf.has(norm)) return installedByLeaf.get(norm);
-              if (nameCounts.get(norm) === 1) return installedByName.get(norm);
-              if (leafCounts.get(norm) > 1) return null;
-              return null;
-            };
-            const usedSkillIds = new Set();
-            const priced = usage.skills.map((entry) => {
-              let cost = 0;
-              for (const [model, tokens] of Object.entries(entry.models || {})) {
-                cost += computeRowCost({ ...tokens, model, source: "claude" });
-              }
-              const match = findInstalledSkill(entry.skill);
-              if (match?.id) usedSkillIds.add(match.id);
-              return {
-                skill: entry.skill,
-                invocations: entry.invocations,
-                lastUsedAt: entry.lastUsedAt,
-                tokens: entry.tokens,
-                cost,
-                installed: Boolean(match),
-                skillId: match?.id || null,
-                directory: match?.directory || null,
-              };
-            });
-            // Installed skills with zero invocations = dead-weight candidates.
-            const unusedInstalled = installed
-              .filter((s) => !s.readOnly && !usedSkillIds.has(s.id))
-              .map((s) => ({ skillId: s.id, directory: s.directory, name: s.name }));
-            json(res, {
-              generatedAt: usage.generatedAt,
-              scannedFiles: usage.scannedFiles,
-              totalInvocations: usage.totalInvocations,
-              cached: usage.cached,
-              skills: priced,
-              unusedInstalled,
-            });
-            return true;
-          }
-          json(res, { error: "Unknown skills mode" }, 400);
-          return true;
+          return await handleSkillQuery({ url, res, json, skills, ensurePricingLoaded, computeRowCost });
         }
 
         if (method === "POST") {
@@ -6538,17 +6251,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- leaderboard (local history) ---
     if (p === "/functions/tokentracker-leaderboard") {
-      await ensurePricingLoaded();
-      const { rows } = await scopedRowsForUrl(url);
-      const { projectRows } = await readProjectUsageContext(qp, url);
-      json(res, computeLocalLeaderboard(rows, projectRows, {
-        period: url.searchParams.get("period") || "week",
-        nowMs: Date.now(),
-        displayName: getSystemDeviceName(),
-        machineId: getOrCreateMachineId(qp),
-        timeZoneContext: getTimeZoneContext(url),
-      }));
-      return true;
+      return handleLocalLeaderboard({
+          url,
+          res,
+          json,
+          qp,
+          ensurePricingLoaded,
+          scopedRowsForUrl,
+          readProjectUsageContext,
+          computeLocalLeaderboard,
+          getSystemDeviceName,
+          getOrCreateMachineId,
+          getTimeZoneContext,
+        });
     }
 
     // --- global model leaderboard (Artificial Analysis page, cached locally) ---
@@ -6624,21 +6339,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         }
         return true;
       }
-      // Missing file = the user never picked anything (pet falls back to its
-      // default rows). An existing file with an empty array = the user
-      // unchecked everything — that must read back as [] so the pet drops the
-      // stale rows instead of keeping them forever.
-      let limitRows = null;
-      let prefsExists = false;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
-        prefsExists = true;
-        if (Array.isArray(parsed?.limitRows)) limitRows = parsed.limitRows;
-      } catch {
-        // Never written yet (or mid-rename, which the atomic write prevents).
-      }
-      json(res, { limitRows: prefsExists && limitRows === null ? [] : limitRows });
-      return true;
+      return sendPetPreferences({ res, json, prefsFile });
     }
 
     // --- TeleAgent routed-model pricing override ---

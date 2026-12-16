@@ -16,7 +16,7 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const BASELINE_SHA = "d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e";
 const REQUIRE_BASELINE = process.env.TOKENTRACKER_E3D_REQUIRE_BASELINE === "1";
 const current = require(path.join(REPO_ROOT, "src/lib/local-api.js"));
-const stats = { mode: "uninitialized", contract: 0, dualRun: 0, scenarios: 10 };
+const stats = { mode: "uninitialized", contract: 0, dualRun: 0, scenarios: 25 };
 let cachedBaseline = undefined;
 
 function loadBaseline() {
@@ -55,7 +55,7 @@ function normalize(value, home) {
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g, "<ISO>"));
 }
 
-async function call(handler, method, route, { body = null, token = null, crossSite = false } = {}) {
+async function call(handler, method, route, { body = null, token = null, crossSite = false, csv = false } = {}) {
   const stream = Readable.from(body == null ? [] : [Buffer.from(JSON.stringify(body), "utf8")]);
   const req = Object.assign(stream, {
     method,
@@ -67,19 +67,20 @@ async function call(handler, method, route, { body = null, token = null, crossSi
     },
   });
   const chunks = [];
+  const headers = {};
   const res = {
     statusCode: 200,
-    setHeader() {},
+    setHeader(key, value) { headers[key.toLowerCase()] = value; },
     writeHead(statusCode) { this.statusCode = statusCode; },
     end(push) { if (push) chunks.push(push); },
   };
   await handler(req, res, new URL(`http://localhost${route}`));
   const raw = chunks.join("");
+  if (csv) return { status: res.statusCode, headers, body: raw };
   return { status: res.statusCode, body: raw ? JSON.parse(raw) : null };
 }
 
-async function run(mod, scenario) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-"));
+async function run(mod, scenario, home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-")), root = REPO_ROOT) {
   const trackerDir = path.join(home, ".tokentracker", "tracker");
   fs.mkdirSync(trackerDir, { recursive: true });
   fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({ machineId: "fixed-machine-id", installedAt: "2026-01-01T00:00:00.000Z" }));
@@ -89,11 +90,13 @@ async function run(mod, scenario) {
   process.env.USERPROFILE = home;
   try {
     const handler = mod.createLocalApiHandler({ queuePath: path.join(trackerDir, "queue.jsonl") });
-    const out = await scenario(handler, trackerDir, home);
+    const out = await scenario(handler, trackerDir, home, mod, root);
     return normalize(out, home);
   } finally {
-    process.env.HOME = realHome;
-    process.env.USERPROFILE = realProfile;
+    if (realHome === undefined) delete process.env.HOME;
+    else process.env.HOME = realHome;
+    if (realProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = realProfile;
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
@@ -110,11 +113,13 @@ function freshModule(root) {
 
 async function parityFresh(t, name, scenario) {
   const currentMod = freshModule(REPO_ROOT);
-  const currentOut = await run(currentMod, scenario);
+  // Recreate an empty fixture at the identical path for absolute skill target comparisons.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-"));
+  const currentOut = await run(currentMod, scenario, home);
   const baseline = loadBaseline();
   if (baseline.mod) {
     const baselineMod = freshModule(baseline.snapDir);
-    const baselineOut = await run(baselineMod, scenario);
+    const baselineOut = await run(baselineMod, scenario, home, baseline.snapDir);
     assert.deepStrictEqual(currentOut, baselineOut, `${name}: current output must equal frozen baseline`);
     stats.dualRun++;
   }
@@ -132,7 +137,7 @@ async function parity(t, name, scenario) {
   const currentOut = await run(current, scenario);
   const baseline = loadBaseline();
   if (baseline.mod) {
-    const baselineOut = await run(baseline.mod, scenario);
+    const baselineOut = await run(baseline.mod, scenario, undefined, baseline.snapDir);
     assert.deepStrictEqual(currentOut, baselineOut, `${name}: current output must equal frozen baseline`);
     stats.dualRun++;
   }
@@ -153,13 +158,13 @@ test("E3-D export surface preserved", () => {
 });
 
 test("E3-D helper contracts: queue folding and device name", async (t) => {
-  const out = await parity(t, "helpers", async () => ({
-    legacyCodex: current.normalizeQueueRow({ source: "codex", input_tokens: 1200, cached_input_tokens: 400, output_tokens: 300, total_tokens: 1500, billable_total_tokens: 1100 }),
-    cursorHealing: current.normalizeQueueRow({ source: "cursor", input_tokens: 10, total_tokens: 100, billable_total_tokens: 0 }),
-    supersede: current.resolveQueueRow({ source: "antigravity", total_tokens: 50 }, { source: "antigravity", total_tokens: 0 }),
-    foldKey: current.queueRowFoldKey({ source: "codex", model: "gpt", hour_start: "2026-01-01T00:00:00Z" }),
-    skipKey: current.queueRowFoldKey({ kind: "account_session_state", source: "codex" }),
-    deviceName: current.getSystemDeviceName(),
+  const out = await parity(t, "helpers", async (_handler, _dir, _home, mod) => ({
+    legacyCodex: mod.normalizeQueueRow({ source: "codex", input_tokens: 1200, cached_input_tokens: 400, output_tokens: 300, total_tokens: 1500, billable_total_tokens: 1100 }),
+    cursorHealing: mod.normalizeQueueRow({ source: "cursor", input_tokens: 10, total_tokens: 100, billable_total_tokens: 0 }),
+    supersede: mod.resolveQueueRow({ source: "antigravity", total_tokens: 50 }, { source: "antigravity", total_tokens: 0 }),
+    foldKey: mod.queueRowFoldKey({ source: "codex", model: "gpt", hour_start: "2026-01-01T00:00:00Z" }),
+    skipKey: mod.queueRowFoldKey({ kind: "account_session_state", source: "codex" }),
+    deviceName: mod.getSystemDeviceName(),
   }));
   assert.equal(out.legacyCodex.input_tokens, 800);
   assert.equal(out.cursorHealing.billable_total_tokens, 100);
@@ -247,9 +252,215 @@ test("E3-D request parity: migrated provider status routes success/unconfigured/
   assert.deepEqual(deepseekMalformed, { status: 502, body: { error: "DeepSeek status unavailable" } });
 });
 
+const fn = (name) => "/functions/tokentracker-" + name;
+
+test("E3-D stars: offline, recovery, HEAD cache and method", async (t) => {
+  const out = await parityFresh(t, "stars", async (handler) => {
+    let calls = 0;
+    const now = Date.now;
+    Date.now = () => 1780000000000;
+    try {
+      return await withFetch(async () => {
+        if (++calls === 1) throw new Error("offline");
+        return { ok: true, json: async () => ({ stargazers_count: 42 }) };
+      }, async () => ({
+        post: await call(handler, "POST", "/api/github-stars"),
+        offline: await call(handler, "GET", "/api/github-stars"),
+        ok: await call(handler, "GET", "/api/github-stars"),
+        head: await call(handler, "HEAD", "/api/github-stars"),
+        calls,
+      }));
+    } finally { Date.now = now; }
+  });
+  assert.equal(out.post.status, 405);
+  assert.equal(out.offline.body.stars, null);
+  assert.equal(out.ok.body.stars, 42);
+  assert.equal(out.head.body.cached, true);
+  assert.equal(out.calls, 2);
+});
+
+test("E3-D queue revision: guard order and file changes", async (t) => {
+  const out = await parityFresh(t, "revision", async (handler, dir) => {
+    const route = "/api/queue-revision";
+    const { token } = (await call(handler, "GET", "/api/local-auth")).body;
+    const get = () => call(handler, "GET", route, { token });
+    const missing = await get();
+    const file = path.join(dir, "queue.jsonl");
+    fs.writeFileSync(file, "{}\n");
+    fs.utimesSync(file, 1700000000, 1700000000);
+    return {
+      missing, present: await get(),
+      denied: await call(handler, "GET", route),
+      foreign: await call(handler, "GET", route, { token, crossSite: true }),
+      wrong: await call(handler, "POST", route, { crossSite: true }),
+    };
+  });
+  assert.equal(out.missing.body.revision, "");
+  assert.match(out.present.body.revision, /^1700000000000:3:/);
+  assert.deepEqual([out.denied.status, out.foreign.status, out.wrong.status], [401, 401, 405]);
+});
+
+test("E3-D telemetry reads configuration afresh", async (t) => {
+  const out = await parityFresh(t, "telemetry", async (handler, dir) => {
+    const file = path.join(dir, "config.json");
+    fs.writeFileSync(file, "{");
+    const malformed = await call(handler, "GET", fn("telemetry-pref"));
+    fs.writeFileSync(file, '{"telemetry":false}');
+    return { malformed, disabled: await call(handler, "GET", fn("telemetry-pref")),
+      method: await call(handler, "POST", fn("telemetry-pref"), { crossSite: true }),
+      file: fs.readFileSync(file, "utf8") };
+  });
+  assert.equal(out.malformed.status, 200);
+  assert.equal(out.disabled.body.disabled, true);
+  assert.equal(out.file, '{"telemetry":false}');
+});
+
+test("E3-D catalog reads and mutation boundaries", async (t) => {
+  for (const name of ["pets", "skills"]) {
+    const out = await parityFresh(t, name, async (handler, dir) => {
+      const { token } = (await call(handler, "GET", "/api/local-auth")).body;
+      const route = fn(name);
+      const body = { action: "unknown" };
+      return {
+        list: await call(handler, "GET", route),
+        other: await call(handler, "GET", route + (name === "pets" ? "?scope=codex" : "?mode=unknown")),
+        method: await call(handler, "PUT", route),
+        denied: await call(handler, "POST", route, { token, body, crossSite: true }),
+        invalid: await call(handler, "POST", route, { token, body }),
+        files: fs.readdirSync(dir).sort(),
+      };
+    });
+    assert.equal(out.list.status, 200);
+    assert.equal(out.other.status, name === "pets" ? 200 : 400);
+    assert.deepEqual([out.method.status, out.denied.status, out.invalid.status], [405, 401, 400]);
+  }
+});
+
+const range = "from=2026-01-01&to=2026-01-31&day=2026-01-02&tz=UTC";
+function seedUsage(dir) {
+  const rows = [12, 30, 99].map((total_tokens, i) => ({
+    source: "claude", model: "claude-sonnet-4", project_key: i ? "b" : "a",
+    project_ref: i ? "b" : "a", hour_start: ["2026-01-02", "2026-01-03", "2026-02-02"][i] + "T12:00:00.000Z",
+    input_tokens: total_tokens, total_tokens, billable_total_tokens: total_tokens, conversation_count: 1,
+  }));
+  for (const file of ["queue.jsonl", "project.queue.jsonl"]) {
+    fs.writeFileSync(path.join(dir, file), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  }
+}
+
+test("E3-D trend windows, projects and local board", async (t) => {
+  for (const name of ["usage-daily", "usage-hourly", "usage-monthly", "project-usage-summary", "project-usage-detail", "leaderboard"]) {
+    const out = await parityFresh(t, name, async (handler, dir) => {
+      seedUsage(dir);
+      const route = fn(name) + "?" + range + "&limit=1&project_key=b&period=all";
+      const get = () => call(handler, "GET", route);
+      const pair = await Promise.all([get(), get()]);
+      assert.deepEqual(normalize(pair[0], dir), normalize(pair[1], dir));
+      return { first: pair[0], invalid: await call(handler, "GET", fn(name) + "?limit=bad&day=bad&from=z&to=a") };
+    });
+    assert.equal(out.first.status, 200);
+    const body = out.first.body;
+    if (name.startsWith("usage-")) {
+      assert.equal(body.data.reduce((sum, r) => sum + r.total_tokens, 0), name === "usage-hourly" ? 12 : 42);
+    }
+    if (name === "project-usage-detail") {
+      assert.equal(out.invalid.status, 400);
+      assert.equal(body.totals.total_tokens, 30);
+      assert.equal(body.range_total_tokens, 42);
+    }
+    if (name === "project-usage-summary") assert.equal(body.entries.length, 1);
+  }
+});
+
+test("E3-D quota and cloud mutations reject unauthenticated requests before writes", async (t) => {
+  const out = await parityFresh(t, "denials", async (handler, dir) => {
+    const config = path.join(dir, "config.json");
+    const before = fs.readFileSync(config, "utf8");
+    const replies = [];
+    for (const name of ["usage-limits?refresh=1", "cloud-session", "cloud-usage-reset", "cloud-sync-pref", "pet-prefs"]) {
+      replies.push(await call(handler, name.startsWith("usage") ? "GET" : "POST", fn(name), { body: {} }));
+    }
+    assert.equal(fs.readFileSync(config, "utf8"), before);
+    return { replies, files: fs.readdirSync(dir).sort() };
+  });
+  assert.deepEqual(out.replies.map((r) => r.status), [401, 401, 401, 401, 401]);
+});
+
+test("E3-D session insights: JSON, CSV and scanner failure", async (t) => {
+  const out = await parityFresh(t, "session insights", async (handler, dir, home, mod, root) => {
+    const analytics = require(path.join(root, "src/lib/session-analytics"));
+    const original = analytics.buildSessionAnalytics;
+    const flags = [];
+    try {
+      analytics.buildSessionAnalytics = async ({ force }) => {
+        flags.push(force);
+        if (force) throw new Error("fixture unavailable");
+        return [];
+      };
+      const route = fn("session-insights") + "?" + range;
+      return {
+        json: await call(handler, "GET", route + "&include_sessions=1"),
+        csv: await call(handler, "GET", route + "&format=csv", { csv: true }),
+        error: await call(handler, "GET", route + "&refresh=true"),
+        flags,
+      };
+    } finally { analytics.buildSessionAnalytics = original; }
+  });
+  assert.deepEqual(out.flags, [false, false, true]);
+  assert.equal(out.json.status, 200);
+  assert.match(out.csv.headers["content-type"], /text\/csv/);
+  assert.equal(out.error.status, 500);
+});
+
+test("E3-D skills pagination and rejected upstream search", async (t) => {
+  const out = await parityFresh(t, "skill search", async (handler, dir, home, mod, root) => {
+    const skills = require(path.join(root, "src/lib/skills-manager"));
+    const original = skills.searchSkillsSh;
+    try {
+      skills.searchSkillsSh = async (query, limit, offset) => {
+        if (!query) throw new Error("fixture search unavailable");
+        return { query, limit, offset };
+      };
+      const route = fn("skills") + "?mode=search";
+      return {
+        failure: await call(handler, "GET", route),
+        page: await call(handler, "GET", route + "&q=git&limit=5&offset=10"),
+      };
+    } finally { skills.searchSkillsSh = original; }
+  });
+  assert.equal(out.failure.status, 500);
+  assert.deepEqual(out.page.body, { query: "git", limit: 5, offset: 10 });
+});
+
+test("E3-D loopback HTTP dashboard fan-out", async (t) => {
+  const http = require("node:http");
+  const out = await parityFresh(t, "loopback", async (handler, dir) => {
+    seedUsage(dir);
+    const server = http.createServer((req, res) => {
+      handler(req, res, new URL(req.url, "http://localhost")).catch((error) => res.destroy(error));
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const base = "http://127.0.0.1:" + server.address().port;
+      return await Promise.all([
+        "machine-id", "pet-prefs", "skills?mode=activity", "pets",
+        "usage-daily?" + range, "project-usage-detail", "telemetry-pref",
+      ].map(async (name) => {
+        const response = await fetch(base + fn(name), { headers: { connection: "close" } });
+        return { status: response.status, type: response.headers.get("content-type"), body: await response.json() };
+      }));
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+  });
+  assert.deepEqual(out.map((r) => r.status), [200, 200, 200, 200, 200, 400, 200]);
+  for (const response of out) assert.match(response.type, /application\/json/);
+});
+
 test("E3-D parity accounting", (t) => {
   const baseline = loadBaseline();
   t.diagnostic(`mode=${baseline.mode} contract=${stats.contract}/${stats.scenarios} dualRunBaseline=${stats.dualRun}/${stats.scenarios}`);
-  assert.equal(stats.contract, 10);
-  if (REQUIRE_BASELINE || baseline.mod) assert.equal(stats.dualRun, 10);
+  assert.equal(stats.contract, stats.scenarios);
+  if (REQUIRE_BASELINE || baseline.mod) assert.equal(stats.dualRun, stats.scenarios);
 });
