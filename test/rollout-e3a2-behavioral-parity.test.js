@@ -956,8 +956,62 @@ test("E3-A.2 Batch13: OpenClaw transcript event accounting + idempotency", async
   assert.ok(row.total_tokens > 0);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 14a scenarios (Claude + Gemini)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch14a: Claude transcript reasoning split + idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const file = path.join(dir, "session-0.jsonl");
+    const queuePath = path.join(dir, "queue.jsonl");
+    fs.writeFileSync(file, JSON.stringify({
+      type: "assistant", timestamp: "2026-09-07T03:00:00Z",
+      message: { id: "m-0", model: "claude-sonnet-4-6", usage: {
+        input_tokens: 420, cache_read_input_tokens: 100,
+        cache_creation_input_tokens: 20, output_tokens: 518,
+        output_tokens_details: { thinking_tokens: 163 },
+      } },
+    }) + "\n");
+    const cursors = {};
+    const s1 = await api.parseClaudeIncremental({ projectFiles: [file], queuePath, cursors, source: "claude" });
+    const s2 = await api.parseClaudeIncremental({ projectFiles: [file], queuePath, cursors, source: "claude" });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged transcript must not recount");
+  const row = out.queueRows.find((r) => r.source === "claude");
+  assert.ok(row, "claude row expected");
+  assert.equal(row.reasoning_output_tokens, 163);
+  assert.equal(row.output_tokens, 518 - 163);
+  assert.equal(row.total_tokens, 1058);
+});
+
+test("E3-A.2 Batch14a: Gemini session token aggregation and idempotency", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const sessionPath = path.join(dir, "session.json");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const session = {
+      sessionId: "session-id", projectHash: "project-hash",
+      startTime: "2025-12-26T08:00:00.000Z", lastUpdated: "2025-12-26T08:10:00.000Z",
+      messages: [{ id: "m1", type: "assistant", timestamp: "2025-12-26T08:05:00.000Z", model: "gemini-3-flash-preview", content: { text: "ignore me" }, tokens: { input: 10, output: 1, cached: 2, thoughts: 0, tool: 1, total: 14 } }],
+    };
+    fs.writeFileSync(sessionPath, JSON.stringify(session));
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const s1 = await api.parseGeminiIncremental({ sessionFiles: [sessionPath], cursors, queuePath });
+    const s2 = await api.parseGeminiIncremental({ sessionFiles: [sessionPath], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 1);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged session must not recount");
+  const row = out.queueRows.find((r) => r.source === "gemini");
+  assert.ok(row, "gemini row expected");
+  assert.equal(row.input_tokens, 10);
+  assert.equal(row.cached_input_tokens, 2);
+  assert.equal(row.output_tokens, 2);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 26;
+  const EXPECTED = 28;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {

@@ -583,7 +583,71 @@ function jcodeTimestampMs(raw, fallbackMs) {
   return fallbackMs;
 }
 
+function isAllZeroUsage(u) {
+  if (!u || typeof u !== "object") return true;
+  for (const k of [
+    "input_tokens",
+    "cached_input_tokens",
+    "cache_creation_input_tokens",
+    "output_tokens",
+    "reasoning_output_tokens",
+    "total_tokens",
+  ]) {
+    if (Number(u[k] || 0) !== 0) return false;
+  }
+  return true;
+}
+
+function sameGeminiTotals(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.input_tokens === b.input_tokens &&
+    a.cached_input_tokens === b.cached_input_tokens &&
+    a.cache_creation_input_tokens === b.cache_creation_input_tokens &&
+    a.output_tokens === b.output_tokens &&
+    a.reasoning_output_tokens === b.reasoning_output_tokens &&
+    a.total_tokens === b.total_tokens
+  );
+}
+
+function diffGeminiTotals(current, previous) {
+  if (!current || typeof current !== "object") return null;
+  if (!previous || typeof previous !== "object") return current;
+  if (sameGeminiTotals(current, previous)) return null;
+
+  const totalReset = (current.total_tokens || 0) < (previous.total_tokens || 0);
+  if (totalReset) return current;
+
+  const delta = {
+    input_tokens: Math.max(0, (current.input_tokens || 0) - (previous.input_tokens || 0)),
+    cached_input_tokens: Math.max(
+      0,
+      (current.cached_input_tokens || 0) - (previous.cached_input_tokens || 0),
+    ),
+    cache_creation_input_tokens: Math.max(
+      0,
+      (current.cache_creation_input_tokens || 0) - (previous.cache_creation_input_tokens || 0),
+    ),
+    output_tokens: Math.max(0, (current.output_tokens || 0) - (previous.output_tokens || 0)),
+    reasoning_output_tokens: Math.max(
+      0,
+      (current.reasoning_output_tokens || 0) - (previous.reasoning_output_tokens || 0),
+    ),
+    total_tokens: Math.max(0, (current.total_tokens || 0) - (previous.total_tokens || 0)),
+  };
+
+  return isAllZeroUsage(delta) ? null : delta;
+}
+
+// OpenCode rows are authoritative snapshots of one message and can be
+// corrected downward or move tokens between cache/output columns. Signed
+// deltas replace the prior contribution instead of treating a correction as a
+// fresh cumulative reset. Gemini keeps its provider-specific reset behavior.
+
 module.exports = {
+  isAllZeroUsage,
+  sameGeminiTotals,
+  diffGeminiTotals,
   DEFAULT_SOURCE,
   DEFAULT_MODEL,
   BUCKET_SEPARATOR,
