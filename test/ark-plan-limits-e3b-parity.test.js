@@ -154,11 +154,18 @@ function normalizeForDiff(value, dir) {
 
 function snapshotCacheFiles(home) {
   const trackerDir = path.join(home, ".tokentracker", "tracker");
-  if (!fs.existsSync(trackerDir)) return {};
+  let entries;
+  try {
+    entries = fs.readdirSync(trackerDir, { withFileTypes: true });
+  } catch {
+    return {};
+  }
   const out = {};
-  for (const name of fs.readdirSync(trackerDir).sort()) {
-    const full = path.join(trackerDir, name);
-    if (fs.statSync(full).isFile()) out[name] = fs.readFileSync(full, "utf8");
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile()) continue;
+    try {
+      out[entry.name] = fs.readFileSync(path.join(trackerDir, entry.name), "utf8");
+    } catch {}
   }
   return out;
 }
