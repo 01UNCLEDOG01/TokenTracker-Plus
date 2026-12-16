@@ -479,7 +479,7 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
     "const installLocalRuntime = async ({ appDir }) => {",
     "  if (process.env.E4B_INSTALL_MARKER) fs.appendFileSync(process.env.E4B_INSTALL_MARKER, JSON.stringify(appDir) + '\\n');",
     "};",
-    "cmdServe(process.argv.slice(3), { installLocalRuntime })",
+    "cmdServe(process.argv.slice(3), { installLocalRuntime, firstSyncRunner: async () => null })",
     "  .catch((error) => { console.error(error); process.exitCode = 1; });",
     "",
   ].join("\n"));
@@ -562,7 +562,7 @@ test("serve first-run forwards the installer DI into cmdInit", async (t) => {
     "const installLocalRuntime = async ({ appDir }) => {",
     "  fs.appendFileSync(process.env.E4B_INSTALL_MARKER, JSON.stringify(appDir) + '\\n');",
     "};",
-    "cmdServe(process.argv.slice(3), { installLocalRuntime })",
+    "cmdServe(process.argv.slice(3), { installLocalRuntime, firstSyncRunner: async () => null })",
     "  .catch((error) => { console.error(error); process.exitCode = 1; });",
     "",
   ].join("\n"));
@@ -572,7 +572,6 @@ test("serve first-run forwards the installer DI into cmdInit", async (t) => {
     HOME: home,
     USERPROFILE: home,
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
-    TOKENTRACKER_SKIP_FIRST_SYNC: "1", // this case tests DI propagation, not sync
     E4B_INSTALL_MARKER: marker,
   };
   const child = cp.spawn(process.execPath, [entry, "serve", "--port", String(port), "--no-sync", "--no-open"], {

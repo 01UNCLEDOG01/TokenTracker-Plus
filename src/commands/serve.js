@@ -359,7 +359,10 @@ async function cmdServe(argv, options = {}) {
     process.stdout.write("First time? Setting up Token Tracker...\n\n");
     try {
       const { cmdInit } = require("./init");
-      await cmdInit(["--yes"], { installLocalRuntime: options.installLocalRuntime });
+      await cmdInit(["--yes"], {
+        installLocalRuntime: options.installLocalRuntime,
+        firstSyncRunner: options.firstSyncRunner,
+      });
     } catch (e) {
       process.stdout.write(`Init warning: ${e?.message || e}\n`);
     }

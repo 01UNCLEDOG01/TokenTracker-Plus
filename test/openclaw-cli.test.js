@@ -82,6 +82,7 @@ test("OpenClaw process errors and signal termination cannot be mistaken for succ
     { status: null, signal: "SIGTERM", stdout: "", stderr: "" },
     { status: 2, stdout: "", stderr: "bad config" },
     { status: 0, stdout: "installed", stderr: "" },
+    { status: 0, stdout: "installed with obsolete env", stderr: "" },
   ];
   const calls = [];
   t.mock.method(cp, "spawnSync", (command, args, options) => {
@@ -97,7 +98,8 @@ test("OpenClaw process errors and signal termination cannot be mistaken for succ
   assert.equal(runOpenclawCli(["plugins", "install"], env).code, 0);
   assert.equal(calls.length, 6);
   assert.ok(calls.every(({ options }) => options.shell === false && options.windowsHide && options.timeout === 30_000));
-  const skipped = runOpenclawCli(["hooks", "install"], { TOKENTRACKER_SKIP_OPENCLAW_CLI: "1" });
-  assert.equal(skipped.skippedReason, "openclaw-cli-missing");
-  assert.equal(calls.length, 6, "explicit skip must not start any process");
+  const withObsoleteEnv = runOpenclawCli(["hooks", "install"], { ...env, TOKENTRACKER_SKIP_OPENCLAW_CLI: "1" });
+  assert.equal(withObsoleteEnv.code, 0);
+  assert.equal(withObsoleteEnv.stdout, "installed with obsolete env");
+  assert.equal(calls.length, 7, "the removed env var must not short-circuit process execution");
 });

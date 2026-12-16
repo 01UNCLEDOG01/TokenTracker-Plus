@@ -57,7 +57,7 @@ test("production install has no environment-variable dependency-copy bypass", ()
   assert.match(source, /copyRuntimeDependencies\(\{ from: nodeModulesFrom, to: nodeModulesTo, copyFileTree \}\)/,
     "production install must always call the dependency copy step");
 
-  const forbidden = /TOKENTRACKER_SKIP_(LOCAL_RUNTIME_COPY|RUNTIME_DEPS_COPY)/;
+  const forbidden = /TOKENTRACKER_SKIP_(LOCAL_RUNTIME_COPY|RUNTIME_DEPS_COPY|FIRST_SYNC|OPENCLAW_CLI)/;
   const files = [];
   const collect = (dir) => {
     for (const entry of fsSync.readdirSync(dir, { withFileTypes: true })) {
@@ -75,28 +75,26 @@ test("production install has no environment-variable dependency-copy bypass", ()
   }
 });
 
-test("cmdInit still invokes the runtime installer under test-like environment variables", async (t) => {
+test("removed skip env vars no longer alter cmdInit installation or first sync", async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tt-init-env-guard-"));
-  const prevSkip = process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
-  const prevNodeEnv = process.env.NODE_ENV;
-  const prevCi = process.env.CI;
-  process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
-  process.env.NODE_ENV = "test";
-  process.env.CI = "1";
+  const names = ["TOKENTRACKER_SKIP_FIRST_SYNC", "TOKENTRACKER_SKIP_OPENCLAW_CLI", "NODE_ENV", "CI"];
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  for (const name of names) process.env[name] = "1";
   t.after(async () => {
-    if (prevSkip === undefined) delete process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
-    else process.env.TOKENTRACKER_SKIP_FIRST_SYNC = prevSkip;
-    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prevNodeEnv;
-    if (prevCi === undefined) delete process.env.CI;
-    else process.env.CI = prevCi;
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
-  const calls = [];
+  const installs = [];
+  const syncs = [];
   await cmdInit(["--yes", "--no-auth", "--no-open"], {
     home: tmp,
-    installLocalRuntime: async ({ appDir }) => { calls.push(appDir); },
+    installLocalRuntime: async ({ appDir }) => { installs.push(appDir); },
+    firstSyncRunner: async (args) => { syncs.push(args); return null; },
   });
-  assert.equal(calls.length, 1, "test-like env vars must not skip the runtime installer");
+  assert.equal(installs.length, 1, "removed env vars must not skip runtime install");
+  assert.equal(syncs.length, 1, "removed env vars must not skip first sync");
 });

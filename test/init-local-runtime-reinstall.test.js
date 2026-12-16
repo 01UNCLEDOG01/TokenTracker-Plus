@@ -105,7 +105,6 @@ test("init first sync keeps local data and credentials without uploading when no
         APPDATA: path.join(tmp, "AppData", "Roaming"), LOCALAPPDATA: path.join(tmp, "AppData", "Local"),
         OPENCODE_CONFIG_DIR: path.join(tmp, ".config", "opencode"),
       };
-      delete env.TOKENTRACKER_SKIP_FIRST_SYNC;
       delete env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID;
       // This fixture asserts local data/credential preservation, not the
       // installed runtime copy; skip it via the JS DI harness, not an env flag.

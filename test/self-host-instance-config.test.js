@@ -146,15 +146,14 @@ test("CLI init persists its own public configuration and resets cloud identity w
   for (const file of transient) await fs.writeFile(path.join(tracker, file), "{}");
   await fs.writeFile(keyFile, anonB + "\n");
   const env = { ...(process.env.NODE_PATH ? { NODE_PATH: process.env.NODE_PATH } : {}),
-    PATH: process.env.PATH, HOME: home, USERPROFILE: home,
-    CODEX_HOME: path.join(home, ".codex"), OPENCODE_CONFIG_DIR: path.join(home, ".config", "opencode"),
-    TOKENTRACKER_SKIP_FIRST_SYNC: "1", TOKENTRACKER_SKIP_OPENCLAW_CLI: "1" };
+    PATH: "", HOME: home, USERPROFILE: home,
+    CODEX_HOME: path.join(home, ".codex"), OPENCODE_CONFIG_DIR: path.join(home, ".config", "opencode") };
   for (const key of ["SYSTEMROOT", "WINDIR", "COMSPEC", "TMPDIR", "TEMP", "TMP"]) if (process.env[key]) env[key] = process.env[key];
   // Keep the real CLI env contract; skip only the runtime copy via JS DI.
   const harness = path.join(home, "e4b-init-harness.cjs");
   await fs.writeFile(harness, [
     `const { cmdInit } = require(${JSON.stringify(path.join(__dirname, "..", "src", "commands", "init.js"))});`,
-    'cmdInit(["--yes", "--no-auth", "--no-open", ...process.argv.slice(2)], { installLocalRuntime: async () => {} })',
+    'cmdInit(["--yes", "--no-auth", "--no-open", ...process.argv.slice(2)], { installLocalRuntime: async () => {}, firstSyncRunner: async () => null })',
     "  .catch((error) => { console.error(error); process.exitCode = 1; });",
     "",
   ].join("\n"));
