@@ -643,11 +643,13 @@ test("parseCommandCodeIncremental reconciles a rewritten transcript (resume/comp
   const cursors = {};
 
   try {
+    const initialTime = new Date("2026-05-01T00:00:00.000Z");
+    const rewrittenTime = new Date("2026-05-01T00:00:03.000Z");
+    fs.utimesSync(filePath, initialTime, initialTime);
     await parseCommandCodeIncremental({ sessionFiles: [filePath], cursors, queuePath });
     assert.equal(latestCommandCodeTokens(queuePath), 1100 + 2200);
 
     // A resume drops m1's record and adds m3, rewriting the file in place.
-    const beforeRewrite = fs.statSync(filePath).mtime;
     fs.writeFileSync(
       filePath,
       [
@@ -660,7 +662,6 @@ test("parseCommandCodeIncremental reconciles a rewritten transcript (resume/comp
     // The rewrite has the same byte length; make the observable mtime change
     // deterministic on filesystems with coarse timestamp granularity instead
     // of relying on how fast the second write lands. Assertions stay unchanged.
-    const rewrittenTime = new Date(beforeRewrite.getTime() + 2000);
     fs.utimesSync(filePath, rewrittenTime, rewrittenTime);
     await parseCommandCodeIncremental({ sessionFiles: [filePath], cursors, queuePath });
 
