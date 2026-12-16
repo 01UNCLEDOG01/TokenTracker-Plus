@@ -968,6 +968,9 @@ test("first adoption is deferred when the store changes after legacy snapshot", 
       token_details_json: tokenDetails({ input: 20, output: 2 }),
       created_at: "2026-07-10T12:00:01Z",
     });
+    // Ensure filesystem timestamp advances deterministically even on coarse kernel ticks.
+    const nextMtime = new Date(Date.now() + 2000);
+    fs.utimesSync(dbPath, nextMtime, nextMtime);
     const cursors = {};
     const result = await parseCopilotSessionStoreIncremental({
       dbPath,
@@ -3189,5 +3192,25 @@ test("Windows reset reconciliation preserves the store path's original casing", 
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("sameSqliteFingerprint detects sub-millisecond mtimeNs changes when 1ms mtimeMs ties", () => {
+  const { sqliteSidecarFingerprint, sameSqliteFingerprint } = require("../src/lib/rollout/core/sqlite");
+  const { dir, dbPath } = makeStoreDb([]);
+  try {
+    const snap = sqliteSidecarFingerprint(dbPath);
+    assert.match(snap.db.mtimeNs, /^\d+$/);
+    const sameMsNextNs = {
+      ...snap,
+      db: {
+        ...snap.db,
+        mtimeNs: String(BigInt(snap.db.mtimeNs) + 500n),
+      },
+    };
+    assert.equal(sameSqliteFingerprint(snap, sameMsNextNs), false);
+    assert.equal(sameSqliteFingerprint(snap, { ...snap }), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
