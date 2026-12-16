@@ -3,10 +3,6 @@ import { BUILTIN_PETS, listPets } from "../lib/pets-api.js";
 
 let catalogCache = BUILTIN_PETS;
 
-export function cachedPetById(id) {
-  return catalogCache.find((pet) => pet.id === id) || BUILTIN_PETS[0];
-}
-
 export function usePetCatalog() {
   const [pets, setPets] = useState(catalogCache);
   const [loading, setLoading] = useState(true);

@@ -100,13 +100,6 @@ export function totalDuration(blocks: Block[]): number {
   return blocks.reduce((sum, b) => sum + b.duration, 0)
 }
 
-/** Date de debut d'un bloc dans le montage. */
-export function offsetOf(blocks: Block[], index: number): number {
-  let acc = 0
-  for (let i = 0; i < index && i < blocks.length; i++) acc += blocks[i]!.duration
-  return acc
-}
-
 /**
  * Bloc joue a la date `t` et temps ecoule dedans. Au-dela du dernier bloc on
  * retombe au debut : la lecture boucle. L'appelant verifie que le montage n'est
