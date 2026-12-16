@@ -134,7 +134,7 @@ function scrubNonDeterministicFields(value) {
           if ("mtimeNs" in obj) { assert.match(String(obj.mtimeNs), /^\d{15,}$/); delete obj.mtimeNs; }
         }
         walk(v);
-      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size","dbIno","lastFullScanAt","lastScannedAt","verifiedAtMs","checkedAtMs","nowMs"].includes(k)) {
+      } else if (["checkedAt","mtimeMs","lastDbMtimeMs","configMtimeMs","lastSeenAt","ino","inode","inoExact","mtimeNs","mtime","size","dbIno","ctimeMs","lastFullScanAt","lastScannedAt","verifiedAtMs","checkedAtMs","nowMs"].includes(k)) {
         if (typeof v === "number" && v > 0) node[k] = "<POS_NUM>";
         else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) node[k] = "<POS_STR>";
       } else if (typeof v === "string" && /^\d+:\d+:\d+$/.test(v)) {
@@ -890,8 +890,40 @@ test("E3-A.2 Batch11: Copilot app DB sessions table cache peel", async (t) => {
   assert.equal(row.output_tokens, 8);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Batch 12 scenario (Antigravity)
+// ─────────────────────────────────────────────────────────────────────────────
+
+test("E3-A.2 Batch12: Antigravity transcript planner-call delta billing", async (t) => {
+  const out = await runBeforeAfter(t, async (api, dir) => {
+    const transcriptPath = path.join(dir, "transcript.jsonl");
+    const queuePath = path.join(dir, "queue.jsonl");
+    const modelSelection = "changed setting `Model Selection` from Auto to Gemini 3.5 Flash.\n";
+    const lines = [
+      { type: "USER_INPUT", created_at: "2026-04-05T14:00:00.000Z", content: modelSelection + "u".repeat(40) },
+      { type: "TOOL_RESULT", created_at: "2026-04-05T14:01:00.000Z", content: "r".repeat(80) },
+      { type: "PLANNER_RESPONSE", created_at: "2026-04-05T14:02:00.000Z", content: "a".repeat(20), thinking: "t".repeat(12) },
+      { type: "USER_INPUT", created_at: "2026-04-05T14:03:00.000Z", content: "b".repeat(40) },
+      { type: "PLANNER_RESPONSE", created_at: "2026-04-05T14:04:00.000Z", content: "c".repeat(20), thinking: "d".repeat(12) },
+    ];
+    fs.writeFileSync(transcriptPath, lines.map((line) => JSON.stringify(line)).join("\n"));
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const s1 = await api.parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath });
+    const s2 = await api.parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath });
+    return { steps: [s1, s2], cursors, queueRows: readJsonl(queuePath) };
+  });
+  assert.equal(out.steps[0].eventsAggregated, 2);
+  assert.equal(out.steps[1].eventsAggregated, 0, "unchanged transcript must not recount");
+  const row = out.queueRows.find((r) => r.source === "antigravity");
+  assert.ok(row, "antigravity row expected");
+  assert.equal(row.model, "gemini-3.5-flash");
+  assert.equal(row.output_tokens, 10);
+  assert.equal(row.reasoning_output_tokens, 6);
+  assert.equal(row.conversation_count, 2);
+});
+
 test("E3-A.2 baseline accounting: contract vs isolated frozen dual-run", (t) => {
-  const EXPECTED = 24;
+  const EXPECTED = 25;
   t.diagnostic(`mode=${parityStats.mode} contract=${parityStats.contractScenariosPassed}/${EXPECTED} dualRunBaseline=${parityStats.dualRunBaselineScenariosPassed}/${EXPECTED}`);
   assert.equal(parityStats.contractScenariosPassed, EXPECTED);
   if (REQUIRE_BASELINE || parityStats.mode === "dual-run-isolated-frozen-snapshot") {
