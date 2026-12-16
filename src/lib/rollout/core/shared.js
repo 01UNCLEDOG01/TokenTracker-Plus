@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs/promises");
+const fssync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { canonicalModelName } = require("../../model-canonical");
@@ -468,6 +469,30 @@ function normalizeMessageKeyPart(value) {
   return value.trim();
 }
 
+/**
+ * Opens `filePath` once, stats the open descriptor, and reads UTF-8 only when
+ * `shouldRead(stat)` returns true, eliminating path-based TOCTOU races.
+ */
+function statAndReadFileIfChangedSync(filePath, shouldRead) {
+  let fd;
+  try {
+    fd = fssync.openSync(filePath, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const stat = fssync.fstatSync(fd);
+    if (typeof shouldRead === "function" && !shouldRead(stat)) {
+      return { stat, raw: null, skipped: true };
+    }
+    return { stat, raw: fssync.readFileSync(fd, "utf8"), skipped: false };
+  } catch {
+    return null;
+  } finally {
+    fssync.closeSync(fd);
+  }
+}
+
 function parseIsoTimestampMs(value) {
   if (typeof value !== "string" || !value.trim()) return 0;
   const ms = Date.parse(value.trim());
@@ -570,5 +595,6 @@ module.exports = {
   parseDshUsageSlice,
   normalizeMessageKeyPart,
   parseIsoTimestampMs,
+  statAndReadFileIfChangedSync,
   normalizeLocalStudioTokens,
 };

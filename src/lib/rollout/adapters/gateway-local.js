@@ -851,14 +851,22 @@ function createGatewayLocalAdapter({
 
     // The queue was rewritten (new inode), so the uploader's byte offset no
     // longer points at the end of what it consumed.
-    if (queueStatePath && fssync.existsSync(queueStatePath)) {
+    if (queueStatePath) {
+      let fd;
       try {
-        const state = JSON.parse(fssync.readFileSync(queueStatePath, "utf8"));
+        fd = fssync.openSync(queueStatePath, "r+");
+        const state = JSON.parse(fssync.readFileSync(fd, "utf8"));
         state.offset = 0;
         state.updatedAt = new Date().toISOString();
-        fssync.writeFileSync(queueStatePath, JSON.stringify(state));
+        const encoded = Buffer.from(JSON.stringify(state), "utf8");
+        fssync.ftruncateSync(fd, 0);
+        fssync.writeSync(fd, encoded, 0, encoded.length, 0);
       } catch {
         /* queue state is advisory; the next upload pass re-derives it */
+      } finally {
+        if (fd !== undefined) {
+          try { fssync.closeSync(fd); } catch {}
+        }
       }
     }
 

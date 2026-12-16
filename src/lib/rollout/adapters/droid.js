@@ -15,6 +15,7 @@ const {
   getHourlyBucket,
   getProjectBucket,
   projectBucketKey,
+  statAndReadFileIfChangedSync,
   toUtcHalfHourStart,
 } = require("../core/shared");
 
@@ -342,15 +343,12 @@ function dedupeDroidSettingsFilesBySession(files) {
     let bestMetric = -1;
     let bestMtime = -1;
     for (const filePath of group) {
-      let mtimeMs = 0;
-      try {
-        mtimeMs = fssync.statSync(filePath).mtimeMs;
-      } catch {
-        continue;
-      }
+      const readRes = statAndReadFileIfChangedSync(filePath);
+      if (!readRes) continue;
+      const mtimeMs = readRes.stat.mtimeMs;
       let settings;
       try {
-        settings = JSON.parse(fssync.readFileSync(filePath, "utf8"));
+        settings = JSON.parse(readRes.raw);
       } catch {
         continue;
       }
@@ -471,62 +469,74 @@ function createDroidAdapter({
       const filePath = files[i];
       recordsProcessed++;
 
-      let mtimeMs = 0;
-      try {
-        mtimeMs = fssync.statSync(filePath).mtimeMs;
-      } catch (e) {
-        if (e && e.code === "ENOENT") continue;
-        throw e;
-      }
-
       // Key by session id (the UUID-style filename without `.settings.json`)
       // so the cursor survives FACTORY_DIR / HOME / mount-point migrations.
       // Mirrors ccusage's session_id derivation (parser.rs::load_settings_file).
       const sessionId = droidSessionIdFromPath(filePath);
       if (!sessionId) continue;
-      seenSessionIds.add(sessionId);
 
-      const prev = sessionTotals[sessionId] || {
-        input: 0,
-        output: 0,
-        cacheCreation: 0,
-        cacheRead: 0,
-        thinking: 0,
-        mtimeMs: 0,
-      };
-      const projectPrev = projectSessionTotals[sessionId] || {
-        input: 0,
-        output: 0,
-        cacheCreation: 0,
-        cacheRead: 0,
-        thinking: 0,
-        mtimeMs: 0,
-        filePath: null,
-        attributed: false,
-        projectFileContext: null,
-      };
-      const isFirstSeenSession = !sessionTotals[sessionId];
-      const globalNeedsUpdate = !(mtimeMs && mtimeMs === prev.mtimeMs);
-      let projectNeedsUpdate = false;
-      if (projectEnabled) {
-        const projectFileChanged =
-          !mtimeMs || mtimeMs !== projectPrev.mtimeMs || projectPrev.filePath !== filePath;
-        if (!projectSessionTotals[sessionId] || projectFileChanged) {
-          projectNeedsUpdate = true;
-        } else if (projectPrev.attributed !== true) {
-          projectNeedsUpdate = !(await isProjectFileContextFresh(
-            projectPrev.projectFileContext,
-            { freshnessCache: projectFreshnessCache },
-          ));
-        }
+      let fd;
+      try {
+        fd = fssync.openSync(filePath, "r");
+      } catch (e) {
+        if (e && e.code === "ENOENT") continue;
+        throw e;
       }
-      if (!globalNeedsUpdate && !projectNeedsUpdate) continue;
 
+      let mtimeMs = 0;
+      let prev;
+      let projectPrev;
+      let isFirstSeenSession;
+      let globalNeedsUpdate;
+      let projectNeedsUpdate;
       let raw;
       try {
-        raw = fssync.readFileSync(filePath, "utf8");
-      } catch {
-        continue;
+        mtimeMs = fssync.fstatSync(fd).mtimeMs;
+        seenSessionIds.add(sessionId);
+
+        prev = sessionTotals[sessionId] || {
+          input: 0,
+          output: 0,
+          cacheCreation: 0,
+          cacheRead: 0,
+          thinking: 0,
+          mtimeMs: 0,
+        };
+        projectPrev = projectSessionTotals[sessionId] || {
+          input: 0,
+          output: 0,
+          cacheCreation: 0,
+          cacheRead: 0,
+          thinking: 0,
+          mtimeMs: 0,
+          filePath: null,
+          attributed: false,
+          projectFileContext: null,
+        };
+        isFirstSeenSession = !sessionTotals[sessionId];
+        globalNeedsUpdate = !(mtimeMs && mtimeMs === prev.mtimeMs);
+        projectNeedsUpdate = false;
+        if (projectEnabled) {
+          const projectFileChanged =
+            !mtimeMs || mtimeMs !== projectPrev.mtimeMs || projectPrev.filePath !== filePath;
+          if (!projectSessionTotals[sessionId] || projectFileChanged) {
+            projectNeedsUpdate = true;
+          } else if (projectPrev.attributed !== true) {
+            projectNeedsUpdate = !(await isProjectFileContextFresh(
+              projectPrev.projectFileContext,
+              { freshnessCache: projectFreshnessCache },
+            ));
+          }
+        }
+        if (!globalNeedsUpdate && !projectNeedsUpdate) continue;
+
+        try {
+          raw = fssync.readFileSync(fd, "utf8");
+        } catch {
+          continue;
+        }
+      } finally {
+        fssync.closeSync(fd);
       }
       let settings;
       try {

@@ -9,6 +9,7 @@ const {
   addTotals,
   bucketKey,
   getHourlyBucket,
+  statAndReadFileIfChangedSync,
   toNonNegativeInt,
   toUtcHalfHourStart,
 } = require("../core/shared");
@@ -140,20 +141,13 @@ function createRoocodeAdapter({
     for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
       const entry = files[fileIdx];
       const { filePath, taskUuid } = entry;
-      let stat;
-      try { stat = fssync.statSync(filePath); } catch { continue; }
-
       const prevEntry = fileOffsets[filePath];
-      if (
-        prevEntry &&
-        Number(prevEntry.size) === stat.size &&
-        Number(prevEntry.mtimeMs) === stat.mtimeMs
-      ) {
-        continue;
-      }
-
-      let raw;
-      try { raw = fssync.readFileSync(filePath, "utf8"); } catch { continue; }
+      const readRes = statAndReadFileIfChangedSync(
+        filePath,
+        (st) => !(prevEntry && Number(prevEntry.size) === st.size && Number(prevEntry.mtimeMs) === st.mtimeMs),
+      );
+      if (!readRes || readRes.skipped) continue;
+      const { stat, raw } = readRes;
       let data;
       try { data = JSON.parse(raw); } catch { continue; }
       if (!Array.isArray(data)) continue;

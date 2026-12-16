@@ -109,6 +109,7 @@ const {
   parseDshUsageSlice,
   normalizeMessageKeyPart,
   parseIsoTimestampMs,
+  statAndReadFileIfChangedSync,
 } = require("./rollout/core/shared");
 const {
   resolveGooseDbPath,
@@ -8172,13 +8173,15 @@ async function parseCodexLocalWorkIncremental({
   queuePath,
 } = {}) {
   if (!eventsPath || !queuePath) return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
-  let stat;
+  let eventsHandle;
   try {
-    stat = await fs.stat(eventsPath);
+    eventsHandle = await fs.open(eventsPath, "r");
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
   }
+  try {
+  const stat = await eventsHandle.stat();
   if (!stat.isFile()) throw new Error("Codex local Work event path is not a file");
   const state = normalizeHourlyState(cursors?.hourly);
   const { writeJsonAtomicSync } = require("./atomic-json");
@@ -8253,14 +8256,9 @@ async function parseCodexLocalWorkIncremental({
     checkpoint.prefixLength === checkpointPrefixLength;
   if (checkpointPrefixMatches && checkpointPrefixLength > 0) {
     const prefix = Buffer.alloc(checkpointPrefixLength);
-    const handle = await fs.open(eventsPath, "r");
-    try {
-      const { bytesRead } = await handle.read(prefix, 0, checkpointPrefixLength, 0);
-      checkpointPrefixMatches = bytesRead === checkpointPrefixLength &&
-        crypto.createHash("sha256").update(prefix).digest("hex") === checkpoint.prefixHash;
-    } finally {
-      await handle.close();
-    }
+    const { bytesRead } = await eventsHandle.read(prefix, 0, checkpointPrefixLength, 0);
+    checkpointPrefixMatches = bytesRead === checkpointPrefixLength &&
+      crypto.createHash("sha256").update(prefix).digest("hex") === checkpoint.prefixHash;
   }
   const resumeCheckpoint = checkpointVersion === 1 && checkpointPrefixMatches;
   let offset = resumeCheckpoint ? checkpointOffset : 0;
@@ -8277,9 +8275,7 @@ async function parseCodexLocalWorkIncremental({
     : null;
   if (offset < stat.size) {
     const { iterateQueueLines } = require("./upload-queue");
-    const handle = await fs.open(eventsPath, "r");
-    try {
-      for await (const line of iterateQueueLines(handle, offset, stat.size)) {
+    for await (const line of iterateQueueLines(eventsHandle, offset, stat.size)) {
         if (!line.complete) break;
         recordsProcessed += 1;
         nextOffset = line.start + line.bytes.length;
@@ -8309,9 +8305,6 @@ async function parseCodexLocalWorkIncremental({
         checkpointBuckets[key] = normalizeContribution(contribution);
         eventsAggregated += 1;
         if (!latestObservedAt || observedAt > latestObservedAt) latestObservedAt = observedAt;
-      }
-    } finally {
-      await handle.close();
     }
   }
   for (const [key, desired] of Object.entries(checkpointBuckets)) {
@@ -8330,7 +8323,7 @@ async function parseCodexLocalWorkIncremental({
   }
   const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState: state, touchedBuckets });
   if (bucketsQueued > 0) state.updatedAt = new Date().toISOString();
-  const finalStat = await fs.stat(eventsPath);
+  const finalStat = await eventsHandle.stat();
   if (finalStat.size < nextOffset) {
     throw new Error("Codex local Work event ledger changed during sync");
   }
@@ -8338,16 +8331,11 @@ async function parseCodexLocalWorkIncremental({
   let prefixHash = null;
   if (prefixLength > 0) {
     const prefix = Buffer.alloc(prefixLength);
-    const handle = await fs.open(eventsPath, "r");
-    try {
-      const { bytesRead } = await handle.read(prefix, 0, prefixLength, 0);
-      if (bytesRead !== prefixLength) {
-        throw new Error("Codex local Work event ledger changed during sync");
-      }
-      prefixHash = crypto.createHash("sha256").update(prefix).digest("hex");
-    } finally {
-      await handle.close();
+    const { bytesRead } = await eventsHandle.read(prefix, 0, prefixLength, 0);
+    if (bytesRead !== prefixLength) {
+      throw new Error("Codex local Work event ledger changed during sync");
     }
+    prefixHash = crypto.createHash("sha256").update(prefix).digest("hex");
   }
   writeJsonAtomicSync(checkpointPath, {
     version: 1,
@@ -8366,6 +8354,9 @@ async function parseCodexLocalWorkIncremental({
     updatedAt: new Date().toISOString(),
   };
   return { recordsProcessed, eventsAggregated, bucketsQueued };
+  } finally {
+    await eventsHandle.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -13221,13 +13212,15 @@ async function parseAmpIncremental({
   for (let i = 0; i < files.length; i++) {
     const filePath = files[i];
     if (cb) cb({ index: i + 1, total: files.length, bucketsQueued: touchedBuckets.size });
-    let stat;
-    try { stat = fssync.statSync(filePath); } catch { continue; }
-    const statKey = `${stat.size}:${stat.ino}:${Math.round(stat.mtimeMs)}`;
-    if (fileStatKeys[filePath] === statKey) continue;
-
+    let statKey;
+    const readRes = statAndReadFileIfChangedSync(filePath, (st) => {
+      statKey = `${st.size}:${st.ino}:${Math.round(st.mtimeMs)}`;
+      return fileStatKeys[filePath] !== statKey;
+    });
+    if (!readRes || readRes.skipped) continue;
+    const { stat, raw } = readRes;
     let thread;
-    try { thread = JSON.parse(fssync.readFileSync(filePath, "utf8")); } catch { continue; }
+    try { thread = JSON.parse(raw); } catch { continue; }
     if (!thread || typeof thread !== "object") continue;
     const rows = parseAmpThreadUsage(thread, { fileMtimeMs: Math.round(stat.mtimeMs) });
 
@@ -13400,19 +13393,17 @@ async function parseVibeIncremental({ sessionFiles, cursors, queuePath, onProgre
 
   for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
     const filePath = files[fileIdx];
-    let stat;
-    try { stat = fssync.statSync(filePath); } catch { continue; }
-
     const prev = fileState[filePath] || {};
-    const unchanged =
-      Number(prev.size) === stat.size &&
-      Number(prev.mtimeMs) === stat.mtimeMs &&
-      typeof prev.baseline === "object" && prev.baseline;
-    if (unchanged) continue;
-
+    const readRes = statAndReadFileIfChangedSync(filePath, (st) => !(
+      Number(prev.size) === st.size &&
+      Number(prev.mtimeMs) === st.mtimeMs &&
+      typeof prev.baseline === "object" && prev.baseline
+    ));
+    if (!readRes || readRes.skipped) continue;
+    const { stat, raw } = readRes;
     let doc;
     try {
-      doc = JSON.parse(fssync.readFileSync(filePath, "utf8"));
+      doc = JSON.parse(raw);
     } catch {
       // A meta.json rewritten mid-read is not authoritative; retry next sync
       // with the old baseline intact instead of committing a partial delta.
@@ -13617,11 +13608,10 @@ async function parseJcodeIncremental({ sessionFiles, cursors, queuePath, onProgr
   for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
     const filePath = files[fileIdx];
     const isJournal = filePath.endsWith(".journal.jsonl");
-    let stat;
-    try { stat = fssync.statSync(filePath); } catch { continue; }
-
     const prev = fileState[filePath] || {};
     if (isJournal) {
+      let stat;
+      try { stat = fssync.statSync(filePath); } catch { continue; }
       const inodeChanged = typeof prev.ino === "number" && prev.ino !== stat.ino;
       const startOffset = stat.size < Number(prev.size) || inodeChanged ? 0 : Number(prev.size) || 0;
       if (stat.size <= startOffset) continue;
@@ -13649,14 +13639,16 @@ async function parseJcodeIncremental({ sessionFiles, cursors, queuePath, onProgr
         ino: stat.ino,
       };
     } else {
-      const unchanged =
-        Number(prev.size) === stat.size &&
-        Number(prev.mtimeMs) === stat.mtimeMs &&
-        prev.scanned === true;
-      if (unchanged) continue;
+      const readRes = statAndReadFileIfChangedSync(filePath, (st) => !(
+        Number(prev.size) === st.size &&
+        Number(prev.mtimeMs) === st.mtimeMs &&
+        prev.scanned === true
+      ));
+      if (!readRes || readRes.skipped) continue;
+      const { stat, raw } = readRes;
       let doc;
       try {
-        doc = JSON.parse(fssync.readFileSync(filePath, "utf8"));
+        doc = JSON.parse(raw);
       } catch {
         continue; // Snapshot rewritten mid-read; retry next sync.
       }
