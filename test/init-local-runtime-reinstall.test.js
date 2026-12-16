@@ -135,7 +135,7 @@ test("init can rerun from installed local runtime without self-deleting app sour
     assert.equal(
       secondInit.status,
       0,
-      `expected local runtime init to succeed\nstdout://n${secondInit.stdout}//nstderr://n${secondInit.stderr}`,
+      `expected local runtime init to succeed\nstdout:\n${secondInit.stdout}\nstderr:\n${secondInit.stderr}`,
     );
     await fs.stat(path.join(installedAppDir, "src", "commands", "init.js"));
   } finally {
