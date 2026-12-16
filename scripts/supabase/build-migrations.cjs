@@ -395,12 +395,45 @@ function buildSupabaseLeaderboardSql() {
   ].join("\n\n") + "\n";
 }
 
+/**
+ * Writes the generated init migration without disturbing the frozen hosted
+ * checksum shape. The canonical generator deliberately emits LF checksums plus
+ * the historical CRLF aliases (see acceptedChecksumsForStep), while the frozen
+ * file keeps the CRLF-only shape that already-installed hosted databases
+ * recorded. compareTrees/compareInitMigration classify that single difference
+ * as a known historical exception; reuse the same classification here so a
+ * routine build leaves the frozen bytes alone. Any other difference (including
+ * a real source drift) still falls through to a normal write, and the separate
+ * check:migrations-generated gate remains fail-closed.
+ */
+function writeGeneratedInit(outArg, sql) {
+  const writesFrozenInit = path.resolve(outArg) === DEFAULT_OUT;
+  if (writesFrozenInit && fs.existsSync(outArg)) {
+    const { compareInitMigration } = require("../check-edge-generated.cjs");
+    const delta = compareInitMigration(
+      Buffer.from(sql, "utf8"),
+      fs.readFileSync(outArg),
+      { HISTORICAL_HOSTED_CRLF_CHECKSUMS },
+      { ignoreEol: true },
+    );
+    if (delta.diffs.length === 0 && delta.knownHistoricalExceptions.length > 0) {
+      console.log(
+        `Frozen init unchanged (${delta.knownHistoricalExceptions.length} known historical CRLF checksum exception(s))`,
+      );
+      return false;
+    }
+  }
+  fs.writeFileSync(outArg, sql, "utf8");
+  return true;
+}
+
 if (require.main === module) {
   const outArg = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT;
   fs.mkdirSync(path.dirname(outArg), { recursive: true });
   const sql = buildSupabaseMigrationSql();
-  fs.writeFileSync(outArg, sql, "utf8");
-  console.log(`Wrote Supabase migration (${sql.length} bytes) to ${outArg}`);
+  if (writeGeneratedInit(outArg, sql)) {
+    console.log(`Wrote Supabase migration (${sql.length} bytes) to ${outArg}`);
+  }
   if (!process.argv[2]) {
     const supSql = buildSupabaseSupplementalSql();
     fs.writeFileSync(SUPPLEMENTAL_OUT, supSql, "utf8");
