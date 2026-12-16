@@ -32,6 +32,30 @@ const { fetchProviderServiceStatus } = require("./provider-status");
 const { getTrackerRootDir, resolveTrackerPathsSync } = require("./tracker-paths");
 const { readTraeEvidencePools } = require("./trae-fold-evidence");
 const { formatUploadError } = require("./upload-throttle");
+const {
+  DAY_MS,
+  LEADERBOARD_PROVIDER_COLUMNS,
+  getSystemDeviceName,
+  utcDayKey,
+  isoWeekStartMs,
+  tierForValue,
+  leaderboardProviderColumn,
+  leaderboardWindow,
+  boundedCacheSet,
+  timeZoneContextKey,
+  trimOutput,
+  normalizeRemoteHttpBaseUrl,
+  parseCookieHeader,
+  parseHostPort,
+  originPortOf,
+  hasAllowedLoopbackOrigin,
+  json,
+  buildProxyHeaders,
+  isLegacyInclusiveCodexRow,
+  normalizeQueueRow,
+  resolveQueueRow,
+  queueRowFoldKey,
+} = require("./local-api/helpers");
 
 const instanceFetchFor = (baseUrl) => (url, init) => instanceFetch(url, init, { baseUrl });
 
@@ -51,19 +75,7 @@ const ACCOUNT_VIEW_FAILURE_BACKOFF_MS = 2 * 60_000;
 // outage, so it starts from the short window again.
 const ACCOUNT_VIEW_FAILURE_RETRY_WINDOW_MS = 60_000;
 const TRACKER_BIN = path.resolve(__dirname, "../../bin/tracker.js");
-const MAX_DEVICE_NAME_LENGTH = 128;
 
-function getSystemDeviceName() {
-  try {
-    const hostname = os.hostname()
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, MAX_DEVICE_NAME_LENGTH);
-    return hostname || null;
-  } catch {
-    return null;
-  }
-}
 
 // Avatar proxy (see /api/avatar-proxy below). In-memory LRU; survives the
 // CLI server lifetime, which is good enough — the dashboard reloads cheaply.
@@ -693,17 +705,7 @@ async function computeSpeedSessionTier({ qp, from, to, timeZoneContext }) {
 const dailyAggregationCache = new WeakMap();
 const zonedPartsFormatters = new Map();
 
-function boundedCacheSet(cache, key, value, maxEntries) {
-  if (cache.has(key)) cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > maxEntries) {
-    cache.delete(cache.keys().next().value);
-  }
-}
 
-function timeZoneContextKey({ timeZone, offsetMinutes } = {}) {
-  return `${timeZone || ""}|${Number.isFinite(offsetMinutes) ? offsetMinutes : ""}|p${getPricingRevision()}`;
-}
 
 // Shared by project-usage-summary and project-usage-detail: reads the
 // deduped project bucket log, drops the claude-mem pseudo project, and
@@ -900,78 +902,15 @@ function foldTraeRowCost(row, cost) {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
-function isLegacyInclusiveCodexRow(row) {
-  if (!row || (row.source !== "codex" && row.source !== "every-code")) return false;
-  const inputTokens = Number(row.input_tokens || 0);
-  const cachedInputTokens = Number(row.cached_input_tokens || 0);
-  const outputTokens = Number(row.output_tokens || 0);
-  const totalTokens = Number(row.total_tokens || 0);
-  if (!Number.isFinite(inputTokens) || !Number.isFinite(cachedInputTokens)) return false;
-  if (cachedInputTokens <= 0 || inputTokens < cachedInputTokens) return false;
-  // Legacy Codex queue rows stored input inclusive of cache reads, while
-  // total_tokens remained input + output. Canonical rows keep input as pure
-  // non-cached input, so cache-heavy legacy rows can be identified by this
-  // exact invariant.
-  return totalTokens === inputTokens + outputTokens;
-}
 
-function normalizeQueueRow(row) {
-  let normalized = row;
-  if (isLegacyInclusiveCodexRow(normalized)) {
-    normalized = {
-      ...normalized,
-      input_tokens:
-        Number(normalized.input_tokens || 0) - Number(normalized.cached_input_tokens || 0),
-    };
-  }
-  // Legacy Cursor rows from versions ≤ 0.26.5 wrote billable_total_tokens = 0
-  // for "Included in Pro" / "Enterprise" / "no charge" records (kind-based
-  // gating in cursor-config.js#normalizeCursorUsage). The dashboard headline
-  // sums billable_total_tokens across sources, so those rows silently
-  // disappeared from the displayed total once any other source contributed
-  // non-zero billable usage (GitHub issue #106). Treat billing and usage as
-  // orthogonal: bump billable up to total_tokens at read time so historical
-  // queue.jsonl entries render correctly without requiring a file rewrite.
-  // Antigravity had the same symptom from e69e2746a (billable deleted during
-  // the O(N) refactoring, leaving 167 local rows with billable=0 until the
-  // parser fix). Apply the same read-time healing so upgraded installs show
-  // correct heatmap / rolling numbers without a queue rewrite.
-  const sourceName = String(normalized.source || "").toLowerCase();
-  if (sourceName === "cursor" || sourceName === "antigravity") {
-    const totalTokens = Number(normalized.total_tokens || 0);
-    const billable = Number(normalized.billable_total_tokens || 0);
-    if (totalTokens > 0 && billable < totalTokens) {
-      normalized = { ...normalized, billable_total_tokens: totalTokens };
-    }
-  }
-  return normalized;
-}
 
 // Ignore empty telemetry from estimate sources, but accept explicit native
 // ledger retractions. Qoder's deliberate placeholder zeroes remain untouched.
-const ESTIMATE_REPORTING_SOURCES = new Set(["cursor", "antigravity"]);
 
-function resolveQueueRow(existing, incoming) {
-  const source = String(incoming?.source || "").toLowerCase();
-  if (!ESTIMATE_REPORTING_SOURCES.has(source)) return incoming;
-  const retracted = source === "antigravity" && incoming.usage_retracted === true &&
-    ["total_tokens", "input_tokens", "cached_input_tokens", "cache_creation_input_tokens",
-      "output_tokens", "reasoning_output_tokens", "billable_total_tokens", "total_cost_usd"]
-      .every((field) => (Number(incoming[field]) || 0) === 0);
-  if (!retracted && existing && (Number(existing.total_tokens) || 0) > 0 && (Number(incoming.total_tokens) || 0) === 0) {
-    return existing;
-  }
-  return incoming;
-}
 
 // Fold key + skip list extracted so the compaction tool folds with the exact
 // same key semantics (normalize can merge model aliases — the RAW key must
 // never drift from the reader's, or compaction changes row counts).
-const QUEUE_SKIP_KINDS = new Set(["account_session_state", "account_sync_watermark"]);
-function queueRowFoldKey(row) {
-  if (row?.kind && QUEUE_SKIP_KINDS.has(row.kind)) return null;
-  return `${row.source || ""}|${row.model || ""}|${row.hour_start || ""}`;
-}
 
 const readQueueData = createAsyncQueueReader({
   label: "readQueueData",
@@ -1402,35 +1341,17 @@ const DEEP_DIVER_MODEL_FLOOR = 1000000000;
 
 // ALL_LOCAL_BADGE_THRESHOLDS imported from ./badge-thresholds
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 // Prior week must clear this before a growth ratio counts — same floor as the
 // SQL momentum CTE, so a first-week spike cannot inflate the multiplier.
 const MOMENTUM_PREV_WEEK_FLOOR = 10000000;
 
-function utcDayKey(hourStart) {
-  const key = String(hourStart || "").slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : "";
-}
 
-function isoWeekStartMs(dayMs) {
-  // ISO weeks start Monday; 1970-01-01 was a Thursday, so shift by 4 days.
-  const shifted = dayMs - 4 * DAY_MS;
-  return Math.floor(shifted / (7 * DAY_MS)) * (7 * DAY_MS) + 4 * DAY_MS;
-}
 
 const LOCAL_TIER_KEYS = ["bronze", "silver", "gold", "diamond"];
 
 const { identityKeyFor, classifyKey } = require("./pricing/debut-catalog");
 const LOWER_IS_BETTER_BADGES = new Set(["podium"]);
 
-function tierForValue(value, thresholds, lowerIsBetter = false) {
-  let tier = 0;
-  for (let i = 0; i < thresholds.length; i += 1) {
-    const met = lowerIsBetter ? value <= thresholds[i] : value >= thresholds[i];
-    if (met) tier = i + 1;
-  }
-  return tier;
-}
 
 // One vote per Chinese model family, not per alias. A provider can expose ten
 // spellings of the same model; "龙的传人" rewards breadth across families.
@@ -2307,46 +2228,8 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
 // uses. It is deliberately NOT a fake multi-user ranking: one machine is one
 // row, ranked #1, with its real period totals and provider split.
 
-const LEADERBOARD_PROVIDER_COLUMNS = [
-  ["gpt_tokens", (source) => source === "codex" || source === "every-code"],
-  ["claude_tokens", (source) => source.startsWith("claude")],
-  ["gemini_tokens", (source) => source.startsWith("gemini") || source === "antigravity"],
-  ["cursor_tokens", (source) => source === "cursor"],
-  ["kiro_tokens", (source) => source.startsWith("kiro")],
-  ["copilot_tokens", (source) => source === "copilot" || source === "github-copilot"],
-  ["kimi_tokens", (source) => source.startsWith("kimi")],
-  ["opencode_tokens", (source) => source.startsWith("opencode") || source === "loomy"],
-  ["openclaw_tokens", (source) => source.startsWith("openclaw") || source === "clawd"],
-  ["hermes_tokens", (source) => source.startsWith("hermes")],
-];
 
-function leaderboardProviderColumn(source) {
-  const normalized = String(source || "").trim().toLowerCase();
-  for (const [column, matches] of LEADERBOARD_PROVIDER_COLUMNS) {
-    if (matches(normalized)) return column;
-  }
-  return "other_tokens";
-}
 
-function leaderboardWindow(period, nowMs) {
-  const now = new Date(nowMs);
-  if (period === "week") {
-    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 6);
-    return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
-  }
-  if (period === "month") {
-    return {
-      from: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`,
-      to: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
-        .toISOString()
-        .slice(0, 10),
-    };
-  }
-  return { from: null, to: now.toISOString().slice(0, 10) };
-}
 
 function computeLocalLeaderboard(queueRows, projectRows, {
   period = "week",
@@ -2581,26 +2464,7 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
 // Sync helper
 // ---------------------------------------------------------------------------
 
-function trimOutput(value, max = 4000) {
-  const t = String(value || "");
-  return t.length <= max ? t : t.slice(t.length - max);
-}
 
-function normalizeRemoteHttpBaseUrl(value) {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    url.username = "";
-    url.password = "";
-    url.hash = "";
-    return url.toString().replace(/\/$/, "");
-  } catch (_e) {
-    return null;
-  }
-}
 
 function resolveAllowedInsforgeBaseUrl(value, runtime = resolveRuntimeConfig()) {
   const requested = normalizeRemoteHttpBaseUrl(value);
@@ -2609,53 +2473,9 @@ function resolveAllowedInsforgeBaseUrl(value, runtime = resolveRuntimeConfig()) 
   return requested === normalizeRemoteHttpBaseUrl(runtime.baseUrl) ? requested : null;
 }
 
-function parseCookieHeader(value) {
-  const out = new Map();
-  if (typeof value !== "string" || !value.trim()) return out;
-  for (const part of value.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx < 1) continue;
-    const key = part.slice(0, idx).trim();
-    const rawValue = part.slice(idx + 1).trim();
-    if (key) out.set(key, rawValue);
-  }
-  return out;
-}
 
-function parseHostPort(hostHeader) {
-  if (typeof hostHeader !== "string") return "";
-  const raw = hostHeader.trim().toLowerCase();
-  if (!raw) return "";
-  if (raw.startsWith("[")) {
-    const end = raw.indexOf("]");
-    return end === -1 ? "" : raw.slice(end + 1).replace(/^:/, "");
-  }
-  const at = raw.lastIndexOf(":");
-  return at === -1 ? "" : raw.slice(at + 1);
-}
 
-function originPortOf(url) {
-  return url.port || (url.protocol === "http:" ? "80" : "443");
-}
 
-function hasAllowedLoopbackOrigin(headers = {}) {
-  const candidates = [headers.origin, headers.referer];
-  // 审计 2026-10-25 S2：同机异端口的本地页面（如 :5173 的 dev server）同样是跨源
-  // ——origin 的端口必须与 Host 头的端口一致（主机名的 loopback 白名单维持原判）。
-  // 缺失 Origin 的非浏览器调用方（C# 壳、脚本）与缺失 Host 头的夹具不受影响。
-  const hostPort = parseHostPort(headers.host);
-  for (const raw of candidates) {
-    if (raw == null || raw === "") continue;
-    try {
-      const url = new URL(String(raw));
-      if (url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) return false;
-      if (hostPort && originPortOf(url) !== hostPort) return false;
-    } catch (_e) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -2771,31 +2591,6 @@ function runSyncCommand(extraEnv = {}, opts = {}) {
 // JSON response helper
 // ---------------------------------------------------------------------------
 
-function json(res, data, status) {
-  // Usage and cost payloads change on every sync, and cost is re-priced on
-  // every read (pricing is applied per request, never stored in the queue) —
-  // so a cached response can pin stale costs on screen indefinitely. WebView2
-  // caches responses that carry no freshness directive, and the dashboard's
-  // local fetch path omits `cache: "no-store"` (only the cloud path sets it).
-  // Endpoints that care already set this header by hand; do it once here so
-  // every JSON response is covered.
-
-  // An ?account=1 request that failed over to the local handler carries only
-  // headers by contract — but the dashboard's fetch helper reads no headers,
-  // so a fallback used to render as genuine account data (owner report
-  // 2026-11-20: account cards pinned to this machine's four sources). Mirror
-  // the fallback reason into the body so clients can refuse to cache or can
-  // badge it. Local (non-account) responses are untouched.
-  if (res && res.accountViewFallback && data && typeof data === "object" && !Array.isArray(data)) {
-    data = { ...data, account_view_fallback: res.accountViewFallback };
-  }
-
-  res.writeHead(status || 200, {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  });
-  res.end(JSON.stringify(data));
-}
 
 // ---------------------------------------------------------------------------
 // IP check API proxy: dashboard/src/pages/IpCheckPage.jsx is a native React
@@ -2816,60 +2611,10 @@ const IP_CHECK_TARGET = "https://ip.net.coffee";
 // 6.24.1 shipped with Node 22.22.2, throws UND_ERR_INVALID_ARG and turns
 // every proxied POST into a 502. Keep this set authoritative for every
 // reverse-proxy site in this module.
-const HOP_BY_HOP_HEADERS = new Set([
-  "host",
-  "connection",
-  "keep-alive",
-  "content-length",
-  "transfer-encoding",
-  "upgrade",
-  "proxy-authorization",
-  "proxy-authenticate",
-  "proxy-connection",
-  "te",
-  "trailer",
-  "trailers",
-]);
 
 // Strip forbidden + hop-by-hop headers when forwarding an inbound request to
 // fetch(). Honours the Connection header's named-headers list (RFC 7230 §6.1)
 // so values like `Connection: keep-alive, x-custom` also drop x-custom.
-function buildProxyHeaders(headers) {
-  const entries =
-    headers && typeof headers.entries === "function"
-      ? Array.from(headers.entries())
-      : Object.entries(headers || {});
-
-  const connectionNamed = new Set();
-  const normalized = [];
-  for (const [rawKey, rawValue] of entries) {
-    if (rawValue == null) continue;
-    const key = String(rawKey).toLowerCase();
-    normalized.push([key, rawValue]);
-    if (key === "connection") {
-      const values = Array.isArray(rawValue) ? rawValue : [rawValue];
-      for (const v of values) {
-        String(v)
-          .split(",")
-          .map((part) => part.trim().toLowerCase())
-          .filter(Boolean)
-          .forEach((part) => connectionNamed.add(part));
-      }
-    }
-  }
-
-  const out = {};
-  for (const [key, rawValue] of normalized) {
-    if (HOP_BY_HOP_HEADERS.has(key) || connectionNamed.has(key)) continue;
-    if (Array.isArray(rawValue)) {
-      const joined = rawValue.filter((e) => e != null).map(String).join(", ");
-      if (joined) out[key] = joined;
-      continue;
-    }
-    out[key] = String(rawValue);
-  }
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // Main handler factory
@@ -3972,46 +3717,24 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     }
     if (p === "/api/deepseek-status") {
       const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
+      if (method !== "GET" && method !== "HEAD") { json(res, { error: "Method Not Allowed" }, 405); return true; }
       try {
         const reading = await fetchProviderServiceStatus("deepseek");
-        if (!reading) {
-          json(res, { error: "DeepSeek status unavailable" }, 502);
-          return true;
-        }
-        json(res, {
-          page: { updated_at: reading.updated_at },
-          status: { indicator: reading.indicator, description: reading.description || "" },
-        });
-      } catch (error) {
-        json(res, { error: `DeepSeek status probe error: ${error?.message || error}` }, 502);
-      }
+        if (!reading) { json(res, { error: "DeepSeek status unavailable" }, 502); return true; }
+        json(res, { page: { updated_at: reading.updated_at }, status: { indicator: reading.indicator, description: reading.description || "" } });
+      } catch (error) { json(res, { error: `DeepSeek status probe error: ${error?.message || error}` }, 502); }
       return true;
     }
     // status.opencode.ai/api/status ships no CORS headers either — same relay
     // treatment as DeepSeek (#973 absorption, upstream PR 973).
     if (p === "/api/opencode-status") {
       const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
+      if (method !== "GET" && method !== "HEAD") { json(res, { error: "Method Not Allowed" }, 405); return true; }
       try {
         const reading = await fetchProviderServiceStatus("opencode");
-        if (!reading) {
-          json(res, { error: "OpenCode status unavailable" }, 502);
-          return true;
-        }
-        json(res, {
-          page: { updated_at: reading.updated_at },
-          status: { indicator: reading.indicator, description: reading.description || "" },
-        });
-      } catch (error) {
-        json(res, { error: `OpenCode status probe error: ${error?.message || error}` }, 502);
-      }
+        if (!reading) { json(res, { error: "OpenCode status unavailable" }, 502); return true; }
+        json(res, { page: { updated_at: reading.updated_at }, status: { indicator: reading.indicator, description: reading.description || "" } });
+      } catch (error) { json(res, { error: `OpenCode status probe error: ${error?.message || error}` }, 502); }
       return true;
     }
     // Session recovery and the one-time native callback marker belong to local
@@ -6057,10 +5780,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // device_name keys on the MACHINE, not the browser — see
     // getOrCreateMachineId above and dashboard/src/lib/cloud-sync.ts.
     if (p === "/functions/tokentracker-machine-id") {
-      json(res, {
-        machineId: getOrCreateMachineId(qp),
-        deviceName: getSystemDeviceName(),
-      });
+      json(res, { machineId: getOrCreateMachineId(qp), deviceName: getSystemDeviceName() });
       return true;
     }
 
