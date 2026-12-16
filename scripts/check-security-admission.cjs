@@ -57,8 +57,53 @@ function newestBy(items, getTimestamp) {
   })[0];
 }
 
+function sortRunsNewestFirst(runs) {
+  if (!Array.isArray(runs) || runs.length === 0) return [];
+  return [...runs].sort((a, b) => {
+    const ta = Date.parse(a?.run_started_at || a?.created_at || a?.updated_at || "") || 0;
+    const tb = Date.parse(b?.run_started_at || b?.created_at || b?.updated_at || "") || 0;
+    if (ta !== tb) return tb - ta;
+    return (Number(b?.id) || 0) - (Number(a?.id) || 0);
+  });
+}
+
 function latestWorkflowRun(runs) {
-  return newestBy(runs, (r) => r?.run_started_at || r?.created_at || r?.updated_at);
+  return sortRunsNewestFirst(runs)[0] || null;
+}
+
+function findPriorRunWithCheck(runs, jobsByRun, newestRun, { prNumber, expectedSha, baseSha, checkStart }) {
+  const olderSuccessfulRuns = sortRunsNewestFirst(
+    (Array.isArray(runs) ? runs : []).filter(
+      (run) =>
+        run &&
+        run.id !== newestRun?.id &&
+        run.head_sha === expectedSha &&
+        run.event === "pull_request" &&
+        run.status === "completed" &&
+        run.conclusion === "success" &&
+        pullRequestContextMatches(run, { prNumber, expectedSha, baseSha }),
+    ),
+  );
+  for (const run of olderSuccessfulRuns) {
+    const jobs = jobsByRun?.[run.id] ?? jobsByRun?.[String(run.id)] ?? [];
+    const analyzeJob = newestBy(
+      (Array.isArray(jobs) ? jobs : []).filter(
+        (job) =>
+          job?.name === ANALYZE_JOB_NAME &&
+          job.head_sha === expectedSha &&
+          Number(job.run_id) === Number(run.id),
+      ),
+      (job) => job?.started_at || job?.completed_at,
+    );
+    if (!analyzeJob || analyzeJob.status !== "completed" || analyzeJob.conclusion !== "success") continue;
+    const start = Date.parse(analyzeJob.started_at || "");
+    const end = Date.parse(analyzeJob.completed_at || "");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
+    if (checkStart >= start && checkStart <= end + ASSOCIATION_GRACE_MS) {
+      return { workflowRun: run, analyzeJob };
+    }
+  }
+  return null;
 }
 
 function createGitHubClient({
@@ -262,14 +307,39 @@ function evaluateSecurityEvidence({
   if (!Number.isFinite(checkStart)) {
     return { state: "fail", reason: "codeql-check-timestamps-invalid", workflowRun, analyzeJob, checkRun };
   }
+  if (!pullRequestContextMatches(checkRun, { prNumber, expectedSha, baseSha })) {
+    return { state: "fail", reason: "codeql-check-context-mismatch", workflowRun, analyzeJob, checkRun };
+  }
   if (checkStart < analyzeStart) {
-    return { state: "pending", reason: "codeql-check-awaiting-current-run", workflowRun, analyzeJob, checkRun };
+    const prior = findPriorRunWithCheck(runs, jobsByRun, workflowRun, {
+      prNumber,
+      expectedSha,
+      baseSha,
+      checkStart,
+    });
+    if (!prior) {
+      return { state: "pending", reason: "codeql-check-awaiting-current-run", workflowRun, analyzeJob, checkRun };
+    }
+    if (checkRun.status !== "completed") {
+      return { state: "pending", reason: `codeql-check-${checkRun.status || "unknown"}`, workflowRun, analyzeJob: prior.analyzeJob, checkRun };
+    }
+    const priorCheckCompleted = Date.parse(checkRun.completed_at || "");
+    if (!Number.isFinite(priorCheckCompleted) || priorCheckCompleted < checkStart) {
+      return { state: "fail", reason: "codeql-check-timestamps-invalid", workflowRun, analyzeJob: prior.analyzeJob, checkRun };
+    }
+    if (checkRun.conclusion !== "success") {
+      return {
+        state: "fail",
+        reason: `codeql-check-${checkRun.conclusion || "unknown"}`,
+        workflowRun,
+        analyzeJob: prior.analyzeJob,
+        checkRun,
+      };
+    }
+    return { state: "pass", reason: "codeql-verified", workflowRun: prior.workflowRun, analyzeJob: prior.analyzeJob, checkRun };
   }
   if (checkStart > analyzeEnd + ASSOCIATION_GRACE_MS) {
     return { state: "fail", reason: "codeql-check-outside-run-window", workflowRun, analyzeJob, checkRun };
-  }
-  if (!pullRequestContextMatches(checkRun, { prNumber, expectedSha, baseSha })) {
-    return { state: "fail", reason: "codeql-check-context-mismatch", workflowRun, analyzeJob, checkRun };
   }
   if (checkRun.status !== "completed") {
     return { state: "pending", reason: `codeql-check-${checkRun.status || "unknown"}`, workflowRun, analyzeJob, checkRun };
@@ -401,6 +471,21 @@ async function runSecurityAdmission({
     const newestRun = latestWorkflowRun(runs);
     if (newestRun && newestRun.status === "completed" && newestRun.conclusion === "success") {
       jobsByRun[newestRun.id] = await fetchRunJobs(client, repo, newestRun.id);
+      const priorSuccessfulRuns = sortRunsNewestFirst(runs)
+        .filter(
+          (run) =>
+            run &&
+            run.id !== newestRun.id &&
+            run.head_sha === expectedSha &&
+            run.event === "pull_request" &&
+            run.status === "completed" &&
+            run.conclusion === "success" &&
+            pullRequestContextMatches(run, { prNumber: Number(prNumber), expectedSha, baseSha }),
+        )
+        .slice(0, 4);
+      for (const run of priorSuccessfulRuns) {
+        jobsByRun[run.id] = await fetchRunJobs(client, repo, run.id);
+      }
     }
     const checkRuns = await fetchCommitCheckRuns(client, repo, expectedSha);
     const verdict = evaluateSecurityEvidence({

@@ -485,6 +485,61 @@ test("same-SHA rerun awaits a check started by the current Analyze job window", 
   assert.equal(res.evidence.checkRunId, 202);
 });
 
+test("reopened same-SHA run without a fresh check reuses a validated prior successful run", async () => {
+  const priorRun = workflowRun(100, {
+    created_at: "2026-12-17T00:00:00Z",
+    run_started_at: "2026-12-17T00:00:00Z",
+  });
+  const reopenedRun = workflowRun(101, {
+    created_at: "2026-12-17T00:10:00Z",
+    run_started_at: "2026-12-17T00:10:00Z",
+  });
+  const api = createFakeApi({
+    runs: [priorRun, reopenedRun],
+    jobsByRun: {
+      100: [analyzeJob(500, { run_id: 100, started_at: "2026-12-17T00:00:00Z", completed_at: "2026-12-17T00:01:00Z" })],
+      101: [analyzeJob(501, { run_id: 101, started_at: "2026-12-17T00:10:00Z", completed_at: "2026-12-17T00:11:00Z" })],
+    },
+    checkRuns: [
+      codeqlCheck(200, {
+        started_at: "2026-12-17T00:00:10Z",
+        completed_at: "2026-12-17T00:00:50Z",
+      }),
+    ],
+  });
+  const res = await runWith(api);
+  assert.equal(res.ok, true);
+  assert.equal(res.evidence.workflowRunId, 100);
+  assert.equal(res.evidence.analyzeJobId, 500);
+  assert.equal(res.evidence.checkRunId, 200);
+});
+
+test("prior-run check reuse stays fail-closed when the prior run has a different base", async () => {
+  const priorRun = workflowRun(100, {
+    created_at: "2026-12-17T00:00:00Z",
+    run_started_at: "2026-12-17T00:00:00Z",
+    pull_requests: [prRef(SHA, OLD_SHA)],
+  });
+  const reopenedRun = workflowRun(101, {
+    created_at: "2026-12-17T00:10:00Z",
+    run_started_at: "2026-12-17T00:10:00Z",
+  });
+  const api = createFakeApi({
+    runs: [priorRun, reopenedRun],
+    jobsByRun: {
+      100: [analyzeJob(500, { run_id: 100, started_at: "2026-12-17T00:00:00Z", completed_at: "2026-12-17T00:01:00Z" })],
+      101: [analyzeJob(501, { run_id: 101, started_at: "2026-12-17T00:10:00Z", completed_at: "2026-12-17T00:11:00Z" })],
+    },
+    checkRuns: [
+      codeqlCheck(200, {
+        started_at: "2026-12-17T00:00:10Z",
+        completed_at: "2026-12-17T00:00:50Z",
+      }),
+    ],
+  });
+  await assert.rejects(runWith(api), /timed out after 2 attempts.*codeql-check-awaiting-current-run/);
+});
+
 test("Analyze job from another workflow run is not accepted", async () => {
   const api = createFakeApi({
     runs: [workflowRun(100)],
