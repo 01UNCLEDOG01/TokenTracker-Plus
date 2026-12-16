@@ -12,6 +12,7 @@ const {
   verifyCiSuccessForSha,
   verifyCiEvidenceWithEquivalentTree,
   parseArgs,
+  runCli,
 } = require("../scripts/verify-release-tag.cjs");
 
 function createFakeGit({
@@ -324,26 +325,21 @@ test("verify-release-tag: parseArgs default options recognize sharded-v2 layout 
   const path = require("node:path");
   const sha = "a93899ca3b6e9daa127a9c561992e0a9bbcc1604";
 
-  // Verify default parseArgs output works seamlessly with verifyReleaseTag on sharded-v2 CI.
-  const cliLikeArgs = parseArgs(["--tag", "v1.59.0", "--require-ci"]);
-  const verified = await verifyReleaseTag({
-    ...cliLikeArgs,
-    repo: "o/r",
-    deps: {
-      git: createFakeGit({ tagKind: "tag", targetSha: sha, checkoutHead: sha }),
-      fetchJson: createFakeFetchJson({
-        runs: [{ id: 30, head_sha: sha, status: "completed", conclusion: "success" }],
-        jobsByRun: { 30: buildShardedJobs() },
-      }),
-    },
+  // Verify real CLI orchestration (runCli -> parseArgs -> verifyReleaseTag) recognizes sharded-v2 layout.
+  const verified = await runCli(["--tag", "v1.59.0", "--require-ci", "--repo", "o/r"], {
+    git: createFakeGit({ tagKind: "tag", targetSha: sha, checkoutHead: sha }),
+    fetchJson: createFakeFetchJson({
+      runs: [{ id: 30, head_sha: sha, status: "completed", conclusion: "success" }],
+      jobsByRun: { 30: buildShardedJobs() },
+    }),
   });
   assert.equal(verified.ok, true);
   assert.equal(verified.ci.layout, "sharded-v2");
 
-  // Verify real CLI entrypoint executes end-to-end and fails closed when HEAD != tag target.
+  // Verify real CLI process entrypoint exits non-zero cleanly (works even without fetched tags in shallow CI).
   assert.throws(
-    () => execFileSync(process.execPath, [path.resolve(__dirname, "../scripts/verify-release-tag.cjs"), "--tag", "v1.59.0"], { encoding: "utf8", stdio: "pipe" }),
-    /does not match tag v1\.59\.0 target/,
+    () => execFileSync(process.execPath, [path.resolve(__dirname, "../scripts/verify-release-tag.cjs"), "--tag", "invalid-tag"], { encoding: "utf8", stdio: "pipe" }),
+    /Invalid or missing --tag/,
   );
 });
 

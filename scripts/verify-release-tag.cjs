@@ -418,15 +418,20 @@ async function verifyReleaseTag({
   };
 }
 
+async function runCli(argv = process.argv.slice(2), deps = {}) {
+  const args = parseArgs(argv);
+  return verifyReleaseTag({ ...args, deps });
+}
+
 if (require.main === module) {
-  (async () => {
-    const args = parseArgs(process.argv.slice(2));
-    const result = await verifyReleaseTag(args);
-    console.log(JSON.stringify(result, null, 2));
-  })().catch((err) => {
-    console.error(err.message);
-    process.exit(1);
-  });
+  runCli()
+    .then((result) => {
+      console.log(JSON.stringify(result, null, 2));
+    })
+    .catch((err) => {
+      console.error(err.message);
+      process.exit(1);
+    });
 }
 
 module.exports = {
@@ -439,4 +444,5 @@ module.exports = {
   verifyCiEvidenceWithEquivalentTree,
   verifyDocsGateForSha,
   parseArgs,
+  runCli,
 };
