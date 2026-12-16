@@ -90,6 +90,12 @@ function readJsonl(filePath) {
   if (!fs.existsSync(filePath)) return [];
   return fs.readFileSync(filePath, "utf8").split(/\r?\n/).filter((l) => l.trim()).map((l) => JSON.parse(l));
 }
+function bumpFileMtime(filePath) {
+  // 同长度重写时显式推进 mtime，避免 Windows 文件系统时间戳粒度导致双跑一侧跳过读取。
+  const current = fs.statSync(filePath);
+  const next = new Date(Math.ceil(current.mtimeMs) + 1000);
+  fs.utimesSync(filePath, next, next);
+}
 function normalizeForDiff(value, tmpDir) {
   const esc = tmpDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const slash = tmpDir.replace(/\\/g, "/").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -230,6 +236,7 @@ test("E3-A.2 Batch5: Amp whole-file snapshot dedup via stat-key gate", async (t)
     const s1 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
     const s2 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
     writeThread(500);
+    bumpFileMtime(threadFile);
     const s3 = await api.parseAmpIncremental({ projectFiles: [threadFile], cursors, queuePath });
     return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
   });
@@ -254,6 +261,7 @@ test("E3-A.2 Batch5: Vibe cumulative baseline subtraction, no double count", asy
     const s1 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
     const s2 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
     write(1400, 400);
+    bumpFileMtime(meta);
     const s3 = await api.parseVibeIncremental({ sessionFiles: [meta], cursors, queuePath });
     return { steps: [s1, s2, s3], cursors, queueRows: readJsonl(queuePath) };
   });
