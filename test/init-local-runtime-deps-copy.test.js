@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { installLocalTrackerApp } = require("../src/commands/init");
+const { cmdInit, installLocalTrackerApp } = require("../src/commands/init");
 
 const repoRoot = path.join(__dirname, "..");
 
@@ -56,4 +56,47 @@ test("production install has no environment-variable dependency-copy bypass", ()
     "runtime install must remain injectable through the JS API only");
   assert.match(source, /copyRuntimeDependencies\(\{ from: nodeModulesFrom, to: nodeModulesTo, copyFileTree \}\)/,
     "production install must always call the dependency copy step");
+
+  const forbidden = /TOKENTRACKER_SKIP_(LOCAL_RUNTIME_COPY|RUNTIME_DEPS_COPY)/;
+  const files = [];
+  const collect = (dir) => {
+    for (const entry of fsSync.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) collect(full);
+      else if (/\.(js|cjs|mjs|ts|json|ya?ml|md)$/.test(entry.name)) files.push(full);
+    }
+  };
+  for (const root of ["src", "bin", "scripts", ".github"]) collect(path.join(repoRoot, root));
+  files.push(path.join(repoRoot, "package.json"));
+  for (const file of files) {
+    assert.equal(forbidden.test(fsSync.readFileSync(file, "utf8")), false,
+      `production entry ${path.relative(repoRoot, file)} contains a runtime-copy env bypass`);
+  }
+});
+
+test("cmdInit still invokes the runtime installer under test-like environment variables", async (t) => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tt-init-env-guard-"));
+  const prevSkip = process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevCi = process.env.CI;
+  process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
+  process.env.NODE_ENV = "test";
+  process.env.CI = "1";
+  t.after(async () => {
+    if (prevSkip === undefined) delete process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
+    else process.env.TOKENTRACKER_SKIP_FIRST_SYNC = prevSkip;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+    if (prevCi === undefined) delete process.env.CI;
+    else process.env.CI = prevCi;
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  const calls = [];
+  await cmdInit(["--yes", "--no-auth", "--no-open"], {
+    home: tmp,
+    installLocalRuntime: async ({ appDir }) => { calls.push(appDir); },
+  });
+  assert.equal(calls.length, 1, "test-like env vars must not skip the runtime installer");
 });

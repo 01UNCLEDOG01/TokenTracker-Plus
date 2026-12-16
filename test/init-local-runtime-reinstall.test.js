@@ -44,14 +44,27 @@ function runTracker(args, env) {
   });
 }
 
-// Child-process harness: keeps process isolation and the real CLI env contract
-// while injecting a no-op runtime installer through the JS API.
+// Child-process harness: keeps process isolation and the real CLI env contract.
+// It installs a real local runtime with src/bin copied and dependencies linked,
+// so first sync runs the checked-out tracker instead of falling back to npx.
 async function writeInitHarness(tmp) {
   const harness = path.join(tmp, "e4b-init-harness.cjs");
   await fs.writeFile(harness, [
-    `const { cmdInit } = require(${JSON.stringify(path.join(repoRoot, "src", "commands", "init.js"))});`,
-    `cmdInit(["--yes", "--no-auth", "--no-open", "--base-url", process.env.TT_TEST_BASE_URL], {`,
-    "  installLocalRuntime: async () => {},",
+    "const fs = require('node:fs/promises');",
+    "const path = require('node:path');",
+    `const repoRoot = ${JSON.stringify(repoRoot)};`,
+    `const { cmdInit, installLocalTrackerApp } = require(${JSON.stringify(path.join(repoRoot, "src", "commands", "init.js"))});`,
+    "const copyFileTree = async (source, destination, options) => {",
+    "  const from = path.resolve(String(source));",
+    "  if (from === path.join(repoRoot, 'node_modules')) {",
+    "    await fs.symlink(source, destination, process.platform === 'win32' ? 'junction' : 'dir');",
+    "    return;",
+    "  }",
+    "  if (from === path.join(repoRoot, 'dashboard', 'dist')) return;",
+    "  return fs.cp(source, destination, options);",
+    "};",
+    "cmdInit(['--yes', '--no-auth', '--no-open', '--base-url', process.env.TT_TEST_BASE_URL], {",
+    "  installLocalRuntime: ({ appDir }) => installLocalTrackerApp({ appDir, packageRoot: repoRoot, copyFileTree }),",
     "}).catch((error) => { console.error(error); process.exitCode = 1; });",
     "",
   ].join("\n"), "utf8");
@@ -111,6 +124,16 @@ test("init first sync keeps local data and credentials without uploading when no
       assert.match(await fs.readFile(path.join(trackerDir, "queue.jsonl"), "utf8"), /"total_tokens":20/);
       assert.equal(JSON.parse(await fs.readFile(path.join(trackerDir, "config.json"), "utf8")).deviceToken, "fixture-token");
       assert.equal(await fs.readFile(prefPath, "utf8").catch(() => null), enabled === null ? null : JSON.stringify({ enabled }));
+      // The harness linked, not copied, the dependency tree; remove the link
+      // before recursively deleting the temporary home.
+      const linkedDeps = path.join(trackerDir, "app", "node_modules");
+      try {
+        const stat = await fs.lstat(linkedDeps);
+        if (stat.isSymbolicLink()) await fs.unlink(linkedDeps);
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      await fs.stat(path.join(trackerDir, "app", "bin", "tracker.js"));
     } finally {
       await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
@@ -172,12 +195,15 @@ test("installLocalTrackerApp replaces stale installed runtime and writes a packa
     await fs.mkdir(path.join(appDir, "bin"), { recursive: true });
     await fs.writeFile(path.join(appDir, "src", "lib", "cursor-config.js"), "stale parser\n", "utf8");
     await fs.writeFile(path.join(appDir, "bin", "tracker.js"), "stale bin\n", "utf8");
+    const obsolete = path.join(appDir, "src", "lib", "removed-in-source.js");
+    await fs.writeFile(obsolete, "obsolete\n", "utf8");
 
     await installLocalTrackerApp({ appDir, copyFileTree });
 
     const copiedParser = await fs.readFile(path.join(appDir, "src", "lib", "cursor-config.js"), "utf8");
     const marker = JSON.parse(await fs.readFile(path.join(appDir, "package.json"), "utf8"));
     assert.notEqual(copiedParser, "stale parser\n");
+    await assert.rejects(fs.stat(obsolete), { code: "ENOENT" }, "stale files missing from source must be removed");
     assert.equal(marker.name, "tokentracker-plus-cli");
     assert.equal(typeof marker.version, "string");
     assert.equal(

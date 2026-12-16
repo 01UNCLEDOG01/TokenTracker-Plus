@@ -1242,6 +1242,16 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     const codexConfigPath = path.join(process.env.CODEX_HOME, "config.toml");
     const originalNotify = 'notify = ["echo", "hello"]\n';
     await fs.writeFile(codexConfigPath, originalNotify, "utf8");
+    // Seed local history and custom fields so the real install path also
+    // proves user data survives init, not just notify restoration.
+    const trackerDir = path.join(tmp, ".tokentracker", "tracker");
+    await fs.mkdir(trackerDir, { recursive: true });
+    const historyLine = '{"source":"fixture","total_tokens":42}\n';
+    await fs.writeFile(path.join(trackerDir, "queue.jsonl"), historyLine, "utf8");
+    await fs.writeFile(path.join(trackerDir, "config.json"), JSON.stringify({
+      machineId: "kept-machine",
+      providerPreference: "kept-provider",
+    }), "utf8");
 
     process.stdout.write = () => true;
     await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon], {
@@ -1252,7 +1262,18 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     assert.match(installed, /^notify\s*=\s*\[.+\]\s*$/m);
     assert.ok(!installed.includes('["echo", "hello"]'), "expected init to override notify");
 
-    const cursorsPath = path.join(tmp, ".tokentracker", "tracker", "cursors.json");
+    // Direct evidence that the real runtime was copied, not skipped.
+    const appDir = path.join(trackerDir, "app");
+    await fs.stat(path.join(appDir, "bin", "tracker.js"));
+    await fs.stat(path.join(appDir, "src", "commands", "init.js"));
+    const installedPackage = JSON.parse(await fs.readFile(path.join(appDir, "package.json"), "utf8"));
+    assert.equal(installedPackage.name, "tokentracker-plus-cli");
+    assert.equal(await fs.readFile(path.join(trackerDir, "queue.jsonl"), "utf8"), historyLine);
+    const savedConfig = JSON.parse(await fs.readFile(path.join(trackerDir, "config.json"), "utf8"));
+    assert.equal(savedConfig.machineId, "kept-machine");
+    assert.equal(savedConfig.providerPreference, "kept-provider");
+
+    const cursorsPath = path.join(trackerDir, "cursors.json");
     const cursorsRaw = await waitForFile(cursorsPath);
     assert.ok(cursorsRaw, "expected init to trigger sync and write cursors");
     const cursors = JSON.parse(cursorsRaw);
