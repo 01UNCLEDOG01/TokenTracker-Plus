@@ -1,3 +1,57 @@
+const {
+  warnProviderParseFailure,
+  setAutoParseFailureLogDir,
+  acquireSyncLock,
+  recordSyncSkip,
+  clearSyncSkip,
+  createCursorCommitThrottle,
+  CURSOR_CHECKPOINT_INTERVAL_MS,
+} = require("../lib/sync/run-guards");
+const {
+  scheduleAutoRetry,
+  buildAutoRetryScript,
+  clearAutoRetry,
+} = require("../lib/sync/auto-retry");
+const {
+  readQueueBatch,
+  drainQueueToCloud,
+  safeStatSize,
+  UPLOAD_BUDGET_MS,
+} = require("../lib/sync/queue-upload");
+const {
+  formatSyncUploadSummaryLine,
+  AUTO_SYNC_SOURCE_ALIASES,
+  AUTO_SYNC_SOURCES,
+  mergeParseResult,
+  copilotAppBaselineTotal,
+  mergeCopilotAppDbStates,
+  sleep,
+  resolveAutoSourceScope,
+  normalizeSyncSource,
+  normalizeString,
+  normalizeNonNegativeInt,
+  normalizeIsoOrEpoch,
+  deriveAutoSkipReason,
+  coerceRetryMs,
+  normalizeGrokRepairSource,
+  normalizeGrokRepairModel,
+  normalizeGrokRepairNumber,
+  toGrokRepairHalfHourStart,
+  estimateGrokRepairTotals,
+  addGrokRepairTotals,
+  projectUsageKeysFromQueueRows,
+  projectUsageKeysFromState,
+  projectUsageKeyFromFields,
+  projectUsageTotalsFromQueuePath,
+  projectUsageTotalsFromQueueRows,
+  projectUsageTotalsFromState,
+  mainUsageHourTotalsFromQueuePath,
+  mainUsageHourTotalsFromQueueRows,
+  mainUsageHourTotalsFromState,
+  collapseModelTotalsByHour,
+  mergeMaxTotals,
+  setMaxTotal,
+} = require("../lib/sync/helpers");
 const os = require("node:os");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -208,7 +262,6 @@ const AUTO_UPLOAD_CONFIG = {
   maxBatchesSmall: 5,
   maxBatchesLarge: 100,
 };
-const UPLOAD_BUDGET_MS = 90_000;
 const { maybeSendHeartbeat } = require("../lib/telemetry");
 const {
   isCursorInstalled,
@@ -240,16 +293,6 @@ const {
 } = require("../lib/scan-roots");
 const { resolveRuntimeConfig, isLegacyInsforgeBaseUrl, clearDeviceIdentity } = require("../lib/runtime-config");
 const { resolveDeviceTokenPresence } = require("../lib/cloud-device-token");
-
-function formatSyncUploadSummaryLine({ runtimeDeviceToken, uploadResult, tokenPresentOnDisk }) {
-  if (runtimeDeviceToken) {
-    return `- Uploaded: ${uploadResult.inserted} inserted, ${uploadResult.skipped} skipped`;
-  }
-  if (tokenPresentOnDisk) {
-    return "- Uploaded: skipped (handled by local server; device token is set)";
-  }
-  return "- Uploaded: skipped (no device token)";
-}
 
 const { extractTokenCount } = require("../lib/codex-rollout-parser");
 const {
@@ -355,12 +398,8 @@ const CODEX_USAGE_LINEAGE_REPAIR_KEY = "codexUsageLineageRepair_2026_07_v2";
 const CODEX_BACKGROUND_LINEAGE_SCAN_MAX_BYTES = 1024 * 1024;
 const DROID_DUP_SESSION_REPAIR_KEY = "droidDupSessionInflationRepair_2026_06";
 const CODEX_COLD_SCAN_AUDIT_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const NOTIFY_LOCK_WAIT_MS = 130_000;
-const NOTIFY_LOCK_POLL_MS = 5_000;
 // Local API sync requests have a 120-second child-process budget. Reserve at
 // least 30 seconds for parsing, persistence, and the response after contention.
-const PRIORITY_LOCK_WAIT_MS = 90_000;
-const PRIORITY_LOCK_POLL_MS = 250;
 const CODEX_COLD_SCAN_AUDIT_MAX_SYNCS = 288;
 // 0.57.0 mis-attributed mimocode's mirrored Claude/claude-mem history to
 // source=mimo (read the whole DB instead of only providerID=mimo rows). This
@@ -377,81 +416,6 @@ const ZCODE_INCLUSIVE_TOKEN_REPAIR_KEY = "zcodeInclusiveTokenRepair_2026_09";
 // lower, and the wipe helpers below now preserve hours older than the live
 // rebuild floor so a future re-key cannot repeat the loss.
 const ZCODE_PRUNE_WINDOW_RESTORE_KEY = "zcodePruneWindowRestore_2026_10";
-const AUTO_SYNC_SOURCE_ALIASES = new Map([
-  ["code", "every-code"],
-  ["commandcode", "command-code"],
-  ["deepseek", "dsh"],
-  ["everycode", "every-code"],
-  ["kilo", "kilo-cli"],
-  ["kilo-code", "kilocode"],
-  ["kimi_code", "kimi-code"],
-  ["roo-code", "roocode"],
-]);
-const AUTO_SYNC_SOURCES = new Set([
-  "acode",
-  "antigravity",
-  "amp",
-  "autoclaw",
-  "anythingllm",
-  "claude",
-  "deepai",
-  "claude-science",
-  "cline",
-  "codearts",
-  "codebuddy",
-  "codex",
-  "agent2api",
-  "cola",
-  "command-code",
-  "copilot",
-  "craft",
-  "cursor",
-  "devin",
-  "droid",
-  "dumate",
-  "dsh",
-  "every-code",
-  "gemini",
-  "goose",
-  "grok",
-  "hermes",
-  "kilo-cli",
-  "kilocode",
-  "kiro",
-  "kimi",
-  "kimi-code",
-  "lmstudio",
-  "loomy",
-  "magpie",
-  "mimo",
-  "minimax-code",
-  "muse",
-  "omo",
-  "omp",
-  "opencode",
-  "opensquilla",
-  "openclaw",
-  "junie",
-  "opencodereview",
-  "pi",
-  "prime-agent",
-  "qoder",
-  "qoder-cn",
-  "raccoon",
-  "reasonix",
-  "roocode",
-  "trae-cn",
-  "trae",
-  "tuanjie-cowork",
-  "teleagent",
-  "unsloth",
-  "vibe",
-  "jcode",
-  "workbuddy",
-  "workbuddy-ai",
-  "zcode",
-  "zed",
-]);
 const BACKGROUND_AUTO_SYNC_SOURCES = new Set([
   // Keep native syncs on bounded local readers; databases skip unchanged stores.
   "acode",
@@ -468,188 +432,15 @@ const BACKGROUND_AUTO_SYNC_SOURCES = new Set([
 
 // D1（审计 2026-10-25）：auto（钩子触发）是生产最常见路径，stderr 没人看——
 // 解析失败至少落一份标记文件，status / 人工排查能发现「数字变少」的原因。
-let autoParseFailureLogDir = null;
-
-function recordAutoParseFailure(label, err) {
-  if (!autoParseFailureLogDir) return;
-  try {
-    const fssync = require("node:fs");
-    const markerPath = path.join(autoParseFailureLogDir, "sync.parse-failures.json");
-    let state = {};
-    try {
-      state = JSON.parse(fssync.readFileSync(markerPath, "utf8"));
-    } catch {
-      state = {};
-    }
-    if (!state || typeof state !== "object") state = {};
-    const at = new Date().toISOString();
-    const failures = state.failures && typeof state.failures === "object" ? state.failures : {};
-    const entry = failures[label] && typeof failures[label] === "object" ? failures[label] : {};
-    entry.count = Number(entry.count || 0) + 1;
-    entry.last_message = String((err && err.message) || err).slice(0, 500);
-    entry.last_at = at;
-    failures[label] = entry;
-    state.updatedAt = at;
-    state.failures = failures;
-    fssync.writeFileSync(markerPath, JSON.stringify(state, null, 2));
-  } catch {
-    // 诊断标记写不进去也不能干扰主流程。
-  }
-}
-
-function warnProviderParseFailure(label, err, opts) {
-  if (opts?.auto) {
-    recordAutoParseFailure(label, err);
-    return;
-  }
-  process.stderr.write(`${label} sync: ${err && err.message ? err.message : err}\n`);
-}
-
-function setAutoParseFailureLogDir(dir) {
-  autoParseFailureLogDir = dir;
-}
-
-function mergeParseResult(total, next) {
-  return {
-    recordsProcessed: total.recordsProcessed + next.recordsProcessed,
-    eventsAggregated: total.eventsAggregated + next.eventsAggregated,
-    bucketsQueued: total.bucketsQueued + next.bucketsQueued,
-  };
-}
-
-function copilotAppBaselineTotal(baseline) {
-  return (
-    Math.max(0, Number(baseline?.input) || 0) +
-    Math.max(0, Number(baseline?.output) || 0) +
-    Math.max(0, Number(baseline?.cached) || 0) +
-    Math.max(0, Number(baseline?.reasoning) || 0)
-  );
-}
-
-function mergeCopilotAppDbStates(primary = {}, alias = {}) {
-  const primaryUpdatedAt = Date.parse(primary?.updatedAt || "") || 0;
-  const aliasUpdatedAt = Date.parse(alias?.updatedAt || "") || 0;
-  const newer = aliasUpdatedAt > primaryUpdatedAt ? alias : primary;
-  const sessionTotals = {};
-  for (const state of [primary, alias]) {
-    for (const [sessionId, baseline] of Object.entries(
-      state?.sessionTotals || {},
-    )) {
-      const current = sessionTotals[sessionId];
-      const baselineTotal = copilotAppBaselineTotal(baseline);
-      const currentTotal = copilotAppBaselineTotal(current);
-      const baselineUpdatedAt = Date.parse(baseline?.updatedAt || "") || 0;
-      const currentUpdatedAt = Date.parse(current?.updatedAt || "") || 0;
-      if (
-        !current ||
-        baselineTotal > currentTotal ||
-        (baselineTotal === currentTotal &&
-          baselineUpdatedAt > currentUpdatedAt)
-      ) {
-        sessionTotals[sessionId] = baseline;
-      }
-    }
-  }
-  return { ...primary, ...newer, sessionTotals };
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function acquireSyncLock(
-  lockPath,
-  opts,
-  {
-    notifyWaitMs = NOTIFY_LOCK_WAIT_MS,
-    notifyPollMs = NOTIFY_LOCK_POLL_MS,
-    priorityWaitMs = PRIORITY_LOCK_WAIT_MS,
-    priorityPollMs = PRIORITY_LOCK_POLL_MS,
-  } = {},
-) {
-  const waitsForPriority = Boolean(opts.waitForLock || opts.drain || opts.publishAccount);
-  let lock = await openLock(lockPath, {
-    quietIfLocked: opts.auto || waitsForPriority,
-  });
-  if (lock) return lock;
-
-  if (waitsForPriority) {
-    const deadline = Date.now() + Math.max(0, priorityWaitMs);
-    while (!lock && Date.now() < deadline) {
-      const remaining = deadline - Date.now();
-      await sleep(Math.min(Math.max(1, priorityPollMs), remaining));
-      lock = await openLock(lockPath, { quietIfLocked: true });
-    }
-    if (!lock) {
-      const error = new Error(
-        "SYNC_BUSY: another sync is still running; no refresh was performed",
-      );
-      error.code = "SYNC_BUSY";
-      throw error;
-    }
-    return lock;
-  }
-
-  if (!opts.fromNotify || notifyWaitMs <= 0) return null;
-
-  // One low-frequency waiter coalesces every notify that lands behind an
-  // active native/background sync. This avoids both losing the final Codex
-  // turn and spawning a fleet of idle retry processes during a long scan.
-  const waiter = await openLock(`${lockPath}.notify-wait`, {
-    quietIfLocked: true,
-  });
-  if (!waiter) return null;
-
-  try {
-    const deadline = Date.now() + notifyWaitMs;
-    while (!lock && Date.now() < deadline) {
-      const remaining = deadline - Date.now();
-      await sleep(Math.min(Math.max(1, notifyPollMs), remaining));
-      lock = await openLock(lockPath, { quietIfLocked: true });
-    }
-    return lock;
-  } finally {
-    await waiter.release();
-  }
-}
-
-const SYNC_SKIP_MARKER = "sync.skip.json";
 // Mid-run cursor checkpoint cadence (see createCursorCommitThrottle). 30s
 // bounds the worst-case lost progress of a killed run to half a minute while
 // keeping the atomic 20MB+ cursors write rare enough not to matter on a
 // ten-minute cadence.
-const CURSOR_CHECKPOINT_INTERVAL_MS = 30_000;
-
 // A skipped sync used to exit 0 with no output whatsoever, so lock debris left
 // by a killed run stalled every parse for a day with no visible signal and
 // nothing for `tokentracker status` to report (issue #431). Leave a queryable
 // marker that separates ordinary contention (`lock_busy`) from a lease whose
 // owner is gone (`lock_debris`, the state that needs attention).
-async function recordSyncSkip(trackerDir, lockPath) {
-  const holder = await inspectLock(lockPath);
-  const reason = holder.exists && holder.pid && !holder.alive ? "lock_debris" : "lock_busy";
-  const detail = !holder.exists
-    ? "sync lock could not be acquired"
-    : holder.pid
-      ? `sync lock held by pid ${holder.pid} (${holder.alive ? "running" : "not running"})`
-      : "sync lock has no owner record";
-  await writeJson(path.join(trackerDir, SYNC_SKIP_MARKER), {
-    reason,
-    detail,
-    at: new Date().toISOString(),
-    lockPath,
-  });
-  return `Sync skipped: ${reason} — ${detail}\n`;
-}
-
-async function clearSyncSkip(trackerDir) {
-  try {
-    await fs.unlink(path.join(trackerDir, SYNC_SKIP_MARKER));
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-}
-
 // Mid-run cursor checkpoints. A full --all-local-sources sync can outlive the
 // Windows host's ten-minute background deadline (stale cursors force slow
 // rescans), and a run that dies before the tail commit loses every parser's
@@ -660,34 +451,6 @@ async function clearSyncSkip(trackerDir) {
 // serialization keeps two atomic writes from interleaving, and a failed
 // checkpoint is swallowed because the tail commit is the one that surfaces
 // real write failures.
-function createCursorCommitThrottle({ commit, intervalMs = 30_000, clock = Date.now } = {}) {
-  let inFlight = null;
-  let lastAt = 0;
-  const run = async () => {
-    try {
-      await commit();
-    } catch { /* best-effort — the tail commit surfaces real failures */ }
-  };
-  return {
-    async checkpoint(force = false) {
-      if (inFlight) await inFlight;
-      const now = clock();
-      if (!force && now - lastAt < intervalMs) return;
-      lastAt = now;
-      const pending = run();
-      inFlight = pending;
-      try {
-        await pending;
-      } finally {
-        if (inFlight === pending) inFlight = null;
-      }
-    },
-    get lastAt() {
-      return lastAt;
-    },
-  };
-}
-
 async function cmdSync(argv, context = {}) {
   context = context && typeof context === "object" ? context : {};
   const opts = parseArgs(argv);
@@ -2742,7 +2505,14 @@ async function cmdSync(argv, context = {}) {
           }
         }
       } catch (err) {
-        warnProviderParseFailure("TRAE CN", err, opts);
+        // Security (CodeQL js/http-to-file-access): never persist raw error text
+        // derived from the TRAE CN HTTP response. Auto-mode diagnostics keep the
+        // count and a fixed classification; interactive stderr keeps the detail.
+        if (opts?.auto) {
+          warnProviderParseFailure("TRAE CN", new Error("TRAE CN usage sync failed"), opts);
+        } else {
+          process.stderr.write(`TRAE CN sync: ${err && err.message ? err.message : err}\n`);
+        }
       }
     }
 
@@ -4552,22 +4322,6 @@ function parseArgs(argv) {
   return out;
 }
 
-function resolveAutoSourceScope(opts) {
-  if (!opts?.auto) return null;
-  if (opts.fromOpenclaw) return "openclaw";
-  if (opts.fromRetry) return normalizeSyncSource(opts.source);
-  if (!opts.fromNotify) return null;
-  return normalizeSyncSource(opts.source);
-}
-
-function normalizeSyncSource(value) {
-  if (typeof value !== "string") return null;
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) return null;
-  const aliased = AUTO_SYNC_SOURCE_ALIASES.get(normalized) || normalized;
-  return AUTO_SYNC_SOURCES.has(aliased) ? aliased : null;
-}
-
 function isCodexColdScanAuditDue(
   cursors,
   nowMs = Date.now(),
@@ -4803,12 +4557,6 @@ async function migrateLegacyDeepseekHarnessSource({ cursors, queuePath, queueSta
   return true;
 }
 
-function normalizeString(value) {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 function resolveOpenclawSignal({ env } = {}) {
   if (!env) return null;
 
@@ -4955,180 +4703,6 @@ async function applyOpenclawTotalsFallback({
   });
 }
 
-function normalizeNonNegativeInt(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.floor(n);
-}
-
-function normalizeIsoOrEpoch(value) {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (trimmed.length > 0 && !Number.isNaN(Date.parse(trimmed))) return trimmed;
-    const numeric = Number(trimmed);
-    if (Number.isFinite(numeric) && numeric > 0) {
-      const ms = numeric < 1e12 ? Math.floor(numeric * 1000) : Math.floor(numeric);
-      const iso = new Date(ms).toISOString();
-      if (!Number.isNaN(Date.parse(iso))) return iso;
-    }
-  }
-
-  const n = Number(value);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  const ms = n < 1e12 ? Math.floor(n * 1000) : Math.floor(n);
-  const dt = new Date(ms);
-  if (Number.isNaN(dt.getTime())) return null;
-  return dt.toISOString();
-}
-
-async function safeStatSize(p) {
-  try {
-    const st = await fs.stat(p);
-    return st && st.isFile() ? st.size : 0;
-  } catch (_e) {
-    return 0;
-  }
-}
-
-function deriveAutoSkipReason({ decision, state }) {
-  if (!decision || decision.reason !== "throttled") return decision?.reason || "unknown";
-  const backoffUntilMs = Number(state?.backoffUntilMs || 0);
-  const nextAllowedAtMs = Number(state?.nextAllowedAtMs || 0);
-  if (backoffUntilMs > 0 && backoffUntilMs >= nextAllowedAtMs) return "backoff";
-  return "throttled";
-}
-
-async function scheduleAutoRetry({
-  trackerDir,
-  retryAtMs,
-  reason,
-  pendingBytes,
-  source,
-  syncSource,
-  autoRetryNoSpawn,
-}) {
-  const retryMs = coerceRetryMs(retryAtMs);
-  if (!retryMs) return { scheduled: false, retryAtMs: 0 };
-
-  const retryPath = path.join(trackerDir, AUTO_RETRY_FILENAME);
-  const nowMs = Date.now();
-  const existing = await readJson(retryPath);
-  const existingMs = coerceRetryMs(existing?.retryAtMs);
-  const normalizedSyncSource = normalizeSyncSource(syncSource);
-  if (existingMs && existingMs >= retryMs - 1000) {
-    const existingSyncSource = normalizeSyncSource(existing?.syncSource);
-    if (existingSyncSource !== normalizedSyncSource) {
-      await writeJson(
-        retryPath,
-        buildAutoRetryPayload({
-          retryMs: existingMs,
-          nowMs,
-          reason,
-          pendingBytes,
-          source,
-          syncSource: normalizedSyncSource,
-        }),
-      );
-    }
-    return { scheduled: false, retryAtMs: existingMs };
-  }
-
-  const payload = buildAutoRetryPayload({
-    retryMs,
-    nowMs,
-    reason,
-    pendingBytes,
-    source,
-    syncSource: normalizedSyncSource,
-  });
-
-  await writeJson(retryPath, payload);
-
-  const delayMs = Math.min(AUTO_RETRY_MAX_DELAY_MS, Math.max(0, retryMs - nowMs));
-  if (delayMs <= 0) return { scheduled: false, retryAtMs: retryMs };
-  if (autoRetryNoSpawn) {
-    return { scheduled: false, retryAtMs: retryMs };
-  }
-
-  spawnAutoRetryProcess({
-    retryPath,
-    trackerBinPath: path.join(trackerDir, "app", "bin", "tracker.js"),
-    fallbackPkg: "tokentracker-cli",
-    delayMs,
-  });
-  return { scheduled: true, retryAtMs: retryMs };
-}
-
-function buildAutoRetryPayload({ retryMs, nowMs, reason, pendingBytes, source, syncSource }) {
-  const payload = {
-    version: 1,
-    retryAtMs: retryMs,
-    retryAt: new Date(retryMs).toISOString(),
-    reason: typeof reason === "string" && reason.length > 0 ? reason : "throttled",
-    pendingBytes: Math.max(0, Number(pendingBytes || 0)),
-    scheduledAt: new Date(nowMs).toISOString(),
-    source: typeof source === "string" ? source : "auto",
-  };
-  if (syncSource) payload.syncSource = syncSource;
-  return payload;
-}
-
-async function clearAutoRetry(trackerDir) {
-  const retryPath = path.join(trackerDir, AUTO_RETRY_FILENAME);
-  await fs.unlink(retryPath).catch(() => {});
-}
-
-function spawnAutoRetryProcess({ retryPath, trackerBinPath, fallbackPkg, delayMs }) {
-  const script = buildAutoRetryScript({ retryPath, trackerBinPath, fallbackPkg, delayMs });
-  try {
-    const child = cp.spawn(process.execPath, ["-e", script], {
-      detached: true,
-      stdio: "ignore",
-      env: process.env,
-    });
-    child.unref();
-  } catch (_e) {}
-}
-
-function buildAutoRetryScript({ retryPath, trackerBinPath, fallbackPkg, delayMs }) {
-  return (
-    `'use strict';\n` +
-    `const fs = require('node:fs');\n` +
-    `const cp = require('node:child_process');\n` +
-    `const retryPath = ${JSON.stringify(retryPath)};\n` +
-    `const trackerBinPath = ${JSON.stringify(trackerBinPath)};\n` +
-    `const fallbackPkg = ${JSON.stringify(fallbackPkg)};\n` +
-    `const delayMs = ${Math.max(0, Math.floor(delayMs || 0))};\n` +
-    `setTimeout(() => {\n` +
-    `  let payload = null;\n` +
-    `  let retryAtMs = 0;\n` +
-    `  try {\n` +
-    `    const raw = fs.readFileSync(retryPath, 'utf8');\n` +
-    `    payload = JSON.parse(raw);\n` +
-    `    retryAtMs = Number(payload.retryAtMs || 0);\n` +
-    `  } catch (_) {}\n` +
-    `  if (!retryAtMs || Date.now() + 1000 < retryAtMs) process.exit(0);\n` +
-    `  const argv = ['sync', '--auto', '--from-retry'];\n` +
-    `  if (payload && typeof payload.syncSource === 'string' && payload.syncSource.trim()) {\n` +
-    `    argv.push('--source', payload.syncSource.trim());\n` +
-    `  }\n` +
-    `  const cmd = fs.existsSync(trackerBinPath)\n` +
-    `    ? [process.execPath, trackerBinPath, ...argv]\n` +
-    `    : ['npx', '--yes', fallbackPkg, ...argv];\n` +
-    `  try {\n` +
-    `    const child = cp.spawn(cmd[0], cmd.slice(1), { detached: true, stdio: 'ignore', env: process.env });\n` +
-    `    child.unref();\n` +
-    `  } catch (_) {}\n` +
-    `}, delayMs);\n`
-  );
-}
-
-function coerceRetryMs(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.floor(n);
-}
-
 async function writeOpenclawSignal(trackerDir) {
   const openclawSignalPath = path.join(trackerDir, "openclaw.signal");
   try {
@@ -5138,12 +4712,6 @@ async function writeOpenclawSignal(trackerDir) {
   }
 }
 
-const AUTO_RETRY_FILENAME = "auto.retry.json";
-const AUTO_RETRY_MAX_DELAY_MS = 2 * 60 * 60 * 1000;
-
-const INGEST_SLUG = "tokentracker-ingest";
-const MAX_INGEST_BUCKETS = 500;
-
 // The account view must not pad a cloud read with local rows while a batch of
 // those rows may already be in the cloud: queue.state.json only learns about a
 // batch once that batch's response has landed, so the offset alone cannot say
@@ -5152,21 +4720,6 @@ const MAX_INGEST_BUCKETS = 500;
 // the next drain clears it. Deliberately a SEPARATE file (UPLOAD_INFLIGHT_FILE,
 // shared with local-api.js): queue.state.json's write timing is a documented
 // contract for the upload checkpoint.
-async function markUploadInFlight(queueStatePath) {
-  try {
-    await writeJson(path.join(path.dirname(queueStatePath), UPLOAD_INFLIGHT_FILE), { since: new Date().toISOString() });
-  } catch {
-    // The overlay only ever loses credit here, never correctness.
-  }
-}
-async function clearUploadInFlight(queueStatePath) {
-  try {
-    await fs.unlink(path.join(path.dirname(queueStatePath), UPLOAD_INFLIGHT_FILE));
-  } catch {
-    // Never uploaded, or already cleared by another drain.
-  }
-}
-
 // queue.state.json's cloudBaselineOffset is the byte position the CLOUD is known
 // to hold this device's rows up to, and only this drain ever writes it. The
 // account view's pending overlay (src/lib/local-api.js + account-pending-overlay.js)
@@ -5180,329 +4733,6 @@ async function clearUploadInFlight(queueStatePath) {
 // the cloud may already hold rows past it, and reasserting would let the
 // overlay count those rows twice. Withholding the watermark only ever makes the
 // overlay under-report.
-async function markCloudBaseline(queueStatePath, state, { voidBaseline = false, confirmed = true } = {}) {
-  if (voidBaseline) delete state.cloudBaselineOffset;
-  else if (state.cloudBaselineOffset === (Number(state.offset) || 0)) {
-    await clearUploadInFlight(queueStatePath);
-    return;
-  } else if (!confirmed) {
-    await clearUploadInFlight(queueStatePath);
-    return;
-  } else state.cloudBaselineOffset = Number(state.offset) || 0;
-  state.updatedAt = new Date().toISOString();
-  try {
-    await writeJson(queueStatePath, state);
-  } catch {
-    // A state file we cannot write only costs the overlay its next round of
-    // credit; it can never make the overlay report a wrong number.
-  }
-  await clearUploadInFlight(queueStatePath);
-}
-
-async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, queueStatePath, maxBatches = 5, batchSize = 200, maxDurationMs = UPLOAD_BUDGET_MS, canUpload = () => true }) {
-  const state = (await readJson(queueStatePath)) || { offset: 0 };
-  let offset = Number(state.offset || 0);
-  let inserted = 0;
-  let skipped = 0;
-  let batches = 0;
-  let cloudAccess = null;
-  const uploadId = crypto.randomUUID();
-  const deadline = Date.now() + maxDurationMs;
-  let batchBudget = Math.min(maxBatches, 100);
-  let requestSignal = null;
-  const resultSoFar = () => ({ inserted, skipped, batches, ...(cloudAccess?.next_allowed_at ? { cloudAccess } : {}) });
-
-  const queueSize = await safeStatSize(queuePath);
-  const limit = Math.min(Math.max(1, Math.floor(Number(batchSize || 200))), MAX_INGEST_BUCKETS);
-  // TRAE cache-fold evidence rides the FIRST batch of a drain (owner report
-  // 2026-11-15: the account view billed TRAE CN at the ceiling because the
-  // cloud had no measured pools). Read lazily so a drain that never reaches a
-  // batch pays nothing; a device with no TRAE history uploads nothing, so it
-  // can never clobber a real pool cloud-side. If the read fails, the drain
-  // proceeds without evidence — the next sync retries.
-  let evidenceRows = null;
-
-  try {
-    for (let batch = 0; batch < batchBudget; batch++) {
-      if (Date.now() >= deadline) break;
-      if (offset >= queueSize) break;
-      const result = await readQueueBatch(queuePath, offset, limit);
-      // A states-only tail (e.g. a retry batch whose bucket rows already
-      // uploaded) is still a meaningful upload: it advances the canonical
-      // session corrections cloud-side.
-      if (result.buckets.length === 0 && result.sessionStates.length === 0) {
-        // Complete ignored control/malformed rows need no cloud request, but
-        // must not leave a permanent pending tail. Incomplete bytes stay put.
-        if (result.nextOffset > offset) {
-          offset = result.nextOffset;
-          state.offset = offset;
-          await markCloudBaseline(queueStatePath, state);
-        }
-        break;
-      }
-
-      const root = baseUrl.replace(/\/$/, "");
-      const headers = {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${deviceToken}`,
-      };
-      if (anonKey) headers.apikey = anonKey;
-      // Re-read after parsing/each batch so switching off stops an active drain.
-      if (!canUpload()) break;
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) break;
-      requestSignal = AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs)));
-      // Raise the in-flight marker before the request: the account view must not
-      // pad a cloud read with a delta while this batch may already be applied
-      // cloud-side. It stays raised across the rest of the drain (the next batch
-      // raises it again) and is cleared by the closing markCloudBaseline, so a
-      // process that dies mid-request leaves it for the next drain to clear.
-      await markUploadInFlight(queueStatePath);
-      if (evidenceRows === null) {
-        try {
-          evidenceRows = evidenceRowsForUpload(await readTraeEvidencePools());
-        } catch {
-          evidenceRows = [];
-        }
-      }
-      const res = await fetchFunctionResponse(
-        functionUrlFor(root, INGEST_SLUG, { anonKey }),
-        {
-        method: "POST",
-        headers,
-        signal: requestSignal,
-        body: JSON.stringify({
-          upload_id: uploadId,
-          hourly: result.buckets,
-          ...(result.sessionStates.length > 0
-            ? { account_session_states: result.sessionStates }
-            : {}),
-          ...(evidenceRows.length > 0 ? { trae_evidence: evidenceRows } : {}),
-        }),
-      });
-
-      const rawText = await res.text();
-      let data = {};
-      try { data = JSON.parse(rawText); } catch { data = {}; }
-      if (!res.ok) {
-        const err = new Error(`HTTP ${res.status}: ${rawText.substring(0, 500)}`);
-        err.status = res.status;
-        err.code = res.status === 401 ? "CLOUD_DEVICE_TOKEN_REJECTED"
-          : typeof data?.code === "string" ? data.code
-            : res.status === 403 ? "CLOUD_UPLOAD_FORBIDDEN" : "CLOUD_UPLOAD_FAILED";
-        const retryAfter = res.headers?.get?.("Retry-After") ?? null;
-        const retryAfterMs = parseRetryAfterMs(retryAfter);
-        if (retryAfterMs !== null) err.retryAfterMs = retryAfterMs;
-        throw err;
-      }
-
-      cloudAccess = data;
-      if (data.upload_scope === "community") batchBudget = Math.min(batchBudget, 10);
-      inserted += Number(data?.inserted || 0);
-      skipped += Number(data?.skipped || 0);
-      batches += 1;
-
-      offset = result.nextOffset;
-      state.offset = offset;
-      state.cloudBaselineOffset = offset;
-      state.updatedAt = new Date().toISOString();
-      await writeJson(queueStatePath, state);
-    }
-  } catch (error) {
-    // A bounded drain can finish partially without discarding successful
-    // offsets or the server cooldown. Other failures retain their retry path.
-    const requestTimedOut = requestSignal?.aborted && requestSignal.reason?.name === "TimeoutError" &&
-      (error === requestSignal.reason || error.name === "TimeoutError" || error.name === "AbortError");
-    // The pending overlay may only add rows the cloud does NOT hold, and an
-    // ambiguous failure (no response, a 5xx, a timeout) leaves that unknown: the
-    // server may have applied the batch while our offset never moved. Void the
-    // watermark so the overlay stands down. A 4xx is definitive - nothing was
-    // applied - so whatever watermark already stood is left untouched; either
-    // way this drain confirms nothing and must not reassert the offset.
-    const ambiguous = !Number.isFinite(Number(error?.status)) || Number(error.status) >= 500;
-    await markCloudBaseline(queueStatePath, state, { voidBaseline: ambiguous || requestTimedOut, confirmed: false });
-    if (!requestTimedOut || batches === 0) {
-      error.uploadResult = resultSoFar();
-      throw error;
-    }
-  }
-  // Only a drain that got a confirming response from the cloud reasserts the
-  // watermark (the in-loop write already did when a batch landed). A no-op drain
-  // still calls through to clear a marker a killed process may have left, but
-  // must not rederive the watermark from an offset whose last attempt went
-  // unanswered.
-  await markCloudBaseline(queueStatePath, state, { confirmed: batches > 0 });
-  return resultSoFar();
-}
-
-async function readQueueBatch(queuePath, startOffset, maxBuckets) {
-  const st = await fs.stat(queuePath).catch(() => null);
-  if (!st || !st.isFile()) return { buckets: [], sessionStates: [], nextOffset: startOffset };
-  if (startOffset >= st.size) return { buckets: [], sessionStates: [], nextOffset: startOffset };
-
-  const handle = await fs.open(queuePath, "r");
-
-  const bucketMap = new Map();
-  // Account session states (kind: "account_session_state") are queue
-  // control records, not usage rows: collect them separately so they ride
-  // the same upload (after the bucket rows in file order) without entering
-  // the bucket stream. Keyed by (source, session_id), use the strictly newer
-  // snapshot_verified_at and retain the first row on ties, matching account
-  // truth even after a clock rollback. Only one observation per session may
-  // reach the ingest batch (duplicates would affect one ON CONFLICT row twice).
-  // snapshot_verified_at rides along verbatim from the ORIGINAL fetch, so a
-  // transport retry never fakes logical freshness.
-  //
-  // Batching: session-state records count toward the SAME per-batch record
-  // cap (maxBuckets) as bucket rows. The ingest edge rejects a request with
-  // more than 500 states (HTTP 400); before they counted, a states-heavy
-  // queue (a fresh device's first 30-day TRAE sync appends one record per
-  // observed session) was read in ONE uncapped batch - the 400 left the
-  // queue offset untouched and every retry re-read the identical oversized
-  // request, a permanent upload failure. The configured batch is capped at
-  // MAX_INGEST_BUCKETS=500, so every request stays within the edge limit.
-  const sessionStateMap = new Map();
-  const sessionStateStamps = new Map();
-  let offset = startOffset;
-  let linesRead = 0;
-  try {
-    for await (const record of iterateQueueLines(handle, startOffset, st.size)) {
-      // A producer may still be writing the last row; retry it once complete.
-      if (!record.complete) break;
-      const line = record.bytes.toString("utf8");
-      offset += record.bytes.length;
-      if (!line.trim()) continue;
-      let bucket;
-      try {
-        bucket = JSON.parse(line);
-      } catch (_e) {
-        continue;
-      }
-      if (bucket?.kind === "account_session_state") {
-        if (typeof bucket.source === "string" && typeof bucket.session_id === "string" && bucket.session_id.trim()) {
-          const ssSource = bucket.source.trim().toLowerCase();
-          const stateKey = ssSource + "|" + bucket.session_id.trim();
-          const sessionState = {
-            source: ssSource,
-            session_id: bucket.session_id.trim(),
-            model: typeof bucket.model === "string" ? bucket.model : "",
-            bucket_start: typeof bucket.bucket_start === "string" ? bucket.bucket_start : "",
-            input_tokens: Number(bucket.input_tokens) || 0,
-            output_tokens: Number(bucket.output_tokens) || 0,
-            cached_input_tokens: Number(bucket.cached_input_tokens) || 0,
-            cache_creation_input_tokens: Number(bucket.cache_creation_input_tokens) || 0,
-            reasoning_output_tokens: Number(bucket.reasoning_output_tokens) || 0,
-            total_tokens: Number(bucket.total_tokens) || 0,
-            // TRAE CN bill money rides the canonical observation to the account
-            // view's credits card (display metric only — never cost). Omitted
-            // when the record predates the capture.
-            ...(Number(bucket.credits) > 0 ? { credits: Number(bucket.credits) } : {}),
-            ...(Number(bucket.cost_cny) > 0 ? { cost_cny: Number(bucket.cost_cny) } : {}),
-            ...(typeof bucket.snapshot_verified_at === "string" && bucket.snapshot_verified_at
-              ? { snapshot_verified_at: bucket.snapshot_verified_at }
-              : {}),
-          };
-          const priorState = sessionStateMap.get(stateKey);
-          const verifiedMs = sessionSnapshotMs(bucket);
-          const priorVerifiedMs = sessionStateStamps.get(stateKey) ?? null;
-          if (!priorState || (verifiedMs !== null && (priorVerifiedMs === null || verifiedMs > priorVerifiedMs))) {
-            sessionStateMap.set(stateKey, sessionState);
-            sessionStateStamps.set(stateKey, verifiedMs);
-          }
-          // Counted like a bucket row: the record rides THIS batch and its
-          // bytes are covered by nextOffset, so the next batch resumes right
-          // after it.
-          linesRead += 1;
-          if (linesRead >= maxBuckets) break;
-        }
-        continue;
-      }
-      // Pre-release watermark records from this feature branch's dev queues
-      // are obsolete control records: drop them instead of letting them enter
-      // the bucket stream (they carry no hour_start and would be skipped
-      // downstream anyway, but be explicit).
-      if (bucket?.kind === "account_sync_watermark") continue;
-      const hourStart = typeof bucket?.hour_start === "string" ? bucket.hour_start : null;
-      if (!hourStart) continue;
-      const source = (typeof bucket?.source === "string" ? bucket.source.trim().toLowerCase() : "") || "codex";
-      const model = (typeof bucket?.model === "string" ? bucket.model.trim() : "") || "unknown";
-      bucket.source = source;
-      bucket.model = model;
-      // Apply the same legacy-row corrections every local reader applies
-      // (local-api readQueueData / project queue / wrapped aggregator). Without
-      // this the cloud permanently kept the RAW legacy values — e.g. old Codex
-      // rows whose input_tokens still include cached tokens (6-7x inflated) —
-      // while the local dashboard showed corrected numbers.
-      bucket = require("../lib/local-api").normalizeQueueRow(bucket);
-      bucketMap.set(`${source}|${model}|${hourStart}`, bucket);
-      linesRead += 1;
-      if (linesRead >= maxBuckets) break;
-    }
-
-  } finally {
-    await handle.close();
-  }
-  return {
-    buckets: Array.from(bucketMap.values()),
-    sessionStates: Array.from(sessionStateMap.values()),
-    nextOffset: offset,
-  };
-}
-
-function normalizeGrokRepairSource(value) {
-  return typeof value === "string" ? value.trim().toLowerCase() : "";
-}
-
-function normalizeGrokRepairModel(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : "grok-build";
-}
-
-function normalizeGrokRepairNumber(value) {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-function toGrokRepairHalfHourStart(value) {
-  if (value == null) return null;
-  const millis =
-    typeof value === "number"
-      ? value < 10_000_000_000
-        ? value * 1000
-        : value
-      : Date.parse(String(value));
-  if (!Number.isFinite(millis)) return null;
-  const halfHourMs = 30 * 60 * 1000;
-  return new Date(Math.floor(millis / halfHourMs) * halfHourMs).toISOString();
-}
-
-function estimateGrokRepairTotals(totalTokens, conversationCount) {
-  const total = Math.trunc(normalizeGrokRepairNumber(totalTokens));
-  const inputTokens = Math.round(total * 0.8);
-  const outputTokens = Math.max(0, total - inputTokens);
-  return {
-    input_tokens: inputTokens,
-    cached_input_tokens: 0,
-    cache_creation_input_tokens: 0,
-    output_tokens: outputTokens,
-    reasoning_output_tokens: 0,
-    total_tokens: total,
-    billable_total_tokens: total,
-    conversation_count: Math.trunc(normalizeGrokRepairNumber(conversationCount)),
-  };
-}
-
-function addGrokRepairTotals(target, delta) {
-  target.input_tokens += delta.input_tokens;
-  target.cached_input_tokens += delta.cached_input_tokens;
-  target.cache_creation_input_tokens += delta.cache_creation_input_tokens;
-  target.output_tokens += delta.output_tokens;
-  target.reasoning_output_tokens += delta.reasoning_output_tokens;
-  target.total_tokens += delta.total_tokens;
-  target.billable_total_tokens += delta.billable_total_tokens;
-  target.conversation_count += delta.conversation_count;
-}
-
 function buildGrokRepairRowsFromSnapshots(sessionSnapshots) {
   if (!sessionSnapshots || typeof sessionSnapshots !== "object") return [];
 
@@ -8024,59 +7254,6 @@ async function projectUsageKeysFromQueuePath(queuePath, source) {
   return keys;
 }
 
-function projectUsageKeysFromQueueRows(rows, source) {
-  const keys = [];
-  for (const line of Array.isArray(rows) ? rows : []) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      continue;
-    }
-    const key = projectUsageKeyFromFields({
-      projectKey: row?.project_key,
-      source: row?.source,
-      hourStart: row?.hour_start,
-    });
-    if (key && row?.source === source) keys.push(key);
-  }
-  return keys;
-}
-
-function projectUsageKeysFromState(projectState, source) {
-  const buckets =
-    projectState && typeof projectState === "object" && projectState.buckets
-      ? projectState.buckets
-      : {};
-  const keys = [];
-  for (const [key, bucket] of Object.entries(buckets)) {
-    const bucketSource = typeof bucket?.source === "string" ? bucket.source : key.split("|")[1];
-    if (bucketSource !== source) continue;
-    const usageKey =
-      projectUsageKeyFromFields({
-        projectKey: bucket?.project_key,
-        source: bucketSource,
-        hourStart: bucket?.hour_start,
-      }) || key;
-    keys.push(usageKey);
-  }
-  return keys;
-}
-
-function projectUsageKeyFromFields({ projectKey, source, hourStart }) {
-  if (
-    typeof projectKey !== "string" ||
-    typeof source !== "string" ||
-    typeof hourStart !== "string" ||
-    !projectKey ||
-    !source ||
-    !hourStart
-  ) {
-    return null;
-  }
-  return `${projectKey}|${source}|${hourStart}`;
-}
-
 async function countMalformedCodexProjectQueueRows(queuePath) {
   if (typeof queuePath !== "string" || !queuePath) return 0;
   let count = 0;
@@ -8096,148 +7273,6 @@ async function countMalformedCodexProjectQueueRows(queuePath) {
     return 0;
   }
   return count;
-}
-
-async function projectUsageTotalsFromQueuePath(queuePath, source) {
-  if (typeof queuePath !== "string" || !queuePath) return new Map();
-  const totals = new Map();
-  try {
-    await streamQueueScan(queuePath, (row) => {
-      if (row?.source !== source) return true;
-      const key = projectUsageKeyFromFields({
-        projectKey: row?.project_key,
-        source: row?.source,
-        hourStart: row?.hour_start,
-      });
-      if (key && row?.source === source) {
-        setMaxTotal(totals, key, Number(row.total_tokens || 0));
-      }
-      return true;
-    });
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-    return new Map();
-  }
-  return totals;
-}
-
-function projectUsageTotalsFromQueueRows(rows, source) {
-  const totals = new Map();
-  for (const line of Array.isArray(rows) ? rows : []) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      continue;
-    }
-    const key = projectUsageKeyFromFields({
-      projectKey: row?.project_key,
-      source: row?.source,
-      hourStart: row?.hour_start,
-    });
-    if (!key || row?.source !== source) continue;
-    setMaxTotal(totals, key, Number(row.total_tokens || 0));
-  }
-  return totals;
-}
-
-function projectUsageTotalsFromState(projectState, source) {
-  const buckets =
-    projectState && typeof projectState === "object" && projectState.buckets
-      ? projectState.buckets
-      : {};
-  const totals = new Map();
-  for (const [key, bucket] of Object.entries(buckets)) {
-    const bucketSource = typeof bucket?.source === "string" ? bucket.source : key.split("|")[1];
-    if (bucketSource !== source) continue;
-    const usageKey =
-      projectUsageKeyFromFields({
-        projectKey: bucket?.project_key,
-        source: bucketSource,
-        hourStart: bucket?.hour_start,
-      }) || key;
-    setMaxTotal(totals, usageKey, Number(bucket?.totals?.total_tokens || 0));
-  }
-  return totals;
-}
-
-async function mainUsageHourTotalsFromQueuePath(queuePath, source) {
-  if (typeof queuePath !== "string" || !queuePath) return new Map();
-  const modelTotals = new Map();
-  try {
-    await streamQueueScan(queuePath, (row) => {
-      if (row?.source !== source || typeof row?.hour_start !== "string") return true;
-      const model = typeof row?.model === "string" && row.model ? row.model : "unknown";
-      setMaxTotal(modelTotals, `${row.source}|${model}|${row.hour_start}`, Number(row.total_tokens || 0));
-      return true;
-    });
-  } catch (e) {
-    if (e?.code !== "ENOENT") throw e;
-    return new Map();
-  }
-  return modelTotals;
-}
-
-function mainUsageHourTotalsFromQueueRows(rows, source) {
-  const modelTotals = new Map();
-  for (const line of Array.isArray(rows) ? rows : []) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch (_e) {
-      continue;
-    }
-    if (row?.source !== source || typeof row?.hour_start !== "string") continue;
-    const model = typeof row?.model === "string" && row.model ? row.model : "unknown";
-    setMaxTotal(modelTotals, `${row.source}|${model}|${row.hour_start}`, Number(row.total_tokens || 0));
-  }
-  return collapseModelTotalsByHour(modelTotals);
-}
-
-function mainUsageHourTotalsFromState(hourlyState, source) {
-  const buckets =
-    hourlyState && typeof hourlyState === "object" && hourlyState.buckets
-      ? hourlyState.buckets
-      : {};
-  const modelTotals = new Map();
-  for (const [key, bucket] of Object.entries(buckets)) {
-    const parts = key.split("|");
-    const bucketSource = typeof bucket?.source === "string" ? bucket.source : parts[0];
-    if (bucketSource !== source) continue;
-    const model = typeof bucket?.model === "string" && bucket.model ? bucket.model : parts[1] || "unknown";
-    const hourStart =
-      typeof bucket?.hour_start === "string" && bucket.hour_start ? bucket.hour_start : parts[2];
-    if (typeof hourStart !== "string" || !hourStart) continue;
-    setMaxTotal(modelTotals, `${bucketSource}|${model}|${hourStart}`, Number(bucket?.totals?.total_tokens || 0));
-  }
-  return collapseModelTotalsByHour(modelTotals);
-}
-
-function collapseModelTotalsByHour(modelTotals) {
-  const totals = new Map();
-  for (const [key, total] of modelTotals.entries()) {
-    const [source, , hourStart] = key.split("|");
-    const hourKey = `${source}|${hourStart}`;
-    totals.set(hourKey, (totals.get(hourKey) || 0) + total);
-  }
-  return totals;
-}
-
-function mergeMaxTotals(...maps) {
-  const merged = new Map();
-  for (const map of maps) {
-    if (!(map instanceof Map)) continue;
-    for (const [key, total] of map.entries()) {
-      setMaxTotal(merged, key, total);
-    }
-  }
-  return merged;
-}
-
-function setMaxTotal(map, key, total) {
-  if (!key || !Number.isFinite(total)) return;
-  const prev = map.get(key);
-  if (!Number.isFinite(prev) || total > prev) map.set(key, total);
 }
 
 // One-time repair (#204): when the SAME Droid session id existed in two folders
