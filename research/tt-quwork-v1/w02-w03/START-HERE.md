@@ -1,0 +1,12 @@
+# TT-QUWORK-V1 W02–W03 交付索引
+
+- 主报告：`W02-W03-REPORT.md`
+- 对账与增量证据：`evidence/reconciliation.json`
+- 回归结果：`evidence/regression-summary.json`
+- Dashboard 真实渲染截图：
+  - `screenshots/dashboard-overview.png`
+  - `screenshots/dashboard-quwork-tool.png`
+  - `screenshots/sessions-quwork-filter.png`
+- 冻结资产清单：`FREEZE.json`、`SHA256SUMS.txt`
+
+前序 W00-L/W01-L 冻结资产位于上级目录 `research/tt-quwork-v1/01`–`09`、`FREEZE.json`、`SHA256SUMS.txt`，本阶段未改动其原件。
