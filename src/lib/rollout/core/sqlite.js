@@ -1,6 +1,7 @@
 "use strict";
 
 const fssync = require("node:fs");
+const { readSqliteJsonRows } = require("../../sqlite-reader");
 
 function isUncPath(p) {
   return require("../../wsl-probe").isUncPath(p);
@@ -53,6 +54,43 @@ function devinSqliteFingerprint(dbPath) {
   return fingerprint;
 }
 
+function sqliteDbContainsIds(dbPath, table, ids, sqliteOptions = {}) {
+  if (!dbPath || !Array.isArray(ids) || ids.length === 0) return false;
+  if (!fssync.existsSync(dbPath)) return false;
+  const inList = ids.map(sqliteStringLiteral).join(",");
+  const sql = `SELECT id FROM ${table} WHERE id IN (${inList}) LIMIT 1`;
+
+  let snapshot = null;
+  let effectiveDbPath = dbPath;
+  if (isUncPath(dbPath)) {
+    try {
+      snapshot = snapshotSqliteDb(dbPath);
+      effectiveDbPath = snapshot.path;
+    } catch (_e) { }
+  }
+  try {
+    const rows = readSqliteJsonRows(effectiveDbPath, sql, {
+      label: "InstallProbe",
+      maxBuffer: 1024 * 1024,
+      timeout: 10_000,
+      ...sqliteOptions,
+    });
+    return Array.isArray(rows) && rows.length > 0;
+  } catch (_e) {
+    return false;
+  } finally {
+    if (snapshot) snapshot.cleanup();
+  }
+}
+
+// Sample the most recently inserted keys — most likely to still exist in the
+// DB (providers may delete old sessions, which would blind the probe).
+function sampleRecentKeys(obj, limit = 16) {
+  if (!obj || typeof obj !== "object") return [];
+  const keys = Object.keys(obj).filter((k) => typeof k === "string" && k.length > 0);
+  return keys.slice(-limit);
+}
+
 module.exports = {
   isUncPath,
   snapshotSqliteDb,
@@ -61,4 +99,6 @@ module.exports = {
   sqliteSidecarFingerprint,
   sameSqliteFingerprint,
   devinSqliteFingerprint,
+  sqliteDbContainsIds,
+  sampleRecentKeys,
 };
