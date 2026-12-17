@@ -65,6 +65,21 @@ export type OfficialAccountCurrent = {
   };
 };
 
+export type OfficialAccountFusionPreview = {
+  algorithm_version: string;
+  status: "exact" | "bounded" | "independent_only" | "hold_inconsistent" | "hold_boundary_unverified" | string;
+  official_included: boolean;
+  exact_total_tokens: string | null;
+  lower_bound_tokens?: string | null;
+  upper_bound_tokens?: string | null;
+  official_total_tokens?: string | null;
+  local_total_tokens?: string | null;
+  unreconciled_tokens?: string | null;
+  reasons?: string[];
+  mode?: string;
+  local_source?: string;
+};
+
 export type OfficialAccountPayload = {
   schema_version: string;
   generated_at: string;
@@ -108,6 +123,7 @@ export type OfficialAccountPayload = {
     pending_confirmation: boolean;
   }>;
   active_workspace_scope_key: string | null;
+  fusion?: OfficialAccountFusionPreview | null;
   isolation: Record<string, boolean>;
 };
 
