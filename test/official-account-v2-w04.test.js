@@ -151,6 +151,8 @@ test('W07 fusion-input: queue-row self-reported provenance is ignored; only trus
 test('W04 fusion-input: official view with unknown timezone is never treated as date-aligned verified', () => {
   const view = {
     workspace_scope_key: 'ws1',
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
     official_timezone_status: 'unknown',
     daily: [{ date: '2026-01-01', tokens: '1000' }, { date: '2026-01-02', tokens: '2500' }],
@@ -206,16 +208,17 @@ test('W04 service payload: fusion preview is read-only, reported separately, and
     assert.ok(payload.fusion);
     assert.equal(payload.fusion.mode, 'preview_read_only');
     assert.equal(payload.fusion.local_source, 'local_queue');
-    assert.equal(payload.fusion.official_included, true);
-    assert.equal(payload.fusion.status, 'bounded');
+    // Synthetic snapshot identity_stability is unverified: fail-closed means
+    // the official ledger stays independent and no bounds are combined.
+    assert.equal(payload.fusion.official_included, false);
+    assert.equal(payload.fusion.status, 'independent_only');
     assert.equal(payload.fusion.exact_total_tokens, null);
     assert.equal(payload.fusion.official_total_tokens, '3500');
-    // lower = official 3500 + non-overlapping other_tools 500; unknown codex row stays in range.
-    assert.equal(payload.fusion.lower_bound_tokens, '4000');
-    assert.equal(payload.fusion.upper_bound_tokens, '1004000');
+    assert.equal(payload.fusion.lower_bound_tokens, '1000500');
+    assert.equal(payload.fusion.upper_bound_tokens, '1000500');
     assert.equal(payload.fusion.local_total_tokens, '1000500');
-    assert.ok(payload.fusion.reasons.includes('official_history_window_coverage_not_guaranteed'));
-    assert.ok(payload.fusion.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
+    assert.ok(payload.fusion.reasons.includes('official_identity_stability_not_verified'));
+    assert.ok(payload.fusion.reasons.includes('official_identity_merge_blocked'));
     // Serving the payload must not write into the local ledger.
     assert.equal(fs.readFileSync(queuePath, 'utf8').trim().split('\n').length, 2);
     assert.equal(fs.readdirSync(dataDir).includes('queue.jsonl'), false);

@@ -34,6 +34,8 @@ function officialFixture(overrides = {}) {
   return {
     workspace_scope_key: 'ws-1',
     account_alias: ALIAS_A,
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
     timezone_status: 'verified',
     date_alignment: 'verified',
@@ -150,7 +152,7 @@ test('W05 matrix: timezone unknown blocks partial period, whole window still ret
   assert.equal(full.coverage.official_timezone_status, 'unknown');
 });
 
-test('W05 matrix: period outside official window is local-authoritative and exact', () => {
+test('W05 matrix: period outside official window is independent local-authoritative only', () => {
   const r = computeFusion({
     official: officialFixture(),
     localRows: [
@@ -159,9 +161,11 @@ test('W05 matrix: period outside official window is local-authoritative and exac
     ],
     period: { from: '2025-10-01', to: '2025-12-31' }
   });
-  assert.equal(r.status, FUSION_STATUS.EXACT);
+  assert.equal(r.status, FUSION_STATUS.INDEPENDENT_ONLY);
   assert.equal(r.official_included, false);
-  assert.equal(r.exact_total_tokens, '777');
+  assert.equal(r.exact_total_tokens, null);
+  assert.equal(r.lower_bound_tokens, '777');
+  assert.equal(r.upper_bound_tokens, '777');
   assert.ok(r.reasons.includes('period_outside_official_window'));
 });
 
@@ -364,6 +368,8 @@ test('W05 matrix: fusion adapters never promote rows by model/source label and i
   ]);
   const view = {
     workspace_scope_key: 'ws',
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
     official_timezone_status: 'verified',
     daily: [{ date: '2026-01-01', tokens: '1000' }],
@@ -408,8 +414,10 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     const syncResult = await first.syncNow({ reason: 'manual', forceDiscovery: true });
     assert.equal(syncResult.ok, true, JSON.stringify(syncResult));
     const payload1 = first.getDashboardPayload();
-    assert.equal(payload1.fusion.status, 'bounded');
-    assert.equal(payload1.fusion.contract.views.today.basis, 'local_ledger_with_separate_fusion_range');
+    assert.equal(payload1.fusion.status, 'independent_only');
+    assert.equal(payload1.fusion.official_included, false);
+    assert.ok(payload1.fusion.reasons.includes('official_identity_stability_not_verified'));
+    assert.equal(payload1.fusion.contract.views.today.basis, 'local_ledger_with_independent_official_ledger');
     first.stop();
 
     // Restart: fresh service instance reads the persisted snapshot; fusion result must match.
@@ -426,14 +434,15 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
       JSON.stringify({ source: 'cursor', hour_start: '2026-01-02T02:00:00.000Z', total_tokens: 500 })
     ].join('\n'));
     const payload3 = second.getDashboardPayload();
-    // Synthetic official snapshot has history_window_guaranteed=false and an
-    // unverified timezone, so even a fully bound local row may not yield exact.
-    assert.equal(payload3.fusion.status, 'bounded');
+    // Synthetic official snapshot has identity_stability=unverified,
+    // history_window_guaranteed=false and an unverified timezone; self-reported
+    // queue provenance is ignored and official stays independently presented.
+    assert.equal(payload3.fusion.status, 'independent_only');
     assert.equal(payload3.fusion.exact_total_tokens, null);
-    assert.equal(payload3.fusion.lower_bound_tokens, '4000');
-    assert.equal(payload3.fusion.upper_bound_tokens, '5000');
-    assert.ok(payload3.fusion.reasons.includes('official_history_window_coverage_not_guaranteed'));
-    assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_separate_fusion_range');
+    assert.equal(payload3.fusion.lower_bound_tokens, '1500');
+    assert.equal(payload3.fusion.upper_bound_tokens, '1500');
+    assert.ok(payload3.fusion.reasons.includes('official_identity_stability_not_verified'));
+    assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_independent_official_ledger');
     assert.equal(payload3.fusion.contract.views.model_breakdown.fusion_applied, false);
 
     // Official ledger files are untouched by preview reads; only snapshot/state files exist.

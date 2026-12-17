@@ -19,6 +19,8 @@ function makeOfficial(overrides = {}) {
   return {
     workspace_scope_key: 'scope_synthetic_v2',
     account_alias: 'aaaaaaaaaaaa',
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
     timezone_status: 'utc_verified',
     date_alignment: 'verified',
@@ -153,13 +155,15 @@ test('pending official revision widens the range and never claims exact', () => 
   assert.ok(result.reasons.includes('official_revision_pending_confirmation'));
 });
 
-test('period outside the official window keeps local data authoritative', () => {
+test('period outside the official window keeps local data independent (never fused exact)', () => {
   const official = makeOfficial();
   const rows = [{ date: '2026-08-01', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 12 }];
   const result = computeFusion({ official, localRows: rows, period: { from: '2026-08-01', to: '2026-08-01' } });
-  assert.equal(result.status, FUSION_STATUS.EXACT);
+  assert.equal(result.status, FUSION_STATUS.INDEPENDENT_ONLY);
   assert.equal(result.official_included, false);
-  assert.equal(result.exact_total_tokens, '12');
+  assert.equal(result.exact_total_tokens, null);
+  assert.equal(result.lower_bound_tokens, '12');
+  assert.equal(result.upper_bound_tokens, '12');
   assert.deepEqual(result.reasons, ['period_outside_official_window']);
 });
 

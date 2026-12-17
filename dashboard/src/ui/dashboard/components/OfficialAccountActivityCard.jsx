@@ -380,7 +380,7 @@ export function OfficialAccountActivityCard({ className = "" }) {
     : null;
   const fusion = payload?.fusion || null;
   const fusionStatus = fusion?.status || null;
-  const fusionIsExact = fusionStatus === "exact" && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
+  const fusionIsExact = fusionStatus === "exact" && fusion?.official_included === true && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
   const fusionIsRange =
     !fusionIsExact &&
     fusion?.official_included === true &&

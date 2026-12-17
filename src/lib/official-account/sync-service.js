@@ -584,6 +584,26 @@ class OfficialAccountSyncService {
     } catch (_) {
       local = { rows: [], source: 'error', rowsByWorkspace: null };
     }
+    const unavailableLocalSources = new Set(['error', 'missing', 'not_configured']);
+    if (!this.localFusionRowsProvider || unavailableLocalSources.has(local.source)) {
+      // Fail-closed: an unreadable/missing/not-configured local ledger is NOT
+      // evidence of zero local usage. Never let official data look exact or
+      // produce bounds against an empty placeholder ledger.
+      return {
+        algorithm_version: FUSION_ALGORITHM_VERSION,
+        status: 'independent_only',
+        official_included: false,
+        exact_total_tokens: null,
+        lower_bound_tokens: null,
+        upper_bound_tokens: null,
+        local_total_tokens: null,
+        unreconciled_tokens: null,
+        reasons: ['local_ledger_unavailable'],
+        mode: 'preview_read_only',
+        local_source: local.source,
+        contract: buildFusionDataContract(null)
+      };
+    }
     try {
       let result;
       let localSource = local.source;

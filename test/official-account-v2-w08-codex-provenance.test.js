@@ -199,6 +199,18 @@ test('W08 snapshot evidence uses only snapshots captured at or before the sessio
     const lateOpenAi = resolveSnapshotEvidenceAt({ snapshots, modelProvider: 'openai', timestampIso: '2026-12-15T00:00:00.000Z' });
     assert.equal(lateOpenAi.endpoint.kind, 'official_default');
     assert.equal(resolveProviderProfileAt({ snapshots, timestampIso: '2026-12-15T00:00:00.000Z' }).captured_at, '2026-12-10T00:00:00.000Z');
+
+    // A copied backup whose mtime is later than the live config must never
+    // override the primary config.toml as session-time evidence.
+    const lateBackup = path.join(home, 'config.toml.copy.bak');
+    fs.writeFileSync(lateBackup, 'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://api.vendor.example/v1"\n', 'utf8');
+    setMtime(lateBackup, '2026-12-20T00:00:00.000Z');
+    const withLateBackup = discoverCodexProfileSnapshots({ codexHome: home });
+    const afterCopy = resolveSnapshotEvidenceAt({ snapshots: withLateBackup, modelProvider: 'openai', timestampIso: '2026-12-25T00:00:00.000Z' });
+    assert.equal(afterCopy.available, true);
+    assert.equal(afterCopy.endpoint.kind, 'official_default');
+    assert.equal(afterCopy.captured_at, '2026-12-10T00:00:00.000Z');
+    assert.equal(resolveProviderProfileAt({ snapshots: withLateBackup, timestampIso: '2026-12-25T00:00:00.000Z' }).captured_at, '2026-12-10T00:00:00.000Z');
   } finally {
     rmDir(home);
   }
@@ -396,6 +408,51 @@ test('W08 Codex collector handles a provider slot absent from the session-time s
     assert.equal(usage.length, 1);
     const rows = readLocalLedgerFusionRows(queuePath, { provenanceDir: dataDir, officialAccountAlias: OWN_ALIAS });
     assert.deepEqual(rows.rows, [{ date: '2026-12-05', component: 'local_codex_unknown', tokens: '20' }]);
+  } finally {
+    rmDir(root);
+  }
+});
+
+test('W08/D-6 repair corrected delta supersedes same stable event instead of double counting', () => {
+  const root = tempDir('tt-oai-w08-supersede-');
+  try {
+    const codexHome = path.join(root, '.codex');
+    fs.mkdirSync(codexHome, { recursive: true });
+    const current = path.join(codexHome, 'config.toml');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
+    setMtime(current, '2026-12-01T00:00:00.000Z');
+    const dataDir = path.join(root, 'tracker', 'official-account');
+    const capture = createCodexProvenanceCapture({ dataDir, codexHome, officialAccountAlias: OWN_ALIAS });
+    const context = capture.onSessionMeta({
+      fileSessionId: 'rollout-a',
+      sessionId: '66666666-aaaa-4bbb-8ccc-dddddddddddd',
+      timestamp: '2026-12-05T00:00:00.000Z',
+      modelProvider: 'openai',
+      creatorAccountId: OWN_ACCOUNT_ID,
+    });
+    const base = {
+      context,
+      fileSessionId: 'rollout-a',
+      eventKey: '66666666-aaaa-4bbb-8ccc-dddddddddddd:2026-12-05T01:00:00.000Z',
+      tokenTimestamp: '2026-12-05T01:00:00.000Z',
+      bucketStart: '2026-12-05T01:00:00.000Z',
+      model: 'gpt-5-codex',
+      source: 'codex',
+    };
+    capture.onUsageEvent({ ...base, totalTokens: 100 });
+    capture.onUsageEvent({ ...base, totalTokens: 40 });
+    const flushed = capture.flush();
+    assert.equal(flushed.usage_events.stored, 1);
+    const events = new ProvenanceUsageStore({ dataDir }).readAll();
+    assert.equal(events.length, 1);
+    assert.equal(events[0].total_tokens, '40');
+
+    // An old inflated event already on disk is superseded by a later repair append.
+    const store = new ProvenanceUsageStore({ dataDir });
+    store.appendEvents([{ event_key: events[0].event_key, provenance_id: events[0].provenance_id, date_utc: '2026-12-05', timestamp: events[0].timestamp, model: events[0].model, total_tokens: '70' }]);
+    const afterRepair = new ProvenanceUsageStore({ dataDir }).readAll();
+    assert.equal(afterRepair.length, 1);
+    assert.equal(afterRepair[0].total_tokens, '70');
   } finally {
     rmDir(root);
   }

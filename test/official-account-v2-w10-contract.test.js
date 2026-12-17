@@ -16,6 +16,7 @@ const {
   buildLocalStatisticsDataContract,
 } = require('../src/lib/official-account/data-contract');
 const { computeFusion, computeFusionSet, FUSION_STATUS } = require('../src/lib/official-account/fusion');
+const { OfficialAccountSyncService } = require('../src/lib/official-account/sync-service');
 const { SessionProvenanceStore } = require('../src/lib/official-account/provenance-store');
 const { ProvenanceUsageStore } = require('../src/lib/official-account/provenance-usage');
 const { readLocalLedgerFusionRows } = require('../src/lib/official-account/fusion-input');
@@ -87,6 +88,8 @@ function eligibleOfficial(overrides = {}) {
   return {
     workspace_scope_key: 'workspace-a',
     account_alias: 'aaaaaaaaaaaa',
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
     timezone_status: 'utc_verified',
     date_alignment: 'verified',
@@ -127,6 +130,54 @@ test('W10 fusion fail-closed: missing workspace partition is withheld and unguar
   });
   assert.equal(guaranteed.status, FUSION_STATUS.EXACT);
   assert.equal(guaranteed.exact_total_tokens, '130');
+
+  const unstable = computeFusion({
+    official: eligibleOfficial({ identity_stability: 'unverified' }),
+    localRows: [],
+  });
+  assert.equal(unstable.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.equal(unstable.exact_total_tokens, null);
+  assert.ok(unstable.reasons.includes('official_identity_stability_not_verified'));
+
+  const blocked = computeFusion({
+    official: eligibleOfficial({ merge_blocked_reason: 'workspace_or_member_identity_not_proven' }),
+    localRows: [],
+  });
+  assert.equal(blocked.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.ok(blocked.reasons.includes('official_identity_merge_blocked'));
+});
+
+test('W10 local provider error/missing/not_configured never fuses as if local usage were zero', () => {
+  const cleanView = {
+    workspace_scope_key: 'ws1',
+    trust_state: 'verified_official',
+    official_timezone_status: 'utc_verified',
+    stale: false,
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
+    daily: [{ date: '2026-01-05', tokens: '1000' }],
+    summary: { lifetime_tokens: '1000' },
+    coverage: { windowStart: '2026-01-05', windowEnd: '2026-01-05', historyWindowGuaranteed: true, missingDaysWithinWindow: 0 },
+    revision: { pending_confirmation: false },
+  };
+  const rawView = { workspace_scope_key: 'ws1', snapshot: { identity: { account_alias: 'aaaaaaaaaaaa' } } };
+  const cases = [
+    { provider: () => ({ rows: [], source: 'error', signature: null }), source: 'error' },
+    { provider: () => ({ rows: [], source: 'missing', signature: null }), source: 'missing' },
+    { provider: () => ({ rows: [], source: 'not_configured', signature: null }), source: 'not_configured' },
+    { provider: () => { throw new Error('boom'); }, source: 'error' },
+  ];
+  delete require.cache[require.resolve('../src/lib/official-account/sync-service')];
+  for (const item of cases) {
+    const mock = { localFusionRowsProvider: item.provider, _fusionCache: null };
+    const result = OfficialAccountSyncService.prototype._buildFusionPreview.call(mock, cleanView, rawView, [rawView]);
+    assert.equal(result.status, 'independent_only', item.source);
+    assert.equal(result.official_included, false);
+    assert.equal(result.exact_total_tokens, null);
+    assert.equal(result.lower_bound_tokens, null);
+    assert.equal(result.local_source, item.source);
+    assert.ok(result.reasons.includes('local_ledger_unavailable'));
+  }
 });
 
 test('W10 statistics endpoints expose the contract only on explicit opt-in without changing default responses', async () => {
@@ -155,6 +206,7 @@ test('W10 statistics endpoints expose the contract only on explicit opt-in witho
     for (const route of [
       '/functions/tokentracker-usage-summary?from=2026-01-01&to=2026-01-31&tz=UTC',
       '/functions/tokentracker-usage-daily?from=2026-01-01&to=2026-01-31&tz=UTC',
+      '/functions/tokentracker-usage-hourly?day=2026-01-02&tz=UTC',
       '/functions/tokentracker-usage-monthly?from=2026-01-01&to=2026-01-31&tz=UTC',
       '/functions/tokentracker-usage-heatmap?weeks=4&tz=UTC',
       '/functions/tokentracker-usage-model-breakdown?from=2026-01-01&to=2026-01-31&tz=UTC',

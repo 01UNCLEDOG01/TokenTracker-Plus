@@ -139,6 +139,10 @@ function normalizeOfficial(official) {
   return {
     workspaceScopeKey: official.workspace_scope_key || null,
     accountAlias: official.account_alias || null,
+    identityStability: typeof official.identity_stability === 'string' ? official.identity_stability : null,
+    mergeBlockedReason: typeof official.merge_blocked_reason === 'string' && official.merge_blocked_reason
+      ? official.merge_blocked_reason
+      : null,
     trustState: official.trust_state || null,
     timezoneStatus: official.timezone_status || 'unknown',
     dateAlignment: official.date_alignment || 'unverified',
@@ -160,6 +164,10 @@ function officialEligibilityProblems(official) {
   if (official.trustState !== 'verified_official') problems.push('official_trust_state_not_verified_official');
   if (!official.accountAlias) problems.push('official_account_alias_missing');
   if (!official.workspaceScopeKey) problems.push('official_workspace_identity_missing');
+  // workspace_scope_key is a rotating scope, not a permanent workspace identity.
+  // Require explicit proof that identity is stable and merging was not blocked.
+  if (official.identityStability !== 'verified') problems.push('official_identity_stability_not_verified');
+  if (official.mergeBlockedReason) problems.push('official_identity_merge_blocked');
   if (!official.windowStart || !official.windowEnd) problems.push('official_window_missing');
   if (official.daily.length === 0) problems.push('official_daily_buckets_missing');
   if (official.lifetimeBig === null) {
@@ -260,26 +268,9 @@ function computeFusion({ official, localRows, period = null } = {}) {
 
   if (outsideMargin) {
     // Period is safely outside the official window (even allowing a one-day
-    // timezone boundary shift): local data is authoritative.
-    const localTotal = sumRows(rowsInPeriod);
-    return {
-      algorithm_version: FUSION_ALGORITHM_VERSION,
-      status: FUSION_STATUS.EXACT,
-      official_included: false,
-      exact_total_tokens: localTotal.toString(),
-      lower_bound_tokens: localTotal.toString(),
-      upper_bound_tokens: localTotal.toString(),
-      official_total_tokens: '0',
-      local_total_tokens: localTotal.toString(),
-      unreconciled_tokens: '0',
-      breakdown: {
-        official_account_openai: '0',
-        local_counted_in_lower_bound: localTotal.toString(),
-        local_risky_inside_window: '0',
-        local_outside_window: localTotal.toString()
-      },
-      reasons: ['period_outside_official_window']
-    };
+    // timezone boundary shift): official data cannot apply, so this is an
+    // independent local total, never a fused "exact" result.
+    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.INDEPENDENT_ONLY, ['period_outside_official_window']);
   }
 
   if (!intersectsWindow) {

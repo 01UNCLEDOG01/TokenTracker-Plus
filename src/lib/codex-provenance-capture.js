@@ -205,7 +205,10 @@ function discoverCodexProfileSnapshots({ codexHome, codexHomes } = {}) {
       const snapshot = buildSnapshotFromConfigText({
         text,
         capturedAt: new Date(stat.mtimeMs).toISOString(),
-        source: 'config_file_mtime'
+        // The primary config's mtime is its last-write time. Backup/copy files
+        // have copy/rename mtimes that do not prove when that routing was
+        // effective, so they are stored as lower-priority fallback evidence.
+        source: name === 'config.toml' ? 'config_file_mtime' : 'config_backup_mtime'
       });
       if (snapshot) snapshots.push(snapshot);
     }
@@ -374,16 +377,22 @@ function createCodexProvenanceCapture({
   }
 
   function onSessionMeta(meta = {}) {
-    const sessionId = typeof meta.sessionId === 'string' && meta.sessionId.trim()
-      ? meta.sessionId.trim()
-      : (typeof meta.fileSessionId === 'string' && meta.fileSessionId.trim() ? meta.fileSessionId.trim() : null);
-    if (!sessionId) return null;
-    return buildRecordContext({
-      sessionId,
-      timestamp: meta.timestamp,
-      modelProvider: meta.modelProvider,
-      creatorAccountId: meta.creatorAccountId,
-    });
+    try {
+      const sessionId = typeof meta.sessionId === 'string' && meta.sessionId.trim()
+        ? meta.sessionId.trim()
+        : (typeof meta.fileSessionId === 'string' && meta.fileSessionId.trim() ? meta.fileSessionId.trim() : null);
+      if (!sessionId) return null;
+      return buildRecordContext({
+        sessionId,
+        timestamp: meta.timestamp,
+        modelProvider: meta.modelProvider,
+        creatorAccountId: meta.creatorAccountId,
+      });
+    } catch (_) {
+      // Malformed provenance evidence (e.g. an impossible chronological profile
+      // match) must degrade to unattributed/unknown and never abort local sync.
+      try { return getOrCreateUnknownContext(meta.fileSessionId); } catch (_) { return null; }
+    }
   }
 
   function onUsageEvent(event = {}) {
@@ -406,8 +415,11 @@ function createCodexProvenanceCapture({
     const rawEventKey = typeof event.eventKey === 'string' && event.eventKey
       ? event.eventKey
       : `${event.fileSessionId || context.provenance_id}:${timestamp || bucketStart}`;
-    const eventKey = sha256Hex(`${rawEventKey}|${dateUtc}|${event.model || ''}|${totalTokens.toString()}`);
-    if (pendingUsage.has(eventKey)) return true;
+    // The stable event identity is session + timestamp + model (matching the
+// queue's Codex dedup key), NOT the delta amount. Repair passes that correct an
+// inflated delta therefore supersede the same event instead of leaving a stale
+// inflated attribution alongside the corrected one.
+    const eventKey = sha256Hex(`${rawEventKey}|${dateUtc}|${event.model || ''}`);
     pendingUsage.set(eventKey, {
       schema_version: 'official-account-provenance-usage/v1',
       event_key: eventKey,

@@ -117,11 +117,20 @@ function resolveSnapshotEvidenceAt({ snapshots, modelProvider, timestampIso } = 
     return { captured_at: null, source: null, available: false, fingerprint: null, requires_openai_auth: null, has_base_url: false, endpoint: { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'no_session_timestamp' } };
   }
   let selected = null;
+  let selectedPrimary = null;
   for (const snapshot of snapshots) {
     const snapshotTs = toIsoMs(snapshot && snapshot.captured_at);
     if (snapshotTs === null || snapshotTs > ts) continue;
-    if (!selected || snapshotTs >= toIsoMs(selected.captured_at)) selected = snapshot;
+    // Primary config.toml evidence always outranks backup/copy snapshots:
+    // a backup's mtime is often later than the new config even though its
+    // contents are older, and must never override the live config.
+    if (snapshot.source === 'config_backup_mtime') {
+      if (!selected || snapshotTs >= toIsoMs(selected.captured_at)) selected = snapshot;
+    } else if (!selectedPrimary || snapshotTs >= toIsoMs(selectedPrimary.captured_at)) {
+      selectedPrimary = snapshot;
+    }
   }
+  if (selectedPrimary) selected = selectedPrimary;
   if (!selected) {
     return { captured_at: null, source: null, available: false, fingerprint: null, requires_openai_auth: null, has_base_url: false, endpoint: { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'no_profile_snapshot_at_or_before_session' } };
   }
@@ -196,7 +205,9 @@ class ProvenanceUsageStore {
     const map = new Map();
     for (const raw of readJsonlFile(this.filePath)) {
       const event = normalizeUsageEvent(raw);
-      if (!event || map.has(event.event_key)) continue;
+      // Append-only, last write wins: a repair pass correcting an event's
+      // delta appends the corrected value under the same stable event_key.
+      if (!event) continue;
       map.set(event.event_key, event);
     }
     return [...map.values()];
@@ -204,20 +215,29 @@ class ProvenanceUsageStore {
 
   appendEvents(events) {
     const list = Array.isArray(events) ? events.map(normalizeUsageEvent).filter(Boolean) : [];
-    if (list.length === 0) return { stored: 0, duplicates: 0, conflicts: 0, results: [] };
+    if (list.length === 0) return { stored: 0, duplicates: 0, superseded: 0, conflicts: 0, results: [] };
     return withExclusiveLockSync(this.lockPath, () => {
       const existing = new Map();
       for (const raw of readJsonlFile(this.filePath)) {
         const event = normalizeUsageEvent(raw);
         if (!event) continue;
-        if (!existing.has(event.event_key)) existing.set(event.event_key, event);
+        existing.set(event.event_key, event);
       }
       const toAppend = [];
       const results = [];
       for (const event of list) {
         if (existing.has(event.event_key)) {
           const same = canonicalJson(existing.get(event.event_key)) === canonicalJson(event);
-          results.push({ event_key: event.event_key, stored: false, conflict: !same, reason: same ? 'duplicate_ignored' : 'immutable_existing_event_conflict' });
+          if (same) {
+            results.push({ event_key: event.event_key, stored: false, conflict: false, reason: 'duplicate_ignored' });
+            continue;
+          }
+          // Same stable event identity with a corrected value: supersede by
+          // appending a newer version; old rows remain in the append-only log
+          // but readAll/aggregation use the latest version only.
+          existing.set(event.event_key, event);
+          toAppend.push(event);
+          results.push({ event_key: event.event_key, stored: true, conflict: false, reason: 'superseded' });
           continue;
         }
         existing.set(event.event_key, event);
@@ -228,7 +248,8 @@ class ProvenanceUsageStore {
       return {
         stored: toAppend.length,
         duplicates: results.filter((item) => item.reason === 'duplicate_ignored').length,
-        conflicts: results.filter((item) => item.conflict).length,
+        superseded: results.filter((item) => item.reason === 'superseded').length,
+        conflicts: 0,
         results,
       };
     }, { timeoutMs: this.lockTimeoutMs, staleMs: this.staleLockMs });

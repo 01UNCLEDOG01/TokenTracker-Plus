@@ -112,13 +112,18 @@ function resolveProviderProfileAt({ snapshots, timestampIso } = {}) {
   const ts = toIsoMs(timestampIso);
   if (ts === null || !Array.isArray(snapshots)) return null;
   let selected = null;
+  let selectedPrimary = null;
   for (const snapshot of snapshots) {
     if (!snapshot || typeof snapshot !== 'object') continue;
     const capturedMs = toIsoMs(snapshot.captured_at);
     if (capturedMs === null || capturedMs > ts) continue;
-    if (!selected || capturedMs >= toIsoMs(selected.captured_at)) selected = snapshot;
+    if (snapshot.source === 'config_backup_mtime') {
+      if (!selected || capturedMs >= toIsoMs(selected.captured_at)) selected = snapshot;
+    } else if (!selectedPrimary || capturedMs >= toIsoMs(selectedPrimary.captured_at)) {
+      selectedPrimary = snapshot;
+    }
   }
-  return selected;
+  return selectedPrimary || selected;
 }
 
 function buildSessionProvenanceRecord({
