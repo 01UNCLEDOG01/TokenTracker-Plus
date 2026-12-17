@@ -1,12 +1,21 @@
 "use strict";
 
+const { buildLocalStatisticsDataContract } = require("../official-account/data-contract");
+
+function withOptionalStatisticsContract(url, payload) {
+  if (url.searchParams.get("include_data_contract") === "1") {
+    payload.data_contract = buildLocalStatisticsDataContract();
+  }
+  return payload;
+}
+
 async function handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay }) {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
   const timeZoneContext = getTimeZoneContext(url);
   const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
   const daily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
-  json(res, { from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily });
+  json(res, withOptionalStatisticsContract(url, { from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily }));
   return true;
 }
 
@@ -15,7 +24,7 @@ async function handleHourly({ url, res, json, getTimeZoneContext, scopedRowsForU
   const timeZoneContext = getTimeZoneContext(url);
   const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
   const data = await aggregateHourlyByDay(rows, day, timeZoneContext);
-  json(res, { day, scope, excluded_sources: excludedSources, data });
+  json(res, withOptionalStatisticsContract(url, { day, scope, excluded_sources: excludedSources, data }));
   return true;
 }
 
@@ -63,7 +72,7 @@ async function handleMonthly({
     const model = row.model || "unknown";
     a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
   }
-  json(res, { from, to, scope, excluded_sources: excludedSources, data: Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month)) });
+  json(res, withOptionalStatisticsContract(url, { from, to, scope, excluded_sources: excludedSources, data: Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month)) }));
   return true;
 }
 

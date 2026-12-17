@@ -1146,5 +1146,12 @@
   "official_account.error.schema_mismatch": "官方協定回應結構不符",
   "official_account.error.account_context_changed": "讀取期間帳戶身份發生變化，已丟棄本次結果",
   "official_account.error.disabled": "官方帳戶活動未啟用",
-  "official_account.error.unknown": "未知錯誤"
+  "official_account.error.unknown": "未知錯誤",
+  "official_account.fusion.status.hold": "融合受阻（暫不合併）",
+  "official_account.fusion.hold_hint": "官方與本機帳本未通過一致性、分區或邊界安全檢查，已停止輸出合併區間，避免多算或錯算；兩側帳本僅分別獨立展示。",
+  "official_account.fusion.reason.coverage": "官方歷史視窗覆蓋未被保證，本機已覆蓋候選可能不在官方累計內，暫不輸出精確值。",
+  "official_account.fusion.reason.missing_days": "官方視窗內存在缺失日桶，無法確認逐日覆蓋率，暫不輸出精確值。",
+  "official_account.fusion.reason.stale": "官方快照已過期，資料可能已修訂，暫不輸出精確值。",
+  "official_account.fusion.reason.inconsistent": "本機已綁定的首方用量超過官方對應總量，或工作空間分區存在衝突，已阻斷融合。",
+  "official_account.fusion.reason.official_data_invalid": "官方帳本缺少必要的身分、視窗或覆蓋中繼資料，或累計值與日桶之和不一致，暫不具備融合條件。"
 }

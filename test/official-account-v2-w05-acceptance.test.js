@@ -42,6 +42,9 @@ function officialFixture(overrides = {}) {
     window_end: '2026-01-02',
     daily: [{ date: '2026-01-01', tokens: '400' }, { date: '2026-01-02', tokens: '600' }],
     revision: { pending_confirmation: false },
+    history_window_guaranteed: true,
+    missing_days_within_window: 0,
+    stale: false,
     ...overrides
   };
 }
@@ -162,26 +165,41 @@ test('W05 matrix: period outside official window is local-authoritative and exac
   assert.ok(r.reasons.includes('period_outside_official_window'));
 });
 
-test('W05 matrix: multi-account and multi-workspace are evaluated separately and never cross-summed', () => {
-  const result = computeFusionSet({
-    officials: [
-      officialFixture({ workspace_scope_key: 'ws-A', account_alias: ALIAS_A }),
-      officialFixture({
-        workspace_scope_key: 'ws-B',
-        account_alias: ALIAS_B,
-        lifetime_tokens: '5000',
-        daily: [{ date: '2026-01-01', tokens: '2000' }, { date: '2026-01-02', tokens: '3000' }]
-      })
-    ],
+test('W07 multi-account/workspace: partitioned local rows evaluated separately; unpartitioned rows withheld', () => {
+  const officials = [
+    officialFixture({ workspace_scope_key: 'ws-A', account_alias: ALIAS_A }),
+    officialFixture({
+      workspace_scope_key: 'ws-B',
+      account_alias: ALIAS_B,
+      lifetime_tokens: '5000',
+      daily: [{ date: '2026-01-01', tokens: '2000' }, { date: '2026-01-02', tokens: '3000' }]
+    })
+  ];
+  const withheld = computeFusionSet({
+    officials,
     localRows: [{ date: '2026-01-01', component: LOCAL_COMPONENTS.UNKNOWN, tokens: '400' }]
   });
-  assert.equal(result.per_workspace.length, 2);
-  for (const item of result.per_workspace) {
-    assert.equal(item.result.status, FUSION_STATUS.BOUNDED);
-    assert.equal(item.result.local_total_tokens, '400');
+  assert.equal(withheld.per_workspace.length, 2);
+  for (const item of withheld.per_workspace) {
+    assert.equal(item.result.status, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED);
+    assert.equal(item.result.local_total_tokens, null);
+    assert.ok(item.result.reasons.includes('local_rows_not_partitioned_by_workspace'));
   }
+
+  const result = computeFusionSet({
+    officials,
+    localRowsByWorkspace: new Map([
+      ['ws-A', [{ date: '2026-01-01', component: LOCAL_COMPONENTS.UNKNOWN, tokens: '400' }]],
+      ['ws-B', [{ date: '2026-01-01', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: '600' }]]
+    ])
+  });
+  assert.equal(result.per_workspace.length, 2);
+  assert.equal(result.per_workspace[0].result.status, FUSION_STATUS.BOUNDED);
+  assert.equal(result.per_workspace[0].result.local_total_tokens, '400');
   assert.equal(result.per_workspace[0].result.upper_bound_tokens, '1400');
-  assert.equal(result.per_workspace[1].result.upper_bound_tokens, '5400');
+  assert.equal(result.per_workspace[1].result.status, FUSION_STATUS.EXACT);
+  assert.equal(result.per_workspace[1].result.local_total_tokens, '600');
+  assert.equal(result.per_workspace[1].result.exact_total_tokens, '5600');
   const serialized = JSON.stringify(result);
   assert.equal(serialized.includes('367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7'), false);
 });
@@ -221,22 +239,53 @@ test('W05 matrix: recomputation is deterministic, pure, and leaves inputs untouc
   assert.equal(c.exact_total_tokens, '1000');
 });
 
-test('W05 matrix: fusion-input selects only verified historical provenance per session; current config changes do not rewrite records', () => {
+test('W07 mixed provider/account: third-party endpoint + other account keeps endpoint, account and billing dimensions separate', () => {
+  const thirdPartyProfile = buildProviderProfileEvidence({
+    profile: { name: 'OpenAI', base_url: 'https://openrouter.ai/api/v1' },
+    capturedAt: '2026-11-01T00:00:00Z'
+  });
+  const mixed = buildSessionProvenanceRecord({
+    session: { session_id: 'sess-mixed', timestamp: '2026-11-05T00:00:00Z', model_provider: 'custom', creator_account_id: '4a0d02f5-055d-4d57-b0ff-0963c8a40d71' },
+    providerProfileEvidence: thirdPartyProfile,
+    officialAccountAlias: ALIAS_A
+  });
+  assert.equal(mixed.provenance_class, 'third_party_provider');
+  assert.equal(mixed.endpoint_kind, 'third_party_host');
+  assert.equal(mixed.account_binding, 'mismatched');
+  assert.equal(mixed.billing_entity, 'third_party_provider');
+  assert.notEqual(mixed.account_alias, null);
+
+  const officialProfile = buildProviderProfileEvidence({
+    profile: { name: 'OpenAI', requires_openai_auth: true, wire_api: 'responses' },
+    capturedAt: '2026-11-01T00:00:00Z'
+  });
+  const otherOfficial = buildSessionProvenanceRecord({
+    session: { session_id: 'sess-other-official', timestamp: '2026-11-05T00:00:00Z', model_provider: 'custom', creator_account_id: '4a0d02f5-055d-4d57-b0ff-0963c8a40d71' },
+    providerProfileEvidence: officialProfile,
+    officialAccountAlias: ALIAS_A
+  });
+  assert.equal(otherOfficial.provenance_class, 'other_chatgpt_account');
+  assert.equal(otherOfficial.endpoint_kind, 'official_default');
+  assert.equal(otherOfficial.account_binding, 'mismatched');
+  assert.equal(otherOfficial.billing_entity, 'other_chatgpt_account');
+});
+
+test('W08 fusion-input selects only verified immutable provenance stores; queue row self-report is ignored', () => {
   const dir = makeTempDir('tt-oai-w05-prov-');
   try {
+    const { ProvenanceUsageStore } = require('../src/lib/official-account/provenance-usage');
     const store = new SessionProvenanceStore({ dataDir: dir });
+    const usageStore = new ProvenanceUsageStore({ dataDir: dir });
     const oldProfile = buildProviderProfileEvidence({
       profile: { name: 'OpenAI', base_url: 'https://openrouter.ai/api/v1', wire_api: 'responses' },
       capturedAt: '2026-11-01T00:00:00Z'
     });
-    const tempOtherAccount = { session_id: 'sess-other', timestamp: '2026-12-11T00:00:00Z', model_provider: 'custom', creator_account_id: '4a0d02f5-055d-4d57-b0ff-0963c8a40d71' };
     const recOld = buildSessionProvenanceRecord({ session: { session_id: 'sess-old', timestamp: '2026-11-05T00:00:00Z', model_provider: 'custom', creator_account_id: '367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7' }, providerProfileEvidence: oldProfile, officialAccountAlias: ALIAS_A });
-    const recOther = buildSessionProvenanceRecord({ session: tempOtherAccount, providerProfileEvidence: oldProfile, officialAccountAlias: ALIAS_A });
+    const officialProfile = buildProviderProfileEvidence({ profile: { name: 'OpenAI', requires_openai_auth: true, wire_api: 'responses' }, capturedAt: '2026-11-01T00:00:00Z' });
+    const recOther = buildSessionProvenanceRecord({ session: { session_id: 'sess-other', timestamp: '2026-12-11T00:00:00Z', model_provider: 'custom', creator_account_id: '4a0d02f5-055d-4d57-b0ff-0963c8a40d71' }, providerProfileEvidence: officialProfile, officialAccountAlias: ALIAS_A });
     assert.equal(recOld.provenance_class, 'third_party_provider');
     assert.equal(recOther.provenance_class, 'other_chatgpt_account');
-    store.appendIfAbsent(recOld);
-    store.appendIfAbsent(recOther);
-    // Later "current config" is official default, but the appended records are unchanged.
+    store.appendManyIfAbsent([recOld, recOther]);
     const newProfile = buildProviderProfileEvidence({ profile: { name: 'OpenAI', requires_openai_auth: true, wire_api: 'responses' }, capturedAt: '2026-12-18T00:40:00Z' });
     const recNew = buildSessionProvenanceRecord({ session: { session_id: 'sess-new', timestamp: '2026-12-18T01:00:00Z', model_provider: 'openai', creator_account_id: '367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7' }, providerProfileEvidence: newProfile, officialAccountAlias: ALIAS_A });
     assert.equal(recNew.provenance_class, 'first_party_openai_bound');
@@ -244,15 +293,27 @@ test('W05 matrix: fusion-input selects only verified historical provenance per s
     assert.equal(recNew.billing_entity, 'openai_official_account');
     assert.equal(recNew.model_identity, null);
     assert.equal(recNew.workspace_identity, 'unbound');
+    store.appendIfAbsent(recNew);
+    usageStore.appendEvents([
+      { event_key: 'evt-old', provenance_id: 'sess-old', date_utc: '2026-11-05', total_tokens: '100', model: 'gpt-6', timestamp: '2026-11-05T01:00:00Z' },
+      { event_key: 'evt-new', provenance_id: 'sess-new', date_utc: '2026-12-18', total_tokens: '200', model: 'gpt-6', timestamp: '2026-12-18T01:00:00Z' },
+      { event_key: 'evt-other', provenance_id: 'sess-other', date_utc: '2026-12-11', total_tokens: '300', model: 'gpt-6', timestamp: '2026-12-11T01:00:00Z' },
+    ]);
     assert.equal(store.get('sess-old').provenance_class, 'third_party_provider');
-    const rows = aggregateQueueRowsToFusionRows([
-      { source: 'codex', hour_start: '2026-11-05T01:00:00.000Z', total_tokens: 100, provenance_class: 'third_party_provider' },
-      { source: 'codex', hour_start: '2026-12-18T01:00:00.000Z', total_tokens: 200, provenance_class: 'first_party_openai_bound' },
-      { source: 'codex', hour_start: '2026-12-11T01:00:00.000Z', total_tokens: 300, provenance_class: 'other_chatgpt_account' },
+    const queuePath = path.join(dir, 'queue.jsonl');
+    fs.writeFileSync(queuePath, [
+      { source: 'codex', hour_start: '2026-11-05T01:00:00.000Z', total_tokens: 100, provenance_class: 'first_party_openai_bound' },
+      { source: 'codex', hour_start: '2026-12-18T01:00:00.000Z', total_tokens: 200, provenance_class: 'third_party_provider' },
+      { source: 'codex', hour_start: '2026-12-11T01:00:00.000Z', total_tokens: 300, provenance_class: 'first_party_openai_bound' },
       { source: 'codex', hour_start: '2026-12-12T01:00:00.000Z', total_tokens: 400 },
       { source: 'cursor', hour_start: '2026-12-12T02:00:00.000Z', total_tokens: 50 }
-    ]);
-    assert.deepEqual(rows, [
+    ].map((r) => JSON.stringify(r)).join('\n'));
+    const read = require('../src/lib/official-account/fusion-input').readLocalLedgerFusionRows(queuePath, {
+      provenanceStore: store,
+      usageStore,
+      officialAccountAlias: ALIAS_A
+    });
+    assert.deepEqual(read.rows, [
       { date: '2026-11-05', component: 'local_codex_third_party', tokens: '100' },
       { date: '2026-12-11', component: 'local_codex_other_account', tokens: '300' },
       { date: '2026-12-12', component: 'local_codex_unknown', tokens: '400' },
@@ -299,8 +360,7 @@ test('W05 matrix: fusion adapters never promote rows by model/source label and i
     null
   ]);
   assert.deepEqual(rows, [
-    { date: '2026-01-01', component: 'local_codex_first_party_unbound', tokens: '7' },
-    { date: '2026-01-01', component: 'local_codex_unknown', tokens: '123' }
+    { date: '2026-01-01', component: 'local_codex_unknown', tokens: '130' }
   ]);
   const view = {
     workspace_scope_key: 'ws',
@@ -308,7 +368,7 @@ test('W05 matrix: fusion adapters never promote rows by model/source label and i
     official_timezone_status: 'verified',
     daily: [{ date: '2026-01-01', tokens: '1000' }],
     summary: { lifetime_tokens: '1000' },
-    coverage: { windowStart: '2026-01-01', windowEnd: '2026-01-01' },
+    coverage: { windowStart: '2026-01-01', windowEnd: '2026-01-01', historyWindowGuaranteed: true, missingDaysWithinWindow: 0 },
     revision: { pending_confirmation: false }
   };
   const input = buildOfficialFusionInput(view, { accountAlias: ALIAS_A });

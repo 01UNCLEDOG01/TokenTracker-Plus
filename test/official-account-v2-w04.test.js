@@ -107,7 +107,7 @@ test('W04 provenance store: append-only, first write wins, conflicts reported no
   }
 });
 
-test('W04 fusion-input: queue rows map by verified provenance only, never by model or source label', () => {
+test('W07 fusion-input: queue-row self-reported provenance is ignored; only trusted attribution is used', () => {
   const rows = [
     { source: 'codex', hour_start: '2026-01-01T05:00:00.000Z', total_tokens: 1000 },
     { source: 'codex', hour_start: '2026-01-01T06:00:00.000Z', total_tokens: 500 },
@@ -119,10 +119,33 @@ test('W04 fusion-input: queue rows map by verified provenance only, never by mod
   const out = aggregateQueueRowsToFusionRows(rows);
   assert.deepEqual(out, [
     { date: '2026-01-01', component: 'local_codex_unknown', tokens: '1500' },
+    { date: '2026-01-02', component: 'local_codex_unknown', tokens: '1100' },
+    { date: '2026-01-02', component: 'local_other_tools', tokens: '300' }
+  ]);
+
+  // Trusted attribution from immutable provenance stores splits codex tokens,
+  // while any queue-row-provided provenance_class remains ignored.
+  const attributed = aggregateQueueRowsToFusionRows(rows, {
+    attributedRows: [
+      { date: '2026-01-02', component: 'local_codex_third_party', tokens: '700' },
+      { date: '2026-01-02', component: 'local_codex_first_party_bound', tokens: '400' }
+    ]
+  });
+  assert.deepEqual(attributed, [
+    { date: '2026-01-01', component: 'local_codex_unknown', tokens: '1500' },
     { date: '2026-01-02', component: 'local_codex_first_party_bound', tokens: '400' },
     { date: '2026-01-02', component: 'local_codex_third_party', tokens: '700' },
     { date: '2026-01-02', component: 'local_other_tools', tokens: '300' }
   ]);
+
+  const observations = {};
+  const overcredited = aggregateQueueRowsToFusionRows(rows, {
+    attributedRows: [{ date: '2026-01-01', component: 'local_codex_first_party_bound', tokens: '9999' }],
+    observations
+  });
+  assert.equal(overcredited.find((r) => r.date === '2026-01-01' && r.component === 'local_codex_unknown').tokens, '1500');
+  assert.equal(overcredited.some((r) => r.date === '2026-01-01' && r.component === 'local_codex_first_party_bound'), false);
+  assert.equal(observations.attribution_exceeded_dates, 1);
 });
 
 test('W04 fusion-input: official view with unknown timezone is never treated as date-aligned verified', () => {
@@ -132,7 +155,7 @@ test('W04 fusion-input: official view with unknown timezone is never treated as 
     official_timezone_status: 'unknown',
     daily: [{ date: '2026-01-01', tokens: '1000' }, { date: '2026-01-02', tokens: '2500' }],
     summary: { lifetime_tokens: '3500' },
-    coverage: { windowStart: '2026-01-01', windowEnd: '2026-01-02' },
+    coverage: { windowStart: '2026-01-01', windowEnd: '2026-01-02', historyWindowGuaranteed: false, missingDaysWithinWindow: 0 },
     revision: { pending_confirmation: false }
   };
   const input = buildOfficialFusionInput(view, { accountAlias: ACCOUNT_ALIAS });
@@ -191,6 +214,8 @@ test('W04 service payload: fusion preview is read-only, reported separately, and
     assert.equal(payload.fusion.lower_bound_tokens, '4000');
     assert.equal(payload.fusion.upper_bound_tokens, '1004000');
     assert.equal(payload.fusion.local_total_tokens, '1000500');
+    assert.ok(payload.fusion.reasons.includes('official_history_window_coverage_not_guaranteed'));
+    assert.ok(payload.fusion.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
     // Serving the payload must not write into the local ledger.
     assert.equal(fs.readFileSync(queuePath, 'utf8').trim().split('\n').length, 2);
     assert.equal(fs.readdirSync(dataDir).includes('queue.jsonl'), false);

@@ -1,27 +1,23 @@
 'use strict';
 
 /**
- * TT-OAI-V2 W03: conditional fusion of the official OpenAI account ledger with
- * the local TokenTracker ledger.
+ * TT-OAI-V2 W03/W10: conditional fusion of the official OpenAI account ledger
+ * with the local TokenTracker ledger.
  *
- * What this module will and will not do:
- *   - It never mutates or rewrites either ledger. It computes a derived view
- *     that can be recomputed and rolled back at any time.
- *   - It never fabricates event-level dedup: the official ledger only exposes
- *     per-day totals, so rows cannot be matched one by one.
- *   - Fusion is *conditional*. A workspace's official ledger is only used when
- *     its trust/consistency checks pass. Local first-party rows are only
- *     dropped from the local side when their provenance is verified
- *     (`local_codex_first_party_bound`) and the official total is >= the local
- *     bound total (necessary consistency guard, not a sufficiency proof).
- *   - Any local usage that *might* already be inside the official total
- *     (unbound first-party, loopback proxy, unknown provenance) is reported as
- *     an explicit range [lower, upper] instead of a fake exact number.
- *   - A partial-period request is refused while the official date boundary is
- *     unverified; whole-window and all-time views remain available.
+ * Safety invariants:
+ *   - never mutate either ledger; output is a pure derived view;
+ *   - never fabricate event-level dedup (official data is daily-only);
+ *   - fail closed: missing coverage metadata, missing/unknown day gaps,
+ *     unverified timezone/date alignment, stale or pending revisions can never
+ *     produce `exact`;
+ *   - bounds are only emitted when the two inputs are comparable (trusted
+ *     official view with explicit window/daily/lifetime and explicit coverage
+ *     metadata); otherwise the result stays independent;
+ *   - multi-workspace calls never reuse an unpartitioned localRows array for
+ *     more than one workspace.
  */
 
-const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v1';
+const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v2';
 
 const LOCAL_COMPONENTS = Object.freeze({
   FIRST_PARTY_BOUND: 'local_codex_first_party_bound',
@@ -50,7 +46,8 @@ const FUSION_STATUS = Object.freeze({
   BOUNDED: 'bounded',
   INDEPENDENT_ONLY: 'independent_only',
   HOLD_INCONSISTENT: 'hold_inconsistent',
-  HOLD_BOUNDARY_UNVERIFIED: 'hold_boundary_unverified'
+  HOLD_BOUNDARY_UNVERIFIED: 'hold_boundary_unverified',
+  HOLD_WORKSPACE_UNPARTITIONED: 'hold_workspace_unpartitioned'
 });
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -64,6 +61,15 @@ function isValidDate(value) {
   const d = Number(m[3]);
   const dt = new Date(Date.UTC(y, mo - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
+function shiftDate(date, deltaDays) {
+  const m = DATE_RE.exec(date);
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
 }
 
 function toBigIntTokens(value, label) {
@@ -107,6 +113,18 @@ function normalizeLocalRows(localRows) {
   return out;
 }
 
+function normalizeCoverageBoolean(value) {
+  if (value === true) return true;
+  if (value === false) return false;
+  return null;
+}
+
+function normalizeMissingDays(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return null;
+}
+
 function normalizeOfficial(official) {
   const daily = Array.isArray(official.daily) ? official.daily.map((b, i) => {
     if (!b || !isValidDate(b.date)) throw new Error(`official.daily[${i}].date is invalid`);
@@ -125,10 +143,10 @@ function normalizeOfficial(official) {
     timezoneStatus: official.timezone_status || 'unknown',
     dateAlignment: official.date_alignment || 'unverified',
     revisionPendingConfirmation: Boolean(official.revision && official.revision.pending_confirmation),
-    // Conservative defaults keep older callers exact; explicit coverage gaps
-    // or a stale snapshot disable exact fusion.
-    historyWindowGuaranteed: official.history_window_guaranteed !== false,
-    missingDaysWithinWindow: Math.max(0, Math.trunc(Number(official.missing_days_within_window) || 0)),
+    // Fail-closed: missing values are preserved as null and block fusion
+    // rather than defaulting to optimistic values.
+    historyWindowGuaranteed: normalizeCoverageBoolean(official.history_window_guaranteed),
+    missingDaysWithinWindow: normalizeMissingDays(official.missing_days_within_window),
     stale: official.stale === true,
     daily,
     lifetimeBig,
@@ -141,6 +159,7 @@ function officialEligibilityProblems(official) {
   const problems = [];
   if (official.trustState !== 'verified_official') problems.push('official_trust_state_not_verified_official');
   if (!official.accountAlias) problems.push('official_account_alias_missing');
+  if (!official.workspaceScopeKey) problems.push('official_workspace_identity_missing');
   if (!official.windowStart || !official.windowEnd) problems.push('official_window_missing');
   if (official.daily.length === 0) problems.push('official_daily_buckets_missing');
   if (official.lifetimeBig === null) {
@@ -149,7 +168,16 @@ function officialEligibilityProblems(official) {
     const sum = sumRows(official.daily);
     if (sum !== official.lifetimeBig) problems.push('official_lifetime_mismatch_daily_sum');
   }
+  // Missing coverage metadata makes even a bounded comparison incomparable.
+  if (official.historyWindowGuaranteed === null) problems.push('official_history_window_guarantee_metadata_missing');
+  if (official.missingDaysWithinWindow === null) problems.push('official_missing_days_metadata_missing');
   return problems;
+}
+
+function isTimezoneVerified(timezoneStatus) {
+  if (typeof timezoneStatus !== 'string') return false;
+  const value = timezoneStatus.trim().toLowerCase();
+  return value === 'utc_verified' || value === 'verified' || value === 'verified_utc';
 }
 
 function independentResult(normalizedLocal, official, status, reasons) {
@@ -174,6 +202,22 @@ function independentResult(normalizedLocal, official, status, reasons) {
   };
 }
 
+function withheldWorkspaceResult(official, status, reasons) {
+  return {
+    algorithm_version: FUSION_ALGORITHM_VERSION,
+    status,
+    official_included: false,
+    exact_total_tokens: null,
+    lower_bound_tokens: null,
+    upper_bound_tokens: null,
+    official_total_tokens: official && official.lifetimeBig !== null ? official.lifetimeBig.toString() : null,
+    local_total_tokens: null,
+    unreconciled_tokens: null,
+    breakdown: null,
+    reasons
+  };
+}
+
 /**
  * Compute the fused trusted-total view for one official workspace scope.
  *
@@ -184,6 +228,11 @@ function independentResult(normalizedLocal, official, status, reasons) {
  */
 function computeFusion({ official, localRows, period = null } = {}) {
   const rows = normalizeLocalRows(localRows);
+  if (period) {
+    if (!period || !isValidDate(period.from) || !isValidDate(period.to) || period.from > period.to) {
+      return independentResult([], null, FUSION_STATUS.INDEPENDENT_ONLY, ['invalid_period']);
+    }
+  }
   const rowsInPeriod = period
     ? rows.filter((r) => r.date >= period.from && r.date <= period.to)
     : rows;
@@ -198,11 +247,20 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
 
   const { windowStart, windowEnd } = normalized;
+  const alignmentVerified = normalized.dateAlignment === 'verified' && isTimezoneVerified(normalized.timezoneStatus);
   const fullWindowCovered = !period || (period.from <= windowStart && period.to >= windowEnd);
-  const intersectsWindow = !period || !(period.to < windowStart || period.from > windowEnd);
+  // With unverified timezone boundaries, a local date within one day of the
+  // official window edge could still fall inside the official window.
+  const marginStart = alignmentVerified ? windowStart : shiftDate(windowStart, -1);
+  const marginEnd = alignmentVerified ? windowEnd : shiftDate(windowEnd, 1);
+  const outsideMargin = period
+    ? (period.to < marginStart || period.from > marginEnd)
+    : false;
+  const intersectsWindow = !period || !(period.to < marginStart || period.from > marginEnd);
 
-  if (!intersectsWindow) {
-    // Period is entirely outside the official window: local data is authoritative.
+  if (outsideMargin) {
+    // Period is safely outside the official window (even allowing a one-day
+    // timezone boundary shift): local data is authoritative.
     const localTotal = sumRows(rowsInPeriod);
     return {
       algorithm_version: FUSION_ALGORITHM_VERSION,
@@ -224,9 +282,22 @@ function computeFusion({ official, localRows, period = null } = {}) {
     };
   }
 
+  if (!intersectsWindow) {
+    // Only the one-day timezone boundary band is touched; date boundaries are
+    // not verified, so no exact or bounded combination is safe.
+    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.HOLD_BOUNDARY_UNVERIFIED, [
+      'period_near_official_window_boundary_timezone_unverified'
+    ]);
+  }
+
   if (!fullWindowCovered && normalized.dateAlignment !== 'verified') {
     return independentResult(rowsInPeriod, normalized, FUSION_STATUS.HOLD_BOUNDARY_UNVERIFIED, [
       'partial_period_requires_verified_official_date_alignment'
+    ]);
+  }
+  if (!fullWindowCovered && !isTimezoneVerified(normalized.timezoneStatus)) {
+    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.HOLD_BOUNDARY_UNVERIFIED, [
+      'partial_period_requires_verified_official_timezone'
     ]);
   }
 
@@ -235,31 +306,58 @@ function computeFusion({ official, localRows, period = null } = {}) {
     : normalized.daily.filter((b) => b.date >= period.from && b.date <= period.to);
   const officialSum = sumRows(officialRowsInScope);
 
-  const inside = rowsInPeriod.filter((r) => r.date >= windowStart && r.date <= windowEnd);
-  const outside = rowsInPeriod.filter((r) => r.date < windowStart || r.date > windowEnd);
+  const insideInterior = [];
+  const boundaryBand = [];
+  const outsideCertain = [];
+  for (const row of rowsInPeriod) {
+    const insideMargin = row.date >= marginStart && row.date <= marginEnd;
+    if (alignmentVerified) {
+      if (row.date >= windowStart && row.date <= windowEnd) insideInterior.push(row);
+      else outsideCertain.push(row);
+    } else if (row.date > windowStart && row.date < windowEnd) {
+      insideInterior.push(row);
+    } else if (row.date >= marginStart && row.date <= marginEnd) {
+      boundaryBand.push(row);
+    } else {
+      outsideCertain.push(row);
+    }
+  }
+  // A single-day official window has no strict interior under unverified
+  // timezone alignment; its day is part of the boundary band.
+  if (!alignmentVerified && windowStart === windowEnd) {
+    for (let i = insideInterior.length - 1; i >= 0; i -= 1) {
+      boundaryBand.push(insideInterior.splice(i, 1)[0]);
+    }
+  }
 
-  const boundInside = inside.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const riskyInside = inside.filter((r) => RISKY_COMPONENTS.has(r.component));
-  const provenNonOfficialInside = inside.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
+  const boundInterior = insideInterior.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const riskyInterior = insideInterior.filter((r) => RISKY_COMPONENTS.has(r.component));
+  const provenNonOfficialInside = insideInterior.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
 
-  const boundSum = sumRows(boundInside);
-  const riskySum = sumRows(riskyInside);
-  const outsideSum = sumRows(outside);
-  const provenNonOfficialSum = sumRows(provenNonOfficialInside);
+  const boundBoundary = boundaryBand.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const riskyBoundary = boundaryBand.filter((r) => RISKY_COMPONENTS.has(r.component));
+  const provenNonOfficialBoundary = boundaryBand.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
 
-  // Necessary consistency guard: a "covered" local bound cannot be larger than
-  // the official ledger that is supposed to cover it. This alone does NOT prove
-  // containment; it only blocks obviously impossible fusions.
+  const boundInteriorSum = sumRows(boundInterior);
+  const riskyInteriorSum = sumRows(riskyInterior);
+  const provenNonOfficialInsideSum = sumRows(provenNonOfficialInside);
+  const boundBoundarySum = sumRows(boundBoundary);
+  const riskyBoundarySum = sumRows(riskyBoundary);
+  const provenNonOfficialBoundarySum = sumRows(provenNonOfficialBoundary);
+  const outsideSum = sumRows(outsideCertain);
+
+  // Necessary consistency guard: a verified first-party-covered candidate
+  // cannot exceed the official total that is supposed to cover it.
   let inconsistent = false;
   const reasons = [];
-  if (boundSum > officialSum) {
+  if (boundInteriorSum > officialSum) {
     inconsistent = true;
     reasons.push('local_first_party_bound_exceeds_official_total');
   }
-  if (!inconsistent && !fullWindowCovered && normalized.dateAlignment === 'verified') {
+  if (!inconsistent && !fullWindowCovered && normalized.dateAlignment === 'verified' && isTimezoneVerified(normalized.timezoneStatus)) {
     const officialByDate = new Map(officialRowsInScope.map((b) => [b.date, b.tokensBig]));
     const boundByDate = new Map();
-    for (const r of boundInside) {
+    for (const r of boundInterior) {
       boundByDate.set(r.date, (boundByDate.get(r.date) || 0n) + r.tokensBig);
     }
     for (const [date, sum] of boundByDate.entries()) {
@@ -278,16 +376,35 @@ function computeFusion({ official, localRows, period = null } = {}) {
 
   const pendingRevision = normalized.revisionPendingConfirmation;
   const coverageCaveats = [];
-  if (!normalized.historyWindowGuaranteed) coverageCaveats.push('official_history_window_coverage_not_guaranteed');
+  if (normalized.historyWindowGuaranteed !== true) coverageCaveats.push('official_history_window_coverage_not_guaranteed');
   if (normalized.missingDaysWithinWindow > 0) coverageCaveats.push('official_missing_days_within_window');
   if (normalized.stale) coverageCaveats.push('official_snapshot_stale');
-  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0;
-  const riskyForRange = nonExactCaveat ? riskySum + boundSum : riskySum;
+  if (!isTimezoneVerified(normalized.timezoneStatus)) coverageCaveats.push('official_timezone_unverified_exact_withheld');
+  if (normalized.dateAlignment !== 'verified') coverageCaveats.push('official_date_alignment_unverified_exact_withheld');
+
+  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0 || !alignmentVerified;
+
+  // If coverage is not guaranteed, a verified-covered candidate might be
+  // absent from the official total; keep it in the unknown band instead of
+  // subtracting it from the lower bound.
+  const coveredCandidateAtRisk = normalized.historyWindowGuaranteed !== true
+    || normalized.missingDaysWithinWindow > 0
+    || pendingRevision
+    || normalized.stale;
+
+  // Without verified alignment, even strict interior bound rows are kept as
+  // an upper-bound candidate (date labels might be offset by a day).
+  const boundRisk = alignmentVerified
+    ? (coveredCandidateAtRisk ? boundInteriorSum : 0n)
+    : boundInteriorSum;
+  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk;
+  const boundDroppedAsCovered = alignmentVerified && !coveredCandidateAtRisk ? boundInteriorSum : 0n;
+
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
   for (const caveat of coverageCaveats) reasons.push(caveat);
-  const exact = riskyForRange === 0n && !nonExactCaveat;
+  const exact = !nonExactCaveat && riskyForRange === 0n;
 
-  const lower = officialSum + outsideSum + provenNonOfficialSum;
+  const lower = officialSum + outsideSum + provenNonOfficialInsideSum + provenNonOfficialBoundarySum;
   const upper = lower + (exact ? 0n : riskyForRange);
 
   if (!fullWindowCovered) reasons.push('period_is_subset_of_official_window_alignment_verified');
@@ -307,15 +424,18 @@ function computeFusion({ official, localRows, period = null } = {}) {
       official_window: { start: windowStart, end: windowEnd },
       official_date_alignment: normalized.dateAlignment,
       official_timezone_status: normalized.timezoneStatus,
+      official_timezone_verified: isTimezoneVerified(normalized.timezoneStatus),
       official_active_days: normalized.daily.filter((b) => b.tokensBig > 0n).length,
-      local_first_party_bound_covered_tokens: boundSum.toString(),
-      official_net_new_tokens: officialSum >= boundSum ? (officialSum - boundSum).toString() : '0',
+      local_first_party_bound_covered_tokens: boundInteriorSum.toString(),
+      local_first_party_bound_dropped_as_covered_tokens: boundDroppedAsCovered.toString(),
+      local_boundary_band_rows_included_in_range: boundBoundarySum + riskyBoundarySum > 0n,
+      official_net_new_tokens: officialSum >= boundDroppedAsCovered ? (officialSum - boundDroppedAsCovered).toString() : '0',
       unchanged_local_outside_window_tokens: outsideSum.toString()
     },
     breakdown: {
       official_account_openai: officialSum.toString(),
-      local_counted_in_lower_bound: (outsideSum + provenNonOfficialSum).toString(),
-      local_first_party_bound_dropped_as_covered: boundSum.toString(),
+      local_counted_in_lower_bound: (outsideSum + provenNonOfficialInsideSum + provenNonOfficialBoundarySum).toString(),
+      local_first_party_bound_dropped_as_covered: boundDroppedAsCovered.toString(),
       local_risky_inside_window: riskyForRange.toString(),
       local_outside_window: outsideSum.toString()
     },
@@ -323,17 +443,70 @@ function computeFusion({ official, localRows, period = null } = {}) {
   };
 }
 
+function workspaceKeyOf(official) {
+  if (!official || typeof official !== 'object') return null;
+  return typeof official.workspace_scope_key === 'string' && official.workspace_scope_key
+    ? official.workspace_scope_key
+    : null;
+}
+
 /**
  * Multi-workspace roll-up. Workspaces are computed independently and never
- * summed together by default (cross-workspace addition is a product decision
- * that requires explicit labelling, not an implicit side effect).
+ * summed together by default. An unpartitioned localRows array is never
+ * reused for multiple official workspaces.
  */
-function computeFusionSet({ officials = [], localRows = [], period = null } = {}) {
+function computeFusionSet({ officials = [], localRows = [], localRowsByWorkspace = null, period = null } = {}) {
   const list = Array.isArray(officials) ? officials : [];
-  const perWorkspace = list.map((official) => ({
-    workspace_scope_key: official && official.workspace_scope_key ? official.workspace_scope_key : null,
-    result: computeFusion({ official, localRows, period })
-  }));
+  const hasPartition = localRowsByWorkspace instanceof Map || (localRowsByWorkspace && typeof localRowsByWorkspace === 'object');
+  if (list.length > 1 && !hasPartition) {
+    const perWorkspace = list.map((official) => {
+      const normalized = official ? normalizeOfficial(official) : null;
+      return {
+        workspace_scope_key: workspaceKeyOf(official),
+        result: withheldWorkspaceResult(normalized, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED, [
+          'local_rows_not_partitioned_by_workspace'
+        ])
+      };
+    });
+    return {
+      algorithm_version: FUSION_ALGORITHM_VERSION,
+      per_workspace: perWorkspace,
+      combined: null,
+      combined_reason: 'cross_workspace_sum_not_provided_by_default'
+    };
+  }
+  const perWorkspace = list.map((official) => {
+    const key = workspaceKeyOf(official);
+    let rowsForWorkspace;
+    const extraReasons = [];
+    if (hasPartition) {
+      const partition = localRowsByWorkspace instanceof Map
+        ? localRowsByWorkspace.get(key)
+        : localRowsByWorkspace[key];
+      if (Array.isArray(partition)) rowsForWorkspace = partition;
+      else {
+        rowsForWorkspace = [];
+        extraReasons.push('local_rows_for_workspace_missing');
+      }
+    } else {
+      rowsForWorkspace = list.length === 1 ? localRows : [];
+      if (list.length > 1) extraReasons.push('local_rows_not_partitioned_by_workspace');
+    }
+    if (list.length > 1 && !hasPartition) {
+      return {
+        workspace_scope_key: key,
+        result: withheldWorkspaceResult(official ? normalizeOfficial(official) : null, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED, extraReasons)
+      };
+    }
+    const result = computeFusion({ official, localRows: rowsForWorkspace, period });
+    if (extraReasons.length > 0) {
+      result.reasons = [...new Set([...(result.reasons || []), ...extraReasons])];
+    }
+    return {
+      workspace_scope_key: key,
+      result
+    };
+  });
   return {
     algorithm_version: FUSION_ALGORITHM_VERSION,
     per_workspace: perWorkspace,
@@ -349,6 +522,7 @@ module.exports = {
   RISKY_COMPONENTS,
   PROVEN_NON_OFFICIAL_COMPONENTS,
   isValidDate,
+  isTimezoneVerified,
   computeFusion,
   computeFusionSet
 };

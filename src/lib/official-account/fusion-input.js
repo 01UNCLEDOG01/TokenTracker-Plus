@@ -1,37 +1,43 @@
 'use strict';
 
 /**
- * TT-OAI-V2 W04: adapters that turn the official dashboard view and the local
- * ledger rows into the pure fusion engine's inputs.
+ * TT-OAI-V2 W04/W07/W08: adapters that turn the official dashboard view and
+ * the local ledger rows into the pure fusion engine's inputs.
  *
- * Local queue rows are hourly aggregates (`source`, `hour_start`, `total_tokens`).
- * They carry no session-level provenance today, so:
- *   - non-codex sources are `local_other_tools` (never part of the Codex
- *     account ledger);
- *   - codex rows without a verified provenance record stay `local_codex_unknown`
- *     and are therefore reported in the fusion upper bound, never assumed to be
- *     first-party official usage.
- * No model name or source label is ever used to promote a row to
- * `first_party_openai_bound`.
+ * Queue rows are hourly aggregates (`source`, `hour_start`, `total_tokens`).
+ * They are never trusted to self-report provenance: any `provenance_class` or
+ * similar field on a queue row is ignored. Attribution comes only from the
+ * trusted, immutable provenance stores (SessionProvenanceStore joined with
+ * ProvenanceUsageStore):
+ *   - non-codex sources are `local_other_tools`;
+ *   - codex tokens covered by verified provenance events are split into their
+ *     attributed components, capped by the queue total for that UTC date;
+ *   - remaining codex tokens stay `local_codex_unknown` and therefore in the
+ *     fusion range upper bound.
  */
 
-const fs = require('fs');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const {
   LOCAL_COMPONENTS,
-  computeFusion
+  computeFusion,
+  computeFusionSet
 } = require('./fusion');
 const { PROVENANCE_CLASSES } = require('./provenance');
+const { aggregateTrustedProvenanceUsage } = require('./provenance-usage');
+const { readTextFileNoFollow } = require('./append-only-store');
 
 const PROVENANCE_TO_COMPONENT = Object.freeze({
   [PROVENANCE_CLASSES.FIRST_PARTY_BOUND]: LOCAL_COMPONENTS.FIRST_PARTY_BOUND,
   [PROVENANCE_CLASSES.FIRST_PARTY_UNBOUND]: LOCAL_COMPONENTS.FIRST_PARTY_UNBOUND,
   [PROVENANCE_CLASSES.THIRD_PARTY]: LOCAL_COMPONENTS.THIRD_PARTY,
-  [PROVENANCE_CLASSES.LOCAL_PROXY_UNVERIFIED]: LOCAL_COMPONENTS.PROXY_UNVERIFIED,
+  [PROVENANCE_CLASSES.LOCAL_PROXY]: LOCAL_COMPONENTS.PROXY_UNVERIFIED,
   [PROVENANCE_CLASSES.OTHER_ACCOUNT]: LOCAL_COMPONENTS.OTHER_ACCOUNT,
   [PROVENANCE_CLASSES.UNKNOWN]: LOCAL_COMPONENTS.UNKNOWN
 });
 
 const ALLOWED_COMPONENTS = new Set(Object.values(LOCAL_COMPONENTS));
+const ATTRIBUTED_COMPONENTS = new Set(Object.values(LOCAL_COMPONENTS).filter((component) => component !== LOCAL_COMPONENTS.OTHER_TOOLS));
 
 // Same fold key / skip list / supersede rule as the local queue reader
 // helpers. Kept in sync by test/official-account-v2-w05-acceptance.test.js.
@@ -68,33 +74,103 @@ function foldLocalLedgerRows(rows) {
   return Array.from(folded.values());
 }
 
+/**
+ * Queue rows cannot attest their own provenance. This helper intentionally
+ * ignores any row-provided provenance field and only separates source families.
+ */
 function componentForQueueRow(row) {
-  if (row && typeof row.provenance_class === 'string' && PROVENANCE_TO_COMPONENT[row.provenance_class]) {
-    return PROVENANCE_TO_COMPONENT[row.provenance_class];
-  }
-  if (String(row && row.source) === 'codex') return LOCAL_COMPONENTS.UNKNOWN;
+  if (String(row && row.source || '') === 'codex') return LOCAL_COMPONENTS.UNKNOWN;
   return LOCAL_COMPONENTS.OTHER_TOOLS;
 }
 
-/** Fold then aggregate hourly ledger rows into [{date, component, tokens}] using UTC date labels. */
-function aggregateQueueRowsToFusionRows(rows) {
-  const bucket = new Map();
-  for (const row of foldLocalLedgerRows(rows)) {
+function parseTokenAmount(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return BigInt(Math.trunc(raw));
+  if (typeof raw === 'string' && /^\d+$/.test(raw)) return BigInt(raw);
+  return 0n;
+}
+
+function normalizeAttributedRows(attributedRows) {
+  const byDate = new Map();
+  if (!Array.isArray(attributedRows)) return byDate;
+  for (const row of attributedRows) {
+    if (!row || typeof row !== 'object') continue;
+    const date = typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) ? row.date : null;
+    const component = typeof row.component === 'string' && ATTRIBUTED_COMPONENTS.has(row.component) ? row.component : null;
+    if (!date || !component) continue;
+    const tokens = parseTokenAmount(row.tokens);
+    if (tokens <= 0n) continue;
+    if (!byDate.has(date)) byDate.set(date, new Map());
+    const components = byDate.get(date);
+    components.set(component, (components.get(component) || 0n) + tokens);
+  }
+  return byDate;
+}
+
+/**
+ * Fold then aggregate hourly ledger rows into [{date, component, tokens}] using
+ * UTC date labels. Trusted attributedRows (derived from immutable provenance
+ * stores) are reconciled against each date's codex queue total; attribution is
+ * ignored for a date when it exceeds the recorded codex usage (safe residual
+ * stays unknown instead of inventing attributed tokens).
+ */
+function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observations = null } = {}) {
+  const folded = foldLocalLedgerRows(rows);
+  const nonCodexByDate = new Map();
+  const codexByDate = new Map();
+  for (const row of folded) {
     if (!row || typeof row !== 'object') continue;
     const hourStart = typeof row.hour_start === 'string' ? row.hour_start : '';
     const date = hourStart.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
-    const raw = row.total_tokens;
-    let tokens;
-    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) tokens = BigInt(Math.trunc(raw));
-    else if (typeof raw === 'string' && /^\d+$/.test(raw)) tokens = BigInt(raw);
-    else continue;
+    const tokens = parseTokenAmount(row.total_tokens);
     if (tokens <= 0n) continue;
-    const component = componentForQueueRow(row);
-    if (!ALLOWED_COMPONENTS.has(component)) continue;
+    if (String(row.source || '') === 'codex') {
+      codexByDate.set(date, (codexByDate.get(date) || 0n) + tokens);
+    } else {
+      nonCodexByDate.set(date, (nonCodexByDate.get(date) || 0n) + tokens);
+    }
+  }
+
+  const attributedByDate = normalizeAttributedRows(attributedRows);
+  const bucket = new Map();
+  const add = (date, component, tokens) => {
+    if (tokens <= 0n || !ALLOWED_COMPONENTS.has(component)) return;
     const key = `${date}\u0000${component}`;
     bucket.set(key, (bucket.get(key) || 0n) + tokens);
+  };
+  let attributionExceeded = 0;
+  let attributedAppliedTokens = 0n;
+
+  for (const [date, tokens] of nonCodexByDate.entries()) {
+    add(date, LOCAL_COMPONENTS.OTHER_TOOLS, tokens);
   }
+  for (const [date, queueCodexTokens] of codexByDate.entries()) {
+    const components = attributedByDate.get(date);
+    if (!components || components.size === 0) {
+      add(date, LOCAL_COMPONENTS.UNKNOWN, queueCodexTokens);
+      continue;
+    }
+    let attributedTotal = 0n;
+    for (const tokens of components.values()) attributedTotal += tokens;
+    if (attributedTotal > queueCodexTokens) {
+      attributionExceeded += 1;
+      // Never credit more attributed tokens than the local ledger actually has.
+      add(date, LOCAL_COMPONENTS.UNKNOWN, queueCodexTokens);
+      continue;
+    }
+    for (const [component, tokens] of components.entries()) {
+      add(date, component, tokens);
+      attributedAppliedTokens += tokens;
+    }
+    add(date, LOCAL_COMPONENTS.UNKNOWN, queueCodexTokens - attributedTotal);
+  }
+  // Dates with attributed events but no matching codex queue row are ignored;
+  // the ledger of record stays the source of totals.
+  if (observations && typeof observations === 'object') {
+    observations.attribution_exceeded_dates = attributionExceeded;
+    observations.attributed_applied_tokens = attributedAppliedTokens.toString();
+  }
+
   const out = [];
   for (const [key, tokens] of bucket.entries()) {
     const [date, component] = key.split('\u0000');
@@ -104,18 +180,35 @@ function aggregateQueueRowsToFusionRows(rows) {
   return out;
 }
 
+function storeFileSignature(stores) {
+  const parts = [];
+  for (const store of stores) {
+    if (!store || typeof store.filePath !== 'string' || !store.filePath) {
+      parts.push('none');
+      continue;
+    }
+    const text = readTextFileNoFollow(store.filePath);
+    parts.push(text === null ? 'missing' : `${text.length}:${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}`);
+  }
+  return parts.join('|');
+}
+
 /**
  * Read-only reader over a local hourly ledger file. The path is always supplied
  * by the caller (the server entry wires the authorized local ledger path); this
  * module never discovers or writes any production ledger on its own.
+ *
+ * When provenance stores/dir are provided, immutable provenance usage is joined
+ * before aggregation. Cache signatures use content hashes (not mtime/size), so
+ * equal-length rewrites and atomic replacements invalidate stale entries.
  */
-function readLocalLedgerFusionRows(filePath) {
-  if (!filePath) return { rows: [], source: 'missing' };
+function readLocalLedgerFusionRows(filePath, options = {}) {
+  if (!filePath) return { rows: [], source: 'missing', signature: 'missing' };
   let fd;
   try {
     fd = fs.openSync(filePath, 'r');
   } catch (error) {
-    if (error && error.code === 'ENOENT') return { rows: [], source: 'missing' };
+    if (error && error.code === 'ENOENT') return { rows: [], source: 'missing', signature: 'missing' };
     throw error;
   }
   let stat;
@@ -135,10 +228,38 @@ function readLocalLedgerFusionRows(filePath) {
       // Ignore malformed lines; the local ledger itself is not modified.
     }
   }
+
+  let provenanceStore = options.provenanceStore || null;
+  let usageStore = options.usageStore || null;
+  if (options.provenanceDir && (!provenanceStore || !usageStore)) {
+    const { SessionProvenanceStore } = require('./provenance-store');
+    const { ProvenanceUsageStore } = require('./provenance-usage');
+    if (!provenanceStore) provenanceStore = new SessionProvenanceStore({ dataDir: options.provenanceDir });
+    if (!usageStore) usageStore = new ProvenanceUsageStore({ dataDir: options.provenanceDir });
+  }
+  let attributedRows = [];
+  let attributionStats = null;
+  if (provenanceStore && usageStore) {
+    const aggregated = aggregateTrustedProvenanceUsage({
+      provenanceStore,
+      usageStore,
+      officialAccountAlias: options.officialAccountAlias || null
+    });
+    attributedRows = aggregated.rows;
+    attributionStats = aggregated.stats;
+  }
+  const observations = {};
+  const fusionRows = aggregateQueueRowsToFusionRows(rows, { attributedRows, observations });
+  const queueHash = crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+  const provenanceSignature = storeFileSignature([provenanceStore, usageStore]);
+  const aliasPart = options.officialAccountAlias ? String(options.officialAccountAlias) : '';
+  const signature = `queue:${stat.size}:${queueHash}|prov:${provenanceSignature}|alias:${aliasPart}`;
   return {
-    rows: aggregateQueueRowsToFusionRows(rows),
+    rows: fusionRows,
     source: 'local_queue',
-    signature: `${stat.mtimeMs}:${stat.size}`
+    signature,
+    attribution: attributionStats,
+    attribution_observations: observations
   };
 }
 
@@ -146,15 +267,33 @@ function readLocalLedgerFusionRows(filePath) {
  * Build a read-only rows provider for the sync service. Returns empty rows
  * when the file is missing; never throws for unreadable input.
  */
-function createLocalLedgerFusionRowsProvider(filePath) {
-  return function getLocalFusionRows() {
+function createLocalLedgerFusionRowsProvider(filePath, baseOptions = {}) {
+  return function getLocalFusionRows(callOptions = {}) {
     try {
-      const result = readLocalLedgerFusionRows(filePath);
-      return result;
+      const { officialAccountAlias: _ignoredAlias, ...rest } = callOptions || {};
+      return readLocalLedgerFusionRows(filePath, {
+        ...baseOptions,
+        ...rest,
+        officialAccountAlias: callOptions && callOptions.officialAccountAlias
+          ? callOptions.officialAccountAlias
+          : baseOptions.officialAccountAlias
+      });
     } catch (_) {
       return { rows: [], source: 'error', signature: null };
     }
   };
+}
+
+function normalizeCoverageGuarantee(value) {
+  if (value === true) return true;
+  if (value === false) return false;
+  return null;
+}
+
+function normalizeCoverageMissingDays(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
+  return null;
 }
 
 /**
@@ -170,6 +309,8 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
       .map((b) => ({ date: b.date, tokens: typeof b.tokens === 'string' ? b.tokens : String(b.tokens) }))
     : [];
   const coverage = view.coverage && typeof view.coverage === 'object' ? view.coverage : {};
+  const coverageGuarantee = coverage.historyWindowGuaranteed;
+  const missingDays = coverage.missingDaysWithinWindow;
   return {
     workspace_scope_key: view.workspace_scope_key || null,
     account_alias: accountAlias || null,
@@ -184,13 +325,10 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
       : null,
     window_start: coverage.windowStart || null,
     window_end: coverage.windowEnd || null,
-    // Coverage caveats from the official view. A window whose history is not
-    // guaranteed (or that has missing days / a stale snapshot) must never
-    // produce an exact fused total.
-    history_window_guaranteed: coverage.historyWindowGuaranteed === true,
-    missing_days_within_window: Number.isFinite(Number(coverage.missingDaysWithinWindow))
-      ? Number(coverage.missingDaysWithinWindow)
-      : null,
+    // Missing coverage metadata is passed through as null (fail-closed) so the
+    // engine cannot mistake absence for a clean window.
+    history_window_guaranteed: normalizeCoverageGuarantee(coverageGuarantee),
+    missing_days_within_window: normalizeCoverageMissingDays(missingDays),
     stale: view.stale === true,
     revision: {
       pending_confirmation: Boolean(view.revision && view.revision.pending_confirmation)
@@ -203,6 +341,11 @@ function computeFusionPreview({ currentView, accountAlias = null, localRows = []
   return computeFusion({ official, localRows, period });
 }
 
+function computeFusionSetPreview({ currentViews = [], accountAlias = null, localRows = [], localRowsByWorkspace = null, period = null } = {}) {
+  const officials = (Array.isArray(currentViews) ? currentViews : []).map((view) => buildOfficialFusionInput(view, { accountAlias }));
+  return computeFusionSet({ officials, localRows, localRowsByWorkspace, period });
+}
+
 module.exports = {
   PROVENANCE_TO_COMPONENT,
   componentForQueueRow,
@@ -211,5 +354,6 @@ module.exports = {
   readLocalLedgerFusionRows,
   createLocalLedgerFusionRowsProvider,
   buildOfficialFusionInput,
-  computeFusionPreview
+  computeFusionPreview,
+  computeFusionSetPreview
 };

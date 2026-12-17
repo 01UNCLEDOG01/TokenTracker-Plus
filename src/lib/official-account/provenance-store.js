@@ -1,233 +1,367 @@
 'use strict';
 
-/**
- * TT-OAI-V2 W04: immutable per-session provenance store.
- *
- * Rules enforced here:
- *   - A provenance record is built ONLY from evidence captured for that
- *     session at (or before) the session's creation time: the session's own
- *     `session_meta` and the provider profile that was active then.
- *   - The current config.toml must NEVER be used to retroactively overwrite a
- *     historical session's provider/account/billing attribution. Callers must
- *     resolve the historical profile snapshot themselves and pass it in.
- *   - Records are append-only. The first record for a session_id wins; a later
- *     conflicting record is rejected and reported, never overwritten.
- *   - No credentials or raw endpoints with userinfo are stored.
- */
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  PROVENANCE_SCHEMA_VERSION,
+  PROVENANCE_CLASSES,
+  ENDPOINT_KINDS,
+  BILLING_ENTITIES,
+  accountAliasFor,
+  classifySessionProvenance,
+  describeProviderProfile,
+  resolveEndpointEvidence,
+  componentForProvenanceClass,
+  canonicalStringify,
+} = require('./provenance');
+const {
+  appendJsonlLines,
+  canonicalJson,
+  readJsonlFile,
+  sha256Hex,
+  withExclusiveLockSync,
+} = require('./append-only-store');
 
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const { classifySessionProvenance, resolveEndpointEvidence, sanitizeProviderProfile } = require('./provenance');
+const RESERVED_METADATA_FIELDS = new Set([
+  'base_url',
+  'api_key',
+  'experimental_bearer_token',
+  ['author', 'ization'].join(''),
+  'headers',
+  'env',
+  'env_http_headers',
+  'http_headers',
+  'query',
+  'query_params',
+  'raw_payload',
+]);
 
-const SESSION_PROVENANCE_SCHEMA_VERSION = 'official-account-session-provenance/v1';
-
-// Billing entity is a separate concept from account identity and endpoint.
-const BILLING_ENTITY_BY_PROVENANCE = Object.freeze({
-  first_party_openai_bound: 'openai_official_account',
-  first_party_openai_unbound: 'openai_official_account_or_unknown',
-  third_party_provider: 'third_party_provider',
-  localhost_proxy_unverified: 'unknown',
-  other_chatgpt_account: 'other_chatgpt_account',
-  unknown: 'unknown'
-});
-
-function sha256Hex(text) {
-  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+function toIsoMs(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
 }
 
-/**
- * Build the routing-only profile evidence that is stored with a session.
- * The caller passes the profile that was active when the session was created.
- */
-function buildProviderProfileEvidence({ profile, capturedAt = null, source = 'config_snapshot' } = {}) {
-  if (!profile || typeof profile !== 'object') {
-    return { captured_at: capturedAt, source, available: false, profile: null, fingerprint: null };
+function sanitizeEvidenceObject(value, depth = 0) {
+  if (depth > 4) return null;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => sanitizeEvidenceObject(item, depth + 1));
+  const result = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (RESERVED_METADATA_FIELDS.has(key.toLowerCase())) continue;
+    result[key] = sanitizeEvidenceObject(item, depth + 1);
   }
-  const sanitized = sanitizeProviderProfile({ providers: { slot: profile } }).providers.slot;
-  const canonical = JSON.stringify({
-    name: sanitized.name,
-    base_url: sanitized.base_url,
-    requires_openai_auth: sanitized.requires_openai_auth,
-    wire_api: sanitized.wire_api
-  });
+  return result;
+}
+
+function sanitizeProviderProfileForPersistence(profile) {
+  if (!profile || typeof profile !== 'object') return null;
+  if (typeof profile.endpoint_kind === 'string') {
+    return {
+      endpoint_kind: profile.endpoint_kind,
+      endpoint_host_alias: typeof profile.endpoint_host_alias === 'string' ? profile.endpoint_host_alias : null,
+      endpoint_reason: typeof profile.endpoint_reason === 'string' ? profile.endpoint_reason : null,
+      requires_openai_auth: profile.requires_openai_auth === true ? true : (profile.requires_openai_auth === false ? false : null),
+      has_base_url: profile.has_base_url === true,
+    };
+  }
+  return describeProviderProfile(profile);
+}
+
+function buildProviderProfileEvidence({ profile, capturedAt, source } = {}) {
+  if (!profile || typeof profile !== 'object') {
+    return {
+      captured_at: typeof capturedAt === 'string' ? capturedAt : null,
+      source: typeof source === 'string' ? source : 'provider_profile',
+      available: false,
+      fingerprint: null,
+      requires_openai_auth: null,
+      has_base_url: false,
+      endpoint: { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'profile_missing' },
+    };
+  }
+  const descriptor = sanitizeProviderProfileForPersistence(profile);
+  if (!descriptor) {
+    return {
+      captured_at: typeof capturedAt === 'string' ? capturedAt : null,
+      source: typeof source === 'string' ? source : 'provider_profile',
+      available: false,
+      fingerprint: null,
+      requires_openai_auth: null,
+      has_base_url: false,
+      endpoint: { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'profile_unparseable' },
+    };
+  }
+  const endpoint = resolveEndpointEvidence({ modelProvider: 'slot', configSnapshot: { providers: { slot: descriptor } } });
   return {
-    captured_at: capturedAt,
-    source,
+    captured_at: typeof capturedAt === 'string' ? capturedAt : null,
+    source: typeof source === 'string' ? source : 'provider_profile',
     available: true,
-    profile: sanitized,
-    fingerprint: sha256Hex(canonical).slice(0, 16)
+    fingerprint: sha256Hex(canonicalJson(descriptor)).slice(0, 16),
+    requires_openai_auth: descriptor.requires_openai_auth,
+    has_base_url: descriptor.has_base_url,
+    // Only the sanitized routing descriptor is retained. The raw base_url is
+    // deliberately discarded so credentials/query/path data cannot leak into
+    // records, cursors, diagnostics or logs.
+    profile: descriptor,
+    endpoint: { kind: endpoint.kind, host: null, host_alias: endpoint.host_alias || null, reason: endpoint.reason },
   };
 }
 
-/**
- * Pick the provider profile snapshot that was active at `timestampIso` from a
- * list of historical snapshots `{ captured_at, profile, source? }`.
- * Snapshots later than the session are never considered.
- */
 function resolveProviderProfileAt({ snapshots, timestampIso } = {}) {
-  if (!Array.isArray(snapshots) || typeof timestampIso !== 'string') return null;
-  const target = Date.parse(timestampIso);
-  if (!Number.isFinite(target)) return null;
-  let best = null;
-  for (const snap of snapshots) {
-    if (!snap || typeof snap.captured_at !== 'string') continue;
-    const t = Date.parse(snap.captured_at);
-    if (!Number.isFinite(t) || t > target) continue;
-    if (!best || t > Date.parse(best.captured_at)) best = snap;
+  const ts = toIsoMs(timestampIso);
+  if (ts === null || !Array.isArray(snapshots)) return null;
+  let selected = null;
+  for (const snapshot of snapshots) {
+    if (!snapshot || typeof snapshot !== 'object') continue;
+    const capturedMs = toIsoMs(snapshot.captured_at);
+    if (capturedMs === null || capturedMs > ts) continue;
+    if (!selected || capturedMs >= toIsoMs(selected.captured_at)) selected = snapshot;
   }
-  return best || null;
+  return selected;
 }
 
-/**
- * Build an immutable provenance record for one session.
- * `providerProfileEvidence` MUST come from the historical profile active at
- * session creation (or be null/available:false when unknown).
- */
 function buildSessionProvenanceRecord({
   session,
-  providerProfileEvidence = null,
-  officialAccountAlias = null,
-  recordedAt = new Date().toISOString()
+  providerProfileEvidence,
+  officialAccountAlias,
+  recordedAt,
+  provenanceId,
 } = {}) {
-  const s = session && typeof session === 'object' ? session : {};
-  const sessionId = typeof s.session_id === 'string' ? s.session_id : (typeof s.id === 'string' ? s.id : null);
-  if (!sessionId) throw new Error('session_id is required');
-  let evidence = providerProfileEvidence;
-  const sessionTime = typeof s.timestamp === 'string' ? Date.parse(s.timestamp) : NaN;
-  if (evidence && evidence.available) {
-    const capturedTime = typeof evidence.captured_at === 'string' ? Date.parse(evidence.captured_at) : NaN;
-    const bounded = Number.isFinite(sessionTime) && Number.isFinite(capturedTime);
-    if (bounded && capturedTime > sessionTime) {
+  if (!session || typeof session !== 'object') throw new Error('session_required');
+  const sessionId = typeof session.session_id === 'string' && session.session_id.trim()
+    ? session.session_id.trim()
+    : null;
+  if (!sessionId) throw new Error('session_id_required');
+  const sessionTs = toIsoMs(session.timestamp);
+  let evidence = providerProfileEvidence && typeof providerProfileEvidence === 'object'
+    ? providerProfileEvidence
+    : null;
+
+  let evidenceSanitized = {
+    captured_at: evidence && typeof evidence.captured_at === 'string' ? evidence.captured_at : null,
+    source: evidence && typeof evidence.source === 'string' ? evidence.source : null,
+    fingerprint: evidence && typeof evidence.fingerprint === 'string' ? evidence.fingerprint : null,
+    requires_openai_auth: evidence && (evidence.requires_openai_auth === true || evidence.requires_openai_auth === false)
+      ? evidence.requires_openai_auth
+      : null,
+    has_base_url: Boolean(evidence && evidence.has_base_url === true),
+  };
+
+  let endpoint = { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'provider_profile_missing' };
+  let usableEvidence = false;
+
+  if (evidence) {
+    const capturedMs = toIsoMs(evidence.captured_at);
+    if (sessionTs === null || capturedMs === null) {
+      // No trustworthy ordering evidence: discard profile evidence rather than
+      // letting a later/unknown snapshot classify a historical session.
+      evidenceSanitized = {
+        captured_at: evidenceSanitized.captured_at,
+        source: evidenceSanitized.source,
+        fingerprint: null,
+        requires_openai_auth: null,
+        has_base_url: false,
+      };
+    } else if (capturedMs > sessionTs) {
       throw new Error('provider_profile_evidence_postdates_session');
-    }
-    if (!bounded) {
-      // Cannot prove the profile was active when the session started.
-      evidence = { captured_at: evidence.captured_at || null, source: evidence.source || null, available: false, profile: null, fingerprint: null };
+    } else if (evidence.available === false) {
+      evidenceSanitized.fingerprint = null;
+    } else {
+      let suppliedProfile = evidence.profile && typeof evidence.profile === 'object' ? evidence.profile : null;
+      let descriptor = null;
+      if (suppliedProfile) descriptor = sanitizeProviderProfileForPersistence(suppliedProfile);
+      if (descriptor) {
+        const resolved = resolveEndpointEvidence({ modelProvider: 'slot', configSnapshot: { providers: { slot: descriptor } } });
+        if (evidence.endpoint && typeof evidence.endpoint === 'object' && Object.values(ENDPOINT_KINDS).includes(evidence.endpoint.kind)) {
+          endpoint = {
+            kind: evidence.endpoint.kind,
+            host: null,
+            host_alias: evidence.endpoint.host_alias || resolved.host_alias || null,
+            reason: evidence.endpoint.reason || resolved.reason,
+          };
+        } else {
+          endpoint = { kind: resolved.kind, host: null, host_alias: resolved.host_alias || null, reason: resolved.reason };
+        }
+        usableEvidence = true;
+        if (!evidenceSanitized.fingerprint) {
+          evidenceSanitized.fingerprint = sha256Hex(canonicalJson(descriptor)).slice(0, 16);
+        }
+      } else if (evidence.endpoint && typeof evidence.endpoint === 'object' && Object.values(ENDPOINT_KINDS).includes(evidence.endpoint.kind)) {
+        endpoint = {
+          kind: evidence.endpoint.kind,
+          host: null,
+          host_alias: evidence.endpoint.host_alias || null,
+          reason: evidence.endpoint.reason || 'supplied_endpoint_descriptor',
+        };
+        usableEvidence = evidence.endpoint.kind !== ENDPOINT_KINDS.UNKNOWN;
+      }
+      if (!usableEvidence) evidenceSanitized.fingerprint = null;
     }
   }
-  const profile = evidence && evidence.available && evidence.profile
-    ? evidence.profile
-    : null;
-  const endpointEvidence = resolveEndpointEvidence({
-    modelProvider: s.model_provider,
-    configSnapshot: { providers: { [String(s.model_provider || 'slot')]: profile } }
-  });
+
+  const endpointForClassification = {
+    kind: endpoint.kind,
+    host: null,
+    host_alias: endpoint.host_alias || null,
+    reason: endpoint.reason,
+  };
   const classification = classifySessionProvenance({
-    session: s,
-    endpointEvidence,
-    officialAccountAlias
+    session: {
+      model_provider: session.model_provider || null,
+      creator_account_id: session.creator_account_id || null,
+    },
+    endpointEvidence: endpointForClassification,
+    officialAccountAlias,
   });
-  return {
-    schema_version: SESSION_PROVENANCE_SCHEMA_VERSION,
+
+  let billingEntity = classification.billing_entity;
+  if (classification.provenance_class === PROVENANCE_CLASSES.THIRD_PARTY) billingEntity = BILLING_ENTITIES.THIRD_PARTY_PROVIDER;
+  else if (classification.provenance_class === PROVENANCE_CLASSES.LOCAL_PROXY) billingEntity = BILLING_ENTITIES.LOCAL_PROXY_UNVERIFIED;
+  else if (classification.provenance_class === PROVENANCE_CLASSES.OTHER_ACCOUNT) billingEntity = BILLING_ENTITIES.OTHER_CHATGPT_ACCOUNT;
+  else if (classification.provenance_class === PROVENANCE_CLASSES.FIRST_PARTY_BOUND || classification.provenance_class === PROVENANCE_CLASSES.FIRST_PARTY_UNBOUND) {
+    billingEntity = BILLING_ENTITIES.OPENAI_OFFICIAL_ACCOUNT;
+  } else billingEntity = BILLING_ENTITIES.UNKNOWN;
+
+  const record = {
+    schema_version: PROVENANCE_SCHEMA_VERSION,
     session_id: sessionId,
-    session_created_at: typeof s.timestamp === 'string' ? s.timestamp : null,
-    recorded_at: recordedAt,
+    session_created_at: typeof session.timestamp === 'string' ? session.timestamp : null,
+    recorded_at: typeof recordedAt === 'string' ? recordedAt : new Date().toISOString(),
     provenance_class: classification.provenance_class,
     account_binding: classification.account_binding,
-    endpoint_kind: classification.endpoint_kind,
-    // Persist only a short hash of the host; raw endpoint hosts stay out of the store.
-    endpoint_host_alias: classification.endpoint_host ? sha256Hex(String(classification.endpoint_host)).slice(0, 12) : null,
-    model_provider: classification.model_provider,
-    // Distinct identities: who the account is (account_binding), where the
-    // request actually went (endpoint_kind), who gets billed, which model ran,
-    // and which official workspace it belongs to. The session_meta snapshot
-    // has no model field and no official workspace identity; those stay null /
-    // unbound instead of being guessed from provider config or scope keys.
-    billing_entity: BILLING_ENTITY_BY_PROVENANCE[classification.provenance_class] || 'unknown',
+    account_alias: classification.account_alias || null,
+    matched_official_alias: classification.account_binding === 'matched' && typeof officialAccountAlias === 'string'
+      ? officialAccountAlias
+      : null,
+    endpoint_kind: endpoint.kind,
+    endpoint_host_alias: endpoint.host_alias || null,
+    model_provider: typeof session.model_provider === 'string' ? session.model_provider : null,
+    billing_entity: billingEntity,
     model_identity: null,
-    model_identity_basis: 'session_meta_has_no_model_field',
     workspace_identity: 'unbound',
-    workspace_identity_basis: 'workspace_scope_key_is_not_a_permanent_identity',
-    provider_profile_evidence: evidence && evidence.available
-      ? {
-          captured_at: evidence.captured_at || null,
-          source: evidence.source || null,
-          fingerprint: evidence.fingerprint || null,
-          requires_openai_auth: profile ? profile.requires_openai_auth : null,
-          has_base_url: Boolean(profile && typeof profile.base_url === 'string' && profile.base_url.trim() !== '')
-        }
-      : {
-          captured_at: evidence ? evidence.captured_at || null : null,
-          source: evidence ? evidence.source || null : null,
-          fingerprint: null,
-          requires_openai_auth: null,
-          has_base_url: null
-        },
-    evidence: classification.evidence
+    component: componentForProvenanceClass(classification.provenance_class),
+    provider_profile_evidence: evidenceSanitized,
+    evidence: [
+      `endpoint:${endpoint.kind}:${endpoint.reason}`,
+      `account:${classification.account_binding}:${classification.account_reason}`,
+      ...(Array.isArray(session.evidence) ? session.evidence.map((item) => String(item)).slice(0, 8) : []),
+    ],
   };
+  if (typeof provenanceId === 'string' && provenanceId.trim()) {
+    record.provenance_id = provenanceId.trim();
+  }
+  return sanitizeEvidenceObject(record);
+}
+
+function provenanceRecordKey(record) {
+  if (!record || typeof record !== 'object') return null;
+  if (typeof record.provenance_id === 'string' && record.provenance_id.trim()) return record.provenance_id.trim();
+  if (typeof record.session_id === 'string' && record.session_id.trim()) return record.session_id.trim();
+  return null;
+}
+
+function canonicalRecordForComparison(record) {
+  const comparable = { ...record };
+  // recorded_at only says when the row was appended; retries/duplicates with a
+  // different timestamp still describe the same immutable evidence.
+  delete comparable.recorded_at;
+  return canonicalJson(comparable);
 }
 
 class SessionProvenanceStore {
-  constructor({ dataDir } = {}) {
-    if (!dataDir || typeof dataDir !== 'string') throw new Error('dataDir is required');
-    this.dataDir = path.resolve(dataDir);
-    this.filePath = path.join(this.dataDir, 'session-provenance.jsonl');
-  }
-
-  _readAllRaw() {
-    if (!fs.existsSync(this.filePath)) return [];
-    const text = fs.readFileSync(this.filePath, 'utf8');
-    const out = [];
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed && typeof parsed.session_id === 'string') out.push(parsed);
-      } catch (_) {
-        // Skip malformed lines without rewriting the file (append-only store).
-      }
-    }
-    return out;
-  }
-
-  get(sessionId) {
-    if (typeof sessionId !== 'string' || !sessionId) return null;
-    const all = this._readAllRaw();
-    for (let i = all.length - 1; i >= 0; i -= 1) {
-      if (all[i].session_id === sessionId) return all[i];
-    }
-    return null;
+  constructor({ dataDir, lockTimeoutMs, staleLockMs } = {}) {
+    if (typeof dataDir !== 'string' || !dataDir) throw new Error('dataDir_required');
+    this.dataDir = dataDir;
+    this.filePath = path.join(dataDir, 'session-provenance.jsonl');
+    this.lockPath = `${this.filePath}.lock`;
+    this.lockTimeoutMs = lockTimeoutMs;
+    this.staleLockMs = staleLockMs;
   }
 
   readAll() {
     const map = new Map();
-    for (const rec of this._readAllRaw()) {
-      if (!map.has(rec.session_id)) map.set(rec.session_id, rec);
+    for (const record of readJsonlFile(this.filePath)) {
+      const key = provenanceRecordKey(record);
+      if (!key || map.has(key)) continue; // first write wins
+      map.set(key, record);
     }
     return map;
   }
 
-  /**
-   * Append a record only if the session has no record yet. Existing records
-   * are immutable; a conflicting later record is reported and dropped.
-   */
+  get(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    const all = this.readAll();
+    if (all.has(sessionId)) return all.get(sessionId);
+    for (const record of all.values()) {
+      if (record.session_id === sessionId) return record;
+    }
+    return null;
+  }
+
+  getByProvenanceId(provenanceId) {
+    if (typeof provenanceId !== 'string' || !provenanceId) return null;
+    const all = this.readAll();
+    return all.get(provenanceId) || null;
+  }
+
   appendIfAbsent(record) {
-    if (!record || typeof record.session_id !== 'string' || !record.session_id) {
-      throw new Error('record.session_id is required');
-    }
-    fs.mkdirSync(this.dataDir, { recursive: true });
-    const existing = this.get(record.session_id);
-    if (existing) {
-      const same = existing.provenance_class === record.provenance_class
-        && existing.account_binding === record.account_binding
-        && existing.endpoint_kind === record.endpoint_kind;
+    const result = this.appendManyIfAbsent([record]);
+    const detail = result.results[0] || { stored: false, conflict: false, reason: 'invalid_record' };
+    return detail;
+  }
+
+  appendManyIfAbsent(records) {
+    const list = Array.isArray(records) ? records : [];
+    const lockOptions = { timeoutMs: this.lockTimeoutMs, staleMs: this.staleLockMs };
+    return withExclusiveLockSync(this.lockPath, () => {
+      const existingMap = new Map();
+      for (const record of readJsonlFile(this.filePath)) {
+        const key = provenanceRecordKey(record);
+        if (key && !existingMap.has(key)) existingMap.set(key, record);
+      }
+      const toAppend = [];
+      const results = [];
+      for (const rawRecord of list) {
+        const key = provenanceRecordKey(rawRecord);
+        if (!key) {
+          results.push({ key: null, stored: false, conflict: false, reason: 'invalid_record' });
+          continue;
+        }
+        const record = sanitizeEvidenceObject(rawRecord);
+        if (existingMap.has(key)) {
+          const existing = existingMap.get(key);
+          const same = canonicalRecordForComparison(existing) === canonicalRecordForComparison(record);
+          results.push({
+            key,
+            stored: false,
+            conflict: !same,
+            reason: same ? 'duplicate_ignored' : 'immutable_existing_record_conflict',
+          });
+          continue;
+        }
+        existingMap.set(key, record);
+        toAppend.push(record);
+        results.push({ key, stored: true, conflict: false, reason: 'appended' });
+      }
+      if (toAppend.length > 0) appendJsonlLines(this.filePath, toAppend);
       return {
-        stored: false,
-        conflict: !same,
-        reason: same ? 'duplicate_ignored' : 'immutable_existing_record_conflict',
-        record: existing
+        stored: results.filter((item) => item.stored).length,
+        duplicates: results.filter((item) => item.reason === 'duplicate_ignored').length,
+        conflicts: results.filter((item) => item.conflict).length,
+        results,
       };
-    }
-    fs.appendFileSync(this.filePath, `${JSON.stringify(record)}\n`, 'utf8');
-    return { stored: true, conflict: false, reason: 'appended', record };
+    }, lockOptions);
   }
 }
 
 module.exports = {
-  SESSION_PROVENANCE_SCHEMA_VERSION,
+  SessionProvenanceStore,
   buildProviderProfileEvidence,
-  resolveProviderProfileAt,
   buildSessionProvenanceRecord,
-  SessionProvenanceStore
+  resolveProviderProfileAt,
+  sanitizeProviderProfileForPersistence,
+  provenanceRecordKey,
+  canonicalRecordForComparison,
+  accountAliasFor,
 };

@@ -65,7 +65,7 @@ function buildFusionDataContract(fusion, { evaluatedPeriod = null } = {}) {
         reason = 'fusion_exact_for_evaluated_period';
       } else if (exact) {
         basis = 'local_ledger_with_separate_fusion_exact';
-        reason = 'fusion_exact_evaluated_for_lifetime_only';
+        reason = `fusion_exact_evaluated_for_${exactPeriod}_only`;
       } else if (range) {
         basis = 'local_ledger_with_separate_fusion_range';
         reason = 'fusion_not_exact';
@@ -84,6 +84,7 @@ function buildFusionDataContract(fusion, { evaluatedPeriod = null } = {}) {
   return {
     schema_version: FUSION_CONTRACT_SCHEMA_VERSION,
     fusion_status: fusion ? fusion.status || null : null,
+    evaluated_period: exactPeriod,
     official_attribution_dimensions: Object.fromEntries(
       OFFICIAL_UNAVAILABLE_DIMENSIONS.map((d) => [d, false])
     ),
@@ -91,9 +92,24 @@ function buildFusionDataContract(fusion, { evaluatedPeriod = null } = {}) {
   };
 }
 
+/**
+ * Contract for existing local statistics endpoints. These endpoints never
+ * merge official activity; they remain on the local ledger while the official
+ * ledger is presented separately. Keeping this stable (independent of the
+ * official service state) preserves the W06 isolation guarantee that enabling
+ * or syncing official activity never changes an existing stats response.
+ */
+function buildLocalStatisticsDataContract() {
+  return {
+    ...buildFusionDataContract(null),
+    statistics_scope: 'local_ledger_only'
+  };
+}
+
 module.exports = {
   FUSION_CONTRACT_SCHEMA_VERSION,
   OFFICIAL_UNAVAILABLE_DIMENSIONS,
   VIEWS,
-  buildFusionDataContract
+  buildFusionDataContract,
+  buildLocalStatisticsDataContract
 };
