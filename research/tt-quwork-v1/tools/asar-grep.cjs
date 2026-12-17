@@ -3,7 +3,9 @@
 const fs = require("node:fs");
 const file = process.argv[2];
 const needle = process.argv[3];
-const pathFilter = new RegExp(process.argv[4] || ".", "i");
+// Match the optional path argument as a literal case-insensitive substring
+// instead of compiling it into a RegExp (prevents regex injection from argv).
+const pathFilter = String(process.argv[4] || "").toLowerCase();
 const maxHits = Number(process.argv[5] || 40);
 const fd = fs.openSync(file, "r");
 const head = Buffer.alloc(16);
@@ -20,7 +22,7 @@ const entries = [];
 })(header, "");
 let hits = 0;
 for (const e of entries) {
-  if (!pathFilter.test(e.path) || e.size > 12 * 1024 * 1024 || !Number.isFinite(e.offset)) continue;
+  if ((pathFilter && !e.path.toLowerCase().includes(pathFilter)) || e.size > 12 * 1024 * 1024 || !Number.isFinite(e.offset)) continue;
   const buf = Buffer.alloc(e.size);
   fs.readSync(fd, buf, 0, e.size, baseOffset + e.offset);
   const text = buf.toString("utf8");

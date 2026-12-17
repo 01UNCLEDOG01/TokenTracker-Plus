@@ -452,13 +452,22 @@ async function readDshSessionSnapshot(
       throw new Error(`DeepSeek Harness session log exceeds ${DSH_SESSION_LOG_MAX_BYTES} bytes`);
     }
     if (sameDshSessionMetadata(previous, initialMetadata)) {
-      const pathStat = await fs.stat(filePath).catch(() => null);
-      if (
-        pathStat &&
-        pathStat.isFile() &&
-        sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(pathStat))
-      ) {
-        return { ...initialMetadata, unchanged: true, text: null, stable: true };
+      // Verify the pathname still denotes the inode/version we opened by
+      // reopening it and stat-ing that new handle (never stat-by-path then use).
+      const currentHandle = await fs.open(filePath, "r").catch(() => null);
+      if (currentHandle) {
+        try {
+          const pathStat = await currentHandle.stat().catch(() => null);
+          if (
+            pathStat &&
+            pathStat.isFile() &&
+            sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(pathStat))
+          ) {
+            return { ...initialMetadata, unchanged: true, text: null, stable: true };
+          }
+        } finally {
+          await currentHandle.close().catch(() => {});
+        }
       }
       // The path no longer denotes the inode/version we opened; read the
       // replacement as a changed snapshot instead of returning stale data.

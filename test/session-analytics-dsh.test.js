@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const zlib = require("node:zlib");
+const { randomUUID } = require("node:crypto");
 
 const { readDshSessions, buildDshSessionRow, resetDshIncrementalCacheForTests, getDshIncrementalStatsForTests } = require("../src/lib/session-analytics");
 
@@ -381,20 +382,33 @@ test("session analytics detects equal-length JSONL in-place rewrites, appends, a
     fs.writeFileSync(file, firstText);
     const first = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(first[0].total_tokens, 1400);
-    const beforeStat = fs.statSync(file);
 
     // Same byte length, same mtime, different content: stat-only caching would
-    // return the stale 1400 row.
-    fs.writeFileSync(file, rewrittenText);
-    fs.utimesSync(file, beforeStat.atime, beforeStat.mtime);
+// return the stale 1400 row. Write through one descriptor and restore mtime on
+// that same descriptor so the fixture itself has no path stat/write race.
+    const rewriteFd = fs.openSync(file, "r+");
+    try {
+      const rewriteStat = fs.fstatSync(rewriteFd);
+      assert.equal(Buffer.byteLength(rewrittenText, "utf8"), rewriteStat.size);
+      const rewriteBuf = Buffer.from(rewrittenText, "utf8");
+      fs.writeSync(rewriteFd, rewriteBuf, 0, rewriteBuf.length, 0);
+      fs.futimesSync(rewriteFd, rewriteStat.atime, rewriteStat.mtime);
+    } finally {
+      fs.closeSync(rewriteFd);
+    }
     const rewritten = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(rewritten[0].total_tokens, 4400, "equal-length rewrite must be re-parsed");
 
     const repeat = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(repeat[0].total_tokens, 4400);
     const beforeAppendStats = getDshIncrementalStatsForTests();
-    fs.appendFileSync(file, record("assistant/message", 90, 1791590000090,
-      { turn: 1, step: 2, message: { role: "assistant", content: [] }, usage: usage(10, 20, 30, 0) }) + "\n");
+    const appendFd = fs.openSync(file, "a");
+    try {
+      fs.writeSync(appendFd, record("assistant/message", 90, 1791590000090,
+        { turn: 1, step: 2, message: { role: "assistant", content: [] }, usage: usage(10, 20, 30, 0) }) + "\n");
+    } finally {
+      fs.closeSync(appendFd);
+    }
     const appended = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(appended[0].total_tokens, 4430, "append grows the rewritten parse state, not the old one");
     assert.equal(
@@ -403,13 +417,20 @@ test("session analytics detects equal-length JSONL in-place rewrites, appends, a
       "append still uses the incremental path",
     );
 
-    // Replace the file identity (delete + recreate) with a different total.
-    fs.unlinkSync(file);
-    fs.writeFileSync(file, transcript("abc-123", {
+    // Replace the file identity with a different total via atomic rename (new inode).
+    const replacementText = transcript("abc-123", {
       title: "新身份",
       start: 1791590000000,
       usages: [usage(500, 50, 550, 0)],
-    }));
+    });
+    const replacementTmp = `${file}.${randomUUID()}.tmp`;
+    const replacementFd = fs.openSync(replacementTmp, "wx");
+    try {
+      fs.writeSync(replacementFd, replacementText);
+    } finally {
+      fs.closeSync(replacementFd);
+    }
+    fs.renameSync(replacementTmp, file);
     const recreated = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(recreated[0].total_tokens, 550);
     const repeatedAfterRecreate = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);

@@ -133,13 +133,15 @@ test("agent2api rows are attributed by client: credit claude/zcode, skip dsh/ant
   insert.run(base + 90_000, "deepseek-harness", "glm-5.3-flash", "glm-5.3-flash", 50_000, 5_000, 55_000, 0, 200);
   // Antigravity has its own exact usage ledger → dropped from the gateway card.
   insert.run(base + 100_000, "Antigravity", "gemini-4-hydrogen", "gemini-4-hydrogen", 80_000, 2_000, 75_000, 200);
+  // QuWork has its own self-metered ledger → dropped from the gateway card.
+  insert.run(base + 110_000, "QuWork", "deepseek-flash", "deepseek-v4-1-flash", 40_000, 4_000, 44_000, 0, 200);
   // A client the parser does not know → gateway card.
   insert.run(base + 120_000, "other", "deepseek-flash", "deepseek-v4-1-flash", 1_000, 100, 1_100, 0, 200);
   db.close();
 
   const cursors = {};
   const first = await parseAgent2ApiIncremental({ cursors, queuePath, dbPath, env: {} });
-  assert.equal(first.eventsAggregated, 3, "dsh/antigravity are skipped; claude/zcode/other are counted");
+  assert.equal(first.eventsAggregated, 3, "dsh/antigravity/quwork are skipped; claude/zcode/other are counted");
 
   const rows = readQueueRows(queuePath);
   const byKey = Object.fromEntries(rows.map((r) => [`${r.source}|${r.model}`, r]));
@@ -163,7 +165,7 @@ test("agent2api rows are attributed by client: credit claude/zcode, skip dsh/ant
   );
   const other = byKey["agent2api|deepseek-flash"];
   assert.ok(other, "unknown clients keep the gateway card (client_model first)");
-  assert.equal(other.total_tokens, 1_100);
+  assert.equal(other.total_tokens, 1_100, "QuWork gateway rows must not leak into the unknown-client total");
 });
 
 test("gateway client aliases cover every independently metered sync source", () => {
@@ -179,6 +181,10 @@ test("gateway client aliases cover every independently metered sync source", () 
     jcode: "jcode",
     opensquilla: "opensquilla",
     vibe: "vibe",
+    quwork: "quwork",
+    QuWork: "quwork",
+    qurwork: "quwork",
+    "QuWork Desktop": "quwork",
     "WorkBuddy AI": "workbuddy-ai",
   };
   for (const [client, source] of Object.entries(expected)) {

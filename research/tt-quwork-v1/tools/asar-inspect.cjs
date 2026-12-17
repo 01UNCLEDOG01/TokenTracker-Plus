@@ -23,8 +23,10 @@ function walk(node, prefix, out) {
 const entries = [];
 walk(header, "", entries);
 if (mode === "list") {
-  const re = new RegExp(arg || ".", "i");
-  for (const e of entries.filter((e) => re.test(e.path)).slice(0, 300)) console.log(`${e.size}\t${e.path}`);
+  // Literal case-insensitive substring filter; command-line text is never
+  // compiled into a regular expression.
+  const filter = arg.toLowerCase();
+  for (const e of entries.filter((e) => !filter || e.path.toLowerCase().includes(filter)).slice(0, 300)) console.log(`${e.size}\t${e.path}`);
   console.log(`TOTAL_FILES=${entries.length}`);
 } else if (mode === "read") {
   const e = entries.find((x) => x.path === arg);

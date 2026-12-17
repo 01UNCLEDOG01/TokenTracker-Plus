@@ -73,6 +73,12 @@ const GATEWAY_CLIENT_SOURCES = new Map([
   ["zcode", "zcode"],
   ["deepseekharness", "dsh"],
   ["dsh", "dsh"],
+  // QuWork ships under the desktop/internal spelling "qurwork" as well as the
+  // product name "QuWork"; both normalize to the independent quwork source.
+  ["quwork", "quwork"],
+  ["qurwork", "quwork"],
+  ["quworkdesktop", "quwork"],
+  ["qurworkdesktop", "quwork"],
   ["antigravity", "antigravity"],
   ["gemini", "gemini"],
   ["geminicli", "gemini"],

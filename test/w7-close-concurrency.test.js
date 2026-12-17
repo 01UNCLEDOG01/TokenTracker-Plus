@@ -282,11 +282,26 @@ test("C02 (T04/T05 PGlite slice): inside-tx cleanup/account-insert/device-insert
       "injected_device_insert_sql_failure",
     );
 
-    // T05: Different periods & switched window maintain independent watermarks
+    // T05: Different periods & switched window maintain independent watermarks.
+    // Pick an adjacent window 7 days earlier than the published week window. Fixed
+    // -3/+3 offsets can collide with a Monday-Sunday window on Thursday/Friday.
     const tokAlt = (await instance.db.query("SELECT public.leaderboard_read_version_token(true) AS tok")).rows[0].tok;
     const altGen = randomUUID();
-    const altFrom = utcDayOffset(-3);
-    const altTo = utcDayOffset(3);
+    const origWindow = (await instance.db.query(
+      "SELECT $1::date::text AS from_day, $2::date::text AS to_day",
+      [fromDay, toDay],
+    )).rows[0];
+    const altWindow = (await instance.db.query(
+      "SELECT ($1::date - 7)::text AS from_day, ($2::date - 7)::text AS to_day",
+      [fromDay, toDay],
+    )).rows[0];
+    const altFrom = altWindow.from_day;
+    const altTo = altWindow.to_day;
+    assert.notEqual(
+      `${altFrom}..${altTo}`,
+      `${origWindow.from_day}..${origWindow.to_day}`,
+      "switched window fixture must differ from the published window",
+    );
     await instance.db.query(
       `INSERT INTO public.tokentracker_leaderboard_snapshot_staging
         (generation_id,is_device_row,period,from_day,to_day,user_id,device_id,rank,display_name,total_tokens,estimated_cost_usd,is_public)
@@ -303,6 +318,19 @@ test("C02 (T04/T05 PGlite slice): inside-tx cleanup/account-insert/device-insert
       [fromDay, toDay],
     )).rows;
     assert.deepEqual(origWindowAfter, baseWeekSnaps, "original window rows untouched");
+    assert.deepEqual(
+      (await instance.db.query(
+        "SELECT * FROM public.tokentracker_leaderboard_publish_watermarks WHERE period='week' AND from_day=$1::date AND to_day=$2::date",
+        [fromDay, toDay],
+      )).rows,
+      baseWm,
+      "original window watermark untouched",
+    );
+    const altWm = (await instance.db.query(
+      "SELECT * FROM public.tokentracker_leaderboard_publish_watermarks WHERE period='week' AND from_day=$1::date AND to_day=$2::date",
+      [altFrom, altTo],
+    )).rows;
+    assert.equal(altWm.length, 1, "switched window has its own watermark");
   } finally {
     await instance.close();
   }

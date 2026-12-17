@@ -139,6 +139,24 @@ const sumRows = (rows, keys) => rows.reduce((a, r) => { for (const k of keys) a[
     dshUpdatedAt: dshCursor ? dshCursor.updatedAt : null,
   };
 
+  // Read bounded file contents through the checked descriptor (fstat + read on
+  // the same fd), so the path cannot be swapped between a stat check and read.
+  const readBoundedText = (filePath, maxBytes) => {
+    let fd;
+    try {
+      fd = fs.openSync(filePath, "r");
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size > maxBytes) return null;
+      return fs.readFileSync(fd).toString("utf8");
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  };
+
   // 8. Any file under tracker state mentioning qurwork or the QuWork session id (read-only, bounded).
   const hits = [];
   const walk = (dir, depth) => {
@@ -148,10 +166,8 @@ const sumRows = (rows, keys) => rows.reduce((a, r) => { for (const k of keys) a[
     for (const e of ents) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) { walk(p, depth + 1); continue; }
-      let st; try { st = fs.statSync(p); } catch { continue; }
-      if (st.size > 30 * 1024 * 1024) continue;
-      let buf; try { buf = fs.readFileSync(p); } catch { continue; }
-      const s = buf.toString("utf8");
+      const s = readBoundedText(p, 30 * 1024 * 1024);
+      if (s === null) continue;
       if (/qurwork/i.test(s) || (realSessionId && s.includes(realSessionId))) hits.push(p.replace(/\\/g, "/"));
     }
   };
