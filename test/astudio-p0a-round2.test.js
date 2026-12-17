@@ -5,9 +5,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { execFileSync } = require("node:child_process");
 const { DatabaseSync } = require("node:sqlite");
 
 const { readAstudioSessions } = require("../src/lib/astudio-sessions");
+const { acquireAstudioFactsLock } = require("../src/lib/astudio-usage-facts");
 const { astudioSidecarUsageRows } = require("../src/lib/local-api");
 
 const FIXTURE = require("./fixtures/astudio/p0a-20261217T0322Z-usage.json");
@@ -472,7 +474,11 @@ test("P0-A round2 unknown and cumulative-delta dates stay distinct", async (t) =
   assert.equal(undated.total_tokens, 110);
   const undatedSidecar = path.join(root, "undated-sidecar.jsonl");
   fs.writeFileSync(undatedSidecar, JSON.stringify({ ...undated, session_hash: "undated" }) + "\n");
-  assert.deepEqual(await astudioSidecarUsageRows(undatedSidecar), []);
+  const undatedSidecarRows = await astudioSidecarUsageRows(undatedSidecar);
+  assert.equal(undatedSidecarRows.length, 1);
+  assert.equal(undatedSidecarRows[0].hour_start, null);
+  assert.equal(undatedSidecarRows[0].date_unknown, true);
+  assert.equal(undatedSidecarRows[0].model, "unknown");
 
   const delta = byId.get("thread-delta-date");
   assert.equal(delta.reconciliation.status, "remainder_unknown_cumulative_deltas");
@@ -545,4 +551,42 @@ test("P0-A round2 a proved cumulative increment is kept as a bounded time range"
     third.undated_usage.map((entry) => entry.date_quality).sort(),
     ["bounded_range", "unknown"],
   );
+});
+
+test("P0-A round2 facts ledger is idempotent across restarts and serializes concurrent writers", async (t) => {
+  const { root, dbPath } = tempHome(t);
+  makeDb(root, dbPath, {
+    threads: [{
+      id: "thread-idempotent", model: "Model-X",
+      created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-01T00:00:00.000Z",
+    }],
+    tokenEvents: [token("thread-idempotent", 1, "2026-12-01T00:00:00.000Z", { input: 100, cached: 80, output: 10, reasoning: 2 })],
+    gatewayEvents: [gateway("thread-idempotent", 2, "2026-12-01T00:00:00.000Z", [{
+      requestId: "idempotent-r1", requestedModel: "Model-X", effectiveModel: "Model-X",
+      usage: { input: 100, cached: 80, output: 10, reasoning: 2 },
+    }])],
+  });
+  await readHome(root);
+  const ledgerPath = path.join(factsHome(root), "astudio-usage-facts.json");
+  const before = fs.readFileSync(ledgerPath, "utf8");
+  const beforeMtime = fs.statSync(ledgerPath).mtimeMs;
+  // A separate Node process simulates a restart: an unchanged rescan must not
+  // rewrite the ledger or change its content.
+  const modulePath = path.resolve(__dirname, "../src/lib/astudio-sessions");
+  execFileSync(process.execPath, ["-e", `
+    const { readAstudioSessions } = require(${JSON.stringify(modulePath)});
+    readAstudioSessions({ home: ${JSON.stringify(root)}, env: { ...process.env, ASTUDIO_HOME: ${JSON.stringify(root)} } });
+  `], { cwd: path.resolve(__dirname, ".."), stdio: "ignore" });
+  assert.equal(fs.readFileSync(ledgerPath, "utf8"), before);
+  assert.equal(fs.statSync(ledgerPath).mtimeMs, beforeMtime);
+
+  const lockPath = path.join(root, "lock-test.json");
+  const first = await acquireAstudioFactsLock(lockPath);
+  assert.ok(first, "first writer gets the lock");
+  const second = await acquireAstudioFactsLock(lockPath, { timeoutMs: 120, pollMs: 20 });
+  assert.equal(second, null, "a concurrent writer must not enter the merge/save critical section");
+  await first.release();
+  const third = await acquireAstudioFactsLock(lockPath, { timeoutMs: 500 });
+  assert.ok(third, "the lock is reusable after release");
+  await third.release();
 });

@@ -275,6 +275,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const resolvedName = resolveModelName(model, safeCopy("shared.placeholder.short"));
           const id = resolveModelId(model);
           const name = resolvedName;
+          const dateUnknown = Boolean(model?.date_unknown || model?.dateUnknown);
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
           const unpricedWithTokens =
             model?.pricing?.status === "unpriced" && modelTokens > 0 && !(Number(explicitModelCost) > 0);
@@ -359,6 +360,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             usage: modelTokens,
             requests: modelRequests,
             ...(model?.totals?.conversation_count_unknown ? { requestsUnknown: true } : {}),
+            ...(dateUnknown ? { dateUnknown: true } : {}),
             cost: modelCost,
             ...(modelCostPartial ? { costPartial: true } : {}),
             credits: modelCredits,
@@ -879,6 +881,7 @@ export function buildAllModels(fleetData: any) {
       usage: 0,
       requests: 0,
       requestsUnknown: false,
+      dateUnknown: false,
       cost: 0,
       hasCost: false,
       costPartial: false,
@@ -892,6 +895,7 @@ export function buildAllModels(fleetData: any) {
     current.usage += usage;
     current.requests += requests;
     current.requestsUnknown = current.requestsUnknown || requestsUnknown;
+    if (model?.dateUnknown) current.dateUnknown = true;
     // TRAE CN bill money sums across the same model in multiple tools the
     // same way cost does (display metric only — never cost).
     current.credits += credits;
@@ -945,6 +949,7 @@ export function buildAllModels(fleetData: any) {
       usage: model.usage,
       requests: model.requests,
       ...(model.requestsUnknown ? { requestsUnknown: true } : {}),
+      ...(model.dateUnknown ? { dateUnknown: true } : {}),
       cost: model.hasCost ? model.cost : null,
       ...(model.costPartial ? { costPartial: true } : {}),
       credits: model.credits,
@@ -968,6 +973,7 @@ export function buildAllModels(fleetData: any) {
  * into the explicit "historical usage (model unconfirmed)" wording.
  */
 export function modelDisplayName(model: any, safeCopy: (key: string) => string) {
+  if (model?.dateUnknown) return safeCopy("usage.overview.undated_history");
   const id = resolveModelId(model);
   if (id === "unknown" || String(model?.name || "").trim().toLowerCase() === "unknown") {
     return safeCopy("usage.overview.unknown_model_history");

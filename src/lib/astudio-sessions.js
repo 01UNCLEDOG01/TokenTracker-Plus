@@ -34,6 +34,7 @@ const { resolveAStudioPaths } = require("./astudio-limits");
 const {
   resolveAstudioFactsPath,
   resolveAstudioOverlaySessionsRoot,
+  acquireAstudioFactsLock,
   extractGatewayUsage,
   extractRolloutUsage,
   extractThreadTotalsUsage,
@@ -101,7 +102,13 @@ async function dependencySignature(home, dbPath) {
   const overlayRoot = resolveAstudioOverlaySessionsRoot(dbPath);
   const rolloutParts = [];
   for (const file of listFilesUnder(overlayRoot, ".jsonl")) {
-    rolloutParts.push(`${path.relative(overlayRoot, file).split(path.sep).join("/")}:${await hashFile(file)}`);
+    const rel = path.relative(overlayRoot, file).split(path.sep).join("/");
+    try {
+      const stat = await fs.promises.stat(file);
+      rolloutParts.push(`${rel}:${stat.size}:${stat.mtimeMs}`);
+    } catch {
+      rolloutParts.push(`${rel}:absent`);
+    }
   }
   return `facts:${facts}|rollout:${rolloutParts.join(",")}`;
 }
@@ -964,12 +971,18 @@ async function readAstudioSessions({
   }
   let rows;
   let factsStore = null;
+  let factsLock = null;
   let finalStatKey = statKey;
   try {
     const threads = readThreads(db);
     if (!threads.length) {
       rows = [];
     } else {
+      try {
+        factsLock = await acquireAstudioFactsLock(resolveAstudioFactsPath(factsHome));
+      } catch {
+        factsLock = null;
+      }
       factsStore = await loadAstudioFacts(factsHome);
       const overlayRoot = resolveAstudioOverlaySessionsRoot(paths.dbPath);
       const rollout = await readRolloutUsageFacts(overlayRoot, factsStore.bucket.rollout_sources);
@@ -1107,10 +1120,12 @@ async function readAstudioSessions({
         entries.push(row);
       }
       rows = entries.map((row) => ({ row, statKey }));
-      try {
-        await saveAstudioFactsIfChanged(factsStore);
-      } catch {
-        /* collection must still succeed when the home is read-only */
+      if (factsLock) {
+        try {
+          await saveAstudioFactsIfChanged(factsStore);
+        } catch {
+          /* collection must still succeed when the home is read-only */
+        }
       }
       finalStatKey = `${dbKey}|${await dependencySignature(factsHome, paths.dbPath)}`;
       rows = rows.map((entry) => ({ ...entry, statKey: finalStatKey }));
@@ -1119,6 +1134,7 @@ async function readAstudioSessions({
     rows = [];
   } finally {
     try { db.close(); } catch { /* already closed */ }
+    if (factsLock) await factsLock.release();
   }
 
   rowCache.set(cacheKey, { statKey: finalStatKey, rows });

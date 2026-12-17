@@ -282,6 +282,35 @@ async function astudioSidecarUsageRows(sidecarPath) {
             String(bucket?.model || "unknown") === "unknown",
         });
       }
+      // Undated history is not a date-range row. Emit it with no hour_start
+      // and an explicit marker; only the all-time total paths opt into it.
+      for (const entry of Array.isArray(session?.undated_usage) ? session.undated_usage : []) {
+        const tokens = entry?.tokens && typeof entry.tokens === "object" ? entry.tokens : {};
+        const input = Number(tokens.input_tokens) || 0;
+        const cached = Number(tokens.cached_input_tokens) || 0;
+        const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
+        const output = Number(tokens.output_tokens) || 0;
+        const reasoning = Number(tokens.reasoning_output_tokens) || 0;
+        const total = input + cached + cacheCreate + output;
+        if (!(total > 0)) continue;
+        rows.push({
+          source: "astudio",
+          model: String(entry?.model || "unknown"),
+          hour_start: null,
+          date_unknown: true,
+          date_quality: entry?.date_quality || "unknown",
+          total_tokens: total,
+          cost_usd: 0,
+          input_tokens: input,
+          cached_input_tokens: cached,
+          cache_creation_input_tokens: cacheCreate,
+          output_tokens: output,
+          reasoning_output_tokens: reasoning,
+          conversation_count: 0,
+          conversation_count_unknown: true,
+          cost_is_partial: true,
+        });
+      }
       return;
     }
     // Legacy fallback (pre-bucket sidecar rows) has no dated evidence and no
@@ -444,15 +473,18 @@ function cursorsMtimeMs(qp) {
  * across the dashboard's request fan-out. Throws PRICING_REVISION_CHANGED
  * when the pricing catalog reloads mid-loop (the endpoint then retries).
  */
-async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp }) {
+async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp, allTime = false }) {
   const pricingRevision = getPricingRevision();
   const bySource = new Map();
   let processed = 0;
   for (const row of scopedRows) {
     if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-    if (!row.hour_start) continue;
-    const day = rowDayKey(row, timeZoneContext);
-    if (day < from || day > to) continue;
+    const isUndated = !row.hour_start && row.date_unknown === true;
+    if (!row.hour_start && !(allTime && isUndated)) continue;
+    if (row.hour_start) {
+      const day = rowDayKey(row, timeZoneContext);
+      if (day < from || day > to) continue;
+    }
     const src = row.source || "unknown";
     // Qoder's transcripts name their router, not a model ("gfmodel" for
     // GLM-5.3-Flash). The row keeps that id so the cloud ingest key stays
@@ -468,6 +500,9 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     sa.totals.cached_input_tokens += row.cached_input_tokens || 0;
     sa.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     sa.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+    if (isUndated) {
+      sa.totals.date_unknown_tokens = (sa.totals.date_unknown_tokens || 0) + (row.total_tokens || 0);
+    }
     // TRAE CN bill money (credits/¥, parser-captured from the official bill):
     // display metrics for the dashboard's credits card — they ride alongside
     // the token columns and never enter total_cost_usd (owner ruling: the
@@ -514,6 +549,10 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     ma.totals.cached_input_tokens += row.cached_input_tokens || 0;
     ma.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     ma.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+    if (isUndated) {
+      ma.date_unknown = true;
+      ma.totals.date_unknown_tokens = (ma.totals.date_unknown_tokens || 0) + (row.total_tokens || 0);
+    }
     ma.totals.conversation_count += row.conversation_count || 0;
     if (row.conversation_count_unknown) ma.totals.conversation_count_unknown = true;
     if (row.cost_is_partial) ma.totals.cost_is_partial = true;
@@ -4835,6 +4874,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-usage-summary") {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
+      const allTime = url.searchParams.get("all_time") === "1";
       const timeZoneContext = getTimeZoneContext(url);
       const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
       const allDaily = await aggregateByDay(rows, timeZoneContext);
@@ -4854,6 +4894,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         },
         { total_tokens: 0, billable_total_tokens: 0, total_cost_usd: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0 },
       );
+      // Undated history is not part of any day range. Only the explicit
+      // all-time total opts into it, and only for the lifetime total below —
+      // rolling windows and date rows remain dated evidence only.
+      const undatedRows = allTime
+        ? rows.filter((row) => row && !row.hour_start && row.date_unknown === true)
+        : [];
+      const undated = undatedRows.reduce(
+        (acc, row) => {
+          acc.total_tokens += row.total_tokens || 0;
+          acc.billable_total_tokens += row.billable_total_tokens ?? row.total_tokens ?? 0;
+          acc.total_cost_usd += computeRowCost(row);
+          acc.input_tokens += row.input_tokens || 0;
+          acc.output_tokens += row.output_tokens || 0;
+          acc.cached_input_tokens += row.cached_input_tokens || 0;
+          acc.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
+          acc.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+          return acc;
+        },
+        { total_tokens: 0, billable_total_tokens: 0, total_cost_usd: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count_unknown: true },
+      );
+      if (undated.total_tokens > 0) {
+        for (const key of ["total_tokens", "billable_total_tokens", "total_cost_usd", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"]) {
+          totals[key] += undated[key];
+        }
+        totals.date_unknown_tokens = undated.total_tokens;
+        totals.cost_is_partial = true;
+        totals.conversation_count_unknown = true;
+      }
       const totalCost = totals.total_cost_usd;
 
       const todayParts = getZonedParts(new Date(), timeZoneContext);
@@ -4890,6 +4958,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       json(res, {
         from, to, days: daily.length, scope, excluded_sources: excludedSources,
         totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
+        ...(undated.total_tokens > 0 ? { undated: { ...undated, total_cost_usd: undated.total_cost_usd.toFixed(6) } } : {}),
         rolling: {
           last_7d: { from: l7fromStr, to: todayStr, active_days: l7.length, totals: l7t },
           last_30d: { from: l30fromStr, to: todayStr, active_days: l30.length, totals: l30t, avg_per_active_day: l30.length > 0 ? Math.round(l30t.billable_total_tokens / l30.length) : 0 },
@@ -5211,6 +5280,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-usage-model-breakdown") {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
+      const allTime = url.searchParams.get("all_time") === "1";
       const timeZoneContext = getTimeZoneContext(url);
       const { rows: scopedRows, scope, excludedSources } = await scopedRowsForUrl(url);
       // The full O(rows) re-price is the heaviest aggregate on the dashboard
@@ -5223,8 +5293,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       try {
         result = await modelBreakdownReadMemo(
           scopedRows,
-          `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${cursorsMtimeMs(qp)}`,
-          () => computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp }),
+          `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${allTime ? "all" : "dated"}|${cursorsMtimeMs(qp)}`,
+          () => computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp, allTime }),
         );
       } catch (error) {
         if (error === PRICING_REVISION_CHANGED) return handleLocalApi(req, res, url);

@@ -87,6 +87,71 @@ describe("UsageOverview", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("shows the date-unconfirmed history notice only in the all-time total", () => {
+    const fleetData = [{
+      source: "astudio",
+      label: "ASTUDIO",
+      totalPercent: "100.0",
+      usage: 486,
+      usd: 0,
+      costPartial: true,
+      models: [{
+        id: "unknown",
+        name: "unknown",
+        share: 100,
+        usage: 486,
+        cost: null,
+        costPartial: true,
+        requestsUnknown: true,
+        dateUnknown: true,
+      }],
+    }];
+    render(
+      <UsageOverview
+        period="total"
+        periods={["day", "total"]}
+        summaryLabel="Total"
+        summaryValue="517"
+        hasSummary
+        fleetData={fleetData}
+      />,
+    );
+    expect(screen.getByText(copy("usage.overview.undated_history"))).toBeVisible();
+    expect(screen.getByText(copy("usage.overview.undated_history_note"))).toBeVisible();
+  });
+
+  it("omits the date-unconfirmed history notice from date ranges", () => {
+    const fleetData = [{
+      source: "astudio",
+      label: "ASTUDIO",
+      totalPercent: "100.0",
+      usage: 486,
+      usd: 0,
+      costPartial: true,
+      models: [{
+        id: "unknown",
+        name: "unknown",
+        share: 100,
+        usage: 486,
+        cost: null,
+        costPartial: true,
+        requestsUnknown: true,
+        dateUnknown: true,
+      }],
+    }];
+    render(
+      <UsageOverview
+        period="day"
+        periods={["day", "total"]}
+        summaryLabel="Total"
+        summaryValue="31"
+        hasSummary
+        fleetData={fleetData}
+      />,
+    );
+    expect(screen.queryByText(copy("usage.overview.undated_history"))).toBeNull();
+  });
+
   it("supports roving keyboard navigation across period tabs", async () => {
     const user = userEvent.setup();
     const onPeriodChange = vi.fn();

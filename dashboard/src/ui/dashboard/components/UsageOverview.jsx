@@ -449,6 +449,11 @@ export function UsageOverview({
   );
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
   const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
+  const undatedTokens = allModels.reduce(
+    (sum, model) => sum + (model?.dateUnknown ? Number(model.usage) || 0 : 0),
+    0,
+  );
+  const showUndatedNotice = period === "total" && undatedTokens > 0;
   const allCost = providers.reduce((sum, provider) => sum + (Number(provider.usd) || 0), 0);
   const allCostPartial = providers.some((provider) => provider?.costPartial === true);
   const activeProvider =
@@ -780,6 +785,16 @@ export function UsageOverview({
                 );
               })}
             </div>
+
+            {showUndatedNotice ? (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <span className="font-semibold">{copy("usage.overview.undated_history")}</span>
+                <span className="ml-1 tabular-nums">
+                  {formatPositiveTokens(formatTokens, undatedTokens)}
+                </span>
+                <span className="ml-2">{copy("usage.overview.undated_history_note")}</span>
+              </div>
+            ) : null}
 
             {/* A card toggles its details region; collapsed by default. (Two
                 sibling && guards, not a nested ternary — the ui-hardcode

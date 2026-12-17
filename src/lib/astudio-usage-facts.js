@@ -16,6 +16,7 @@ const crypto = require("node:crypto");
 const { getOrCreateMachineId } = require("./machine-id");
 
 const FACTS_SCHEMA = 1;
+const FACTS_LOCK_STALE_MS = 60_000;
 
 function resolveAstudioFactsPath(home) {
   return path.join(path.resolve(String(home || "")), ".tokentracker", "tracker", "astudio-usage-facts.json");
@@ -220,6 +221,7 @@ async function loadAstudioFacts(home) {
   const file = resolveAstudioFactsPath(home);
   let serialized = null;
   let ledger = emptyLedger();
+  let persistenceBlocked = false;
   try {
     serialized = await fs.promises.readFile(file, "utf8");
     const parsed = JSON.parse(serialized);
@@ -234,18 +236,20 @@ async function loadAstudioFacts(home) {
         const corruptPath = `${file}.corrupt-${Date.now()}`;
         await fs.promises.rename(file, corruptPath);
       } catch {
-        /* best effort; keep running without durable persistence */
+        // If the corrupt file could not be quarantined, never overwrite it
+        // with a fresh empty ledger; keep serving in-memory rows read-only.
+        persistenceBlocked = true;
       }
     }
   }
   const deviceId = resolveAstudioDeviceId(home);
   const deviceKey = deviceId || "local-unidentified";
   if (!ledger.devices[deviceKey]) ledger.devices[deviceKey] = createDeviceBucket();
-  return { file, ledger, deviceId, deviceKey, bucket: ledger.devices[deviceKey], serialized };
+  return { file, ledger, deviceId, deviceKey, bucket: ledger.devices[deviceKey], serialized, persistenceBlocked };
 }
 
 async function saveAstudioFactsIfChanged(store) {
-  if (!store || !store.bucket) return false;
+  if (!store || !store.bucket || store.persistenceBlocked) return false;
   const bucket = store.bucket;
   for (const key of Object.keys(bucket)) {
     if (key === "updated_at") continue;
@@ -272,6 +276,44 @@ async function saveAstudioFactsIfChanged(store) {
   }
   store.serialized = `${next}\n`;
   return true;
+}
+
+// One short-lived lock directory next to the ledger serializes the
+// load/merge/save cycle across TokenTracker processes. A killed process leaves
+// only an empty directory that is safely reclaimed after the stale window;
+// no user data or recursive delete is involved.
+async function acquireAstudioFactsLock(factsFile, { timeoutMs = 10_000, pollMs = 50 } = {}) {
+  const lockPath = `${factsFile}.lock`;
+  const started = Date.now();
+  while (true) {
+    try {
+      await fs.promises.mkdir(path.dirname(factsFile), { recursive: true });
+      await fs.promises.mkdir(lockPath);
+      return {
+        path: lockPath,
+        release: async () => {
+          try {
+            await fs.promises.rmdir(lockPath);
+          } catch {
+            /* already released or reclaimed as stale */
+          }
+        },
+      };
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+      try {
+        const stat = await fs.promises.stat(lockPath);
+        if (Date.now() - stat.mtimeMs > FACTS_LOCK_STALE_MS) {
+          await fs.promises.rmdir(lockPath);
+          continue;
+        }
+      } catch {
+        /* lock disappeared between checks; retry */
+      }
+      if (Date.now() - started >= timeoutMs) return null;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
 }
 
 function listRolloutFiles(root) {
@@ -466,12 +508,26 @@ async function readRolloutUsageFacts(sessionsRoot, existingSources = {}) {
   const files = listRolloutFiles(sessionsRoot);
   result.files = files.map((file) => {
     try {
-      return { rel: path.relative(sessionsRoot, file).split(path.sep).join("/"), size: fs.statSync(file).size, mtimeMs: fs.statSync(file).mtimeMs };
+      const stat = fs.statSync(file);
+      return { rel: path.relative(sessionsRoot, file).split(path.sep).join("/"), size: stat.size, mtimeMs: stat.mtimeMs };
     } catch {
       return null;
     }
   }).filter(Boolean);
   for (const file of files) {
+    const relKey = path.relative(sessionsRoot, file).split(path.sep).join("/");
+    let stat;
+    try {
+      stat = await fs.promises.stat(file);
+    } catch {
+      result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
+      continue;
+    }
+    const existing = existingSources[relKey];
+    if (existing && existing.bytes === stat.size && existing.mtime_ms === stat.mtimeMs) {
+      result.unchangedFiles += 1;
+      continue;
+    }
     let buffer;
     try {
       buffer = await fs.promises.readFile(file);
@@ -479,11 +535,10 @@ async function readRolloutUsageFacts(sessionsRoot, existingSources = {}) {
       result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
       continue;
     }
-    const relKey = path.relative(sessionsRoot, file).split(path.sep).join("/");
     const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-    const existing = existingSources[relKey];
     if (existing && existing.sha256 === sha256) {
       result.unchangedFiles += 1;
+      result.parsedSources[relKey] = { ...existing, bytes: stat.size, mtime_ms: stat.mtimeMs };
       continue;
     }
     const parsed = parseRolloutBuffer(buffer, relKey);
@@ -499,6 +554,7 @@ async function readRolloutUsageFacts(sessionsRoot, existingSources = {}) {
     result.parsedSources[relKey] = {
       sha256,
       bytes: buffer.length,
+      mtime_ms: stat.mtimeMs,
       session_id: parsed.sessionId || null,
       parsed_at: new Date().toISOString(),
       call_count: parsed.calls.length,
@@ -708,13 +764,15 @@ function applyRequestToCall(call, request, { link = false, match = null, gateway
     next.thread_id = request.thread_id;
     changed = true;
   }
-  if (!next.rollout_usage_raw) {
-    next.rollout_usage_raw = next.usage_raw;
-    changed = true;
-  }
-  if (!next.rollout_model) {
-    next.rollout_model = next.model;
-    changed = true;
+  if (next.call_source !== "gateway_request") {
+    if (!next.rollout_usage_raw) {
+      next.rollout_usage_raw = next.usage_raw;
+      changed = true;
+    }
+    if (!next.rollout_model) {
+      next.rollout_model = next.model;
+      changed = true;
+    }
   }
   const effective = request.effective_model || null;
   const requested = request.requested_model || null;
@@ -835,7 +893,9 @@ function linkGatewayRequestsForThread(bucket, threadId, providerThreadId) {
           request,
           {
             link: true,
-            match: linked.match_status && linked.match_status !== "unmatched_gateway" ? linked.match_status : "gateway_linked",
+            // A still-unmatched gateway-only call must stay unmatched on the
+            // next rescan; only a newly linked rollout call becomes linked.
+            match: linked.match_status || "gateway_linked",
           },
         );
         if (updated.changed) {
@@ -920,6 +980,7 @@ module.exports = {
   usageCanonicalEqual,
   loadAstudioFacts,
   saveAstudioFactsIfChanged,
+  acquireAstudioFactsLock,
   readRolloutUsageFacts,
   mergeRolloutCalls,
   mergeGatewayRequest,

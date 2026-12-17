@@ -509,6 +509,7 @@ export function DashboardPage({
     from,
     to,
     includeDaily: period !== "total",
+    allTime: period === "total",
     cacheKey,
     timeZone,
     tzOffsetMinutes,
@@ -568,6 +569,7 @@ export function DashboardPage({
     accountRevision,
     accountViewResolving,
     deviceId: selectedDevice,
+    allTime: period === "total",
   });
 
   const [projectUsageLimit, setProjectUsageLimit] = useState(3);

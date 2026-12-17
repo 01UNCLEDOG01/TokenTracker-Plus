@@ -37,6 +37,7 @@ export function useUsageData({
   to,
   includeDaily = true,
   includeSummary = true,
+  allTime = false,
   cacheKey,
   timeZone,
   tzOffsetMinutes,
@@ -81,7 +82,7 @@ export function useUsageData({
       ? includeSummary ? "daily-summary" : "daily-only"
       : "summary";
     const tzKey = getTimeZoneCacheKey({ timeZone, offsetMinutes: tzOffsetMinutes });
-    return `tokentracker.usage.${cacheKey}.${scopeKey}.${host}.${from}.${to}.${dataKey}.${tzKey}.${deviceScope}`;
+    return `tokentracker.usage.${cacheKey}.${scopeKey}.${host}.${from}.${to}.${dataKey}${allTime ? "-alltime" : ""}.${tzKey}.${deviceScope}`;
   })();
 
   // Wipe state when the scope flips so the previously-rendered local data
@@ -215,6 +216,7 @@ export function useUsageData({
 
   const beginRequest = useLatestRequestGuard([
     baseUrl,
+    allTime,
     from,
     to,
     includeDaily,
@@ -283,6 +285,7 @@ export function useUsageData({
               timeZone,
               tzOffsetMinutes,
               rolling: true,
+              ...(allTime ? { allTime: true } : {}),
             }),
           ]);
           if (dailyResult.status === "rejected") throw dailyResult.reason;
@@ -309,6 +312,7 @@ export function useUsageData({
           timeZone,
           tzOffsetMinutes,
           rolling: true,
+          ...(allTime ? { allTime: true } : {}),
         });
       }
 
@@ -337,6 +341,7 @@ export function useUsageData({
             timeZone,
             tzOffsetMinutes,
             rolling: true,
+            ...(allTime ? { allTime: true } : {}),
           });
           nextSummary = fallback?.totals || null;
           nextRolling = fallback?.rolling || nextRolling;
@@ -416,6 +421,7 @@ export function useUsageData({
       if (isCurrent()) setLoading(false);
     }
   }, [
+    allTime,
     accessToken,
     baseUrl,
     from,

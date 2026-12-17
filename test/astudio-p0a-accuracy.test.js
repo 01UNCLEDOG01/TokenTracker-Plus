@@ -219,7 +219,9 @@ test("P0-A real sanitized AStudio fixture: before/after cache, model, request an
   const sidecar = path.join(root, "sidecar.jsonl");
   fs.writeFileSync(sidecar, rows.map(({ row }) => JSON.stringify({ ...row, session_hash: `h-${row.session_id}` })).join("\n") + "\n");
   const usageRows = await astudioSidecarUsageRows(sidecar);
-  const today = usageRows.filter((row) => localDay(row.hour_start) === "2026-12-17");
+  const today = usageRows
+    .filter((row) => row.hour_start)
+    .filter((row) => localDay(row.hour_start) === "2026-12-17");
   assert.deepEqual(today.map((row) => row.model).sort(), ["spark-x2.6"]);
   const todaySpark = today.find((row) => row.model === "spark-x2.6");
   assert.equal(todaySpark.input_tokens, 19_149);
@@ -552,4 +554,66 @@ test("P0-A local API preserves per-model request coverage and never invents a se
   assert.equal(astudio.totals.conversation_count, 17);
   assert.equal(astudio.totals.cost_is_partial, true, "unpriced/unknown models make total cost a lower bound");
   assert.equal(unknown.totals.cost_is_partial, true);
+});
+
+test("P0-A local API keeps undated history out of date ranges and shows it only in all-time totals", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "astudio-p0a-undated-api-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const queuePath = path.join(root, "queue.jsonl");
+  fs.writeFileSync(queuePath, "");
+  fs.writeFileSync(path.join(root, "session.queue.jsonl"), JSON.stringify({
+    source: "astudio", session_hash: "undated-api-1", model: "mixed",
+    started_at: "2026-12-17T03:00:00.000Z", ended_at: "2026-12-17T03:30:00.000Z",
+    usage_buckets: [{
+      timestamp: "2026-12-17T03:00:00.000Z", model: "spark-x2.6",
+      input_tokens: 19, cached_input_tokens: 5, output_tokens: 7,
+      request_count: 1, request_count_known: true,
+    }],
+    undated_usage: [{
+      model: "unknown", date_quality: "unknown",
+      tokens: { input_tokens: 3, cached_input_tokens: 482, output_tokens: 1, total_tokens: 486 },
+      request_count_known: false,
+    }],
+  }) + "\n");
+
+  const daySummary = await callEndpoint(
+    queuePath,
+    "/functions/tokentracker-usage-summary?from=2026-12-17&to=2026-12-17&tz=Asia/Hong_Kong",
+  );
+  assert.equal(daySummary.totals.total_tokens, 31);
+  assert.equal(daySummary.totals.date_unknown_tokens, undefined);
+  assert.equal(daySummary.undated, undefined);
+
+  const allSummary = await callEndpoint(
+    queuePath,
+    "/functions/tokentracker-usage-summary?from=2026-12-17&to=2026-12-17&tz=Asia/Hong_Kong&all_time=1",
+  );
+  assert.equal(allSummary.totals.total_tokens, 517);
+  assert.equal(allSummary.totals.date_unknown_tokens, 486);
+  assert.equal(allSummary.totals.cost_is_partial, true);
+  assert.equal(allSummary.totals.conversation_count, 1, "unknown undated requests stay unknown");
+  assert.equal(allSummary.undated.total_tokens, 486);
+  assert.equal(allSummary.undated.conversation_count_unknown, true);
+
+  const dayModels = await callEndpoint(
+    queuePath,
+    "/functions/tokentracker-usage-model-breakdown?from=2026-12-17&to=2026-12-17&tz=Asia/Hong_Kong",
+  );
+  assert.equal(dayModels.sources.find((s) => s.source === "astudio").models.some((m) => m.date_unknown), false);
+
+  const allModels = await callEndpoint(
+    queuePath,
+    "/functions/tokentracker-usage-model-breakdown?from=2026-12-17&to=2026-12-17&tz=Asia/Hong_Kong&all_time=1",
+  );
+  const astudio = allModels.sources.find((s) => s.source === "astudio");
+  const undated = astudio.models.find((m) => m.model === "unknown");
+  assert.equal(undated.date_unknown, true);
+  assert.equal(undated.totals.date_unknown_tokens, 486);
+  assert.equal(undated.totals.conversation_count_unknown, true);
+  assert.equal(undated.totals.cost_is_partial, true);
+  const datedTotal = astudio.models
+    .filter((m) => !m.date_unknown)
+    .reduce((sum, m) => sum + m.totals.total_tokens, 0);
+  assert.equal(datedTotal, 31);
+  assert.equal(astudio.totals.total_tokens, 517);
 });

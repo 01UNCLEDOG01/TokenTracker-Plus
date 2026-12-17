@@ -36,6 +36,7 @@ export function useUsageModelBreakdown({
   accountRevision = 0,
   accountViewResolving = false,
   deviceId = null,
+  allTime = false,
 }: any = {}) {
   const useCloud = Boolean(accountView && accountAccessToken);
   const scopeKey = useCloud ? "cloud" : "local";
@@ -61,8 +62,8 @@ export function useUsageModelBreakdown({
     if (!cacheKey) return null;
     const host = safeHost(baseUrl) || "default";
     const tzKey = getTimeZoneCacheKey({ timeZone, offsetMinutes: tzOffsetMinutes });
-    return `tokentracker.modelBreakdown.${cacheKey}.${scopeKey}.${host}.${from}.${to}.${tzKey}.${deviceId || "all"}`;
-  }, [baseUrl, cacheKey, deviceId, from, scopeKey, timeZone, to, tzOffsetMinutes]);
+    return `tokentracker.modelBreakdown.${cacheKey}.${scopeKey}.${host}.${from}.${to}.${tzKey}.${deviceId || "all"}${allTime ? ".alltime" : ""}`;
+  }, [allTime, baseUrl, cacheKey, deviceId, from, scopeKey, timeZone, to, tzOffsetMinutes]);
 
   const readCache = useCallback(() => {
     if (!storageKey || typeof window === "undefined") return null;
@@ -130,6 +131,7 @@ export function useUsageModelBreakdown({
 
   const beginRequest = useLatestRequestGuard([
     baseUrl,
+    allTime,
     from,
     to,
     scopeKey,
@@ -137,6 +139,7 @@ export function useUsageModelBreakdown({
     accountAccessToken,
     accountRevision,
     deviceId,
+    allTime,
     timeZone,
     tzOffsetMinutes,
     // Keep auth and scope gates in the request identity so an old provider
@@ -188,6 +191,7 @@ export function useUsageModelBreakdown({
         device: deviceId,
         timeZone,
         tzOffsetMinutes,
+        ...(allTime ? { allTime: true } : {}),
       });
       if (!isCurrent()) return;
       // A cloud-scope response marked as fallback is this machine's data —
@@ -229,6 +233,7 @@ export function useUsageModelBreakdown({
     }
   }, [
     accessToken,
+    allTime,
     baseUrl,
     from,
     mockEnabled,
