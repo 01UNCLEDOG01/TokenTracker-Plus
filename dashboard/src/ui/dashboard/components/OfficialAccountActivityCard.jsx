@@ -378,6 +378,45 @@ export function OfficialAccountActivityCard({ className = "" }) {
   const intervalMinutes = service?.auto_sync?.interval_ms
     ? Math.max(1, Math.round(service.auto_sync.interval_ms / 60_000))
     : null;
+  const fusion = payload?.fusion || null;
+  const fusionStatus = fusion?.status || null;
+  const fusionIsExact = fusionStatus === "exact" && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
+  const fusionIsRange =
+    !fusionIsExact &&
+    fusion?.official_included === true &&
+    fusion?.lower_bound_tokens !== null &&
+    fusion?.lower_bound_tokens !== undefined &&
+    fusion?.upper_bound_tokens !== null &&
+    fusion?.upper_bound_tokens !== undefined;
+  const fusionReasons = Array.isArray(fusion?.reasons) ? fusion.reasons : [];
+  const fusionReasonKeys = [];
+  if (fusionReasons.some((r) => typeof r === "string" && r.startsWith("local_rows_with_unverified_overlap"))) {
+    fusionReasonKeys.push("official_account.fusion.reason.unverified_overlap");
+  }
+  if (fusionReasons.includes("official_revision_pending_confirmation")) {
+    fusionReasonKeys.push("official_account.fusion.reason.revision_pending");
+  }
+  if (current?.official_timezone_status !== "verified") {
+    fusionReasonKeys.push("official_account.fusion.reason.timezone");
+  }
+  const fusionHeadlineKind = fusionIsExact ? "exact" : fusionIsRange ? "range" : "hint";
+  const fusionStatusLabelKey = fusionIsExact
+    ? "official_account.fusion.status.exact"
+    : fusionIsRange
+      ? "official_account.fusion.status.bounded"
+      : "official_account.fusion.status.independent";
+  const fusionStatusVariant = fusionIsExact ? "success" : fusionIsRange ? "info" : "secondary";
+  const fusionHeadlineText = fusionIsExact
+    ? copy("official_account.fusion.exact_value", {
+        tokens: formatTokenValue(fusion.exact_total_tokens, "observed"),
+      })
+    : fusionIsRange
+      ? copy("official_account.fusion.range_value", {
+          lower: formatTokenValue(fusion.lower_bound_tokens, "observed"),
+          upper: formatTokenValue(fusion.upper_bound_tokens, "observed"),
+        })
+      : null;
+  const fusionHasReasons = fusionReasonKeys.length !== 0 && !fusionIsExact;
 
   return (
     <Card className={className} data-testid="official-account-activity-card">
@@ -550,6 +589,42 @@ export function OfficialAccountActivityCard({ className = "" }) {
               }
             />
           </div>
+
+          {fusion ? (
+            <div
+              data-testid="official-account-fusion-preview"
+              className="mt-3 rounded-lg border border-oai-gray-100 bg-oai-gray-50/60 px-3 py-2.5 text-[11px] leading-relaxed text-oai-gray-500 dark:border-oai-gray-800 dark:bg-oai-gray-800/40 dark:text-oai-gray-400"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-medium text-oai-gray-700 dark:text-oai-gray-200">
+                  {copy("official_account.fusion.title")}
+                </span>
+                <Badge variant={fusionStatusVariant} size="sm">
+                  {copy(fusionStatusLabelKey)}
+                </Badge>
+              </div>
+              {fusionIsExact || fusionIsRange ? (
+                <div className="mt-1 font-medium tabular-nums text-oai-black dark:text-white">
+                  {fusionHeadlineText}
+                </div>
+              ) : (
+                <div className="mt-1">{copy("official_account.fusion.independent_hint")}</div>
+              )}
+              {fusionIsRange ? (
+                <>
+                  <div className="mt-1">{copy("official_account.fusion.range_hint")}</div>
+                  <div className="mt-1">{copy("official_account.fusion.official_included")}</div>
+                </>
+              ) : null}
+              {fusionHasReasons ? (
+                <ul className="mt-1 list-disc pl-4">
+                  {fusionReasonKeys.map((key) => (
+                    <li key={key}>{copy(key)}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-oai-gray-500 dark:text-oai-gray-400">
             <span className="tabular-nums">
