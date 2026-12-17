@@ -21,17 +21,6 @@ function resetSystemProxyCacheForTests() {
   invalidateSystemProxyCache();
 }
 
-function hasProxyEnv(env = process.env) {
-  return Boolean(
-    env.HTTPS_PROXY ||
-    env.https_proxy ||
-    env.HTTP_PROXY ||
-    env.http_proxy ||
-    env.ALL_PROXY ||
-    env.all_proxy,
-  );
-}
-
 function parseMacProxyOutput(output) {
   const values = {};
   for (const line of String(output || "").split(/\r?\n/)) {
@@ -472,7 +461,6 @@ function applyUndiciProxyIfNeeded({
 }
 
 module.exports = {
-  hasProxyEnv,
   parseMacProxyOutput,
   pickProxyUrl,
   resolveSystemProxyEnv,

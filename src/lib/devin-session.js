@@ -202,5 +202,4 @@ async function readDevinSessions(dbPath) {
 
 module.exports = {
   readDevinSessions,
-  _isoFromSeconds: isoFromSeconds,
 };

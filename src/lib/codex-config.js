@@ -168,10 +168,6 @@ async function restoreCodexNotify({ codexConfigPath, notifyOriginalPath, notifyC
   });
 }
 
-async function loadCodexNotifyOriginal(notifyOriginalPath) {
-  return loadNotifyOriginal(notifyOriginalPath);
-}
-
 async function readCodexNotify(codexConfigPath) {
   return readNotify(codexConfigPath);
 }
@@ -201,10 +197,6 @@ async function restoreAcodeNotify({ acodeConfigPath, notifyOriginalPath, notifyC
   });
 }
 
-async function loadAcodeNotifyOriginal(notifyOriginalPath) {
-  return loadNotifyOriginal(notifyOriginalPath);
-}
-
 async function readAcodeNotify(acodeConfigPath) {
   return readNotify(acodeConfigPath);
 }
@@ -232,10 +224,6 @@ async function restoreEveryCodeNotify({ codeConfigPath, notifyOriginalPath, noti
     notifyOriginalPath,
     expectedNotify: notifyCmd,
   });
-}
-
-async function loadEveryCodeNotifyOriginal(notifyOriginalPath) {
-  return loadNotifyOriginal(notifyOriginalPath);
 }
 
 async function readEveryCodeNotify(codeConfigPath) {
@@ -582,14 +570,11 @@ module.exports = {
   readNotify,
   upsertCodexNotify,
   restoreCodexNotify,
-  loadCodexNotifyOriginal,
   readCodexNotify,
   upsertAcodeNotify,
   restoreAcodeNotify,
-  loadAcodeNotifyOriginal,
   readAcodeNotify,
   upsertEveryCodeNotify,
   restoreEveryCodeNotify,
-  loadEveryCodeNotifyOriginal,
   readEveryCodeNotify,
 };
