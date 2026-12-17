@@ -242,19 +242,24 @@ test("runtime refresh accepts a source package without a lockfile", async (conte
 test("runtime refresh reports a destination lockfile write failure", async (context) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-runtime-lock-error-"));
   const appDir = path.join(tmp, "app");
-  const destinationLock = path.join(appDir, "package-lock.json");
+  let destinationLock;
   // The assertion is about destination lockfile write failure, not the
   // runtime copy itself.
-  context.mock.method(fs, "cp", async () => {});
+  context.mock.method(fs, "cp", async (source, destination) => {
+    if (source === path.join(repoRoot, "src")) {
+      destinationLock = path.join(path.dirname(destination), "package-lock.json");
+    }
+  });
   const originalWrite = fs.writeFile.bind(fs);
   context.mock.method(fs, "writeFile", async (file, ...args) => {
-    if (path.resolve(String(file)) === path.resolve(destinationLock)) {
+    if (destinationLock && path.resolve(String(file)) === path.resolve(destinationLock)) {
       throw Object.assign(new Error("lockfile write denied"), { code: "EACCES" });
     }
     return originalWrite(file, ...args);
   });
   try {
     await assert.rejects(installLocalTrackerApp({ appDir }), { code: "EACCES" });
+    await assert.rejects(fs.stat(appDir), { code: "ENOENT" });
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }

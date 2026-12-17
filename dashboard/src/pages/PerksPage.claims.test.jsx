@@ -121,24 +121,30 @@ describe("PerksPage claims & provenance", () => {
       </ToastProvider>
     );
 
-    // 标记指定卡片，避免把领取功能与列表位置绑在一起。
-    const agnesCard = screen.getByRole("heading", { name: "Agnes AI" }).closest(".group");
+    // 卡册也会出现服务商名字。用卡片标题确认可见项，隐藏项仍检查整个页面。
+    const heading = (name) => screen.getByText(name, { selector: "h3" });
+    const agnes = heading("Agnes AI");
+    expect(agnes).toHaveAccessibleName("Agnes AI");
+    expect(agnes).toBeVisible();
+    const agnesCard = agnes.closest(".group");
     fireEvent.click(within(agnesCard).getByRole("button", { name: "标记已领取" }));
     expect(screen.getAllByText("已领取（{{date}}）")).toHaveLength(1);
 
     // 切到「已领取」：只剩被标记的那张卡（其他卡不可见）
     fireEvent.click(screen.getByText("已领取").closest("button"));
-    expect(screen.getAllByText("Agnes AI").length).toBeGreaterThanOrEqual(1);
-    expect(screen.queryAllByText(/硅基流动/).length).toBe(0);
+    expect(heading("Agnes AI")).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/硅基流动/);
 
     // 切到「未标记」：标记过的卡隐藏
     fireEvent.click(screen.getByText("待领取").closest("button"));
-    expect(screen.queryAllByText("Agnes AI").length).toBe(0);
-    expect(screen.getAllByText(/硅基流动/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryAllByText("Agnes AI")).toHaveLength(0);
+    expect(heading("Agnes AI 网页版")).toBeVisible();
+    expect(heading(/硅基流动/)).toBeVisible();
 
     // 回到「全部」：全量恢复
     fireEvent.click(screen.getByText("全部").closest("button"));
-    expect(screen.getAllByText("Agnes AI").length).toBeGreaterThanOrEqual(1);
+    expect(heading("Agnes AI")).toBeVisible();
+    expect(heading(/硅基流动/)).toBeVisible();
   });
 
   it("keeps daily and monthly marks independent and filters the selected cycle", () => {

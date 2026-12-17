@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 
 const {
   ensureDir,
+  openLock,
   writeFileAtomic,
   readJson,
   writeJson,
@@ -2337,32 +2338,73 @@ async function installLocalTrackerApp({
   // Copy the current package's runtime (bin + src) into ~/.tokentracker so notify can run sync without npx.
   // `packageRoot`/`copyFileTree` are dependency-injection seams for fixtures;
   // production callers use the real package root and real fs copies.
-  const srcFrom = path.join(packageRoot, "src");
-  const binFrom = path.join(packageRoot, "bin", "tracker.js");
-  const packageJsonFrom = path.join(packageRoot, "package.json");
-  const packageLockFrom = path.join(packageRoot, "package-lock.json");
-  const nodeModulesFrom = path.join(packageRoot, "node_modules");
-  const dashboardDistFrom = path.join(packageRoot, "dashboard", "dist");
-
   // When running from the installed local runtime (or when appDir is symlinked to this package),
   // source and destination resolve to the same place. Do not delete appDir in that case.
   if (await pathsPointToSameLocation(packageRoot, appDir)) {
     return;
   }
 
+  // Serve accepts requests before refresh finishes. Keep the working notify
+  // runtime available while building its replacement on the same volume.
+  const parent = path.dirname(appDir);
+  await ensureDir(parent);
+  const lock = await openLock(path.join(parent, ".runtime-install.lock"), { quietIfLocked: true });
+  if (!lock) throw new Error("Another runtime refresh is in progress");
+  try {
+    const stage = await fs.mkdtemp(path.join(parent, ".runtime-"));
+    const next = path.join(stage, "next");
+    const previous = path.join(stage, "previous");
+    let preserve = false;
+    try {
+      await copyLocalRuntime({ appDir: next, packageRoot, copyFileTree });
+      let replaced = false;
+      try {
+        await fs.rename(appDir, previous);
+        replaced = true;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      try {
+        await fs.rename(next, appDir);
+      } catch (error) {
+        if (replaced) {
+          try {
+            await fs.rename(previous, appDir);
+          } catch (rollbackError) {
+            preserve = true;
+            throw new AggregateError([error, rollbackError],
+              `Could not restore previous runtime, retained at ${previous}`);
+          }
+        }
+        throw error;
+      }
+    } finally {
+      if (!preserve) await fs.rm(stage, { recursive: true, force: true });
+    }
+  } finally {
+    await lock.release();
+  }
+}
+
+async function copyLocalRuntime({ appDir, packageRoot, copyFileTree }) {
+  const srcFrom = path.join(packageRoot, "src");
+  const binFrom = path.join(packageRoot, "bin", "tracker.js");
+  const packageJsonFrom = path.join(packageRoot, "package.json");
+  const packageLockFrom = path.join(packageRoot, "package-lock.json");
+  const nodeModulesFrom = path.join(packageRoot, "node_modules");
+  const dashboardDistFrom = path.join(packageRoot, "dashboard", "dist");
   const srcTo = path.join(appDir, "src");
   const binToDir = path.join(appDir, "bin");
   const binTo = path.join(binToDir, "tracker.js");
   const nodeModulesTo = path.join(appDir, "node_modules");
   const dashboardDistTo = path.join(appDir, "dashboard", "dist");
 
-  await fs.rm(appDir, { recursive: true, force: true }).catch(() => {});
   await ensureDir(appDir);
   await copyFileTree(srcFrom, srcTo, { recursive: true });
   await ensureDir(binToDir);
   await fs.copyFile(binFrom, binTo);
   await fs.chmod(binTo, 0o755).catch(() => {});
-  await fs.copyFile(packageJsonFrom, path.join(appDir, "package.json")).catch(() => {});
+  await fs.copyFile(packageJsonFrom, path.join(appDir, "package.json"));
   // A packaged source may omit its lockfile. When present (our Windows bundle
   // includes it), keep it so ordinary init does not undo mirror verification.
   const packageLock = await fs.readFile(packageLockFrom).catch((error) => {
@@ -2370,7 +2412,7 @@ async function installLocalTrackerApp({
     throw error;
   });
   if (packageLock != null) await fs.writeFile(path.join(appDir, "package-lock.json"), packageLock);
-  if (await isDir(dashboardDistFrom)) {
+  if (await runtimeTreePresent(dashboardDistFrom)) {
     await copyFileTree(dashboardDistFrom, dashboardDistTo, { recursive: true });
   }
   await copyRuntimeDependencies({ from: nodeModulesFrom, to: nodeModulesTo, copyFileTree });
@@ -2475,19 +2517,22 @@ function readFirstSyncTotals(trackerDir) {
   return { totalTokens, sources: Array.from(sources) };
 }
 
-async function copyRuntimeDependencies({ from, to, copyFileTree = fs.cp }) {
+// Source installs can lack a built dashboard or use hoisted dependencies.
+// An inaccessible or malformed tree must not replace a working installation.
+async function runtimeTreePresent(from) {
   try {
     const st = await fs.stat(from);
-    if (!st.isDirectory()) return;
-  } catch (_e) {
-    return;
+    if (!st.isDirectory()) throw new Error(`Expected a runtime directory: ${from}`);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
   }
+}
 
-  try {
-    await copyFileTree(from, to, { recursive: true });
-  } catch (_e) {
-    // Best-effort: missing dependencies will fall back to npx at notify time.
-  }
+async function copyRuntimeDependencies({ from, to, copyFileTree = fs.cp }) {
+  if (!(await runtimeTreePresent(from))) return;
+  await copyFileTree(from, to, { recursive: true });
 }
 
 function isDebugEnabled() {

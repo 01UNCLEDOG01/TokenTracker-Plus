@@ -337,4 +337,77 @@ describe("OfficialAccountActivityCard", () => {
     renderCard();
     expect(await screen.findByText(copy("official_account.sync.status.unsupported"))).toBeInTheDocument();
   });
+
+  it("shows a bounded fusion preview with reasons without fabricating attribution", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v1",
+          status: "bounded",
+          official_included: true,
+          exact_total_tokens: null,
+          lower_bound_tokens: "137484204251",
+          upper_bound_tokens: "150994526715",
+          official_total_tokens: "9504951159",
+          local_total_tokens: "141489575556",
+          unreconciled_tokens: "13510322464",
+          reasons: ["local_rows_with_unverified_overlap_reported_as_range"],
+          mode: "preview_read_only",
+          local_source: "queue_jsonl",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.status.bounded"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.range_hint"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.unverified_overlap"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.timezone"))).toBeInTheDocument();
+    expect(within(block).queryByText(/2026-01-0[12]/)).not.toBeInTheDocument();
+  });
+
+  it("shows independent-only fusion state with safe degradation copy", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v1",
+          status: "independent_only",
+          official_included: false,
+          exact_total_tokens: null,
+          reasons: ["workspace_or_member_identity_not_proven"],
+          mode: "preview_read_only",
+          local_source: "queue_jsonl",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.status.independent"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.independent_hint"))).toBeInTheDocument();
+  });
+
+  it("shows exact fused total only when the engine reports exact status", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v1",
+          status: "exact",
+          official_included: true,
+          exact_total_tokens: "9876543210",
+          lower_bound_tokens: "9876543210",
+          upper_bound_tokens: "9876543210",
+          reasons: [],
+          mode: "preview_read_only",
+          local_source: "queue_jsonl",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.status.exact"))).toBeInTheDocument();
+    expect(within(block).queryByText(copy("official_account.fusion.range_hint"))).not.toBeInTheDocument();
+  });
 });

@@ -8,6 +8,9 @@ const { discoverCodexBinary } = require('./binary-discovery');
 const { ERROR_CATEGORIES, OfficialAccountError, categoryOf, sanitizeErrorDetailCode } = require('./errors');
 const { PROTOCOL_VERSION } = require('./whitelist');
 const { writeJsonAtomicSync } = require('../atomic-json');
+const { computeFusionPreview } = require('./fusion-input');
+const { FUSION_ALGORITHM_VERSION } = require('./fusion');
+const { buildFusionDataContract } = require('./data-contract');
 
 const DASHBOARD_SCHEMA_VERSION = 'official-account-dashboard/v1';
 const DEFAULT_AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000;
@@ -191,6 +194,14 @@ class OfficialAccountSyncService {
     this._lastSyncResult = null;
     this._consecutiveFailures = 0;
     this._discoveryCache = null;
+    // V2 fusion preview: callers may inject a read-only provider for local
+    // hourly rows (the server entry wires the authorized local ledger path).
+    // Without a provider the preview reports no local rows; this module never
+    // discovers or opens local ledger files on its own.
+    this.localFusionRowsProvider = typeof options.localFusionRowsProvider === 'function'
+      ? options.localFusionRowsProvider
+      : null;
+    this._fusionCache = null;
   }
 
   _loadPreferences() {
@@ -535,21 +546,75 @@ class OfficialAccountSyncService {
     };
   }
 
+  _buildFusionPreview(current, rawView) {
+    if (!current) return null;
+    const accountAlias = rawView && rawView.snapshot && rawView.snapshot.identity
+      ? rawView.snapshot.identity.account_alias || null
+      : null;
+    let local = { rows: [], source: 'not_configured' };
+    try {
+      if (this.localFusionRowsProvider) {
+        const provided = this.localFusionRowsProvider();
+        if (provided && Array.isArray(provided.rows)) {
+          const signature = provided.signature != null ? String(provided.signature) : null;
+          const cacheHit = signature
+            && this._fusionCache
+            && this._fusionCache.key === signature
+            && this._fusionCache.provider === this.localFusionRowsProvider;
+          if (cacheHit) {
+            local = this._fusionCache.local;
+          } else {
+            local = { rows: provided.rows, source: provided.source || 'local_ledger' };
+            if (signature) {
+              this._fusionCache = { key: signature, provider: this.localFusionRowsProvider, local };
+            }
+          }
+        }
+      }
+    } catch (_) {
+      local = { rows: [], source: 'error' };
+    }
+    try {
+      const result = computeFusionPreview({ currentView: current, accountAlias, localRows: local.rows });
+      return {
+        ...result,
+        mode: 'preview_read_only',
+        local_source: local.source,
+        contract: buildFusionDataContract(result)
+      };
+    } catch (_) {
+      return {
+        algorithm_version: FUSION_ALGORITHM_VERSION,
+        status: 'independent_only',
+        official_included: false,
+        exact_total_tokens: null,
+        reasons: ['fusion_preview_failed'],
+        mode: 'preview_read_only',
+        local_source: local.source,
+        contract: buildFusionDataContract(null)
+      };
+    }
+  }
+
   getDashboardPayload({ probeDiscovery = false } = {}) {
     const state = this.ledger.loadState();
     if (probeDiscovery && !this._discoveryCache) this._getDiscovery({ force: false });
     const heads = this.ledger.listWorkspaces({ includeUnbound: false });
-    const views = heads
+    const rawViews = heads
       .map((head) => this.ledger.getCurrentView(head.workspace_scope_key, {
         now: this.now(),
         staleThresholdMs: this.staleThresholdMs
       }))
-      .filter(Boolean)
-      .map((view) => this._buildView(view));
+      .filter(Boolean);
+    const views = rawViews.map((view) => this._buildView(view));
     const activeKey = state.active_workspace_scope_key
       || (this.adapter && this.adapter._activeWorkspaceKey)
       || null;
     const current = views.find((v) => v.workspace_scope_key === activeKey) || views[0] || null;
+    const currentRaw = current
+      ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
+      : null;
+    const fusion = this._buildFusionPreview(current, currentRaw);
     const prefs = this._loadPreferences();
 
     return {
@@ -587,6 +652,7 @@ class OfficialAccountSyncService {
         pending_confirmation: v.revision.pending_confirmation
       })),
       active_workspace_scope_key: current ? current.workspace_scope_key : null,
+      fusion,
       isolation: {
         independent_from_codex_tool_ledger: true,
         included_in_home_total: false,

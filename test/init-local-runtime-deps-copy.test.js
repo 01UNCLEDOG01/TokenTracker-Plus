@@ -46,6 +46,59 @@ test("installLocalTrackerApp copies a real dependency tree and the installed tra
   }
 });
 
+// Inject failures in the copy and activation steps without touching
+// the user's runtime. The old entry point must still run after either failure.
+for (const failure of ["src", "node_modules", "dist", "activate", "rollback"]) {
+  test(`runtime refresh preserves the previous installation on ${failure} failure`, async (t) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "tt-runtime-swap-"));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const appDir = path.join(root, "app");
+    const source = path.join(root, "source");
+    const entry = path.join("bin", "tracker.js");
+    for (const p of [path.join(appDir, "bin"), path.join(source, "bin"),
+      path.join(source, "src"), path.join(source, "dashboard", "dist"), path.join(source, "node_modules")]) {
+      await fs.mkdir(p, { recursive: true });
+    }
+    await fs.writeFile(path.join(root, "queue.jsonl"), "unchanged\n");
+    await fs.writeFile(path.join(appDir, entry), 'process.stdout.write("old")');
+    await fs.writeFile(path.join(source, entry), 'process.stdout.write("new")');
+    await fs.writeFile(path.join(source, "package.json"), "{}");
+    const rename = fs.rename.bind(fs);
+    let attempts = 0;
+    t.mock.method(fs, "rename", async (from, to) => {
+      if (to === appDir && (failure === "activate" || failure === "rollback")) {
+        attempts++;
+        if (attempts === 1 || failure === "rollback") throw new Error("activation denied");
+      }
+      return rename(from, to);
+    });
+    const copyFileTree = async (from, to, options) => {
+      if (path.basename(from) === "src") {
+        assert.equal(await fs.readFile(path.join(appDir, entry), "utf8"), 'process.stdout.write("old")');
+        await assert.rejects(installLocalTrackerApp({ appDir, packageRoot: source }), /refresh is in progress/);
+      }
+      if (path.basename(from) === failure) throw new Error("copy denied");
+      return fs.cp(from, to, options);
+    };
+    await assert.rejects(installLocalTrackerApp({ appDir, packageRoot: source, copyFileTree }),
+      failure === "rollback" ? /restore.*previous/i : /copy denied|activation denied/);
+    const contents = await fs.readdir(root);
+    let retained = appDir;
+    if (failure === "rollback") {
+      assert.equal(attempts, 2);
+      const dir = contents.find((item) => item.startsWith(".runtime-"));
+      assert.ok(dir);
+      retained = path.join(root, dir, "previous");
+    } else {
+      assert.deepEqual(contents.sort(), ["app", "queue.jsonl", "source"]);
+    }
+    assert.equal(await fs.readFile(path.join(root, "queue.jsonl"), "utf8"), "unchanged\n");
+    const run = spawnSync(process.execPath, [path.join(retained, entry)], { encoding: "utf8" });
+    assert.equal(run.status, 0);
+    assert.equal(run.stdout, "old");
+  });
+}
+
 test("production install has no environment-variable dependency-copy bypass", () => {
   const source = fsSync.readFileSync(path.join(repoRoot, "src", "commands", "init.js"), "utf8");
   assert.equal(source.includes("TOKENTRACKER_SKIP_RUNTIME_DEPS_COPY"), false,
