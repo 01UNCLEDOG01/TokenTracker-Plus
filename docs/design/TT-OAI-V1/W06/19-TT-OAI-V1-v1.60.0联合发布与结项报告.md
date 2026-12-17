@@ -1,6 +1,6 @@
 # TT-OAI-V1｜v1.60.0 联合发布说明与正式结项报告（已脱敏）
 
-状态：**v1.60.0 联合发布候选验收中**（正式发布回执与制品哈希在发布完成后补记于本报告末节）  
+状态：**v1.60.0 已正式发布，TT-OAI-V1 正式结项（2026-12-17 UTC）**  
 统一承载：**TT-ENG-V1**（E3-D 工程架构升级及已合入主线加固）＋ **TT-QUWORK-V1**（QuWork 工具接入）＋ **TT-OAI-V1**（OpenAI 官方账户活动接入）  
 发布范围：**Windows x64 客户端**（安装器 `TokenTracker-Setup.exe` 与便携包 `TokenTracker-win-x64.zip`）；本版本未在 Mac 实机构建或验收 macOS 制品，不宣称支持 Business 工作空间或 macOS 实机能力。
 
@@ -54,7 +54,15 @@
 
 ### 2.4 远端 CI 与安全门禁
 
-（推送后记录 Ubuntu/Windows CI、CodeQL、Security Admission 结果；最终发布前以合并后的 main 与 Tag 工作流复核。）
+- PR #35 候选 HEAD `4307afb38819c56442ec375a4a2839c59dc0bd7e`：
+  - CI run `50097378495`：completed/success（Ubuntu Node 1/2、2/2；Windows Node 1/2、2/2；Windows package & .NET；Dashboard build/Vitest/gates；CI Admission Summary 全部成功；Labeler 成功）；
+  - CodeQL run `50097378513`：completed/success；
+  - Security Admission run `50097378550`：completed/success。
+- PR #35 已于 2026-12-17T16:17:49Z 合并入 `main`，merge commit `1d0602a114172c4afcb06c97ab0c521b1a335a3a`。
+- 合并后 `main` 提交 `1d0602a114172c4afcb06c97ab0c521b1a335a3a`：
+  - CI run `50098967584`：completed/success（含 Windows bundled Node suite 1/2、2/2 及 CI Admission Summary）；
+  - CodeQL run `50098967602`：completed/success。
+- GitHub Release 工作流 run `50101534843`（`workflow_dispatch`，ref `v1.60.0`，`expected_sha=1d0602a114172c4afcb06c97ab0c521b1a335a3a`）：completed/success；标签与 CI 校验、Dashboard 构建、Windows 打包、.NET 测试、安装器构建、草稿资产上传均成功。
 
 ## 3. 发布说明（用户面）
 
@@ -90,4 +98,25 @@
 
 ## 5. 正式发布回执
 
-（正式合并 SHA、Tag、GitHub Release、权威安装包/便携包大小与 SHA-256、发布后回读与隔离安装验收、归档与清场回执在发布完成后补记。）
+- 实际合并 SHA：`1d0602a114172c4afcb06c97ab0c521b1a335a3a`（PR #35 已于 2026-12-17T16:17:49Z 合并入 `main`：https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35 ）。
+- 正式 Tag：`v1.60.0`（annotated tag，目标提交 `1d0602a114172c4afcb06c97ab0c521b1a335a3a`）。
+- 正式 GitHub Release：https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases/tag/v1.60.0 （publishedAt `2026-12-17T16:40:39Z`，draft=false，latest=true）。
+- 权威发布制品（由 `release Windows` 工作流从 `v1.60.0` 标签构建并上传，源提交 `1d0602a1`）：
+  - `TokenTracker-Setup.exe` — 90,020,000 字节 — SHA-256 `ecdcad85094222609ecabd5c253b7a97560b301d4b4fbc24f18f05602f7a6bf1`；
+  - `TokenTracker-win-x64.zip` — 124,850,578 字节 — SHA-256 `c6e6f0e73c3a35d10c3db4d10d97146674d470d271b36a70ce102f926ab166e4`；
+  - `SHA256SUMS` — 182 字节 — SHA-256 `f691ba0dcf0d39828dae9abd8963fa99b27bd79e466912d89945674af1729704`。
+- 发布后制品回读与完整性：
+  - 草稿阶段下载三件资产，本地 SHA-256 与 `SHA256SUMS` 两行一一匹配，也与 GitHub API `digest` 一致；发布后 API 再次回读 `draft=false`、`latest=true`，三件资产名称、大小与 digest 未变。
+  - 便携 zip 解包校验通过：共 1442 个文件，`TokenTracker.exe` ProductVersion `1.60.0+1d0602a114172c4afcb06c97ab0c521b1a335a3a`，内嵌 `package.json` 版本 `1.60.0`，`node.exe`、`tracker.js`、Dashboard `index.html` 均存在。
+- 权威安装包发布后隔离验收（`run-04-authoritative`，`ACCEPTANCE_OK`，测试对象为下载得到的 `TokenTracker-Setup.exe`，SHA-256 `ecdcad85…a6bf1`）：
+  - 隔离目录安装 v1.59.0 后原位升级 v1.60.0，升级后 ProductVersion `1.60.0+1d0602a114172c4afcb06c97ab0c521b1a335a3a`；
+  - 升级前后合成 fixture summary SHA-256 一致（`baeeda93…c68b4`），3 行总 Token 7500；非法目标安装失败注入 exit 4，既有安装未变；
+  - 真实 Windows 个人 ChatGPT Plus：迁移成功，启用后 `plan=plus / account=chatgpt / data_state=complete / 32` 日桶；两次手动同步均 `duplicate`；自动重启触发（18.6s）；停用重启保留快照；解绑 `has_current=false`，重新绑定恢复 `has_current=true`；快照恢复重建 head；主账本 summary 与 `queue.jsonl` 未受污染；
+  - Dashboard 真实官方快照渲染：标题、指标、最新桶、峰值、来源区、隔离说明、停用按钮可见，无控制台错误；
+  - QuWork 包内采集：2 桶 / 总 Token 17,606,073 / 119 会话，二次同步幂等，无 DSH/WorkBuddy 污染；Dashboard 展开 QuWork 卡片可见「QuWork 实际扣费未公开」及 17.6M，无控制台错误；
+  - 原位回退 v1.59.0：历史快照完整保留、合成 summary 与 queue 哈希不变；再次升级 v1.60.0 通过账本校验；
+  - 新 profile 启动冒烟：官方账户默认停用、无当前快照，未暴露真实 profile 路径；现役生产 `TokenTracker.exe` SHA-256 `e696f10b…0c02f1` 前后一致，未停止或覆盖。
+- 归档与清场：
+  - 研发与验收资产归档于仓库外私有目录 `D:\TokenTrackerPlus\TT-OAI-V1-W06\v1.60.0-release\archive`（含本报告副本、发布回执、候选与权威安装包验收摘要、QuWork 采集回执、剩余研究事项及文件 SHA-256 清单）；真实个人账户截图、完整原始日志与合成 fixture 仅保留在仓库外隔离验收目录，未进入 Git 或公开 Release。
+  - 清场完成：临时调试脚本与 zip 解包检查目录已移除；PR 工作树无敏感/未跟踪文件；HKCU 卸载注册表键恢复为发布前备份；未读取或复制任何 Codex 令牌，未调用付费模型，未修改 `.codex/.env`、登录状态或生产账本；生产安装目录未被写入。
+- 结论：**PR #35 合并、CI/CodeQL/Security Admission、v1.60.0 正式发布、发布后制品回读及隔离安装验收全部完成；TT-OAI-V1 正式结项。** 第 4 节所列未实机验证事项保持研究/限制状态，不构成本次 Windows 个人 ChatGPT Plus 功能的已支持承诺。
