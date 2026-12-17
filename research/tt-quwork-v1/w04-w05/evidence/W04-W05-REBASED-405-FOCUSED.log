@@ -1,0 +1,52 @@
+TAP version 13
+# Subtest: collectProductFacts extracts consistent non-empty product counts from code truth
+ok 1 - collectProductFacts extracts consistent non-empty product counts from code truth
+  ---
+  duration_ms: 18.8528
+  type: 'test'
+  ...
+# Subtest: badge catalog entries, title entries, and perks categories agree across readers
+ok 2 - badge catalog entries, title entries, and perks categories agree across readers
+  ---
+  duration_ms: 12.5034
+  type: 'test'
+  ...
+# Subtest: parseExportedJsonArray handles brackets inside strings cleanly
+ok 3 - parseExportedJsonArray handles brackets inside strings cleanly
+  ---
+  duration_ms: 0.2853
+  type: 'test'
+  ...
+# Subtest: shared copy-csv parser reads copy.csv without empty keys
+ok 4 - shared copy-csv parser reads copy.csv without empty keys
+  ---
+  duration_ms: 33.1765
+  type: 'test'
+  ...
+# Subtest: W05 cloud upload preserves source=quwork rows and replay is idempotent
+ok 5 - W05 cloud upload preserves source=quwork rows and replay is idempotent
+  ---
+  duration_ms: 586.1988
+  type: 'test'
+  ...
+# Subtest: W05 cloud/account contract classifies QuWork as machine-local, not account-level dedup
+ok 6 - W05 cloud/account contract classifies QuWork as machine-local, not account-level dedup
+  ---
+  duration_ms: 12.4865
+  type: 'test'
+  ...
+# Subtest: post-merge history compatibility: legacy queue/project rows and cursors survive QuWork sync and repeated scan
+ok 7 - post-merge history compatibility: legacy queue/project rows and cursors survive QuWork sync and repeated scan
+  ---
+  duration_ms: 384.0251
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5567.1671

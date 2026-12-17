@@ -2,8 +2,8 @@
 
 - 日期：2026-12-17（Asia/Shanghai）
 - W02–W03：PR #27 已获授权正式合并，merge commit `f0a4ba5f5d885ecfad4979aa1945f96798f71aea`；合并前候选 `d28414b3360cbbfd7be27927965fce3abf694ce4` 的远端全部门禁通过（Dashboard Vitest 1566/1566、`validate:fast` 11/11、`validate:about` PASS、CodeQL 0 alerts、Security Admission `codeql-verified`、CI Admission SUCCESS）。
-- 主线后续：PR #31 随后合并，main 推进至 `7968bcac4dc94703091802888669aca8663c5334`（新增 E4-B supabase-build 冻结迁移校验，2 files + 764 lines；不改变工具数量，实际产品事实仍为 **60 tools**）。
-- W04–W05 分支：`feat/tt-quwork-v1-w04-w05`，基线 `f0a4ba5`，独立研究/测试提交，不合并 main、不发布、不修改生产账本/游标、不读取凭据。
+- 主线后续：PR #31、#32、#38 随后依次合并，main 最终为 `405eb488a18c40d54b6d2953a4ba7395a764d2a9`（含 QuWork、E4-B/E3-D 演进，不改变工具数量，实际产品事实仍为 **60 tools**）。
+- W04–W05 分支：`feat/tt-quwork-v1-w04-w05`，从 `f0a4ba5` 创建并 rebase 到最终主线 `405eb488a`；独立研究/测试提交，不合并 main、不发布、不修改生产账本/游标、不读取凭据。
 
 ## 1. W04 真实积分与额度研究
 
@@ -28,7 +28,8 @@
 - 根因：GitHub About 在 2026-12-17T03:36:22Z 被外部并行操作从“60 款 AI 工具”改回“59 款 AI 工具”（与合并前 PR #27 已通过的 About 证据矛盾）；不是代码/产品事实回归。
 - 处置：核对实际工具数仍为 60；按授权于 03:51:22Z 通过单字段 PATCH 恢复“60 款 AI 工具”，topics/homepage 保持不变；已在 PR #32/#38/#35 留言协调并行候选同步最新 main、按实际代码核实产品事实、不得以旧 59 回退 About。
 - 证据：`D:\qw-about-before.json`、`D:\qw-about-after-2.json`、`D:\qw-about-patch-response-2.txt`、`D:\qw-main-postmerge-dashboard.log`；回退方案继续为使用原 description 原值单字段 PATCH 恢复 59。
-- 由于主线随后推进至 `7968bcac4`（PR #31），其上最新 CI 以最终主线 HEAD 为准（见最终回执）；不通过空提交或反复重跑掩盖真实失败。
+- 由于主线随后推进至 `7968bcac4`（PR #31），其上最新 CI 以最终主线 HEAD 为准（见下一条）；不通过空提交或反复重跑掩盖真实失败。
+- 最终主线 `405eb488a`（含 PR #27）CI run `49972710828` **SUCCESS**：Ubuntu Node 1/2、Windows Node 1/2、Windows package/.NET、Windows bundled Node 1/2 全部 PASS，Dashboard build/Vitest/validate:fast PASS，CI Admission Summary job `154039498142` SUCCESS；CodeQL run `49972710838` **SUCCESS**。W04–W05 分支 rebase 到该主线后复跑 W05 隔离测试 + product-facts：**7/7 PASS**，exit 0（日志 `D:\qw-w04w05-rebased-focused.log`）。
 
 ## 4. 冻结与待裁定
 
