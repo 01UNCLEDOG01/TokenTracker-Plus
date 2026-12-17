@@ -34,6 +34,40 @@ const ERROR_CATEGORIES = Object.freeze({
 
 const VALID_CATEGORIES = new Set(Object.values(ERROR_CATEGORIES));
 
+// Only explicitly known, non-sensitive detail codes may cross the adapter ->
+// sync-service -> local API boundary. Arbitrary system error codes/messages
+// (which could contain paths or credentials) are never echoed.
+const SAFE_ERROR_DETAIL_CODES = Object.freeze(new Set([
+  'LOCK_TIMEOUT',
+  'CONTROL_STATE_CONFLICT',
+  'INSTALLATION_ANCHOR_PERSIST_FAILED',
+  'EACCES',
+  'EAGAIN',
+  'EBUSY',
+  'EEXIST',
+  'EINVAL',
+  'EIO',
+  'EISDIR',
+  'EMFILE',
+  'ENFILE',
+  'ENOENT',
+  'ENOSPC',
+  'ENOTDIR',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+  'ENOSYS',
+  'EPERM',
+  'EROFS',
+  'ETXTBSY',
+  'EWOULDBLOCK',
+  'EXDEV'
+]));
+
+function sanitizeErrorDetailCode(code) {
+  if (typeof code !== 'string') return null;
+  return SAFE_ERROR_DETAIL_CODES.has(code) ? code : null;
+}
+
 class OfficialAccountError extends Error {
   constructor(category, message, details) {
     super(message || category);
@@ -77,6 +111,8 @@ function classifyJsonRpcError(error) {
 
 module.exports = {
   ERROR_CATEGORIES,
+  SAFE_ERROR_DETAIL_CODES,
+  sanitizeErrorDetailCode,
   OfficialAccountError,
   isOfficialAccountError,
   categoryOf,

@@ -1,6 +1,6 @@
 'use strict';
 
-const { OfficialAccountError, ERROR_CATEGORIES, isOfficialAccountError, categoryOf } = require('./errors');
+const { OfficialAccountError, ERROR_CATEGORIES, isOfficialAccountError, categoryOf, sanitizeErrorDetailCode } = require('./errors');
 const { OfficialAccountLedger } = require('./ledger');
 const { AppServerClient } = require('./app-server-client');
 const { discoverCodexBinary } = require('./binary-discovery');
@@ -98,7 +98,8 @@ class OfficialAccountAdapter {
     if (isOfficialAccountError(err) && err.details) {
       const details = {};
       if (Number.isInteger(err.details.rpcCode)) details.rpcCode = err.details.rpcCode;
-      if (err.details.code && typeof err.details.code === 'string') details.code = err.details.code.slice(0, 64);
+      const code = sanitizeErrorDetailCode(err.details.code);
+      if (code) details.code = code;
       if (Number.isInteger(err.details.exitCode)) details.exitCode = err.details.exitCode;
       if (typeof err.details.exitSignal === 'string') details.exitSignal = err.details.exitSignal.slice(0, 32);
       base.details = details;

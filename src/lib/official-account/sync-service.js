@@ -5,7 +5,7 @@ const path = require('path');
 const { OfficialAccountAdapter } = require('./adapter');
 const { OfficialAccountLedger, DEFAULT_STALE_THRESHOLD_MS } = require('./ledger');
 const { discoverCodexBinary } = require('./binary-discovery');
-const { ERROR_CATEGORIES, OfficialAccountError, categoryOf } = require('./errors');
+const { ERROR_CATEGORIES, OfficialAccountError, categoryOf, sanitizeErrorDetailCode } = require('./errors');
 const { PROTOCOL_VERSION } = require('./whitelist');
 const { writeJsonAtomicSync } = require('../atomic-json');
 
@@ -77,7 +77,9 @@ function redactSyncResult(result) {
             ? {
                 details: {
                   ...(Number.isInteger(result.error.details.rpcCode) ? { rpcCode: result.error.details.rpcCode } : {}),
-                  ...(typeof result.error.details.code === 'string' ? { code: result.error.details.code.slice(0, 32) } : {}),
+                  ...(sanitizeErrorDetailCode(result.error.details.code)
+                    ? { code: sanitizeErrorDetailCode(result.error.details.code) }
+                    : {}),
                   ...(Number.isInteger(result.error.details.exitCode) ? { exitCode: result.error.details.exitCode } : {}),
                   ...(typeof result.error.details.exitSignal === 'string' ? { exitSignal: result.error.details.exitSignal.slice(0, 32) } : {})
                 }
