@@ -85,11 +85,13 @@ function parseConfigTomlRouting(text) {
   const result = { model_provider: null, auth_method: null, providers: {} };
   if (typeof text !== 'string' || !text) return result;
   let section = null;
+  let topLevel = true;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = stripTomlComment(rawLine).trim();
     if (!line) continue;
     const sectionMatch = /^\[\s*([^\]]+?)\s*\]$/.exec(line);
     if (sectionMatch) {
+      topLevel = false;
       const name = sectionMatch[1].trim();
       const providerMatch = /^model_providers\.(.+)$/.exec(name);
       if (providerMatch && !providerMatch[1].includes('.')) {
@@ -97,16 +99,17 @@ function parseConfigTomlRouting(text) {
         if (!result.providers[slot]) result.providers[slot] = {};
         section = { type: 'provider', slot };
       } else {
-        // Sub-tables such as model_providers.x.http_headers / env are ignored.
+        // Sub-tables such as profiles.*, model_providers.x.http_headers / env
+        // are ignored. Keys inside them must never be treated as top-level.
         section = null;
       }
       continue;
     }
-    if (line.startsWith('[[')) { section = null; continue; }
+    if (line.startsWith('[[')) { topLevel = false; section = null; continue; }
     const kvMatch = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
     if (!kvMatch) continue;
     const key = unquoteKey(kvMatch[1]);
-    if (!section) {
+    if (topLevel) {
       if (key === 'model_provider') {
         const value = parseTomlScalar(kvMatch[2]);
         if (typeof value === 'string' && value.trim()) result.model_provider = value.trim();
@@ -125,7 +128,7 @@ function parseConfigTomlRouting(text) {
       }
       continue;
     }
-    if (section.type !== 'provider') continue;
+    if (!section || section.type !== 'provider') continue;
     if (!ROUTING_KEYS.has(key)) continue;
     const value = parseTomlScalar(kvMatch[2]);
     if (value === null) continue;

@@ -54,6 +54,11 @@ function isLockStale(lockPath, staleMs) {
   if (meta && Number.isInteger(meta.pid) && meta.hostname === os.hostname()) {
     return !isProcessAlive(meta.pid);
   }
+  // Legacy lock metadata without a hostname is assumed local so a live pid is
+  // never reclaimed by mistake.
+  if (meta && Number.isInteger(meta.pid) && !meta.hostname) {
+    return !isProcessAlive(meta.pid);
+  }
   return true;
 }
 
@@ -103,6 +108,12 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
       break;
     } catch (error) {
       if (error && error.code !== 'EEXIST') throw error;
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs > timeoutMs) {
+        const timeoutError = new Error('provenance_store_lock_timeout');
+        timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
+        throw timeoutError;
+      }
       if (isLockStale(lockPath, staleMs)) {
         const before = readLockSnapshot(lockPath);
         if (before) {
@@ -113,12 +124,13 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
             try { fs.unlinkSync(lockPath); } catch (_) { /* another process may have removed it */ }
           }
         }
+        if (Date.now() - startedAt > timeoutMs) {
+          const timeoutError = new Error('provenance_store_lock_timeout');
+          timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
+          throw timeoutError;
+        }
+        sleepSync(5);
         continue;
-      }
-      if (Date.now() - startedAt > timeoutMs) {
-        const timeoutError = new Error('provenance_store_lock_timeout');
-        timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
-        throw timeoutError;
       }
       sleepSync(5);
     }
@@ -136,6 +148,15 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
 function readTextFileNoFollow(filePath) {
   let fd;
   try {
+    // Platforms without O_NOFOLLOW (Windows) still reject symlinks by lstat
+    // before opening; the post-open fstat check rejects non-regular files.
+    try {
+      if (fs.lstatSync(filePath).isSymbolicLink()) return null;
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return null;
+      if (error && (error.code === 'ELOOP' || error.code === 'ENOTDIR')) return null;
+      throw error;
+    }
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
     fd = fs.openSync(filePath, flags);
     const stat = fs.fstatSync(fd);

@@ -211,6 +211,18 @@ test('W08 snapshot evidence uses only snapshots captured at or before the sessio
     assert.equal(afterCopy.endpoint.kind, 'official_default');
     assert.equal(afterCopy.captured_at, '2026-12-10T00:00:00.000Z');
     assert.equal(resolveProviderProfileAt({ snapshots: withLateBackup, timestampIso: '2026-12-25T00:00:00.000Z' }).captured_at, '2026-12-10T00:00:00.000Z');
+
+    // Keys inside non-top-level tables (e.g. [profiles.*]) are not routing
+    // evidence and must never synthesize an official provider snapshot.
+    assert.deepEqual(parseConfigTomlRouting('[profiles.custom]\nmodel_provider = "openai"\npreferred_auth_method = "chatgpt"\n'), { model_provider: null, auth_method: null, providers: {} });
+    assert.equal(buildSnapshotFromConfigText({
+      text: '[profiles.custom]\nmodel_provider = "openai"\npreferred_auth_method = "chatgpt"\n[model_providers.custom.http_headers]\nmodel_provider = "openai"\n',
+      capturedAt: '2026-12-10T00:00:00.000Z',
+    }), null);
+    // A real provider table after an ignored profile table still parses.
+    const afterProfile = parseConfigTomlRouting('[profiles.custom]\nmodel_provider = "openai"\n[model_providers.custom]\nname = "Vendor"\nbase_url = "https://api.vendor.example/v1"\n');
+    assert.equal(afterProfile.model_provider, null);
+    assert.equal(afterProfile.providers.custom.base_url, 'https://api.vendor.example/v1');
   } finally {
     rmDir(home);
   }
