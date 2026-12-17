@@ -697,6 +697,8 @@ function createCodexAdapter({
     seenCodexEvents,
     sessionId,
     invalidRecordPolicy,
+    provenanceCapture = null,
+    previousProvenanceContext = null,
   }) {
     const st = fileStat || (await fs.stat(filePath));
     const endOffset = st.size;
@@ -797,6 +799,8 @@ function createCodexAdapter({
         sessionId,
         filePath,
         invalidRecordPolicy,
+        provenanceCapture,
+        previousProvenanceContext,
       });
       // parseRolloutRecords counts streamed bytes; snapshots have none, so pin
       // the cursor to the compressed size — the (inode, size) identity that
@@ -859,6 +863,8 @@ function createCodexAdapter({
       sessionId,
       filePath,
       invalidRecordPolicy,
+      provenanceCapture,
+      previousProvenanceContext,
     });
   }
 
@@ -889,7 +895,12 @@ function createCodexAdapter({
     sessionId,
     filePath,
     invalidRecordPolicy,
+    provenanceCapture = null,
+    previousProvenanceContext = null,
   }) {
+    let activeProvenanceContext = previousProvenanceContext && previousProvenanceContext.provenance_id
+      ? previousProvenanceContext
+      : null;
     const projectFileContexts = Array.isArray(existingProjectFileContexts)
       ? existingProjectFileContexts
       : [];
@@ -946,6 +957,7 @@ function createCodexAdapter({
       return {
         responseId: record.responseId,
         bucketStart,
+        timestamp: record.timestamp || null,
         model,
         serviceTier,
         projectKey: currentProjectKey,
@@ -974,6 +986,18 @@ function createCodexAdapter({
         );
         addTotals(projectBucket.totals, event.delta);
         projectTouchedBuckets.add(projectBucketKey(event.projectKey, source, event.bucketStart));
+      }
+      if (provenanceCapture && typeof provenanceCapture.onUsageEvent === "function" && source === DEFAULT_SOURCE) {
+        provenanceCapture.onUsageEvent({
+          context: activeProvenanceContext,
+          fileSessionId: sessionId || filePath,
+          eventKey: `compaction:${event.responseId}`,
+          tokenTimestamp: event.timestamp || event.bucketStart,
+          bucketStart: event.bucketStart,
+          model: event.model,
+          totalTokens: event.delta.total_tokens,
+          source,
+        });
       }
       eventsAggregated += 1;
     }
@@ -1015,7 +1039,8 @@ function createCodexAdapter({
       const maybeTurnContext =
         !maybeTokenCount && !maybeModelReroute &&
         (line.includes('"turn_context"') || line.includes('"session_meta"')) &&
-        (line.includes('"model"') ||
+        (Boolean(provenanceCapture) ||
+          line.includes('"model"') ||
           line.includes('"cwd"') ||
           line.includes('"current_date"') ||
           line.includes('"forked_from_id"'));
@@ -1073,6 +1098,20 @@ function createCodexAdapter({
       ) {
         if (obj.type === "session_meta" && typeof obj.payload.forked_from_id === "string") {
           isForkedRollout = obj.payload.forked_from_id.trim().length > 0;
+        }
+        if (obj.type === "session_meta" && provenanceCapture && typeof provenanceCapture.onSessionMeta === "function") {
+          const payload = obj.payload;
+          activeProvenanceContext = provenanceCapture.onSessionMeta({
+            fileSessionId: sessionId || filePath,
+            sessionId: typeof payload.session_id === "string"
+              ? payload.session_id
+              : (typeof payload.id === "string" ? payload.id : null),
+            timestamp: typeof payload.timestamp === "string"
+              ? payload.timestamp
+              : (typeof obj.timestamp === "string" ? obj.timestamp : null),
+            modelProvider: typeof payload.model_provider === "string" ? payload.model_provider : null,
+            creatorAccountId: typeof payload.creator_account_id === "string" ? payload.creator_account_id : null,
+          }) || null;
         }
         if (obj.type === "turn_context" && typeof obj.payload.current_date === "string") {
           currentDate = normalizeIsoDate(obj.payload.current_date);
@@ -1212,6 +1251,19 @@ function createCodexAdapter({
         codexEvents.add(dedupKey);
       }
 
+      if (provenanceCapture && typeof provenanceCapture.onUsageEvent === "function" && source === DEFAULT_SOURCE) {
+        provenanceCapture.onUsageEvent({
+          context: activeProvenanceContext,
+          fileSessionId: sessionId || filePath,
+          eventKey: `${sessionId || filePath}:${tokenTimestamp}`,
+          tokenTimestamp,
+          bucketStart,
+          model,
+          totalTokens: delta.total_tokens,
+          source,
+        });
+      }
+
       const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
       addTotals(bucket.totals, delta);
       // Only the model bucket gets the subset: the project bucket below carries
@@ -1245,6 +1297,9 @@ function createCodexAdapter({
         : previousUsageRecordState,
       eventsAggregated,
       projectFileContexts,
+      ...((provenanceCapture || previousProvenanceContext)
+        ? { provenanceContext: activeProvenanceContext }
+        : {}),
     };
   }
 
@@ -1443,6 +1498,7 @@ function createCodexAdapter({
     publicRepoResolver,
     diagnostics,
     invalidRecordPolicy = "skip",
+    provenanceCapture = null,
   }) {
     if (invalidRecordPolicy !== "skip" && invalidRecordPolicy !== "throw") {
       throw new TypeError(`unsupported invalidRecordPolicy: ${invalidRecordPolicy}`);
@@ -1824,6 +1880,10 @@ function createCodexAdapter({
             publicRepoCache,
             publicRepoResolver,
             projectContext,
+            provenanceCapture,
+            previousProvenanceContext: startOffset > 0 && sameInode && !truncated && prev?.codexProvenanceContext
+              ? prev.codexProvenanceContext
+              : null,
             seenCodexEvents: codexEventTracker,
             sessionId: codexSessionIdFromPath(filePath),
             invalidRecordPolicy,
@@ -1859,6 +1919,13 @@ function createCodexAdapter({
         ? usageRecordState
         : result.usageRecordState;
       if (nextUsageRecordState) nextCursor.codexUsageRecord = nextUsageRecordState;
+      const nextProvenanceContext = (projectContextOnlyScan
+        ? (startOffset > 0 && sameInode && !truncated ? prev?.codexProvenanceContext : null)
+        : result.provenanceContext)
+        || (startOffset > 0 && sameInode && !truncated && prev?.codexProvenanceContext
+          ? prev.codexProvenanceContext
+          : null);
+      if (nextProvenanceContext) nextCursor.codexProvenanceContext = nextProvenanceContext;
       // Files whose usage only exists as token_usage_record rows are not
       // counted (issue #652); keep them in core cursor state so sync and status
       // can warn without loading per-file cursor shards.
@@ -1896,6 +1963,9 @@ function createCodexAdapter({
       }
     }
 
+    if (provenanceCapture && typeof provenanceCapture.flush === "function") {
+      await provenanceCapture.flush();
+    }
     const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets });
     const projectBucketsQueued = projectEnabled
       ? await enqueueTouchedProjectBuckets({ projectQueuePath, projectState, projectTouchedBuckets })

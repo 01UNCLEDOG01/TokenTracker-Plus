@@ -222,11 +222,15 @@ async function cmdServe(argv, options = {}) {
   try {
     const { OfficialAccountSyncService } = require("../lib/official-account/sync-service");
     const { createLocalLedgerFusionRowsProvider } = require("../lib/official-account/fusion-input");
+    const officialAccountDataDir = path.join(trackerDir, "official-account");
     officialAccountService = new OfficialAccountSyncService({
-      dataDir: path.join(trackerDir, "official-account"),
-      // Read-only fusion preview input: the local hourly ledger is provided by
-      // the server entry; the official-account module never opens it by itself.
-      localFusionRowsProvider: createLocalLedgerFusionRowsProvider(queuePath),
+      dataDir: officialAccountDataDir,
+      // Read-only fusion preview input: the local hourly ledger and the
+      // collector-written immutable provenance stores share the tracker data
+      // directory; the official-account module never discovers ledgers itself.
+      localFusionRowsProvider: createLocalLedgerFusionRowsProvider(queuePath, {
+        provenanceDir: officialAccountDataDir,
+      }),
     });
   } catch (e) {
     process.stdout.write(`Official account service unavailable: ${e?.message || e}\n`);

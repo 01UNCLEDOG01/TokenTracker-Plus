@@ -388,6 +388,62 @@ describe("OfficialAccountActivityCard", () => {
     expect(within(block).getByText(copy("official_account.fusion.independent_hint"))).toBeInTheDocument();
   });
 
+  it("renders a safety-blocked hold state with its blocking reason instead of a fabricated range", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v2",
+          status: "hold_workspace_unpartitioned",
+          official_included: false,
+          exact_total_tokens: null,
+          lower_bound_tokens: null,
+          upper_bound_tokens: null,
+          reasons: ["local_rows_not_partitioned_by_workspace"],
+          mode: "preview_read_only",
+          local_source: "withheld_unpartitioned_workspaces",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.status.hold"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.hold_hint"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.unverified_overlap"))).toBeInTheDocument();
+    expect(within(block).queryByText(copy("official_account.fusion.range_hint"))).not.toBeInTheDocument();
+  });
+
+  it("renders coverage, missing-day, stale, inconsistency and preview-failure block reasons", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v2",
+          status: "independent_only",
+          official_included: false,
+          exact_total_tokens: null,
+          reasons: [
+            "official_history_window_coverage_not_guaranteed",
+            "official_missing_days_within_window",
+            "official_snapshot_stale",
+            "local_first_party_bound_exceeds_official_total",
+            "fusion_preview_failed",
+            "official_workspace_identity_missing",
+          ],
+          mode: "preview_read_only",
+          local_source: "error",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.reason.coverage"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.missing_days"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.stale"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.inconsistent"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.official_data_invalid"))).toBeInTheDocument();
+  });
+
   it("shows exact fused total only when the engine reports exact status", async () => {
     const payload = makePayload({
       payload: {

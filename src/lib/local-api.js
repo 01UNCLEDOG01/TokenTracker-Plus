@@ -60,6 +60,17 @@ const {
 const { handleMachineId, handleProviderStatus } = require("./local-api/routes");
 const { handleLocalLeaderboard } = require("./local-api/leaderboard");
 const { handleDaily, handleHourly, handleMonthly } = require("./local-api/trends");
+const { buildLocalStatisticsDataContract } = require("./official-account/data-contract");
+
+// Opt-in additive contract for existing stats endpoints. Default responses stay
+// byte-for-byte compatible with the frozen E3-D behavioral parity baseline;
+// callers that need the unified contract request `?include_data_contract=1`.
+function withOptionalStatisticsContract(url, payload, includeContract) {
+  if (includeContract === true || url.searchParams.get("include_data_contract") === "1") {
+    payload.data_contract = buildLocalStatisticsDataContract();
+  }
+  return payload;
+}
 const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
 const { handleSessionInsights } = require("./local-api/sessions");
 const { handleSkillQuery } = require("./local-api/skills");
@@ -4989,7 +5000,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const l7fromStr = shiftDay(todayStr, -6);
       const l30fromStr = shiftDay(todayStr, -29);
 
-      json(res, {
+      json(res, withOptionalStatisticsContract(url, {
         from, to, days: daily.length, scope, excluded_sources: excludedSources,
         totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
         ...(undated.total_tokens > 0 ? { undated: { ...undated, total_cost_usd: undated.total_cost_usd.toFixed(6) } } : {}),
@@ -4997,7 +5008,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           last_7d: { from: l7fromStr, to: todayStr, active_days: l7.length, totals: l7t },
           last_30d: { from: l30fromStr, to: todayStr, active_days: l30.length, totals: l30t, avg_per_active_day: l30.length > 0 ? Math.round(l30t.billable_total_tokens / l30.length) : 0 },
         },
-      });
+      }));
       return true;
     }
 
@@ -5296,7 +5307,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         }
       }
 
-      json(res, { 
+      json(res, withOptionalStatisticsContract(url, { 
         from, 
         to, 
         scope, 
@@ -5305,8 +5316,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         active_days: cells.filter((c) => c.billable_total_tokens > 0).length, 
         streak_days: 0, 
         weeks: weeksArr,
-        total_cost_usd: totalCostUsd
-      });
+        total_cost_usd: totalCostUsd,
+      }));
       return true;
     }
 
@@ -5334,7 +5345,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         if (error === PRICING_REVISION_CHANGED) return handleLocalApi(req, res, url);
         throw error;
       }
-      json(res, {
+      json(res, withOptionalStatisticsContract(url, {
         from, to, days: 0, scope, excluded_sources: excludedSources, sources: result.sources, trae_estimate_applied: true,
         // Model totals carry conversation_count (this aggregate always has) —
         // the marker lets the dashboard's localStorage cache gate trust the
@@ -5342,7 +5353,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // pre-2026-12-13 stale entry (whose counts were zeroed server-side).
         model_conversations: true,
         pricing: { model: "per-model", pricing_mode: "per_token_type", source: "litellm", effective_from: new Date().toISOString().slice(0, 10) },
-      });
+      }));
       return true;
     }
 

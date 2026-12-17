@@ -11,6 +11,7 @@ const { runWithRetry, computeBackoff } = require('./retry');
 const provenance = require('./provenance');
 const fusion = require('./fusion');
 const provenanceStore = require('./provenance-store');
+const provenanceUsage = require('./provenance-usage');
 const fusionInput = require('./fusion-input');
 const dataContract = require('./data-contract');
 
@@ -31,6 +32,7 @@ module.exports = {
   provenance,
   fusion,
   provenanceStore,
+  provenanceUsage,
   fusionInput,
   dataContract
 };

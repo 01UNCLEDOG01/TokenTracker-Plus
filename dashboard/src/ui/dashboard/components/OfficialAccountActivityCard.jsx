@@ -380,7 +380,7 @@ export function OfficialAccountActivityCard({ className = "" }) {
     : null;
   const fusion = payload?.fusion || null;
   const fusionStatus = fusion?.status || null;
-  const fusionIsExact = fusionStatus === "exact" && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
+  const fusionIsExact = fusionStatus === "exact" && fusion?.official_included === true && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
   const fusionIsRange =
     !fusionIsExact &&
     fusion?.official_included === true &&
@@ -390,22 +390,60 @@ export function OfficialAccountActivityCard({ className = "" }) {
     fusion?.upper_bound_tokens !== undefined;
   const fusionReasons = Array.isArray(fusion?.reasons) ? fusion.reasons : [];
   const fusionReasonKeys = [];
-  if (fusionReasons.some((r) => typeof r === "string" && r.startsWith("local_rows_with_unverified_overlap"))) {
-    fusionReasonKeys.push("official_account.fusion.reason.unverified_overlap");
+  const pushReasonKey = (key) => {
+    if (!fusionReasonKeys.includes(key)) fusionReasonKeys.push(key);
+  };
+  if (fusionReasons.some((r) => typeof r === "string" && (
+    r.startsWith("local_rows_with_unverified_overlap")
+    || r.startsWith("local_first_party_bound_exceeds_official")
+    || r.startsWith("local_rows_not_partitioned_by_workspace")
+    || r.startsWith("local_rows_for_workspace_missing")
+  ))) {
+    pushReasonKey(fusionReasons.some((r) => typeof r === "string" && r.startsWith("local_first_party_bound_exceeds_official"))
+      ? "official_account.fusion.reason.inconsistent"
+      : "official_account.fusion.reason.unverified_overlap");
   }
   if (fusionReasons.includes("official_revision_pending_confirmation")) {
-    fusionReasonKeys.push("official_account.fusion.reason.revision_pending");
+    pushReasonKey("official_account.fusion.reason.revision_pending");
   }
-  if (current?.official_timezone_status !== "verified") {
-    fusionReasonKeys.push("official_account.fusion.reason.timezone");
+  if (fusionReasons.some((r) => typeof r === "string" && (
+    r.includes("timezone") || r.includes("date_alignment")
+  )) || (fusion && current?.official_timezone_status !== "verified")) {
+    pushReasonKey("official_account.fusion.reason.timezone");
   }
+  if (fusionReasons.includes("official_history_window_coverage_not_guaranteed")) {
+    pushReasonKey("official_account.fusion.reason.coverage");
+  }
+  if (fusionReasons.includes("official_missing_days_within_window")) {
+    pushReasonKey("official_account.fusion.reason.missing_days");
+  }
+  if (fusionReasons.includes("official_snapshot_stale")) {
+    pushReasonKey("official_account.fusion.reason.stale");
+  }
+  if (fusionReasons.includes("fusion_preview_failed")) {
+    pushReasonKey("official_account.fusion.reason.official_data_invalid");
+  }
+  if (fusionReasons.some((r) => typeof r === "string" && (
+    r.endsWith("_metadata_missing")
+    || r.endsWith("_missing")
+    || r.includes("lifetime_mismatch")
+    || r.includes("trust_state_not_verified")
+  ))) {
+    pushReasonKey("official_account.fusion.reason.official_data_invalid");
+  }
+  if (fusion && !fusionIsExact && fusionReasons.length === 0) {
+    pushReasonKey("official_account.fusion.reason.unverified_overlap");
+  }
+  const fusionIsHold = typeof fusionStatus === "string" && fusionStatus.startsWith("hold_");
   const fusionHeadlineKind = fusionIsExact ? "exact" : fusionIsRange ? "range" : "hint";
   const fusionStatusLabelKey = fusionIsExact
     ? "official_account.fusion.status.exact"
     : fusionIsRange
       ? "official_account.fusion.status.bounded"
-      : "official_account.fusion.status.independent";
-  const fusionStatusVariant = fusionIsExact ? "success" : fusionIsRange ? "info" : "secondary";
+      : fusionIsHold
+        ? "official_account.fusion.status.hold"
+        : "official_account.fusion.status.independent";
+  const fusionStatusVariant = fusionIsExact ? "success" : fusionIsRange ? "info" : fusionIsHold ? "warning" : "secondary";
   const fusionHeadlineText = fusionIsExact
     ? copy("official_account.fusion.exact_value", {
         tokens: formatTokenValue(fusion.exact_total_tokens, "observed"),
@@ -608,7 +646,7 @@ export function OfficialAccountActivityCard({ className = "" }) {
                   {fusionHeadlineText}
                 </div>
               ) : (
-                <div className="mt-1">{copy("official_account.fusion.independent_hint")}</div>
+                <div className="mt-1">{copy(fusionIsHold ? "official_account.fusion.hold_hint" : "official_account.fusion.independent_hint")}</div>
               )}
               {fusionIsRange ? (
                 <>

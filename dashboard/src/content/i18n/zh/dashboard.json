@@ -1115,5 +1115,12 @@
   "official_account.error.schema_mismatch": "官方协议响应结构不匹配",
   "official_account.error.account_context_changed": "读取期间账户身份发生变化，已丢弃本次结果",
   "official_account.error.disabled": "官方账户活动未启用",
-  "official_account.error.unknown": "未知错误"
+  "official_account.error.unknown": "未知错误",
+  "official_account.fusion.status.hold": "融合受阻（暂不合并）",
+  "official_account.fusion.hold_hint": "官方与本地账本未通过一致性、分区或边界安全检查，已停止输出合并区间，避免多算或错算；两侧账本仅分别独立展示。",
+  "official_account.fusion.reason.coverage": "官方历史窗口覆盖未被保证，本地已覆盖候选可能不在官方累计内，暂不输出精确值。",
+  "official_account.fusion.reason.missing_days": "官方窗口内存在缺失日桶，无法确认逐日覆盖率，暂不输出精确值。",
+  "official_account.fusion.reason.stale": "官方快照已过期，数据可能已修订，暂不输出精确值。",
+  "official_account.fusion.reason.inconsistent": "本地已绑定的首方用量超过官方对应总量，或工作空间分区存在冲突，已阻断融合。",
+  "official_account.fusion.reason.official_data_invalid": "官方账本缺少必要的身份、窗口或覆盖元数据，或累计值与日桶之和不一致，暂不具备融合条件。"
 }

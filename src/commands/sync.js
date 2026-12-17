@@ -709,6 +709,27 @@ async function cmdSync(argv, context = {}) {
       if (autoSourceScope) return sources.includes(autoSourceScope);
       return true;
     };
+    // W08: capture immutable routing/usage provenance for every Codex session
+    // parsed this run (including historical rebuild migrations). Created before
+    // the repair migrations below so rebuilds populate the same separate
+    // provenance stores without touching the queue ledger.
+    let codexProvenanceCapture = null;
+    if (sourceAllowed("codex")) {
+      try {
+        const { createCodexProvenanceCapture, readLatestOfficialAccountAlias } = require("../lib/codex-provenance-capture");
+        const officialAccountDataDir = path.join(trackerDir, "official-account");
+        codexProvenanceCapture = createCodexProvenanceCapture({
+          dataDir: officialAccountDataDir,
+          codexHome: codexNativeValue,
+          codexHomes: codexCursorRoots,
+          officialAccountAlias: readLatestOfficialAccountAlias(officialAccountDataDir),
+        });
+      } catch (err) {
+        if (syncDiagnostics) {
+          syncDiagnostics.provenance_capture_error = String(err?.code || err?.message || err);
+        }
+      }
+    }
     // Desktop refreshes are deliberately lightweight, but that also means a
     // migration wired only to full sync would never repair an existing native
     // install. Escalate exactly the first eligible background run: fresh
@@ -881,6 +902,7 @@ async function cmdSync(argv, context = {}) {
         projectQueuePath,
         projectQueueStatePath,
         rolloutFiles,
+        provenanceCapture: codexProvenanceCapture,
       });
       const codexForkRepairRan = await repairCodexForkReplayInflation({
         cursors,
@@ -890,6 +912,7 @@ async function cmdSync(argv, context = {}) {
         projectQueueStatePath,
         rolloutFiles,
         legacyRepairRan: codexRescanRepairRan,
+        provenanceCapture: codexProvenanceCapture,
       });
       await repairCodexInterleavedUsageInflation({
         cursors,
@@ -899,6 +922,7 @@ async function cmdSync(argv, context = {}) {
         projectQueueStatePath,
         rolloutFiles,
         legacyRepairRan: codexRescanRepairRan || codexForkRepairRan,
+        provenanceCapture: codexProvenanceCapture,
       });
       await repairDroidDuplicateSessionInflation({ cursors, queuePath, queueStatePath });
       await repairMimoClaudeMislabel({
@@ -1028,6 +1052,7 @@ async function cmdSync(argv, context = {}) {
       queuePath,
       projectQueuePath,
       diagnostics: syncDiagnostics,
+      provenanceCapture: codexProvenanceCapture,
       onProgress: (p) => {
         if (!progress?.enabled) return;
         const pct = p.total > 0 ? p.index / p.total : 1;
@@ -6392,6 +6417,7 @@ async function repairCodexRescanInflation({
   // shipped since the last run is applied to the rebuilt history.
   migrationKey = CODEX_RESCAN_DEDUP_REPAIR_KEY,
   uploadNote = "reset_after_codex_rescan_dedup_2026_06",
+  provenanceCapture = null,
 }) {
   if (!cursors || typeof cursors !== "object") return false;
   const migrations = (cursors.migrations ||= {});
@@ -6472,6 +6498,7 @@ async function repairCodexRescanInflation({
       queuePath: tmpQueue,
       projectQueuePath: tmpProjectQueue,
       invalidRecordPolicy: "throw",
+      provenanceCapture,
     });
     let queueRows = [];
     try {
@@ -6788,6 +6815,7 @@ async function repairCodexForkReplayInflation({
   // rebuild already used the fork-aware parser, so the history is clean and a
   // second rebuild would be pure waste.
   legacyRepairRan = false,
+  provenanceCapture = null,
 }) {
   if (!cursors || typeof cursors !== "object") return false;
   const migrations = (cursors.migrations ||= {});
@@ -6864,6 +6892,7 @@ async function repairCodexForkReplayInflation({
     rolloutFiles,
     migrationKey: CODEX_FORK_REPLAY_REPAIR_KEY,
     uploadNote: "reset_after_codex_fork_replay_2026_07",
+    provenanceCapture,
   });
 }
 
@@ -6884,6 +6913,7 @@ async function repairCodexInterleavedUsageInflation({
   // parser earlier in this sync, so a second full rebuild is unnecessary.
   legacyRepairRan = false,
   maxLineageScanBytes = Infinity,
+  provenanceCapture = null,
 }) {
   if (!cursors || typeof cursors !== "object") return false;
   const migrations = (cursors.migrations ||= {});
@@ -6930,6 +6960,7 @@ async function repairCodexInterleavedUsageInflation({
     expectedCodexFileSnapshots: scan.fileSnapshots,
     migrationKey: CODEX_USAGE_LINEAGE_REPAIR_KEY,
     uploadNote: "reset_after_codex_usage_lineage_2026_07_v2",
+    provenanceCapture,
   });
 }
 

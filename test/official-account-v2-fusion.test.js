@@ -19,14 +19,19 @@ function makeOfficial(overrides = {}) {
   return {
     workspace_scope_key: 'scope_synthetic_v2',
     account_alias: 'aaaaaaaaaaaa',
+    identity_stability: 'verified',
+    merge_blocked_reason: null,
     trust_state: 'verified_official',
-    timezone_status: 'unknown',
-    date_alignment: 'unverified',
+    timezone_status: 'utc_verified',
+    date_alignment: 'verified',
     lifetime_tokens: overrides.lifetime_tokens !== undefined ? overrides.lifetime_tokens : sum.toString(),
     window_start: daily[0].date,
     window_end: daily[daily.length - 1].date,
     daily,
     revision: { pending_confirmation: false },
+    history_window_guaranteed: true,
+    missing_days_within_window: 0,
+    stale: false,
     ...overrides
   };
 }
@@ -79,7 +84,7 @@ test('local first-party bound exceeding the official total blocks fusion', () =>
 });
 
 test('partial period is refused while official date alignment is unverified', () => {
-  const official = makeOfficial();
+  const official = makeOfficial({ date_alignment: 'unverified', timezone_status: 'unknown' });
   const rows = [
     { date: '2026-12-10', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: 30 }
   ];
@@ -150,13 +155,15 @@ test('pending official revision widens the range and never claims exact', () => 
   assert.ok(result.reasons.includes('official_revision_pending_confirmation'));
 });
 
-test('period outside the official window keeps local data authoritative', () => {
+test('period outside the official window keeps local data independent (never fused exact)', () => {
   const official = makeOfficial();
   const rows = [{ date: '2026-08-01', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 12 }];
   const result = computeFusion({ official, localRows: rows, period: { from: '2026-08-01', to: '2026-08-01' } });
-  assert.equal(result.status, FUSION_STATUS.EXACT);
+  assert.equal(result.status, FUSION_STATUS.INDEPENDENT_ONLY);
   assert.equal(result.official_included, false);
-  assert.equal(result.exact_total_tokens, '12');
+  assert.equal(result.exact_total_tokens, null);
+  assert.equal(result.lower_bound_tokens, '12');
+  assert.equal(result.upper_bound_tokens, '12');
   assert.deepEqual(result.reasons, ['period_outside_official_window']);
 });
 
@@ -171,17 +178,76 @@ test('missing official ledger returns independent local total only', () => {
   assert.equal(result.official_total_tokens, null);
 });
 
-test('multi-workspace results are never summed implicitly', () => {
-  const set = computeFusionSet({
-    officials: [
-      makeOfficial({ workspace_scope_key: 'scope_a' }),
-      makeOfficial({ workspace_scope_key: 'scope_b', daily: [{ date: '2026-12-10', tokens: '20' }] })
-    ],
+test('multi-workspace results are never summed and unpartitioned local rows are never reused', () => {
+  const officials = [
+    makeOfficial({ workspace_scope_key: 'scope_a' }),
+    makeOfficial({ workspace_scope_key: 'scope_b', daily: [{ date: '2026-12-10', tokens: '20' }] })
+  ];
+  const unpartitioned = computeFusionSet({
+    officials,
     localRows: [{ date: '2026-12-10', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 5 }]
   });
-  assert.equal(set.per_workspace.length, 2);
-  assert.equal(set.per_workspace[0].workspace_scope_key, 'scope_a');
-  assert.equal(set.per_workspace[1].result.official_total_tokens, '20');
-  assert.equal(set.combined, null);
-  assert.equal(set.combined_reason, 'cross_workspace_sum_not_provided_by_default');
+  assert.equal(unpartitioned.per_workspace.length, 2);
+  for (const item of unpartitioned.per_workspace) {
+    assert.equal(item.result.status, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED);
+    assert.equal(item.result.local_total_tokens, null);
+    assert.ok(item.result.reasons.includes('local_rows_not_partitioned_by_workspace'));
+  }
+  assert.equal(unpartitioned.combined, null);
+  assert.equal(unpartitioned.combined_reason, 'cross_workspace_sum_not_provided_by_default');
+
+  const partitioned = computeFusionSet({
+    officials,
+    localRows: [{ date: '2026-12-10', component: LOCAL_COMPONENTS.UNKNOWN, tokens: 999 }],
+    localRowsByWorkspace: new Map([
+      ['scope_a', [{ date: '2026-12-10', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: 5 }]],
+      ['scope_b', [{ date: '2026-12-10', component: LOCAL_COMPONENTS.UNKNOWN, tokens: 7 }]]
+    ])
+  });
+  assert.equal(partitioned.per_workspace[0].result.status, FUSION_STATUS.EXACT);
+  assert.equal(partitioned.per_workspace[0].result.local_total_tokens, '5');
+  assert.equal(partitioned.per_workspace[0].result.exact_total_tokens, '105');
+  assert.equal(partitioned.per_workspace[1].result.status, FUSION_STATUS.BOUNDED);
+  assert.equal(partitioned.per_workspace[1].result.local_total_tokens, '7');
+  assert.equal(partitioned.per_workspace[1].result.lower_bound_tokens, '20');
+  assert.equal(partitioned.per_workspace[1].result.upper_bound_tokens, '27');
+});
+
+test('W07 fail-closed: missing coverage metadata or timezone prevents exact/range optimistic defaults', () => {
+  const rows = [{ date: '2026-12-10', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: '40' }];
+  const missingGuarantee = makeOfficial();
+  delete missingGuarantee.history_window_guaranteed;
+  const r1 = computeFusion({ official: missingGuarantee, localRows: rows });
+  assert.equal(r1.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.ok(r1.reasons.includes('official_history_window_guarantee_metadata_missing'));
+
+  const missingDays = makeOfficial();
+  delete missingDays.missing_days_within_window;
+  const r2 = computeFusion({ official: missingDays, localRows: rows });
+  assert.equal(r2.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.ok(r2.reasons.includes('official_missing_days_metadata_missing'));
+
+  const unknownTz = makeOfficial({ timezone_status: 'unknown', date_alignment: 'unverified' });
+  const r3 = computeFusion({ official: unknownTz, localRows: rows });
+  assert.equal(r3.status, FUSION_STATUS.BOUNDED);
+  assert.equal(r3.exact_total_tokens, null);
+  assert.ok(r3.reasons.includes('official_timezone_unverified_exact_withheld'));
+
+  const missingWorkspace = makeOfficial({ workspace_scope_key: null });
+  const r4 = computeFusion({ official: missingWorkspace, localRows: rows });
+  assert.equal(r4.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.ok(r4.reasons.includes('official_workspace_identity_missing'));
+
+  // One-day boundary band around the window belongs to the range when timezone
+  // is unverified; a row two days before the window is safely local-authoritative.
+  const boundary = computeFusion({
+    official: unknownTz,
+    localRows: [
+      { date: '2026-12-09', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: '9' },
+      { date: '2026-12-08', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: '8' }
+    ]
+  });
+  // 12-09 touches the one-day boundary band: upper includes it; 12-08 is outside.
+  assert.equal(boundary.lower_bound_tokens, '108');
+  assert.equal(boundary.upper_bound_tokens, '117');
 });

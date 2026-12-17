@@ -8,8 +8,8 @@ const { discoverCodexBinary } = require('./binary-discovery');
 const { ERROR_CATEGORIES, OfficialAccountError, categoryOf, sanitizeErrorDetailCode } = require('./errors');
 const { PROTOCOL_VERSION } = require('./whitelist');
 const { writeJsonAtomicSync } = require('../atomic-json');
-const { computeFusionPreview } = require('./fusion-input');
-const { FUSION_ALGORITHM_VERSION } = require('./fusion');
+const { computeFusionPreview, buildOfficialFusionInput } = require('./fusion-input');
+const { FUSION_ALGORITHM_VERSION, computeFusionSet } = require('./fusion');
 const { buildFusionDataContract } = require('./data-contract');
 
 const DASHBOARD_SCHEMA_VERSION = 'official-account-dashboard/v1';
@@ -541,21 +541,27 @@ class OfficialAccountSyncService {
         pending_confirmation: Boolean(pendingRevision),
         ordering_certainty: head.ordering_certainty || 'server_order_unknown',
         cross_device_consistency: head.cross_device_consistency || 'not_guaranteed_without_server_order',
-        history_window_guaranteed: false
+        history_window_guaranteed: Boolean(coverage && coverage.historyWindowGuaranteed === true)
       }
     };
   }
 
-  _buildFusionPreview(current, rawView) {
+  _buildFusionPreview(current, rawView, rawViews = null) {
     if (!current) return null;
     const accountAlias = rawView && rawView.snapshot && rawView.snapshot.identity
       ? rawView.snapshot.identity.account_alias || null
       : null;
-    let local = { rows: [], source: 'not_configured' };
+    const rawList = Array.isArray(rawViews) && rawViews.length > 0
+      ? rawViews
+      : (rawView ? [rawView] : []);
+    let local = { rows: [], source: 'not_configured', rowsByWorkspace: null };
     try {
       if (this.localFusionRowsProvider) {
-        const provided = this.localFusionRowsProvider();
-        if (provided && Array.isArray(provided.rows)) {
+        const provided = this.localFusionRowsProvider({
+          officialAccountAlias: accountAlias,
+          workspaceCount: rawList.length
+        });
+        if (provided && (Array.isArray(provided.rows) || provided.rowsByWorkspace)) {
           const signature = provided.signature != null ? String(provided.signature) : null;
           const cacheHit = signature
             && this._fusionCache
@@ -564,7 +570,11 @@ class OfficialAccountSyncService {
           if (cacheHit) {
             local = this._fusionCache.local;
           } else {
-            local = { rows: provided.rows, source: provided.source || 'local_ledger' };
+            local = {
+              rows: Array.isArray(provided.rows) ? provided.rows : [],
+              rowsByWorkspace: provided.rowsByWorkspace || null,
+              source: provided.source || 'local_ledger'
+            };
             if (signature) {
               this._fusionCache = { key: signature, provider: this.localFusionRowsProvider, local };
             }
@@ -572,14 +582,60 @@ class OfficialAccountSyncService {
         }
       }
     } catch (_) {
-      local = { rows: [], source: 'error' };
+      local = { rows: [], source: 'error', rowsByWorkspace: null };
+    }
+    const unavailableLocalSources = new Set(['error', 'missing', 'not_configured']);
+    if (!this.localFusionRowsProvider || unavailableLocalSources.has(local.source)) {
+      // Fail-closed: an unreadable/missing/not-configured local ledger is NOT
+      // evidence of zero local usage. Never let official data look exact or
+      // produce bounds against an empty placeholder ledger.
+      return {
+        algorithm_version: FUSION_ALGORITHM_VERSION,
+        status: 'independent_only',
+        official_included: false,
+        exact_total_tokens: null,
+        lower_bound_tokens: null,
+        upper_bound_tokens: null,
+        local_total_tokens: null,
+        unreconciled_tokens: null,
+        reasons: ['local_ledger_unavailable'],
+        mode: 'preview_read_only',
+        local_source: local.source,
+        contract: buildFusionDataContract(null)
+      };
     }
     try {
-      const result = computeFusionPreview({ currentView: current, accountAlias, localRows: local.rows });
+      let result;
+      let localSource = local.source;
+      if (rawList.length > 1) {
+        // Multiple official workspaces exist. The same unpartitioned local rows
+        // must never be attributed to more than one official workspace; only
+        // an explicit per-workspace partition (or the safe withheld result) is
+        // accepted here.
+        const officials = rawList.map((view) => buildOfficialFusionInput(this._buildView(view), {
+          accountAlias: view && view.snapshot && view.snapshot.identity
+            ? view.snapshot.identity.account_alias || null
+            : null
+        }));
+        const partitioned = local.rowsByWorkspace && typeof local.rowsByWorkspace === 'object'
+          ? local.rowsByWorkspace
+          : null;
+        const set = computeFusionSet({
+          officials,
+          localRows: local.rows,
+          localRowsByWorkspace: partitioned
+        });
+        const picked = set.per_workspace.find((entry) => entry.workspace_scope_key === current.workspace_scope_key)
+          || set.per_workspace[0];
+        result = picked ? picked.result : null;
+        if (!partitioned) localSource = 'withheld_unpartitioned_workspaces';
+      } else {
+        result = computeFusionPreview({ currentView: current, accountAlias, localRows: local.rows });
+      }
       return {
         ...result,
         mode: 'preview_read_only',
-        local_source: local.source,
+        local_source: localSource,
         contract: buildFusionDataContract(result)
       };
     } catch (_) {
@@ -614,7 +670,7 @@ class OfficialAccountSyncService {
     const currentRaw = current
       ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
       : null;
-    const fusion = this._buildFusionPreview(current, currentRaw);
+    const fusion = this._buildFusionPreview(current, currentRaw, rawViews);
     const prefs = this._loadPreferences();
 
     return {

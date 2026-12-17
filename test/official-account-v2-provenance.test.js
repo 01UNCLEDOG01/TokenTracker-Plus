@@ -145,12 +145,12 @@ test('classifySessionProvenance never promotes a model name to provider evidence
   assert.equal(unknown.provenance_class, PROVENANCE_CLASSES.UNKNOWN);
 });
 
-test('sanitizeProviderProfile strips credentials and keeps routing fields only', () => {
+test('sanitizeProviderProfile strips credentials and raw base_url, keeping only routing descriptors', () => {
   const cleaned = sanitizeProviderProfile({
     providers: {
       custom: {
         name: 'OpenAI',
-        base_url: 'https://openrouter.ai/api/v1',
+        base_url: 'https://user:pass@openrouter.ai/api/v1?token=secret#frag',
         requires_openai_auth: true,
         wire_api: 'responses',
         api_key: 'sk-must-not-be-kept',
@@ -158,7 +158,41 @@ test('sanitizeProviderProfile strips credentials and keeps routing fields only',
       }
     }
   });
-  assert.deepEqual(Object.keys(cleaned.providers.custom).sort(), ['base_url', 'name', 'requires_openai_auth', 'wire_api']);
-  assert.equal(JSON.stringify(cleaned).includes('sk-must-not-be-kept'), false);
-  assert.equal(JSON.stringify(cleaned).includes('secret-token'), false);
+  assert.deepEqual(Object.keys(cleaned.providers.custom).sort(), [
+    'endpoint_host_alias',
+    'endpoint_kind',
+    'endpoint_reason',
+    'has_base_url',
+    'requires_openai_auth'
+  ]);
+  assert.equal(cleaned.providers.custom.endpoint_kind, 'third_party_host');
+  const serialized = JSON.stringify(cleaned);
+  assert.equal(serialized.includes('sk-must-not-be-kept'), false);
+  assert.equal(serialized.includes('secret-token'), false);
+  assert.equal(serialized.includes('"base_url":'), false);
+  assert.equal(serialized.includes('openrouter.ai'), false);
+  assert.equal(serialized.includes('user:pass'), false);
+  assert.equal(serialized.includes('https://'), false);
+});
+
+test('W07 provenance: IPv6 IPv4-mapped loopback addresses classify as loopback', () => {
+  const { isLoopbackHost, parseHost, normalizeHost } = require('../src/lib/official-account/provenance');
+  for (const url of [
+    'http://[::ffff:127.0.0.1]:3425/v1',
+    'http://[::ffff:7f00:1]:3425/v1',
+    'http://[::1]:3425/v1',
+    'http://[0:0:0:0:0:0:0:1]:3425/v1',
+    'http://localhost:3425/v1'
+  ]) {
+    const host = parseHost(url);
+    assert.equal(isLoopbackHost(host), true, url);
+    const ev = resolveEndpointEvidence({
+      modelProvider: 'custom',
+      configSnapshot: { providers: { custom: { base_url: url } } }
+    });
+    assert.equal(ev.kind, ENDPOINT_KINDS.LOOPBACK_UNVERIFIED, url);
+  }
+  assert.equal(normalizeHost('[::ffff:7f00:1]'), '127.0.0.1');
+  assert.equal(normalizeHost('[::ffff:127.0.0.1]'), '127.0.0.1');
+  assert.equal(isLoopbackHost('::ffff:0:7f00:1'), false);
 });
