@@ -1056,23 +1056,23 @@ function createKiroAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
 
     for (let fileIdx = 0; fileIdx < sessionFiles.length; fileIdx++) {
       const filePath = sessionFiles[fileIdx];
-      let stat;
-      try {
-        stat = fssync.statSync(filePath);
-      } catch {
-        continue;
-      }
-
       const prevEntry = fileOffsets[filePath] || {};
       const prevMtime = Number(prevEntry.mtimeMs) || 0;
       const prevLastIndex = Number.isFinite(Number(prevEntry.lastIndex))
         ? Number(prevEntry.lastIndex)
         : -1;
-      if (prevMtime && stat.mtimeMs <= prevMtime) continue;
 
-      let parsed;
+      // Pair the cursor metadata and JSON even if the writer replaces the path.
+      let stat, parsed;
       try {
-        parsed = JSON.parse(fssync.readFileSync(filePath, "utf8"));
+        const handle = await fs.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+        try {
+          stat = await handle.stat();
+          if (!stat.isFile() || (prevMtime && stat.mtimeMs <= prevMtime)) continue;
+          parsed = JSON.parse(await handle.readFile("utf8"));
+        } finally {
+          await handle.close();
+        }
       } catch {
         continue;
       }
