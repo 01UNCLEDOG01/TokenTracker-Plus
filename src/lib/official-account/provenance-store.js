@@ -22,6 +22,16 @@ const { classifySessionProvenance, resolveEndpointEvidence, sanitizeProviderProf
 
 const SESSION_PROVENANCE_SCHEMA_VERSION = 'official-account-session-provenance/v1';
 
+// Billing entity is a separate concept from account identity and endpoint.
+const BILLING_ENTITY_BY_PROVENANCE = Object.freeze({
+  first_party_openai_bound: 'openai_official_account',
+  first_party_openai_unbound: 'openai_official_account_or_unknown',
+  third_party_provider: 'third_party_provider',
+  localhost_proxy_unverified: 'unknown',
+  other_chatgpt_account: 'other_chatgpt_account',
+  unknown: 'unknown'
+});
+
 function sha256Hex(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -106,6 +116,16 @@ function buildSessionProvenanceRecord({
     // Persist only a short hash of the host; raw endpoint hosts stay out of the store.
     endpoint_host_alias: classification.endpoint_host ? sha256Hex(String(classification.endpoint_host)).slice(0, 12) : null,
     model_provider: classification.model_provider,
+    // Distinct identities: who the account is (account_binding), where the
+    // request actually went (endpoint_kind), who gets billed, which model ran,
+    // and which official workspace it belongs to. The session_meta snapshot
+    // has no model field and no official workspace identity; those stay null /
+    // unbound instead of being guessed from provider config or scope keys.
+    billing_entity: BILLING_ENTITY_BY_PROVENANCE[classification.provenance_class] || 'unknown',
+    model_identity: null,
+    model_identity_basis: 'session_meta_has_no_model_field',
+    workspace_identity: 'unbound',
+    workspace_identity_basis: 'workspace_scope_key_is_not_a_permanent_identity',
     provider_profile_evidence: providerProfileEvidence && providerProfileEvidence.available
       ? {
           captured_at: providerProfileEvidence.captured_at || null,

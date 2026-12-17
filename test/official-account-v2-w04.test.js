@@ -60,6 +60,9 @@ test('W04 provenance: record classifies from the session-time profile snapshot, 
   // the endpoint is third-party so the usage must NOT be treated as official.
   assert.equal(record.endpoint_kind, 'third_party_host');
   assert.equal(record.provenance_class, 'third_party_provider');
+  assert.equal(record.billing_entity, 'third_party_provider');
+  assert.equal(record.model_identity, null);
+  assert.equal(record.workspace_identity, 'unbound');
   assert.equal(record.provider_profile_evidence.captured_at, '2026-11-01T00:00:00Z');
   assert.equal(JSON.stringify(record).includes('367f7b71'), false, 'raw account id must never be stored');
   assert.equal(JSON.stringify(record).includes('agentrouter.org'), false, 'raw endpoint host must not be persisted verbatim');

@@ -241,6 +241,9 @@ test('W05 matrix: fusion-input selects only verified historical provenance per s
     const recNew = buildSessionProvenanceRecord({ session: { session_id: 'sess-new', timestamp: '2026-12-18T01:00:00Z', model_provider: 'openai', creator_account_id: '367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7' }, providerProfileEvidence: newProfile, officialAccountAlias: ALIAS_A });
     assert.equal(recNew.provenance_class, 'first_party_openai_bound');
     assert.equal(recNew.endpoint_kind, 'official_default');
+    assert.equal(recNew.billing_entity, 'openai_official_account');
+    assert.equal(recNew.model_identity, null);
+    assert.equal(recNew.workspace_identity, 'unbound');
     assert.equal(store.get('sess-old').provenance_class, 'third_party_provider');
     const rows = aggregateQueueRowsToFusionRows([
       { source: 'codex', hour_start: '2026-11-05T01:00:00.000Z', total_tokens: 100, provenance_class: 'third_party_provider' },
