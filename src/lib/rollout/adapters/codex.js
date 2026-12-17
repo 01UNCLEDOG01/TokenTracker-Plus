@@ -1103,6 +1103,7 @@ function createCodexAdapter({
           const payload = obj.payload;
           activeProvenanceContext = provenanceCapture.onSessionMeta({
             fileSessionId: sessionId || filePath,
+            filePath,
             sessionId: typeof payload.session_id === "string"
               ? payload.session_id
               : (typeof payload.id === "string" ? payload.id : null),
@@ -1963,8 +1964,47 @@ function createCodexAdapter({
       }
     }
 
+    let provenanceFlush = null;
+    let provenanceFlushHasActivity = false;
     if (provenanceCapture && typeof provenanceCapture.flush === "function") {
-      await provenanceCapture.flush();
+      try {
+        provenanceFlush = await provenanceCapture.flush();
+      } catch (error) {
+        provenanceFlush = {
+          errors: [{ store: "provenance_capture", code: error?.code || "error" }],
+        };
+      }
+      if (provenanceFlush && typeof provenanceFlush === "object") {
+        const flushErrors = Array.isArray(provenanceFlush.errors) ? provenanceFlush.errors : [];
+        const flushSummary = {
+          records_stored: Number(provenanceFlush.records?.stored) || 0,
+          records_duplicates: Number(provenanceFlush.records?.duplicates) || 0,
+          records_conflicts: Number(provenanceFlush.records?.conflicts) || 0,
+          usage_events_stored: Number(provenanceFlush.usage_events?.stored) || 0,
+          usage_events_duplicates: Number(provenanceFlush.usage_events?.duplicates) || 0,
+          usage_events_conflicts: Number(provenanceFlush.usage_events?.conflicts) || 0,
+          pending_records: Number(provenanceFlush.pending?.records) || 0,
+          pending_usage_events: Number(provenanceFlush.pending?.usage_events) || 0,
+          error_count: flushErrors.length,
+          error_codes: flushErrors.slice(0, 8).map((item) => `${item?.store || "unknown"}:${item?.code || "error"}`),
+        };
+        provenanceFlushHasActivity = Boolean(
+          flushSummary.records_stored
+          || flushSummary.records_duplicates
+          || flushSummary.records_conflicts
+          || flushSummary.usage_events_stored
+          || flushSummary.usage_events_duplicates
+          || flushSummary.usage_events_conflicts
+          || flushSummary.pending_records
+          || flushSummary.pending_usage_events
+          || flushSummary.error_count
+        );
+        // Keep no-op sync diagnostics byte-for-byte stable; report only when
+        // provenance work happened or failed.
+        if (syncDiagnostics && provenanceFlushHasActivity) {
+          syncDiagnostics.provenance_flush = flushSummary;
+        }
+      }
     }
     const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets });
     const projectBucketsQueued = projectEnabled
@@ -1989,7 +2029,13 @@ function createCodexAdapter({
       if (!fssync.existsSync(flaggedPath)) delete cursors.codexUsageRecordOnlyFiles[flaggedPath];
     }
 
-    return { filesProcessed, eventsAggregated, bucketsQueued, projectBucketsQueued };
+    return {
+      filesProcessed,
+      eventsAggregated,
+      bucketsQueued,
+      projectBucketsQueued,
+      ...(provenanceFlush && provenanceFlushHasActivity ? { provenanceFlush } : {}),
+    };
   }
 
   return {

@@ -203,7 +203,7 @@ function independentResult(normalizedLocal, official, status, reasons) {
     breakdown: {
       official_account_openai: '0',
       local_counted_in_lower_bound: localTotal.toString(),
-      local_risky_inside_window: '0',
+      local_unverified_overlap_at_risk: '0',
       local_outside_window: '0'
     },
     reasons
@@ -439,7 +439,11 @@ function computeFusion({ official, localRows, period = null } = {}) {
       official_account_openai: officialSum.toString(),
       local_counted_in_lower_bound: (outsideSafeSum + outsideBoundModelled + provenNonOfficialInsideSum + provenNonOfficialBoundarySum).toString(),
       local_first_party_bound_dropped_as_covered: boundDroppedAsCovered.toString(),
-      local_risky_inside_window: riskyForRange.toString(),
+      // Upper-bound band withheld from the lower bound because overlap with the
+      // official window cannot be proven. Includes risky interior rows, both
+      // boundary-band risks (when timezone/date alignment is unverified), and
+      // outside-window first-party bound rows when coverage is not guaranteed.
+      local_unverified_overlap_at_risk: riskyForRange.toString(),
       local_outside_window: outsideSafeSum.toString()
     },
     reasons

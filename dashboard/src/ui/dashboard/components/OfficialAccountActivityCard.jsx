@@ -393,15 +393,31 @@ export function OfficialAccountActivityCard({ className = "" }) {
   const pushReasonKey = (key) => {
     if (!fusionReasonKeys.includes(key)) fusionReasonKeys.push(key);
   };
+  if (fusionReasons.some((r) => typeof r === "string" && r.startsWith("local_rows_with_unverified_overlap"))) {
+    pushReasonKey("official_account.fusion.reason.unverified_overlap");
+  }
   if (fusionReasons.some((r) => typeof r === "string" && (
-    r.startsWith("local_rows_with_unverified_overlap")
-    || r.startsWith("local_first_party_bound_exceeds_official")
-    || r.startsWith("local_rows_not_partitioned_by_workspace")
-    || r.startsWith("local_rows_for_workspace_missing")
+    r.startsWith("local_first_party_bound_exceeds_official")
+    || r === "local_rows_not_partitioned_by_workspace"
+    || r === "local_rows_for_workspace_missing"
   ))) {
-    pushReasonKey(fusionReasons.some((r) => typeof r === "string" && r.startsWith("local_first_party_bound_exceeds_official"))
-      ? "official_account.fusion.reason.inconsistent"
-      : "official_account.fusion.reason.unverified_overlap");
+    pushReasonKey("official_account.fusion.reason.inconsistent");
+  }
+  if (fusionReasons.some((r) => typeof r === "string" && (
+    r === "official_identity_stability_not_verified"
+    || r === "official_identity_merge_blocked"
+    || r === "workspace_or_member_identity_not_proven"
+  ))) {
+    pushReasonKey("official_account.fusion.reason.identity_unverified");
+  }
+  if (fusionReasons.includes("local_ledger_unavailable")) {
+    pushReasonKey("official_account.fusion.reason.local_ledger_unavailable");
+  }
+  if (fusionReasons.includes("period_outside_official_window")) {
+    pushReasonKey("official_account.fusion.reason.outside_official_window");
+  }
+  if (fusionReasons.includes("invalid_period")) {
+    pushReasonKey("official_account.fusion.reason.invalid_period");
   }
   if (fusionReasons.includes("official_revision_pending_confirmation")) {
     pushReasonKey("official_account.fusion.reason.revision_pending");
@@ -420,11 +436,10 @@ export function OfficialAccountActivityCard({ className = "" }) {
   if (fusionReasons.includes("official_snapshot_stale")) {
     pushReasonKey("official_account.fusion.reason.stale");
   }
-  if (fusionReasons.includes("fusion_preview_failed")) {
-    pushReasonKey("official_account.fusion.reason.official_data_invalid");
-  }
   if (fusionReasons.some((r) => typeof r === "string" && (
-    r.endsWith("_metadata_missing")
+    r === "fusion_preview_failed"
+    || r === "official_ledger_unavailable"
+    || r.endsWith("_metadata_missing")
     || r.endsWith("_missing")
     || r.includes("lifetime_mismatch")
     || r.includes("trust_state_not_verified")

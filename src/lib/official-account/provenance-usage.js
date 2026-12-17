@@ -49,11 +49,15 @@ function normalizeSnapshot(raw) {
   const fingerprint = typeof raw.fingerprint === 'string'
     ? raw.fingerprint
     : sha256Hex(canonicalJson(providers)).slice(0, 16);
+  const homeAlias = typeof raw.home_alias === 'string' && raw.home_alias.trim()
+    ? raw.home_alias.trim()
+    : null;
   return {
     schema_version: SNAPSHOT_SCHEMA_VERSION,
     captured_at: capturedAt,
     source: typeof raw.source === 'string' ? raw.source : 'config_snapshot',
     fingerprint,
+    home_alias: homeAlias,
     providers,
   };
 }
@@ -108,17 +112,31 @@ class ProviderProfileSnapshotStore {
 }
 
 function snapshotKey(snapshot) {
-  return `${snapshot.captured_at}|${snapshot.fingerprint}`;
+  // Home-scoped snapshots from different Codex homes (custom scanRoots) must
+  // never collapse into one row even when captured_at/fingerprint coincide.
+  return `${snapshot.home_alias || ''}|${snapshot.captured_at}|${snapshot.fingerprint}`;
 }
 
-function resolveSnapshotEvidenceAt({ snapshots, modelProvider, timestampIso } = {}) {
+function scopeSnapshotsByHome(snapshots, homeAlias) {
+  const list = Array.isArray(snapshots) ? snapshots : [];
+  const scope = typeof homeAlias === 'string' && homeAlias.trim() ? homeAlias.trim() : null;
+  if (!scope) return list;
+  const scoped = list.filter((snapshot) => snapshot && snapshot.home_alias === scope);
+  if (scoped.length > 0) return scoped;
+  // Legacy snapshots written before home scoping existed carry no home_alias.
+  // Use them only when this home has no scoped snapshot at all; never mix in
+  // another home's scoped profile for a session from this home.
+  return list.filter((snapshot) => snapshot && !snapshot.home_alias);
+}
+
+function resolveSnapshotEvidenceAt({ snapshots, modelProvider, timestampIso, homeAlias = null } = {}) {
   const ts = toIsoMs(timestampIso);
   if (ts === null || !Array.isArray(snapshots)) {
     return { captured_at: null, source: null, available: false, fingerprint: null, requires_openai_auth: null, has_base_url: false, endpoint: { kind: ENDPOINT_KINDS.UNKNOWN, host: null, host_alias: null, reason: 'no_session_timestamp' } };
   }
   let selected = null;
   let selectedPrimary = null;
-  for (const snapshot of snapshots) {
+  for (const snapshot of scopeSnapshotsByHome(snapshots, homeAlias)) {
     const snapshotTs = toIsoMs(snapshot && snapshot.captured_at);
     if (snapshotTs === null || snapshotTs > ts) continue;
     // Primary config.toml evidence always outranks backup/copy snapshots:
@@ -358,6 +376,7 @@ module.exports = {
   normalizeSnapshot,
   normalizeUsageEvent,
   resolveSnapshotEvidenceAt,
+  scopeSnapshotsByHome,
   effectiveProvenanceForRecord,
   aggregateTrustedProvenanceUsage,
   provenanceStoreFileSignature,

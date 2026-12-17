@@ -32,7 +32,9 @@ const {
   readTextFileNoFollow,
   sha256Hex,
   canonicalJson,
+  withExclusiveLockSync,
 } = require('./official-account/append-only-store');
+const { writeJsonAtomicSync } = require('./atomic-json');
 
 const ROUTING_KEYS = new Set([
   'name',
@@ -177,16 +179,45 @@ function buildSnapshotFromConfigText({ text, capturedAt, source }) {
   return snapshot;
 }
 
-function discoverCodexProfileSnapshots({ codexHome, codexHomes } = {}) {
+function normalizeHomePath(home) {
+  const resolved = path.resolve(home);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function homeAliasFor(home) {
+  return sha256Hex(`codex-home\0${process.platform}\0${normalizeHomePath(home)}`).slice(0, 12);
+}
+
+function collectCodexHomes({ codexHome, codexHomes } = {}) {
   const homes = [];
   const seen = new Set();
   for (const candidate of [codexHome, ...(Array.isArray(codexHomes) ? codexHomes : [])]) {
-    if (typeof candidate !== 'string' || !candidate || seen.has(candidate)) continue;
-    seen.add(candidate);
-    homes.push(candidate);
+    if (typeof candidate !== 'string' || !candidate.trim()) continue;
+    const key = normalizeHomePath(candidate);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    homes.push({ home: path.resolve(candidate), key, alias: homeAliasFor(candidate) });
   }
+  return homes;
+}
+
+function resolveHomeAliasForPath(filePath, homeRoots) {
+  if (typeof filePath !== 'string' || !filePath.trim()) return null;
+  const normalizedFile = normalizeHomePath(filePath);
+  let best = null;
+  for (const root of homeRoots) {
+    const prefix = root.key.endsWith(path.sep) ? root.key : `${root.key}${path.sep}`;
+    if (normalizedFile === root.key || normalizedFile.startsWith(prefix)) {
+      if (!best || root.key.length > best.key.length) best = root;
+    }
+  }
+  return best ? best.alias : null;
+}
+
+function discoverCodexProfileSnapshots({ codexHome, codexHomes } = {}) {
+  const homes = collectCodexHomes({ codexHome, codexHomes });
   const snapshots = [];
-  for (const home of homes) {
+  for (const { home, alias } of homes) {
     let entries;
     try { entries = fs.readdirSync(home, { withFileTypes: true }); } catch (_) { continue; }
     for (const entry of entries) {
@@ -213,7 +244,7 @@ function discoverCodexProfileSnapshots({ codexHome, codexHomes } = {}) {
         // effective, so they are stored as lower-priority fallback evidence.
         source: name === 'config.toml' ? 'config_file_mtime' : 'config_backup_mtime'
       });
-      if (snapshot) snapshots.push(snapshot);
+      if (snapshot) snapshots.push({ ...snapshot, home_alias: alias });
     }
   }
   return snapshots.sort((a, b) => Date.parse(a.captured_at) - Date.parse(b.captured_at));
@@ -282,12 +313,17 @@ function createCodexProvenanceCapture({
   codexHomes = [],
   officialAccountAlias = null,
   now = () => new Date(),
+  outboxTimeoutMs = 1000,
 } = {}) {
   if (typeof dataDir !== 'string' || !dataDir) throw new Error('dataDir_required');
   const sessionStore = new SessionProvenanceStore({ dataDir });
   const usageStore = new ProvenanceUsageStore({ dataDir });
   const snapshotStore = new ProviderProfileSnapshotStore({ dataDir });
+  const pendingOutboxPath = path.join(dataDir, 'provenance-capture-pending.json');
+  const pendingOutboxLockPath = `${pendingOutboxPath}.lock`;
+  let outboxMayExist = false;
 
+  const homeRoots = collectCodexHomes({ codexHome, codexHomes });
   const discovered = discoverCodexProfileSnapshots({ codexHome, codexHomes });
   const existingSnapshots = snapshotStore.readAll();
   let snapshots = existingSnapshots;
@@ -300,14 +336,98 @@ function createCodexProvenanceCapture({
   const pendingUsage = new Map();
   const contextCache = new Map();
 
-  function buildRecordContext({ sessionId, timestamp, modelProvider, creatorAccountId }) {
+  function readPendingOutbox() {
+    const records = new Map();
+    const usage = new Map();
+    const raw = readTextFileNoFollow(pendingOutboxPath);
+    if (!raw) return { records, usage };
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed && parsed.records)) {
+        for (const record of parsed.records) {
+          if (!record || typeof record !== 'object' || typeof record.provenance_id !== 'string' || !record.provenance_id) continue;
+          if (!records.has(record.provenance_id)) records.set(record.provenance_id, record);
+        }
+      }
+      if (Array.isArray(parsed && parsed.usage_events)) {
+        for (const event of parsed.usage_events) {
+          if (!event || typeof event !== 'object' || typeof event.event_key !== 'string' || !event.event_key) continue;
+          if (!usage.has(event.event_key)) usage.set(event.event_key, event);
+        }
+      }
+    } catch (_) {
+      // A truncated/corrupt outbox must not block sync; store retries remain
+      // idempotent and missing evidence degrades to unknown.
+    }
+    return { records, usage };
+  }
+
+  function writePendingOutbox(records, usage) {
+    if (records.length === 0 && usage.length === 0) {
+      try { fs.unlinkSync(pendingOutboxPath); } catch (error) {
+        if (!error || error.code !== 'ENOENT') throw error;
+      }
+      outboxMayExist = false;
+      return;
+    }
+    writeJsonAtomicSync(pendingOutboxPath, {
+      schema_version: 'official-account-provenance-pending/v1',
+      updated_at: now().toISOString(),
+      records,
+      usage_events: usage,
+    });
+    outboxMayExist = true;
+  }
+
+  function withPendingOutboxLock(fn) {
+    return withExclusiveLockSync(pendingOutboxLockPath, fn, {
+      timeoutMs: outboxTimeoutMs,
+      staleMs: 30000,
+    });
+  }
+
+  // Recover a failed flush from a previous process before accepting new
+  // evidence. Retrying is idempotent (immutable records, last-write-wins usage).
+  try {
+    const restored = readPendingOutbox();
+    for (const [key, record] of restored.records) {
+      if (!pendingRecords.has(key)) pendingRecords.set(key, record);
+    }
+    for (const [key, event] of restored.usage) {
+      if (!pendingUsage.has(key)) pendingUsage.set(key, event);
+    }
+    outboxMayExist = restored.records.size > 0 || restored.usage.size > 0;
+  } catch (_) {
+    // Degrade safely; no provenance evidence is fabricated.
+  }
+
+  function syncPendingOutboxAfterFlush({ recordKeys, eventKeys, recordsSaved, usageSaved }) {
+    if (!outboxMayExist && recordsSaved && usageSaved) return;
+    withPendingOutboxLock(() => {
+      const existing = readPendingOutbox();
+      if (recordsSaved) {
+        for (const key of recordKeys) existing.records.delete(key);
+      } else {
+        for (const record of pendingRecords.values()) existing.records.set(record.provenance_id, record);
+      }
+      if (usageSaved) {
+        for (const key of eventKeys) existing.usage.delete(key);
+      } else {
+        for (const event of pendingUsage.values()) existing.usage.set(event.event_key, event);
+      }
+      writePendingOutbox([...existing.records.values()], [...existing.usage.values()]);
+    });
+  }
+
+  function buildRecordContext({ sessionId, timestamp, modelProvider, creatorAccountId, filePath = null }) {
     const sessionKey = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
     if (!sessionKey) throw new Error('session_id_required');
     const timestampIso = typeof timestamp === 'string' && timestamp.trim() ? timestamp.trim() : null;
     const evidence = resolveSnapshotEvidenceAt({
       snapshots,
       modelProvider,
-      timestampIso
+      timestampIso,
+      homeAlias: resolveHomeAliasForPath(filePath, homeRoots),
     });
     const recordedAt = now().toISOString();
     const baseRecord = buildSessionProvenanceRecord({
@@ -390,6 +510,7 @@ function createCodexProvenanceCapture({
         timestamp: meta.timestamp,
         modelProvider: meta.modelProvider,
         creatorAccountId: meta.creatorAccountId,
+        filePath: meta.filePath || null,
       });
     } catch (_) {
       // Malformed provenance evidence (e.g. an impossible chronological profile
@@ -440,6 +561,8 @@ function createCodexProvenanceCapture({
   function flush() {
     const records = [...pendingRecords.values()];
     const events = [...pendingUsage.values()];
+    const recordKeys = new Set(records.map((record) => record.provenance_id));
+    const eventKeys = new Set(events.map((event) => event.event_key));
     let recordResult = { stored: 0, duplicates: 0, conflicts: 0, results: [] };
     let usageResult = { stored: 0, duplicates: 0, conflicts: 0, results: [] };
     const errors = [];
@@ -465,9 +588,18 @@ function createCodexProvenanceCapture({
     }
     if (recordsSaved) pendingRecords.clear();
     if (usageSaved) pendingUsage.clear();
+    // Persist failed evidence to a sidecar outbox so a process that exits after
+    // cursor commit can still retry attribution on the next sync. If the outbox
+    // itself cannot be written, in-memory pending still retries in-process.
+    try {
+      syncPendingOutboxAfterFlush({ recordKeys, eventKeys, recordsSaved, usageSaved });
+    } catch (error) {
+      errors.push({ store: 'pending_outbox', code: error && error.code ? error.code : 'error', message: String(error && error.message ? error.message : error) });
+    }
     const result = {
       records: { stored: recordResult.stored, duplicates: recordResult.duplicates, conflicts: recordResult.conflicts },
       usage_events: { stored: usageResult.stored, duplicates: usageResult.duplicates, conflicts: usageResult.conflicts },
+      pending: { records: pendingRecords.size, usage_events: pendingUsage.size },
     };
     if (errors.length > 0) result.errors = errors;
     return result;

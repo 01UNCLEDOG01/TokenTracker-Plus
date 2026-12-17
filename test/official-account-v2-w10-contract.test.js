@@ -123,6 +123,15 @@ test('W10 fusion fail-closed: missing workspace partition is withheld and unguar
   assert.equal(atRisk.lower_bound_tokens, '100');
   assert.equal(atRisk.upper_bound_tokens, '130');
   assert.equal(atRisk.exact_total_tokens, null);
+  // The upper-bound band is not "inside window" only: when coverage is not
+  // guaranteed it includes outside-window first-party bound usage at risk.
+  assert.equal(atRisk.breakdown.local_unverified_overlap_at_risk, '30');
+  assert.equal(atRisk.breakdown.local_risky_inside_window, undefined);
+  assert.equal(atRisk.unreconciled_tokens, '30');
+  assert.equal(
+    (BigInt(atRisk.upper_bound_tokens) - BigInt(atRisk.lower_bound_tokens)).toString(),
+    atRisk.breakdown.local_unverified_overlap_at_risk
+  );
 
   const guaranteed = computeFusion({
     official: eligibleOfficial({ history_window_guaranteed: true }),

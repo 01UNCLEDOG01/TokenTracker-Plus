@@ -409,7 +409,7 @@ describe("OfficialAccountActivityCard", () => {
     const block = await screen.findByTestId("official-account-fusion-preview");
     expect(within(block).getByText(copy("official_account.fusion.status.hold"))).toBeInTheDocument();
     expect(within(block).getByText(copy("official_account.fusion.hold_hint"))).toBeInTheDocument();
-    expect(within(block).getByText(copy("official_account.fusion.reason.unverified_overlap"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.inconsistent"))).toBeInTheDocument();
     expect(within(block).queryByText(copy("official_account.fusion.range_hint"))).not.toBeInTheDocument();
   });
 
@@ -441,6 +441,37 @@ describe("OfficialAccountActivityCard", () => {
     expect(within(block).getByText(copy("official_account.fusion.reason.missing_days"))).toBeInTheDocument();
     expect(within(block).getByText(copy("official_account.fusion.reason.stale"))).toBeInTheDocument();
     expect(within(block).getByText(copy("official_account.fusion.reason.inconsistent"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.official_data_invalid"))).toBeInTheDocument();
+  });
+
+  it("maps identity, ledger-unavailable, outside-window and invalid-period fusion reasons", async () => {
+    const payload = makePayload({
+      payload: {
+        fusion: {
+          algorithm_version: "official-account-fusion/v2",
+          status: "independent_only",
+          official_included: false,
+          exact_total_tokens: null,
+          reasons: [
+            "official_identity_stability_not_verified",
+            "official_identity_merge_blocked",
+            "local_ledger_unavailable",
+            "official_ledger_unavailable",
+            "period_outside_official_window",
+            "invalid_period",
+          ],
+          mode: "preview_read_only",
+          local_source: "error",
+        },
+      },
+    });
+    fetchOfficialAccountStatus.mockResolvedValue(payload);
+    renderCard();
+    const block = await screen.findByTestId("official-account-fusion-preview");
+    expect(within(block).getByText(copy("official_account.fusion.reason.identity_unverified"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.local_ledger_unavailable"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.outside_official_window"))).toBeInTheDocument();
+    expect(within(block).getByText(copy("official_account.fusion.reason.invalid_period"))).toBeInTheDocument();
     expect(within(block).getByText(copy("official_account.fusion.reason.official_data_invalid"))).toBeInTheDocument();
   });
 
