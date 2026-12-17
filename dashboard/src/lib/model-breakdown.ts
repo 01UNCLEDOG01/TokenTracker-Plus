@@ -887,9 +887,14 @@ export function buildAllModels(fleetData: any) {
   for (const { model, name, usage, requests, requestsUnknown, credits, costCny } of modelRows) {
     const identity = resolveAggregateModelIdentity(name, bareNames);
     if (!identity) continue;
-    const { key } = identity;
+    const baseKey = identity.key;
+    const dateUnknown = Boolean(model?.dateUnknown);
+    // Date-unconfirmed history is a separate accounting line even when its
+    // underlying model name is also "unknown"; never merge it into the dated
+    // model-unconfirmed line or relabel that dated usage.
+    const key = dateUnknown ? `${baseKey}::date-unknown` : baseKey;
     const current = byModel.get(key) || {
-      id: key,
+      id: dateUnknown && typeof model?.id === "string" && model.id ? model.id : key,
       name: identity.name,
       usage: 0,
       requests: 0,
@@ -945,8 +950,8 @@ export function buildAllModels(fleetData: any) {
       }
     }
     // Preserve the spelling from the source that contributes the most.
-    if (bareNames.has(key)) {
-      current.name = bareNames.get(key);
+    if (bareNames.has(baseKey)) {
+      current.name = bareNames.get(baseKey);
     } else if (usage >= current.nameWeight) {
       current.name = name;
       current.nameWeight = usage;

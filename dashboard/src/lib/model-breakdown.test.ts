@@ -99,11 +99,16 @@ describe("buildFleetData", () => {
     const fleet = buildFleetData({
       sources: [{
         source: "astudio",
-        totals: { total_tokens: 517, date_unknown_tokens: 486 },
+        totals: { total_tokens: 627, date_unknown_tokens: 486 },
         models: [
           { model_id: "spark-x2.6", totals: { total_tokens: 31, total_cost_usd: "0.000001" }, pricing: { status: "priced" } },
           {
             model_id: "unknown",
+            pricing: { status: "unpriced" },
+            totals: { total_tokens: 110, total_cost_usd: "0", conversation_count_unknown: true, cost_is_partial: true },
+          },
+          {
+            model_id: "date-unknown:unknown",
             date_unknown: true,
             pricing: { status: "unpriced" },
             totals: {
@@ -118,13 +123,22 @@ describe("buildFleetData", () => {
       }],
     }, { copyFn });
     const dated = fleet[0].models.find((m: any) => m.id === "spark-x2.6");
-    const undated = fleet[0].models.find((m: any) => m.id === "unknown");
+    const datedUnknown = fleet[0].models.find((m: any) => m.id === "unknown");
+    const undated = fleet[0].models.find((m: any) => m.id === "date-unknown:unknown");
     expect(dated.dateUnknown).toBeUndefined();
+    expect(datedUnknown.dateUnknown).toBeUndefined();
     expect(undated.dateUnknown).toBe(true);
+    expect(undated.dateUnknownTokens).toBe(486);
     expect(modelDisplayName(undated, copyFn)).toBe("Historical usage (date unconfirmed)");
     const all = buildAllModels(fleet);
     expect(all.find((m: any) => m.id === "spark-x2.6")?.dateUnknown).toBeUndefined();
-    expect(all.find((m: any) => m.id === "unknown")?.dateUnknown).toBe(true);
+    const allDatedUnknown = all.find((m: any) => m.id === "unknown");
+    const allUndated = all.find((m: any) => m.id === "date-unknown:unknown");
+    expect(allDatedUnknown?.dateUnknown).toBeUndefined();
+    expect(allDatedUnknown?.usage).toBe(110);
+    expect(allUndated?.dateUnknown).toBe(true);
+    expect(allUndated?.usage).toBe(486);
+    expect(allUndated?.dateUnknownTokens).toBe(486);
   });
 
   it("keeps two decimal places for small provider percentages", () => {
