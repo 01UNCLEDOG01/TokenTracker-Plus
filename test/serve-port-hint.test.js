@@ -458,6 +458,36 @@ function collectChildOutput(child) {
   };
 }
 
+// Inject the runtime-installer seam without touching the shared checkout.
+// A preload patches the init module exports before the real CLI dispatcher
+// loads serve, so the child command remains `node <repo>/bin/tracker.js serve`,
+// preserving package-root identity, signal/port behavior and duplicate checks.
+function writeServePreload(home) {
+  const preload = path.join(home, "e4b-serve-preload.cjs");
+  const initPath = path.join(__dirname, "..", "src", "commands", "init.js");
+  fs.writeFileSync(preload, [
+    "const fs = require('node:fs');",
+    `const init = require(${JSON.stringify(initPath)});`,
+    "const installLocalRuntime = async ({ appDir }) => {",
+    "  if (process.env.E4B_INSTALL_MARKER) fs.appendFileSync(process.env.E4B_INSTALL_MARKER, JSON.stringify(appDir) + '\\n');",
+    "};",
+    "const realCmdInit = init.cmdInit;",
+    "init.cmdInit = (argv, options = {}) => realCmdInit(argv, {",
+    "  ...options,",
+    "  installLocalRuntime: options.installLocalRuntime || installLocalRuntime,",
+    "  firstSyncRunner: options.firstSyncRunner || (async () => null),",
+    "});",
+    "init.installLocalTrackerApp = installLocalRuntime;",
+    "",
+  ].join("\n"));
+  return preload;
+}
+
+function withServePreload(env, preload) {
+  const prior = env.NODE_OPTIONS ? `${env.NODE_OPTIONS} ` : "";
+  return { ...env, NODE_OPTIONS: `${prior}--require=${preload.replace(/\\/g, "/")}` };
+}
+
 test("real serve entry exits duplicate cleanly without replacing the first process", async (t) => {
   if (!hasLsof()) return t.skip("requires lsof");
 
@@ -470,17 +500,18 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({ proxy: { mode: "off" }, telemetry: false }));
 
   const port = await getFreePort();
-  const entry = path.join(__dirname, "..", "bin", "tracker.js");
-  const env = {
+  const preload = writeServePreload(home);
+  const env = withServePreload({
     ...process.env,
     HOME: home,
     USERPROFILE: home,
-    TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY: "1",
+    E4B_INSTALL_MARKER: path.join(home, "install-marker.log"),
     // The port contract owns the direct child. Proxy relaunch is covered
     // separately; killing its wrapper would leave inherited pipes open.
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
-  };
-  const args = [entry, "serve", "--port", String(port), "--no-sync", "--no-open"];
+  }, preload);
+  // Real CLI entry keeps the package-root identity used by duplicate detection.
+  const args = [path.join(__dirname, "..", "bin", "tracker.js"), "serve", "--port", String(port), "--no-sync", "--no-open"];
 
   const first = cp.spawn(process.execPath, args, {
     env,
@@ -532,6 +563,43 @@ test("real serve entry exits duplicate cleanly without replacing the first proce
   assert.equal(first.exitCode, null, "the first real serve process must remain alive");
   assert.equal(first.signalCode, null, "the first real serve process must not be signalled");
   assert.equal(await canBind(port), false, "the first real serve process should still own the port");
+});
+
+test("serve first-run forwards the installer DI into cmdInit", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-serve-first-run-di-"));
+  const marker = path.join(home, "install-marker.log");
+  const preload = writeServePreload(home);
+  // No cursors.json: the real CLI must run first-time cmdInit after listen.
+  const port = await getFreePort();
+  const env = withServePreload({
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    TOKENTRACKER_PROXY_ENV_APPLIED: "1",
+    E4B_INSTALL_MARKER: marker,
+  }, preload);
+  const child = cp.spawn(process.execPath, [path.join(__dirname, "..", "bin", "tracker.js"), "serve", "--port", String(port), "--no-sync", "--no-open"], {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output = collectChildOutput(child);
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  });
+
+  await waitForLocalAuth(port, CURRENT_PACKAGE_VERSION);
+  const deadline = Date.now() + 10_000;
+  let calls = [];
+  while (Date.now() < deadline) {
+    calls = fs.existsSync(marker)
+      ? fs.readFileSync(marker, "utf8").trim().split("\n").filter(Boolean)
+      : [];
+    if (calls.length >= 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(child.exitCode, null, `serve exited early: ${output.stderr}`);
+  // One call from serve's post-listen refresh, one from the nested first-run init.
+  assert.ok(calls.length >= 2, `expected installer DI to propagate into cmdInit; saw ${calls.length} call(s): ${output.stderr}`);
 });
 
 test("ensurePortFree reuses a healthy server from the same installation", async (t) => {

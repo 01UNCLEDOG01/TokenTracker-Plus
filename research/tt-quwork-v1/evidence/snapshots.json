@@ -1,0 +1,27 @@
+{
+  "task": "TT-QUWORK-V1 W01-L03 real incremental observation",
+  "observedAt": "2026-12-16T17:21:34.863Z",
+  "previousRecordedSnapshotAt": "2026-12-16T17:17:57.626Z",
+  "quworkProcessCount": 8,
+  "sessionFiles": [
+    {
+      "alias": "QW-MAIN-01",
+      "size": 610909,
+      "mtime": "2026-12-16T17:03:57.042Z",
+      "usageEvents": 119,
+      "lastUsageSeq": 838,
+      "maxSeq": 841
+    },
+    {
+      "alias": "QW-SEED-01",
+      "size": 772,
+      "mtime": "2026-12-16T16:45:57.408Z"
+    },
+    {
+      "alias": "QW-SEED-02",
+      "size": 621,
+      "mtime": "2026-12-16T16:42:55.763Z"
+    }
+  ],
+  "conclusion": "Main session last wrote at 01:03:57 local; this study's observations ran approximately 01:05–01:21 local with repeated snapshots at 01:07, 01:17:57 and 01:21:34. File size/mtime stayed unchanged (610909 bytes, mtime 01:03:57.042 local). No natural new usage events were observed. Active incremental test requires separate authorization."
+}

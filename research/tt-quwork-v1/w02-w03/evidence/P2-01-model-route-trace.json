@@ -1,0 +1,126 @@
+{
+  "schema": "tt-quwork-v1-p2-01-model-route-trace-v1",
+  "generatedAt": "2026-12-16T19:47:56.962Z",
+  "isolated": true,
+  "sample": {
+    "path": "research/tt-quwork-v1/samples/quwork-main-session/session.v4.jsonl.zstd",
+    "sha256": "3cbb6f2b4f5e07b62aa772316bef7f07e8803c3261dfc1b7f6817f071e8c379c"
+  },
+  "parse": {
+    "events": 119,
+    "complete": true,
+    "normalizedModels": [
+      "deepseek-flash"
+    ],
+    "rawSourceModels": [
+      "deepseek-flash"
+    ],
+    "routedResponseModels": [
+      "deepseek-v4-1-flash-261214"
+    ],
+    "firstDelta": {
+      "model": "deepseek-flash",
+      "rawModel": "deepseek-flash",
+      "responseModel": "deepseek-v4-1-flash-261214"
+    }
+  },
+  "cursor": {
+    "fileModelRoutes": {
+      "deepseek-flash": {
+        "sourceModels": [
+          "deepseek-flash"
+        ],
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ]
+      }
+    },
+    "sessionModelRoutes": {
+      "deepseek-flash": {
+        "sourceModels": [
+          "deepseek-flash"
+        ],
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ]
+      }
+    }
+  },
+  "queue": {
+    "rows": 2,
+    "modelValues": [
+      "deepseek-flash"
+    ],
+    "rowKeys": [
+      "source",
+      "model",
+      "hour_start",
+      "input_tokens",
+      "cached_input_tokens",
+      "cache_creation_input_tokens",
+      "output_tokens",
+      "reasoning_output_tokens",
+      "total_tokens",
+      "billable_total_tokens",
+      "total_cost_usd",
+      "conversation_count"
+    ],
+    "containsRoutedModelInQueueBytes": false
+  },
+  "parseResult": {
+    "recordsProcessed": 1,
+    "eventsAggregated": 119,
+    "bucketsQueued": 2,
+    "projectBucketsQueued": 0,
+    "deferredMigrations": 0
+  },
+  "api": {
+    "endpoint": "/functions/tokentracker-usage-model-breakdown?from=2026-12-16&to=2026-12-17",
+    "status": 200,
+    "quworkModelKeys": [
+      "deepseek-flash"
+    ],
+    "quworkTotals": {
+      "total_tokens": 17606073,
+      "billable_total_tokens": 17606073,
+      "input_tokens": 143267,
+      "output_tokens": 54038,
+      "cached_input_tokens": 17408768,
+      "cache_creation_input_tokens": 0,
+      "reasoning_output_tokens": 0,
+      "conversation_count": 119,
+      "total_cost_usd": "0.106139",
+      "cache_observed_input_tokens": 0
+    },
+    "quworkModelEntries": [
+      {
+        "model": "deepseek-flash",
+        "model_id": "deepseek-flash",
+        "total_tokens": 17606073,
+        "input_tokens": 143267,
+        "output_tokens": 54038,
+        "cached_input_tokens": 17408768,
+        "conversation_count": 119
+      }
+    ]
+  },
+  "dashboard": {
+    "url": "http://127.0.0.1:7697/",
+    "rendered": true,
+    "bodyContainsQuWork": true,
+    "bodyContainsNormalizedModel": true,
+    "bodyContainsRoutedModel": false,
+    "modelLines": [
+      "deepseek-flash",
+      "QuWork"
+    ],
+    "screenshot": "research/tt-quwork-v1/w02-w03/screenshots/p201-quwork-model-route-trace.png"
+  },
+  "interpretation": {
+    "routePreservedInCursor": true,
+    "routeInQueueRows": false,
+    "routeInApiModelKeys": false,
+    "routeInDashboardText": false,
+    "limitation": "Queue row schema, /functions/tokentracker-usage-model-breakdown aggregation and Dashboard model cards key only on normalized row.model; routed responseModel is preserved in quwork cursor modelRoutes and is NOT displayed as a separate Dashboard dimension."
+  }
+}

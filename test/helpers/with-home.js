@@ -17,6 +17,8 @@ function withHome(dir) {
     LOCALAPPDATA: process.env.LOCALAPPDATA,
     DSH_HOME: process.env.DSH_HOME,
     TOKENTRACKER_DSH_HOME: process.env.TOKENTRACKER_DSH_HOME,
+    QUWORK_DSH_HOME: process.env.QUWORK_DSH_HOME,
+    TOKENTRACKER_QUWORK_HOME: process.env.TOKENTRACKER_QUWORK_HOME,
     TOKENTRACKER_HOME: process.env.TOKENTRACKER_HOME,
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
   };
@@ -32,6 +34,8 @@ function withHome(dir) {
   // resolves to the isolated HOME's `.dsh` instead.
   delete process.env.DSH_HOME;
   delete process.env.TOKENTRACKER_DSH_HOME;
+  delete process.env.QUWORK_DSH_HOME;
+  delete process.env.TOKENTRACKER_QUWORK_HOME;
   // TOKENTRACKER_HOME outranks HOME for the tracker root (src/lib/tracker-paths.js),
   // so an ambient value would point every test's queue/cursor state at a real
   // install instead of the isolated home. Clear it; a test that wants a custom
@@ -43,7 +47,7 @@ function withHome(dir) {
   // way; a test that wants it sets it explicitly after withHome().
   delete process.env.CLAUDE_CONFIG_DIR;
   return function restoreHome() {
-    for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "DSH_HOME", "TOKENTRACKER_DSH_HOME", "TOKENTRACKER_HOME", "CLAUDE_CONFIG_DIR"]) {
+    for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "DSH_HOME", "TOKENTRACKER_DSH_HOME", "QUWORK_DSH_HOME", "TOKENTRACKER_QUWORK_HOME", "TOKENTRACKER_HOME", "CLAUDE_CONFIG_DIR"]) {
       if (prev[key] === undefined) delete process.env[key];
       else process.env[key] = prev[key];
     }

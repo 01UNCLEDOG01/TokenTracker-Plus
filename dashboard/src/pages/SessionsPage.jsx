@@ -47,6 +47,7 @@ const SOURCE_FILTERS = [
   { id: "workbuddy", label: () => "WorkBuddy" },
   { id: "workbuddy-ai", label: () => "WorkBuddy AI" },
   { id: "dsh", label: () => "DeepSeek Harness" },
+  { id: "quwork", label: () => "QuWork" },
   { id: "qoder", label: () => "Qoder" },
   { id: "qoder-cn", label: () => "Qoder CN" },
   { id: "minimax-code", label: () => "MiniMax Code" },

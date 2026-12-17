@@ -1,0 +1,311 @@
+{
+  "sample": {
+    "source": "quwork",
+    "sessionAlias": "QW-MAIN-01",
+    "events": 119,
+    "firstEventAt": "2026-12-16T16:47:58.978Z",
+    "lastEventAt": "2026-12-16T17:03:57.006Z",
+    "provider": "qurwork",
+    "model": "deepseek-flash",
+    "responseModel": "deepseek-v4-1-flash-261214",
+    "totals": {
+      "inputTokens": 143267,
+      "outputTokens": 54038,
+      "cacheReadTokens": 17408768,
+      "totalTokens": 17606073
+    },
+    "halfHourUtc": [
+      {
+        "bucket": "2026-12-16T16:30Z",
+        "events": 87,
+        "inputTokens": 127670,
+        "outputTokens": 35354,
+        "cacheReadTokens": 11231488,
+        "totalTokens": 11394512
+      },
+      {
+        "bucket": "2026-12-16T17:00Z",
+        "events": 32,
+        "inputTokens": 15597,
+        "outputTokens": 18684,
+        "cacheReadTokens": 6177280,
+        "totalTokens": 6211561
+      }
+    ]
+  },
+  "checks": {
+    "productionDiscovery": {
+      "dshHomes": [
+        "<USERPROFILE>\\.dsh"
+      ],
+      "dshFiles": 151,
+      "dshQuWorkHits": 0,
+      "wbHomes": [
+        "<USERPROFILE>\\.workbuddy",
+        "<USERPROFILE>\\.workbuddy-ai"
+      ],
+      "wbFiles": 444,
+      "wbQuWorkHits": 0,
+      "filenameMatchesDshParser": true
+    },
+    "dshHomeOverrideDiscovery": {
+      "files": 3,
+      "names": [
+        "session.v4.jsonl.zstd",
+        "session.v4.jsonl.zstd",
+        "session.v4.jsonl.zstd"
+      ]
+    },
+    "dshExtract": {
+      "deltas": 119,
+      "maxSeq": 841,
+      "complete": true,
+      "sessionId": "session-00000000-0000-4000-8000-000000000001",
+      "cwd": "D:\\SampleProject",
+      "models": [
+        "deepseek-flash"
+      ],
+      "totals": {
+        "input_tokens": 143267,
+        "cached_input_tokens": 17408768,
+        "cache_creation_input_tokens": 0,
+        "output_tokens": 54038,
+        "reasoning_output_tokens": 0,
+        "total_tokens": 17606073
+      },
+      "first": {
+        "seq": 26,
+        "model": "deepseek-flash",
+        "timeMs": 1797439678978,
+        "totals": {
+          "input_tokens": 4174,
+          "cached_input_tokens": 18432,
+          "cache_creation_input_tokens": 0,
+          "output_tokens": 634,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 23240,
+          "conversation_count": 1
+        }
+      },
+      "last": {
+        "seq": 838,
+        "model": "deepseek-flash",
+        "timeMs": 1797440637006,
+        "totals": {
+          "input_tokens": 607,
+          "cached_input_tokens": 206080,
+          "cache_creation_input_tokens": 0,
+          "output_tokens": 1308,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 207995,
+          "conversation_count": 1
+        }
+      }
+    },
+    "dshIncrementalOnSample": {
+      "result": {
+        "recordsProcessed": 1,
+        "eventsAggregated": 119,
+        "bucketsQueued": 2,
+        "projectBucketsQueued": 0,
+        "deferredMigrations": 0
+      },
+      "queueRows": 2,
+      "queueSample": {
+        "source": "dsh",
+        "model": "deepseek-flash",
+        "hour_start": "2026-12-16T16:30:00.000Z",
+        "input_tokens": 127670,
+        "cached_input_tokens": 11231488,
+        "cache_creation_input_tokens": 0,
+        "output_tokens": 35354,
+        "reasoning_output_tokens": 0,
+        "total_tokens": 11394512,
+        "billable_total_tokens": 11394512,
+        "total_cost_usd": 0,
+        "conversation_count": 87
+      },
+      "queueTotals": {
+        "input_tokens": 143267,
+        "cached_input_tokens": 17408768,
+        "cache_creation_input_tokens": 0,
+        "output_tokens": 54038,
+        "reasoning_output_tokens": 0,
+        "total_tokens": 17606073,
+        "conversation_count": 119
+      },
+      "queueHours": [
+        "2026-12-16T16:30:00.000Z",
+        "2026-12-16T17:00:00.000Z"
+      ],
+      "cursorKeys": [
+        "dsh",
+        "hourly",
+        "projectHourly"
+      ],
+      "cursorFileEntry": {
+        "inode": 562949954475639,
+        "size": 15370,
+        "mtimeMs": 1797441314150.6406,
+        "sessionId": "session-00000000-0000-4000-8000-000000000001",
+        "lastSeq": 841,
+        "contributions": {
+          "dsh|deepseek-flash|2026-12-16T16:30:00.000Z": {
+            "model": "deepseek-flash",
+            "bucketStart": "2026-12-16T16:30:00.000Z",
+            "totals": {
+              "input_tokens": 127670,
+              "cached_input_tokens": 11231488,
+              "cache_creation_input_tokens": 0,
+              "output_tokens": 35354,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 11394512,
+              "billable_total_tokens": 11394512,
+              "total_cost_usd": 0,
+              "conversation_count": 87
+            }
+          },
+          "dsh|deepseek-flash|2026-12-16T17:00:00.000Z": {
+            "model": "deepseek-flash",
+            "bucketStart": "2026-12-16T17:00:00.000Z",
+            "totals": {
+              "input_tokens": 15597,
+              "cached_input_tokens": 6177280,
+              "cache_creation_input_tokens": 0,
+              "output_tokens": 18684,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 6211561,
+              "billable_total_tokens": 6211561,
+              "total_cost_usd": 0,
+              "conversation_count": 32
+            }
+          }
+        },
+        "updatedAt": "2026-12-16T17:26:40.498Z",
+        "cwd": "D:\\SampleProject"
+      }
+    },
+    "dshIncrementalRealQuWorkIsolated": {
+      "files": 3,
+      "result": {
+        "recordsProcessed": 3,
+        "eventsAggregated": 119,
+        "bucketsQueued": 2,
+        "projectBucketsQueued": 0,
+        "deferredMigrations": 0
+      },
+      "queueRows": 2,
+      "queueTotals": {
+        "input_tokens": 143267,
+        "cached_input_tokens": 17408768,
+        "cache_creation_input_tokens": 0,
+        "output_tokens": 54038,
+        "reasoning_output_tokens": 0,
+        "total_tokens": 17606073,
+        "conversation_count": 119
+      },
+      "queueHours": [
+        "2026-12-16T16:30:00.000Z",
+        "2026-12-16T17:00:00.000Z"
+      ],
+      "realFileSha256": "15fee0874191754c5cb96baca98178d52db8cdc2e2bfb7351b6c4aa4b6b8ad2b"
+    },
+    "workbuddyIncrementalOnSample": {
+      "result": {
+        "recordsProcessed": 0,
+        "eventsAggregated": 0,
+        "bucketsQueued": 0,
+        "projectBucketsQueued": 0,
+        "projectCursorUpdated": true
+      },
+      "queueRows": 0
+    },
+    "workbuddyResolverOnFakeHome": {
+      "files": 1,
+      "names": [
+        "session.jsonl"
+      ]
+    },
+    "productionQueue": {
+      "totalRows": 16184,
+      "containsQurworkString": false,
+      "containsQuWorkSessionId": false,
+      "containsQuWorkResponseModel": false,
+      "containsGenericModelDeepseekFlash": true,
+      "window20261216T16to18": {
+        "rows": 17,
+        "bySource": {
+          "workbuddy": 7,
+          "workbuddy-ai": 10
+        }
+      },
+      "dshRowsTotal": 534,
+      "lastDshRows": [
+        {
+          "source": "dsh",
+          "model": "sensenova-6.8-flash-lite",
+          "hour_start": "2026-12-03T19:30:00.000Z",
+          "input_tokens": 166194,
+          "cached_input_tokens": 1917952,
+          "cache_creation_input_tokens": 0,
+          "output_tokens": 13661,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 2097807,
+          "billable_total_tokens": 2097807,
+          "total_cost_usd": 0,
+          "conversation_count": 17
+        },
+        {
+          "source": "dsh",
+          "model": "sensenova-6.8-flash-lite",
+          "hour_start": "2026-12-03T20:00:00.000Z",
+          "input_tokens": 8162,
+          "cached_input_tokens": 747520,
+          "cache_creation_input_tokens": 0,
+          "output_tokens": 3441,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 759123,
+          "billable_total_tokens": 759123,
+          "total_cost_usd": 0,
+          "conversation_count": 6
+        },
+        {
+          "source": "dsh",
+          "model": "sensenova-6.8-flash-lite",
+          "hour_start": "2026-12-03T20:30:00.000Z",
+          "input_tokens": 347646,
+          "cached_input_tokens": 1967104,
+          "cache_creation_input_tokens": 0,
+          "output_tokens": 9496,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 2324246,
+          "billable_total_tokens": 2324246,
+          "total_cost_usd": 0,
+          "conversation_count": 19
+        }
+      ],
+      "workbuddyRowsTotal": 3033,
+      "lastWorkbuddyRowDates": [
+        {
+          "source": "workbuddy-ai",
+          "hour_start": "2026-12-16T17:00:00.000Z",
+          "model": "hy4-flash-free"
+        },
+        {
+          "source": "workbuddy-ai",
+          "hour_start": "2026-12-16T17:00:00.000Z",
+          "model": "hy4-flash-free"
+        }
+      ]
+    },
+    "productionCursor": {
+      "generation": "gen-1797441655769-9d6f0278",
+      "manifestUpdatedAt": "2026-12-16T17:20:57.261Z",
+      "dshFilesTracked": 151,
+      "dshQuWorkPaths": 0,
+      "dshQuWorkSessionTracked": false,
+      "dshUpdatedAt": "2026-12-16T17:18:29.828Z"
+    },
+    "trackerFilesMentioningQuWork": []
+  }
+}

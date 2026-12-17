@@ -1,0 +1,267 @@
+{
+  "schema": "tt-quwork-v1-pr27-round5-gates-v1",
+  "generatedAt": "2026-12-17T02:10:00Z",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "commits": {
+    "prior_candidate_head": "ecce75a7b362ead02f73d002d758f3bf6e8045df",
+    "fix_commit": "a709e5a30a1185400708ee05d02111421d6394c1",
+    "latest_origin_main_merged": "c5330a5c7818e0c7d4a8b8a9e62ca5f1a7f2ef36",
+    "merge_commit": "46f54cbf58f4db8e0adcda5d9ede9544d0cde80b",
+    "merge_parents": [
+      "a709e5a30a1185400708ee05d02111421d6394c1",
+      "c5330a5c7818e0c7d4a8b8a9e62ca5f1a7f2ef36"
+    ],
+    "candidate_head_note": "Final frozen candidate HEAD is the docs freeze commit containing this file; exact remote checks are recorded in PR #27 body."
+  },
+  "p1_05_gateway_contract": {
+    "file": "src/lib/rollout/adapters/gateway-local.js",
+    "aliases_added": {
+      "quwork": "quwork",
+      "qurwork": "quwork",
+      "quworkdesktop": "quwork",
+      "qurworkdesktop": "quwork"
+    },
+    "credit_behavior": "quwork is not in GATEWAY_CREDIT_SOURCES; rows are skipped when sourceAllowed(quwork) is true and fall back to gateway card when disabled.",
+    "tests": "test/agent2api-usage.test.js 5/5 PASS",
+    "astudio_note": "Shared conclusion limited to TT-Plus local gateway alias contract; no root-cause assumption made for ASTUDIO cloud data integrity investigation."
+  },
+  "p1_06_db_rollback": {
+    "root_cause": "Date-dependent test fixture: utcDayOffset(-3)..utcDayOffset(3) equals the current Monday-Sunday week window on Thursday 2026-12-17, so alt publish replaced the same window. Production transaction logic was not regressed.",
+    "main_red_baseline": {
+      "head": "51e4019ce",
+      "command": "node --test --test-name-pattern='C02' test/w7-close-concurrency.test.js",
+      "result": "FAIL original window rows untouched",
+      "log": "D:\\qw-r5-p106-main-red.log"
+    },
+    "main_with_fixed_fixture": {
+      "result": "PASS",
+      "log": "D:\\qw-r5-p106-main-fixed.log"
+    },
+    "candidate_fixed": {
+      "result": "PASS",
+      "log": "D:\\qw-r5-p106-green.log"
+    },
+    "merge_resolution": "Kept origin/main PR #40 shiftUtcDay implementation; added switched-window inequality, original watermark preservation and switched-window watermark assertions.",
+    "rollback_evidence": "C02 injects cleanup DELETE, account INSERT, and device INSERT failures and asserts week/month snapshots and watermarks exactly match pre-failure state; original window rows and watermark asserted unchanged after switched-window publish."
+  },
+  "p1_07_codeql_high": {
+    "previous_head": "ecce75a7b362ead02f73d002d758f3bf6e8045df",
+    "previous_codeql_check_run": 153915389232,
+    "alerts": [
+      {
+        "path": "research/tt-quwork-v1/tools/asar-grep.cjs",
+        "line": 6,
+        "rule": "js/regexp-injection",
+        "severity": "high",
+        "root_cause": "process.argv regex compiled with new RegExp",
+        "fix": "literal case-insensitive substring matching"
+      },
+      {
+        "path": "research/tt-quwork-v1/tools/asar-inspect.cjs",
+        "line": 26,
+        "rule": "js/regexp-injection",
+        "severity": "high",
+        "root_cause": "process.argv regex compiled with new RegExp",
+        "fix": "literal case-insensitive substring filtering"
+      },
+      {
+        "path": "research/tt-quwork-v1/tools/reconcile.cjs",
+        "line": 153,
+        "rule": "js/file-system-race",
+        "severity": "high",
+        "root_cause": "statSync(path) then readFileSync(path)",
+        "fix": "single open fd + fstatSync + readFileSync(fd), bounded 30MB, close in finally"
+      },
+      {
+        "path": "src/lib/rollout/core/dsh-core.js",
+        "line": 515,
+        "rule": "js/file-system-race",
+        "severity": "high",
+        "root_cause": "stat(path) fast-path check followed by path open after async decode",
+        "fix": "reopen path handle and stat that handle instead of stat-by-path; P1-04 stability semantics preserved"
+      },
+      {
+        "path": "test/session-analytics-dsh.test.js",
+        "line": 388,
+        "rule": "js/file-system-race",
+        "severity": "high",
+        "root_cause": "statSync then writeFileSync/utimesSync path rewrite",
+        "fix": "single r+ fd fstatSync/writeSync/futimesSync"
+      },
+      {
+        "path": "test/session-analytics-dsh.test.js",
+        "line": "396-397",
+        "rule": "js/file-system-race",
+        "severity": "high",
+        "root_cause": "appendFileSync after path stat",
+        "fix": "single a fd writeSync"
+      },
+      {
+        "path": "test/session-analytics-dsh.test.js",
+        "line": "408-412",
+        "rule": "js/file-system-race",
+        "severity": "high",
+        "root_cause": "unlinkSync + writeFileSync replacement after path checks",
+        "fix": "exclusive wx temp file with randomUUID + atomic renameSync"
+      }
+    ],
+    "gate_bypass": false,
+    "suppression_added": false,
+    "e4a_security_admission_unchanged": true,
+    "round5b_residual_alerts": {
+      "previous_head": "777861988469500ac99f1bca99674ba3226a3623",
+      "codeql_check_run": 153983922869,
+      "codeql_analyze_job": 153982503253,
+      "alerts": [
+        {
+          "path": "src/lib/rollout/core/dsh-core.js",
+          "line": 457,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Repeated fs.open(path) in same snapshot function after the initial fs.open(path): FileSystemRace.ql treats fs.open as both FileCheck and FileUse.",
+          "fix": "Extract single path-open helper openDshSnapshotHandle(filePath); subsequent handle.stat() and SHA-256 verification semantics unchanged."
+        },
+        {
+          "path": "src/lib/rollout/core/dsh-core.js",
+          "line": 524,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Decode-time verification reopened filePath with a second direct fs.open(path).",
+          "fix": "Use the same single openDshSnapshotHandle(filePath) helper; verification still stats the handle and compares metadata and byte digest."
+        },
+        {
+          "path": "test/session-analytics-dsh.test.js",
+          "line": 405,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Fixture opened file with r+ then opened same path with a for append, matching check/use pattern.",
+          "fix": "Extract single fixture opener openFixtureDescriptor(filePath, flags); fd-scoped fstatSync/writeSync/futimesSync and atomic wx+rename replacement remain."
+        }
+      ],
+      "fix_verified_locally": "51/51 targeted PASS; DSH 17/17; WorkBuddy session-analytics 13/13; session-analytics 38/38; project usage 13/13; QuWork/sync/product 46/46",
+      "suppression_added": false,
+      "gate_bypass": false
+    },
+    "research_manifest_updated": {
+      "manifest": "research/tt-quwork-v1/SHA256SUMS.txt",
+      "entries": 29,
+      "sha256": "62a2c230bb5fb29d5300da72c922c45b6686078d80c19231595676ae7c8159a3"
+    }
+  },
+  "p2_02_product_facts": {
+    "code_truth": {
+      "tools": 60,
+      "badges": 74,
+      "titles": 20,
+      "limits": 37,
+      "perks": 95,
+      "heatmap_quantiles": 6
+    },
+    "updated": [
+      "test/product-facts.test.js (toolCount and readSupportedToolIds expectations 59 -> 60)",
+      "docs/getting-started.zh-CN.md (two 59 -> 60 tool claims)",
+      "docs/getting-started.zh-CN.html (one 59 -> 60 tool claim)"
+    ],
+    "verified_already_current": [
+      "README.md",
+      "README.en.md",
+      "README.ja.md",
+      "README.ko.md",
+      "README.pt-BR.md",
+      "README.zh-TW.md",
+      "package.json description"
+    ],
+    "github_about_coordination": {
+      "status": "ENV pending authorization",
+      "proposed_action": "After approval, authorized owner PATCHes repository description only, replacing stale 59-tool count with 60 while preserving 37 limits / 95 perks / 74 badges wording.",
+      "do_not_modify_in_pr": true
+    }
+  },
+  "local_gates": {
+    "focused_p1_05_p2_02_p1_07": {
+      "files": 3,
+      "tests": 26,
+      "pass": 26,
+      "fail": 0,
+      "log": "D:\\qw-r5-focused-3.log"
+    },
+    "targeted_regression": {
+      "files": 13,
+      "tests": 229,
+      "pass": 229,
+      "fail": 0,
+      "log": "D:\\qw-r5-targeted-regression.log"
+    },
+    "backend_integrated": {
+      "files": 120,
+      "tests": 1508,
+      "pass": 1503,
+      "fail": 0,
+      "skip": 5,
+      "exit_code": 0,
+      "duration_seconds": 244.8,
+      "log": "D:\\qw-r5-backend-regression.log"
+    },
+    "validate_fast": {
+      "status": "PASS local (11 items; About degraded to WARN without token)",
+      "exit_code": 0,
+      "log": "D:\\qw-r5-validate-fast.log"
+    },
+    "validators": {
+      "validate:copy": "PASS",
+      "validate:locale": "PASS",
+      "validate:readme": "PASS",
+      "validate:docs": "PASS",
+      "validate:guardrails": "PASS",
+      "validate:ui-hardcode": "PASS",
+      "check:edge-generated": "PASS",
+      "check:migrations-generated": "PASS"
+    },
+    "syntax_check": "node --check PASS for all changed JS files",
+    "round5b_targeted": {
+      "combined_six_files": "51 PASS / 0 FAIL",
+      "logs": [
+        "D:\\qw-r5-fix2-tests.log",
+        "D:\\qw-r5-t-dsh.log",
+        "D:\\qw-r5-t-workbuddy.log",
+        "D:\\qw-r5-t-sa.log",
+        "D:\\qw-r5-t-pu.log",
+        "D:\\qw-r5-t-sync.log"
+      ]
+    },
+    "remote_dashboard_777861988": {
+      "build": "PASS (built in 8.90s; precompress 86 assets)",
+      "vitest": "176 files / 1566 tests / 1566 PASS / 0 FAIL",
+      "validate_fast": "10/11 PASS; ONLY validate:about ENV FAIL (GitHub About stale 59, missing 60)",
+      "log": "D:\\qw-r5-dashboard-job.log"
+    },
+    "post_5b_full_local_backend": {
+      "status": "ENV timeout noise on Windows parallel runs; not claimed PASS",
+      "logs": [
+        "D:\\qw-r5-final-backend2.log",
+        "D:\\qw-r5-final-backend4.log"
+      ],
+      "note": "Local post-5b full reruns hit 15s/20s hardware/OS timeouts in unrelated HTTP fixture tests while targeted QuWork/DSH/WorkBuddy/session-analytics/project/sync suites pass; exact remote CI gates for final HEAD remain authoritative in PR body."
+    }
+  },
+  "remote_gates": {
+    "status": "Recorded after push for exact frozen HEAD in PR #27 body section 5 and D:\\qw-r5-remote-gates.json",
+    "required_checks": [
+      "Ubuntu Node suite (1/2)",
+      "Ubuntu Node suite (2/2)",
+      "Windows Node suite (1/2)",
+      "Windows Node suite (2/2)",
+      "Windows package & .NET tests",
+      "Dashboard build, Vitest & gates",
+      "CodeQL",
+      "CI Admission Summary",
+      "Security Admission Summary"
+    ]
+  },
+  "deferred_items": {
+    "P2-01": "routed-model product display remains separate follow-up",
+    "quwork_actual_credits_cny_cost": "UNKNOWN",
+    "github_about": "ENV awaiting authorization; not modified"
+  }
+}

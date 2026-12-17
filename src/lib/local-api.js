@@ -32,6 +32,38 @@ const { fetchProviderServiceStatus } = require("./provider-status");
 const { getTrackerRootDir, resolveTrackerPathsSync } = require("./tracker-paths");
 const { readTraeEvidencePools } = require("./trae-fold-evidence");
 const { formatUploadError } = require("./upload-throttle");
+const {
+  DAY_MS,
+  LEADERBOARD_PROVIDER_COLUMNS,
+  getSystemDeviceName,
+  utcDayKey,
+  isoWeekStartMs,
+  tierForValue,
+  leaderboardProviderColumn,
+  leaderboardWindow,
+  boundedCacheSet,
+  timeZoneContextKey,
+  trimOutput,
+  normalizeRemoteHttpBaseUrl,
+  parseCookieHeader,
+  parseHostPort,
+  originPortOf,
+  hasAllowedLoopbackOrigin,
+  json,
+  buildProxyHeaders,
+  isLegacyInclusiveCodexRow,
+  normalizeQueueRow,
+  resolveQueueRow,
+  queueRowFoldKey,
+} = require("./local-api/helpers");
+const { handleMachineId, handleProviderStatus } = require("./local-api/routes");
+const { handleLocalLeaderboard } = require("./local-api/leaderboard");
+const { handleDaily, handleHourly, handleMonthly } = require("./local-api/trends");
+const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
+const { handleSessionInsights } = require("./local-api/sessions");
+const { handleSkillQuery } = require("./local-api/skills");
+const { sendPetCatalog, sendPetPreferences } = require("./local-api/pets");
+const { handleGithubStars, sendQueueRevision, sendTelemetryPreference } = require("./local-api/diagnostics");
 
 const instanceFetchFor = (baseUrl) => (url, init) => instanceFetch(url, init, { baseUrl });
 
@@ -51,19 +83,7 @@ const ACCOUNT_VIEW_FAILURE_BACKOFF_MS = 2 * 60_000;
 // outage, so it starts from the short window again.
 const ACCOUNT_VIEW_FAILURE_RETRY_WINDOW_MS = 60_000;
 const TRACKER_BIN = path.resolve(__dirname, "../../bin/tracker.js");
-const MAX_DEVICE_NAME_LENGTH = 128;
 
-function getSystemDeviceName() {
-  try {
-    const hostname = os.hostname()
-      .replace(/[\u0000-\u001f\u007f]/g, "")
-      .trim()
-      .slice(0, MAX_DEVICE_NAME_LENGTH);
-    return hostname || null;
-  } catch {
-    return null;
-  }
-}
 
 // Avatar proxy (see /api/avatar-proxy below). In-memory LRU; survives the
 // CLI server lifetime, which is good enough — the dashboard reloads cheaply.
@@ -693,17 +713,7 @@ async function computeSpeedSessionTier({ qp, from, to, timeZoneContext }) {
 const dailyAggregationCache = new WeakMap();
 const zonedPartsFormatters = new Map();
 
-function boundedCacheSet(cache, key, value, maxEntries) {
-  if (cache.has(key)) cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > maxEntries) {
-    cache.delete(cache.keys().next().value);
-  }
-}
 
-function timeZoneContextKey({ timeZone, offsetMinutes } = {}) {
-  return `${timeZone || ""}|${Number.isFinite(offsetMinutes) ? offsetMinutes : ""}|p${getPricingRevision()}`;
-}
 
 // Shared by project-usage-summary and project-usage-detail: reads the
 // deduped project bucket log, drops the claude-mem pseudo project, and
@@ -900,78 +910,15 @@ function foldTraeRowCost(row, cost) {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
-function isLegacyInclusiveCodexRow(row) {
-  if (!row || (row.source !== "codex" && row.source !== "every-code")) return false;
-  const inputTokens = Number(row.input_tokens || 0);
-  const cachedInputTokens = Number(row.cached_input_tokens || 0);
-  const outputTokens = Number(row.output_tokens || 0);
-  const totalTokens = Number(row.total_tokens || 0);
-  if (!Number.isFinite(inputTokens) || !Number.isFinite(cachedInputTokens)) return false;
-  if (cachedInputTokens <= 0 || inputTokens < cachedInputTokens) return false;
-  // Legacy Codex queue rows stored input inclusive of cache reads, while
-  // total_tokens remained input + output. Canonical rows keep input as pure
-  // non-cached input, so cache-heavy legacy rows can be identified by this
-  // exact invariant.
-  return totalTokens === inputTokens + outputTokens;
-}
 
-function normalizeQueueRow(row) {
-  let normalized = row;
-  if (isLegacyInclusiveCodexRow(normalized)) {
-    normalized = {
-      ...normalized,
-      input_tokens:
-        Number(normalized.input_tokens || 0) - Number(normalized.cached_input_tokens || 0),
-    };
-  }
-  // Legacy Cursor rows from versions ≤ 0.26.5 wrote billable_total_tokens = 0
-  // for "Included in Pro" / "Enterprise" / "no charge" records (kind-based
-  // gating in cursor-config.js#normalizeCursorUsage). The dashboard headline
-  // sums billable_total_tokens across sources, so those rows silently
-  // disappeared from the displayed total once any other source contributed
-  // non-zero billable usage (GitHub issue #106). Treat billing and usage as
-  // orthogonal: bump billable up to total_tokens at read time so historical
-  // queue.jsonl entries render correctly without requiring a file rewrite.
-  // Antigravity had the same symptom from e69e2746a (billable deleted during
-  // the O(N) refactoring, leaving 167 local rows with billable=0 until the
-  // parser fix). Apply the same read-time healing so upgraded installs show
-  // correct heatmap / rolling numbers without a queue rewrite.
-  const sourceName = String(normalized.source || "").toLowerCase();
-  if (sourceName === "cursor" || sourceName === "antigravity") {
-    const totalTokens = Number(normalized.total_tokens || 0);
-    const billable = Number(normalized.billable_total_tokens || 0);
-    if (totalTokens > 0 && billable < totalTokens) {
-      normalized = { ...normalized, billable_total_tokens: totalTokens };
-    }
-  }
-  return normalized;
-}
 
 // Ignore empty telemetry from estimate sources, but accept explicit native
 // ledger retractions. Qoder's deliberate placeholder zeroes remain untouched.
-const ESTIMATE_REPORTING_SOURCES = new Set(["cursor", "antigravity"]);
 
-function resolveQueueRow(existing, incoming) {
-  const source = String(incoming?.source || "").toLowerCase();
-  if (!ESTIMATE_REPORTING_SOURCES.has(source)) return incoming;
-  const retracted = source === "antigravity" && incoming.usage_retracted === true &&
-    ["total_tokens", "input_tokens", "cached_input_tokens", "cache_creation_input_tokens",
-      "output_tokens", "reasoning_output_tokens", "billable_total_tokens", "total_cost_usd"]
-      .every((field) => (Number(incoming[field]) || 0) === 0);
-  if (!retracted && existing && (Number(existing.total_tokens) || 0) > 0 && (Number(incoming.total_tokens) || 0) === 0) {
-    return existing;
-  }
-  return incoming;
-}
 
 // Fold key + skip list extracted so the compaction tool folds with the exact
 // same key semantics (normalize can merge model aliases — the RAW key must
 // never drift from the reader's, or compaction changes row counts).
-const QUEUE_SKIP_KINDS = new Set(["account_session_state", "account_sync_watermark"]);
-function queueRowFoldKey(row) {
-  if (row?.kind && QUEUE_SKIP_KINDS.has(row.kind)) return null;
-  return `${row.source || ""}|${row.model || ""}|${row.hour_start || ""}`;
-}
 
 const readQueueData = createAsyncQueueReader({
   label: "readQueueData",
@@ -1402,35 +1349,17 @@ const DEEP_DIVER_MODEL_FLOOR = 1000000000;
 
 // ALL_LOCAL_BADGE_THRESHOLDS imported from ./badge-thresholds
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 // Prior week must clear this before a growth ratio counts — same floor as the
 // SQL momentum CTE, so a first-week spike cannot inflate the multiplier.
 const MOMENTUM_PREV_WEEK_FLOOR = 10000000;
 
-function utcDayKey(hourStart) {
-  const key = String(hourStart || "").slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : "";
-}
 
-function isoWeekStartMs(dayMs) {
-  // ISO weeks start Monday; 1970-01-01 was a Thursday, so shift by 4 days.
-  const shifted = dayMs - 4 * DAY_MS;
-  return Math.floor(shifted / (7 * DAY_MS)) * (7 * DAY_MS) + 4 * DAY_MS;
-}
 
 const LOCAL_TIER_KEYS = ["bronze", "silver", "gold", "diamond"];
 
 const { identityKeyFor, classifyKey } = require("./pricing/debut-catalog");
 const LOWER_IS_BETTER_BADGES = new Set(["podium"]);
 
-function tierForValue(value, thresholds, lowerIsBetter = false) {
-  let tier = 0;
-  for (let i = 0; i < thresholds.length; i += 1) {
-    const met = lowerIsBetter ? value <= thresholds[i] : value >= thresholds[i];
-    if (met) tier = i + 1;
-  }
-  return tier;
-}
 
 // One vote per Chinese model family, not per alias. A provider can expose ten
 // spellings of the same model; "龙的传人" rewards breadth across families.
@@ -2307,46 +2236,8 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
 // uses. It is deliberately NOT a fake multi-user ranking: one machine is one
 // row, ranked #1, with its real period totals and provider split.
 
-const LEADERBOARD_PROVIDER_COLUMNS = [
-  ["gpt_tokens", (source) => source === "codex" || source === "every-code"],
-  ["claude_tokens", (source) => source.startsWith("claude")],
-  ["gemini_tokens", (source) => source.startsWith("gemini") || source === "antigravity"],
-  ["cursor_tokens", (source) => source === "cursor"],
-  ["kiro_tokens", (source) => source.startsWith("kiro")],
-  ["copilot_tokens", (source) => source === "copilot" || source === "github-copilot"],
-  ["kimi_tokens", (source) => source.startsWith("kimi")],
-  ["opencode_tokens", (source) => source.startsWith("opencode") || source === "loomy"],
-  ["openclaw_tokens", (source) => source.startsWith("openclaw") || source === "clawd"],
-  ["hermes_tokens", (source) => source.startsWith("hermes")],
-];
 
-function leaderboardProviderColumn(source) {
-  const normalized = String(source || "").trim().toLowerCase();
-  for (const [column, matches] of LEADERBOARD_PROVIDER_COLUMNS) {
-    if (matches(normalized)) return column;
-  }
-  return "other_tokens";
-}
 
-function leaderboardWindow(period, nowMs) {
-  const now = new Date(nowMs);
-  if (period === "week") {
-    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7));
-    const end = new Date(start);
-    end.setUTCDate(end.getUTCDate() + 6);
-    return { from: start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
-  }
-  if (period === "month") {
-    return {
-      from: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}-01`,
-      to: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
-        .toISOString()
-        .slice(0, 10),
-    };
-  }
-  return { from: null, to: now.toISOString().slice(0, 10) };
-}
 
 function computeLocalLeaderboard(queueRows, projectRows, {
   period = "week",
@@ -2581,26 +2472,7 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
 // Sync helper
 // ---------------------------------------------------------------------------
 
-function trimOutput(value, max = 4000) {
-  const t = String(value || "");
-  return t.length <= max ? t : t.slice(t.length - max);
-}
 
-function normalizeRemoteHttpBaseUrl(value) {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    url.username = "";
-    url.password = "";
-    url.hash = "";
-    return url.toString().replace(/\/$/, "");
-  } catch (_e) {
-    return null;
-  }
-}
 
 function resolveAllowedInsforgeBaseUrl(value, runtime = resolveRuntimeConfig()) {
   const requested = normalizeRemoteHttpBaseUrl(value);
@@ -2609,53 +2481,9 @@ function resolveAllowedInsforgeBaseUrl(value, runtime = resolveRuntimeConfig()) 
   return requested === normalizeRemoteHttpBaseUrl(runtime.baseUrl) ? requested : null;
 }
 
-function parseCookieHeader(value) {
-  const out = new Map();
-  if (typeof value !== "string" || !value.trim()) return out;
-  for (const part of value.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx < 1) continue;
-    const key = part.slice(0, idx).trim();
-    const rawValue = part.slice(idx + 1).trim();
-    if (key) out.set(key, rawValue);
-  }
-  return out;
-}
 
-function parseHostPort(hostHeader) {
-  if (typeof hostHeader !== "string") return "";
-  const raw = hostHeader.trim().toLowerCase();
-  if (!raw) return "";
-  if (raw.startsWith("[")) {
-    const end = raw.indexOf("]");
-    return end === -1 ? "" : raw.slice(end + 1).replace(/^:/, "");
-  }
-  const at = raw.lastIndexOf(":");
-  return at === -1 ? "" : raw.slice(at + 1);
-}
 
-function originPortOf(url) {
-  return url.port || (url.protocol === "http:" ? "80" : "443");
-}
 
-function hasAllowedLoopbackOrigin(headers = {}) {
-  const candidates = [headers.origin, headers.referer];
-  // 审计 2026-10-25 S2：同机异端口的本地页面（如 :5173 的 dev server）同样是跨源
-  // ——origin 的端口必须与 Host 头的端口一致（主机名的 loopback 白名单维持原判）。
-  // 缺失 Origin 的非浏览器调用方（C# 壳、脚本）与缺失 Host 头的夹具不受影响。
-  const hostPort = parseHostPort(headers.host);
-  for (const raw of candidates) {
-    if (raw == null || raw === "") continue;
-    try {
-      const url = new URL(String(raw));
-      if (url.protocol !== "http:" || !isLoopbackHostname(url.hostname)) return false;
-      if (hostPort && originPortOf(url) !== hostPort) return false;
-    } catch (_e) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -2771,31 +2599,6 @@ function runSyncCommand(extraEnv = {}, opts = {}) {
 // JSON response helper
 // ---------------------------------------------------------------------------
 
-function json(res, data, status) {
-  // Usage and cost payloads change on every sync, and cost is re-priced on
-  // every read (pricing is applied per request, never stored in the queue) —
-  // so a cached response can pin stale costs on screen indefinitely. WebView2
-  // caches responses that carry no freshness directive, and the dashboard's
-  // local fetch path omits `cache: "no-store"` (only the cloud path sets it).
-  // Endpoints that care already set this header by hand; do it once here so
-  // every JSON response is covered.
-
-  // An ?account=1 request that failed over to the local handler carries only
-  // headers by contract — but the dashboard's fetch helper reads no headers,
-  // so a fallback used to render as genuine account data (owner report
-  // 2026-11-20: account cards pinned to this machine's four sources). Mirror
-  // the fallback reason into the body so clients can refuse to cache or can
-  // badge it. Local (non-account) responses are untouched.
-  if (res && res.accountViewFallback && data && typeof data === "object" && !Array.isArray(data)) {
-    data = { ...data, account_view_fallback: res.accountViewFallback };
-  }
-
-  res.writeHead(status || 200, {
-    "Content-Type": "application/json",
-    "Cache-Control": "no-store",
-  });
-  res.end(JSON.stringify(data));
-}
 
 // ---------------------------------------------------------------------------
 // IP check API proxy: dashboard/src/pages/IpCheckPage.jsx is a native React
@@ -2816,60 +2619,10 @@ const IP_CHECK_TARGET = "https://ip.net.coffee";
 // 6.24.1 shipped with Node 22.22.2, throws UND_ERR_INVALID_ARG and turns
 // every proxied POST into a 502. Keep this set authoritative for every
 // reverse-proxy site in this module.
-const HOP_BY_HOP_HEADERS = new Set([
-  "host",
-  "connection",
-  "keep-alive",
-  "content-length",
-  "transfer-encoding",
-  "upgrade",
-  "proxy-authorization",
-  "proxy-authenticate",
-  "proxy-connection",
-  "te",
-  "trailer",
-  "trailers",
-]);
 
 // Strip forbidden + hop-by-hop headers when forwarding an inbound request to
 // fetch(). Honours the Connection header's named-headers list (RFC 7230 §6.1)
 // so values like `Connection: keep-alive, x-custom` also drop x-custom.
-function buildProxyHeaders(headers) {
-  const entries =
-    headers && typeof headers.entries === "function"
-      ? Array.from(headers.entries())
-      : Object.entries(headers || {});
-
-  const connectionNamed = new Set();
-  const normalized = [];
-  for (const [rawKey, rawValue] of entries) {
-    if (rawValue == null) continue;
-    const key = String(rawKey).toLowerCase();
-    normalized.push([key, rawValue]);
-    if (key === "connection") {
-      const values = Array.isArray(rawValue) ? rawValue : [rawValue];
-      for (const v of values) {
-        String(v)
-          .split(",")
-          .map((part) => part.trim().toLowerCase())
-          .filter(Boolean)
-          .forEach((part) => connectionNamed.add(part));
-      }
-    }
-  }
-
-  const out = {};
-  for (const [key, rawValue] of normalized) {
-    if (HOP_BY_HOP_HEADERS.has(key) || connectionNamed.has(key)) continue;
-    if (Array.isArray(rawValue)) {
-      const joined = rawValue.filter((e) => e != null).map(String).join(", ");
-      if (joined) out[key] = joined;
-      continue;
-    }
-    out[key] = String(rawValue);
-  }
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // Main handler factory
@@ -3953,66 +3706,15 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // page (with a 5-minute cache and 6s timeout in provider-status.js) and we
     // return a Statuspage.io-shaped payload the existing dashboard parser reads.
     if (p === "/api/github-stars") {
-      // Star count for the dashboard pill, proxied through the local server:
-      // optional local token (github-stars.js) + one shared cache, so the
-      // webviews never burn the anonymous api.github.com budget themselves.
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
-      try {
-        const { fetchGithubStarsServer } = require("./github-stars");
-        const info = await fetchGithubStarsServer();
-        json(res, info || { stars: null, fetchedAt: null, source: "unavailable" });
-      } catch (error) {
-        json(res, { error: `GitHub star fetch error: ${error?.message || error}` }, 502);
-      }
-      return true;
+      return handleGithubStars({ req, res, json });
     }
     if (p === "/api/deepseek-status") {
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
-      try {
-        const reading = await fetchProviderServiceStatus("deepseek");
-        if (!reading) {
-          json(res, { error: "DeepSeek status unavailable" }, 502);
-          return true;
-        }
-        json(res, {
-          page: { updated_at: reading.updated_at },
-          status: { indicator: reading.indicator, description: reading.description || "" },
-        });
-      } catch (error) {
-        json(res, { error: `DeepSeek status probe error: ${error?.message || error}` }, 502);
-      }
-      return true;
+      return handleProviderStatus({ req, res, provider: "deepseek", label: "DeepSeek", json, fetchProviderServiceStatus });
     }
     // status.opencode.ai/api/status ships no CORS headers either — same relay
     // treatment as DeepSeek (#973 absorption, upstream PR 973).
     if (p === "/api/opencode-status") {
-      const method = String(req.method || "GET").toUpperCase();
-      if (method !== "GET" && method !== "HEAD") {
-        json(res, { error: "Method Not Allowed" }, 405);
-        return true;
-      }
-      try {
-        const reading = await fetchProviderServiceStatus("opencode");
-        if (!reading) {
-          json(res, { error: "OpenCode status unavailable" }, 502);
-          return true;
-        }
-        json(res, {
-          page: { updated_at: reading.updated_at },
-          status: { indicator: reading.indicator, description: reading.description || "" },
-        });
-      } catch (error) {
-        json(res, { error: `OpenCode status probe error: ${error?.message || error}` }, 502);
-      }
-      return true;
+      return handleProviderStatus({ req, res, provider: "opencode", label: "OpenCode", json, fetchProviderServiceStatus });
     }
     // Session recovery and the one-time native callback marker belong to local
     // clients. Reject foreign requests before consuming either, including preflights.
@@ -4111,18 +3813,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         json(res, { error: "Unauthorized" }, 401);
         return true;
       }
-      let stat;
-      try { stat = fs.statSync(qp); }
-      catch {
-        json(res, { revision: "" });
-        return true;
-      }
-      json(res, {
-        revision: `${stat.mtimeMs}:${stat.size}:${readAccountUploadState()}`,
-        mtimeMs: stat.mtimeMs,
-        size: stat.size,
-      });
-      return true;
+      return sendQueueRevision({ res, json, qp, readAccountUploadState });
     }
 
     // --- local Codex-compatible pet assets and package import ---
@@ -5163,13 +4854,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- usage-daily ---
     if (p === "/functions/tokentracker-usage-daily") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const daily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
-      json(res, { from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily });
-      return true;
+      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay });
     }
 
     // --- outcomes (opt-in quality-per-dollar / Effective Tokens; sidecar) ---
@@ -5214,33 +4899,16 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- metadata-only Claude/Codex session efficiency ---
     if (p === "/functions/tokentracker-session-insights") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const refresh = ["1", "true"].includes(url.searchParams.get("refresh"));
-      try {
-        const { buildSessionAnalytics, summarizeSessions, sessionsToCsv, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
-        // Streamed during the warm-up window — see readSessionSidecarRows().
-        const sessions = sessionsWarmupInFlight()
-          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
-          : await buildSessionAnalytics({ force: refresh });
-        applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
-        for (const session of sessions) applyWallClockSpeed(session);
-        const wantsCsv = url.searchParams.get("format") === "csv";
-        const includeSessions = wantsCsv || ["1", "true"].includes(url.searchParams.get("include_sessions"));
-        const result = summarizeSessions(sessions, { from, to, includeSessions, ...getTimeZoneContext(url) });
-        if (wantsCsv) {
-          const content = sessionsToCsv(result.sessions);
-          res.statusCode = 200;
-          res.setHeader("Content-Type", "text/csv; charset=utf-8");
-          res.setHeader("Content-Disposition", "attachment; filename=tokentracker-sessions.csv");
-          res.end(content);
-          return true;
-        }
-        json(res, { from, to, ...result });
-      } catch (error) {
-        json(res, { available: false, error: error?.message || "Session analytics failed" }, 500);
-      }
-      return true;
+      return handleSessionInsights({
+          url,
+          res,
+          json,
+          qp,
+          sessionsWarmupInFlight,
+          readSessionSidecarRows,
+          loadSessionQueueRows,
+          getTimeZoneContext,
+        });
     }
 
     // --- metadata-only session browser (LOCAL ONLY) ---
@@ -5719,28 +5387,17 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- project-usage-summary ---
     if (p === "/functions/tokentracker-project-usage-summary") {
-      // Use the per-project bucket log that rollout.js emits — it already
-      // carries the actual tokens attributed to each (project_key, source,
-      // hour_start). Falling back to "session-file count × total tokens"
-      // (the old behavior) produced pure fiction: every short-and-hot
-      // project got the same weight as every long-and-cold one.
-      const limitParam = Number(url.searchParams.get("limit"));
-      const limit = Number.isFinite(limitParam) && limitParam > 0
-        ? Math.min(Math.floor(limitParam), PROJECT_USAGE_MAX_ENTRIES)
-        : PROJECT_USAGE_MAX_ENTRIES;
-      const { timeZoneContext, from, to, projectRows } =
-        await readProjectUsageContext(qp, url);
-      // The 707MB project queue makes this the heaviest single request in the
-      // dashboard's fan-out (measured 3.6s all-time). Memoized per (queue
-      // generation, params) — see the read-memo note near AGGREGATION_BATCH_ROWS.
-      const entries = await projectSummaryReadMemo(
-        projectRows,
-        `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${limit}`,
-        () => computeProjectUsageEntries({ projectRows, timeZoneContext, from, to, limit, qp }),
-      );
-
-      json(res, { generated_at: new Date().toISOString(), entries });
-      return true;
+      return handleProjectSummary({
+          url,
+          res,
+          json,
+          qp,
+          PROJECT_USAGE_MAX_ENTRIES,
+          readProjectUsageContext,
+          projectSummaryReadMemo,
+          timeZoneContextKey,
+          computeProjectUsageEntries,
+        });
     }
 
     // --- project-usage-detail ---
@@ -5748,94 +5405,16 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // per-source breakdown, and aggregate stats. Everything comes from the
     // local project bucket log — no external requests, no git access.
     if (p === "/functions/tokentracker-project-usage-detail") {
-      const projectKey = url.searchParams.get("project_key") || "";
-      if (!projectKey) {
-        json(res, { error: "missing_project_key" }, 400);
-        return true;
-      }
-      const { from, to, timeZoneContext, dayInRange, projectRows } =
-        await readProjectUsageContext(qp, url);
-
-      const emptyMeasures = () => ({
-        total_tokens: 0,
-        billable_total_tokens: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        cached_input_tokens: 0,
-        cache_creation_input_tokens: 0,
-        reasoning_output_tokens: 0,
-        conversation_count: 0,
-      });
-      const addMeasures = (acc, row) => {
-        acc.total_tokens += Number(row.total_tokens || 0);
-        acc.billable_total_tokens += Number(
-          row.billable_total_tokens ?? row.total_tokens ?? 0,
-        );
-        acc.input_tokens += Number(row.input_tokens || 0);
-        acc.output_tokens += Number(row.output_tokens || 0);
-        acc.cached_input_tokens += Number(row.cached_input_tokens || 0);
-        acc.cache_creation_input_tokens += Number(row.cache_creation_input_tokens || 0);
-        acc.reasoning_output_tokens += Number(row.reasoning_output_tokens || 0);
-        acc.conversation_count += Number(row.conversation_count || 0);
-      };
-
-      let projectRef = "";
-      const totals = emptyMeasures();
-      const byDay = new Map();
-      const bySource = new Map();
-      let rangeTotalTokens = 0;
-      let processed = 0;
-      for (const row of projectRows) {
-        if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-        const day = rowDayKey(row, timeZoneContext);
-        if (!dayInRange(day)) continue;
-        rangeTotalTokens += Number(row.total_tokens || 0);
-        if (row.project_key !== projectKey) continue;
-        if (!projectRef && row.project_ref) projectRef = row.project_ref;
-        addMeasures(totals, row);
-
-        const src = row.source || "unknown";
-        if (day) {
-          // `models` keyed by source (project rows carry no model column) —
-          // it feeds TrendMonitor's stacked-segment slot so the modal chart
-          // colors by provider exactly like the dashboard's Usage Trend.
-          if (!byDay.has(day)) byDay.set(day, { day, ...emptyMeasures(), models: {} });
-          const dayAgg = byDay.get(day);
-          addMeasures(dayAgg, row);
-          dayAgg.models[src] = (dayAgg.models[src] || 0) + Number(row.total_tokens || 0);
-        }
-
-        if (!bySource.has(src)) {
-          bySource.set(src, {
-            source: src,
-            total_tokens: 0,
-            conversation_count: 0,
-            dayKeys: new Set(),
-          });
-        }
-        const srcAgg = bySource.get(src);
-        srcAgg.total_tokens += Number(row.total_tokens || 0);
-        srcAgg.conversation_count += Number(row.conversation_count || 0);
-        if (day) srcAgg.dayKeys.add(day);
-      }
-
-      json(res, {
-        generated_at: new Date().toISOString(),
-        from,
-        to,
-        project_key: projectKey,
-        project_ref: projectRef,
-        totals,
-        days_active: byDay.size,
-        // All-project total over the same range so the client can render
-        // "share of everything you tracked" without a second request.
-        range_total_tokens: rangeTotalTokens,
-        daily: Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day)),
-        sources: Array.from(bySource.values())
-          .sort((a, b) => b.total_tokens - a.total_tokens)
-          .map(({ dayKeys, ...src }) => ({ ...src, days_active: dayKeys.size })),
-      });
-      return true;
+      return handleProjectDetail({
+          url,
+          res,
+          json,
+          qp,
+          readProjectUsageContext,
+          AGGREGATION_BATCH_ROWS,
+          yieldToRequests,
+          rowDayKey,
+        });
     }
 
     // --- user-status (stub) ---
@@ -6041,15 +5620,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // DO_NOT_TRACK / config.json `"telemetry": false` turn off dashboard
     // analytics together with the daily heartbeat (src/lib/telemetry.js).
     if (p === "/functions/tokentracker-telemetry-pref") {
-      const { isTelemetryDisabled } = require("./telemetry");
-      let config = {};
-      try {
-        config = JSON.parse(fs.readFileSync(path.join(path.dirname(qp), "config.json"), "utf8")) || {};
-      } catch {
-        config = {};
-      }
-      json(res, { disabled: isTelemetryDisabled({ env: process.env, config }) });
-      return true;
+      return sendTelemetryPreference({ res, json, qp });
     }
 
     // --- machine-id (stable per-machine device identity for cloud sync) ---
@@ -6057,59 +5628,28 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // device_name keys on the MACHINE, not the browser — see
     // getOrCreateMachineId above and dashboard/src/lib/cloud-sync.ts.
     if (p === "/functions/tokentracker-machine-id") {
-      json(res, {
-        machineId: getOrCreateMachineId(qp),
-        deviceName: getSystemDeviceName(),
-      });
-      return true;
+      return handleMachineId({ res, qp, json, getOrCreateMachineId, getSystemDeviceName });
     }
 
     // --- usage-hourly (stub for day-view) ---
     if (p === "/functions/tokentracker-usage-hourly") {
-      const day = url.searchParams.get("day") || new Date().toISOString().slice(0, 10);
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const data = await aggregateHourlyByDay(rows, day, timeZoneContext);
-      json(res, { day, scope, excluded_sources: excludedSources, data });
-      return true;
+      return handleHourly({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateHourlyByDay });
     }
 
     // --- usage-monthly (stub for trend view) ---
     if (p === "/functions/tokentracker-usage-monthly") {
-      const from = url.searchParams.get("from") || "";
-      const to = url.searchParams.get("to") || "";
-      const timeZoneContext = getTimeZoneContext(url);
-      const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-      const byMonth = new Map();
-      let processed = 0;
-      for (const row of rows) {
-        if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-        if (!row.hour_start) continue;
-        const day = rowDayKey(row, timeZoneContext);
-        if (!day || day < from || day > to) continue;
-        const month = day.slice(0, 7);
-        if (!byMonth.has(month))
-          byMonth.set(month, { month, total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: 0 });
-        const monthAcc = byMonth.get(month);
-        monthAcc.total_cost_usd = (monthAcc.total_cost_usd || 0) + foldTraeRowCost(row, computeRowCost(row));
-        const a = byMonth.get(month);
-        a.total_tokens += row.total_tokens || 0;
-        a.billable_total_tokens += row.billable_total_tokens ?? row.total_tokens ?? 0;
-        a.input_tokens += row.input_tokens || 0;
-        a.output_tokens += row.output_tokens || 0;
-        a.cached_input_tokens += row.cached_input_tokens || 0;
-        a.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
-        a.reasoning_output_tokens += row.reasoning_output_tokens || 0;
-        a.conversation_count += row.conversation_count || 0;
-
-        if (!a.models) {
-          a.models = {};
-        }
-        const model = row.model || "unknown";
-        a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
-      }
-      json(res, { from, to, scope, excluded_sources: excludedSources, data: Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month)) });
-      return true;
+      return handleMonthly({
+          url,
+          res,
+          json,
+          getTimeZoneContext,
+          scopedRowsForUrl,
+          AGGREGATION_BATCH_ROWS,
+          yieldToRequests,
+          rowDayKey,
+          foldTraeRowCost,
+          computeRowCost,
+        });
     }
 
     // --- Codex-compatible pet manager ---
@@ -6118,16 +5658,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const pets = require("./pet-packages");
       try {
         if (method === "GET") {
-          if (url.searchParams.get("scope") === "codex") {
-            const importable = pets.listCodexImportablePets();
-            json(res, { importable, codexDetected: importable.length > 0 });
-            return true;
-          }
-          json(res, {
-            pets: pets.listInstalledPets(),
-            hiddenBuiltinIds: pets.readHiddenBuiltinIds(),
-          });
-          return true;
+          return sendPetCatalog({ url, res, json, pets });
         }
         if (method === "POST") {
           if (!isAuthorizedLocalMutation(req)) {
@@ -6163,119 +5694,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const skills = require("./skills-manager");
       try {
         if (method === "GET") {
-          const mode = url.searchParams.get("mode") || "installed";
-          if (mode === "installed") {
-            json(res, { targets: skills.targetList(), skills: skills.listInstalledSkills() });
-            return true;
-          }
-          if (mode === "repos") {
-            json(res, { repos: skills.listRepos() });
-            return true;
-          }
-          if (mode === "discover") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.discoverSkills({ force }));
-            return true;
-          }
-          if (mode === "search") {
-            const data = await skills.searchSkillsSh(
-              url.searchParams.get("q") || "",
-              Number(url.searchParams.get("limit") || 20),
-              Number(url.searchParams.get("offset") || 0),
-            );
-            json(res, data);
-            return true;
-          }
-          if (mode === "popular") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.fetchPopularSkillsSh({ force }));
-            return true;
-          }
-          if (mode === "updates") {
-            const force = url.searchParams.get("force") === "1";
-            json(res, await skills.checkUpdates({ force }));
-            return true;
-          }
-          if (mode === "activity") {
-            const limit = Number(url.searchParams.get("limit") || 50);
-            json(res, { activity: skills.readActivity(limit) });
-            return true;
-          }
-          if (mode === "skill_usage") {
-            const force = url.searchParams.get("force") === "1";
-            const usage = await require("./skill-usage").scanSkillUsage({ force });
-            await ensurePricingLoaded();
-            // Join raw per-skill aggregates against installed skills so we can
-            // separate user-installed skills (where "dead weight" = unused) from
-            // Claude Code built-in tools (bash/agent/…), which dominate the logs
-            // and are NOT uninstallable. Cost is priced per-model (source=claude).
-            const installed = skills.listInstalledSkills();
-            const skillDirectoryLeaf = (value) =>
-              String(value || "").replace(/\\/g, "/").split("/").filter(Boolean).pop()?.trim().toLowerCase() || "";
-            const leafCounts = new Map();
-            for (const s of installed) {
-              const leaf = skillDirectoryLeaf(s.directory);
-              if (leaf) leafCounts.set(leaf, (leafCounts.get(leaf) || 0) + 1);
-            }
-            const installedByDirectory = new Map();
-            const installedByLeaf = new Map();
-            const nameCounts = new Map();
-            const installedByName = new Map();
-            for (const s of installed) {
-              const dir = String(s.directory || "").trim().toLowerCase();
-              if (dir) installedByDirectory.set(dir, s);
-              const leaf = skillDirectoryLeaf(s.directory);
-              if (leaf && leafCounts.get(leaf) === 1) installedByLeaf.set(leaf, s);
-              const name = String(s.name || "").trim().toLowerCase();
-              if (name) {
-                nameCounts.set(name, (nameCounts.get(name) || 0) + 1);
-                if (!installedByName.has(name)) installedByName.set(name, s);
-              }
-            }
-            const findInstalledSkill = (value) => {
-              const norm = String(value || "").trim().toLowerCase();
-              if (!norm) return null;
-              if (installedByDirectory.has(norm)) return installedByDirectory.get(norm);
-              if (installedByLeaf.has(norm)) return installedByLeaf.get(norm);
-              if (nameCounts.get(norm) === 1) return installedByName.get(norm);
-              if (leafCounts.get(norm) > 1) return null;
-              return null;
-            };
-            const usedSkillIds = new Set();
-            const priced = usage.skills.map((entry) => {
-              let cost = 0;
-              for (const [model, tokens] of Object.entries(entry.models || {})) {
-                cost += computeRowCost({ ...tokens, model, source: "claude" });
-              }
-              const match = findInstalledSkill(entry.skill);
-              if (match?.id) usedSkillIds.add(match.id);
-              return {
-                skill: entry.skill,
-                invocations: entry.invocations,
-                lastUsedAt: entry.lastUsedAt,
-                tokens: entry.tokens,
-                cost,
-                installed: Boolean(match),
-                skillId: match?.id || null,
-                directory: match?.directory || null,
-              };
-            });
-            // Installed skills with zero invocations = dead-weight candidates.
-            const unusedInstalled = installed
-              .filter((s) => !s.readOnly && !usedSkillIds.has(s.id))
-              .map((s) => ({ skillId: s.id, directory: s.directory, name: s.name }));
-            json(res, {
-              generatedAt: usage.generatedAt,
-              scannedFiles: usage.scannedFiles,
-              totalInvocations: usage.totalInvocations,
-              cached: usage.cached,
-              skills: priced,
-              unusedInstalled,
-            });
-            return true;
-          }
-          json(res, { error: "Unknown skills mode" }, 400);
-          return true;
+          return await handleSkillQuery({ url, res, json, skills, ensurePricingLoaded, computeRowCost });
         }
 
         if (method === "POST") {
@@ -6832,17 +6251,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- leaderboard (local history) ---
     if (p === "/functions/tokentracker-leaderboard") {
-      await ensurePricingLoaded();
-      const { rows } = await scopedRowsForUrl(url);
-      const { projectRows } = await readProjectUsageContext(qp, url);
-      json(res, computeLocalLeaderboard(rows, projectRows, {
-        period: url.searchParams.get("period") || "week",
-        nowMs: Date.now(),
-        displayName: getSystemDeviceName(),
-        machineId: getOrCreateMachineId(qp),
-        timeZoneContext: getTimeZoneContext(url),
-      }));
-      return true;
+      return handleLocalLeaderboard({
+          url,
+          res,
+          json,
+          qp,
+          ensurePricingLoaded,
+          scopedRowsForUrl,
+          readProjectUsageContext,
+          computeLocalLeaderboard,
+          getSystemDeviceName,
+          getOrCreateMachineId,
+          getTimeZoneContext,
+        });
     }
 
     // --- global model leaderboard (Artificial Analysis page, cached locally) ---
@@ -6918,21 +6339,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         }
         return true;
       }
-      // Missing file = the user never picked anything (pet falls back to its
-      // default rows). An existing file with an empty array = the user
-      // unchecked everything — that must read back as [] so the pet drops the
-      // stale rows instead of keeping them forever.
-      let limitRows = null;
-      let prefsExists = false;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
-        prefsExists = true;
-        if (Array.isArray(parsed?.limitRows)) limitRows = parsed.limitRows;
-      } catch {
-        // Never written yet (or mid-rename, which the atomic write prevents).
-      }
-      json(res, { limitRows: prefsExists && limitRows === null ? [] : limitRows });
-      return true;
+      return sendPetPreferences({ res, json, prefsFile });
     }
 
     // --- TeleAgent routed-model pricing override ---

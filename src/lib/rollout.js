@@ -119,6 +119,18 @@ const {
   createDshAdapter,
 } = require("./rollout/adapters/dsh");
 const {
+  resolveQuWorkHome,
+  resolveQuWorkHomes,
+  resolveQuWorkSessionRoots,
+  resolveQuWorkSessionFiles,
+  isQuWorkSessionLogName,
+  parseQuWorkVersion,
+  normalizeQuWorkModelName,
+  quworkUsageToTotals,
+  extractQuWorkSessionUsage,
+  createQuWorkAdapter,
+} = require("./rollout/adapters/quwork");
+const {
   resolveOmpHome,
   resolveOmpAgentDir,
   resolveOmpSessionFiles,
@@ -888,6 +900,13 @@ const { parseDshIncremental } = createDshAdapter({
   enqueueTouchedProjectBuckets,
   resolveProjectContextForPath,
 });
+const { parseQuWorkIncremental } = createQuWorkAdapter({
+  normalizeHourlyState,
+  normalizeProjectState,
+  enqueueTouchedBuckets,
+  enqueueTouchedProjectBuckets,
+  resolveProjectContextForPath,
+});
 const { parseOmpIncremental, parseOmoIncremental } = createOmpAdapter({
   normalizeHourlyState,
   normalizeProjectState,
@@ -1415,6 +1434,17 @@ module.exports = {
   dshUsageToTotals,
   extractDshSessionUsage,
   parseDshIncremental,
+  // QuWork — independent desktop client reusing the DSH session-log core
+  resolveQuWorkHome,
+  resolveQuWorkHomes,
+  resolveQuWorkSessionRoots,
+  resolveQuWorkSessionFiles,
+  isQuWorkSessionLogName,
+  parseQuWorkVersion,
+  normalizeQuWorkModelName,
+  quworkUsageToTotals,
+  extractQuWorkSessionUsage,
+  parseQuWorkIncremental,
   // Command Code (`cmd`) — passive session-log reader
   resolveCommandCodeHome,
   resolveCommandCodeHomes,

@@ -14,6 +14,7 @@ const SPECIAL_PROVIDER_NAMES = {
   opensquilla: "OpenSquilla",
   unsloth: "Unsloth Studio",
   workbuddyai: "WorkBuddy AI",
+  quwork: "QuWork",
   agent2api: "Agent2API",
   vyceai: "Vyce AI",
   magpie: "Magpie",
