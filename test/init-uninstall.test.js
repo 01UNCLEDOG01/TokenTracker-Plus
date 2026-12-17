@@ -6,12 +6,6 @@ const { test } = require("node:test");
 const publicAnon = [Buffer.from('{"alg":"HS256"}').toString("base64url"),
   Buffer.from('{"role":"anon"}').toString("base64url"), "test-signature"].join(".");
 
-// These tests only exercise hook/config/notify wiring, never the copied runtime
-// or a real first sync. Skip both so each cmdInit doesn't copy ~10 MB and spawn
-// a `sync --drain` subprocess — that dominated the suite's wall time.
-process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
-process.env.TOKENTRACKER_SKIP_OPENCLAW_CLI = "1";
-
 const {
   cmdInit,
   buildNotifyHandler,
@@ -30,12 +24,16 @@ const {
 } = require("../src/lib/opencode-config");
 const { GROK_HOOK_FILENAME } = require("../src/lib/grok-hook");
 
-// Wiring-only cases inject a no-op runtime installer through the JS API; the
-// production env bypass was removed. The one case that needs a real install
-// overrides this with `installLocalRuntime: undefined`.
+// Wiring-only cases inject no-op runtime install and first sync through the JS
+// API. The one case that needs real install/sync overrides both with undefined.
 const NOOP_INSTALL = async () => {};
+const NOOP_FIRST_SYNC = async () => null;
 function runInit(argv, options = {}) {
-  return cmdInit(argv, { installLocalRuntime: NOOP_INSTALL, ...options });
+  return cmdInit(argv, {
+    installLocalRuntime: NOOP_INSTALL,
+    firstSyncRunner: NOOP_FIRST_SYNC,
+    ...options,
+  });
 }
 
 async function waitForFile(filePath, { timeoutMs = 1500, intervalMs = 50 } = {}) {
@@ -1232,8 +1230,7 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     restoreHome = withHome(tmp);
     // This case is the one that verifies init actually runs the first sync (it
     // asserts cursors.json is written), so opt back into the real runtime copy +
-    // first sync that the file-level skips otherwise disable.
-    delete process.env.TOKENTRACKER_SKIP_FIRST_SYNC;
+    // first sync through the JS seams instead of any environment variable.
     process.env.CODEX_HOME = path.join(tmp, ".codex-alt");
     delete process.env.TOKENTRACKER_DEVICE_TOKEN;
     process.env.OPENCODE_CONFIG_DIR = path.join(tmp, ".config", "opencode");
@@ -1256,6 +1253,7 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     process.stdout.write = () => true;
     await runInit(["--yes", "--no-auth", "--no-open", "--base-url", "https://example.invalid", "--anon-key", publicAnon], {
       installLocalRuntime: undefined,
+      firstSyncRunner: undefined,
     });
 
     const installed = await fs.readFile(codexConfigPath, "utf8");
@@ -1298,7 +1296,6 @@ test("init then uninstall restores original Codex notify (when pre-existing noti
     else process.env.TOKENTRACKER_DEVICE_TOKEN = prevToken;
     if (prevOpencodeConfigDir === undefined) delete process.env.OPENCODE_CONFIG_DIR;
     else process.env.OPENCODE_CONFIG_DIR = prevOpencodeConfigDir;
-    process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
     await fs.rm(tmp, { recursive: true, force: true });
   }
 });

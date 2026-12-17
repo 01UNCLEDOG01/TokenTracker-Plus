@@ -9,9 +9,6 @@ const { test } = require("node:test");
 // execute — so notify.cjs never launched (issue #361). These tests lock in the
 // OS-aware command and assert Windows setup/repair never writes `/usr/bin/env`.
 
-process.env.TOKENTRACKER_SKIP_FIRST_SYNC = "1";
-process.env.TOKENTRACKER_SKIP_OPENCLAW_CLI = "1";
-
 const {
   buildCodexNotifyCmd,
   buildAcodeNotifyCmd,

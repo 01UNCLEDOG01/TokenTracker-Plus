@@ -576,7 +576,6 @@ test("serve first-run forwards the installer DI into cmdInit", async (t) => {
     HOME: home,
     USERPROFILE: home,
     TOKENTRACKER_PROXY_ENV_APPLIED: "1",
-    TOKENTRACKER_SKIP_FIRST_SYNC: "1", // this case tests DI propagation, not sync
     E4B_INSTALL_MARKER: marker,
   }, preload);
   const child = cp.spawn(process.execPath, [path.join(__dirname, "..", "bin", "tracker.js"), "serve", "--port", String(port), "--no-sync", "--no-open"], {
