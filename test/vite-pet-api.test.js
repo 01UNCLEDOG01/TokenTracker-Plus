@@ -48,7 +48,11 @@ test("Vite dev server handles the current repo pet API instead of an installed C
   try {
     const configUrl = `${pathToFileURL(path.join(repoRoot, "dashboard/vite.config.js")).href}?pet-api-test=${Date.now()}`;
     const { default: createConfig } = await import(configUrl);
-    const config = createConfig({ mode: "development" });
+    // Static builds must not start the local API or open the user's tracker.
+    createConfig({ command: "build", mode: "production" });
+    assert.equal(fs.existsSync(path.join(sandbox, ".tokentracker", "tracker")), false);
+
+    const config = createConfig({ command: "serve", mode: "development" });
     const plugin = config.plugins.find((item) => item?.name === "tokentracker-local-data-api");
     let middleware;
     plugin.configureServer({ middlewares: { use(value) { middleware = value; } } });
@@ -94,17 +98,21 @@ test("Vite dev server handles current repo session analytics instead of an insta
   try {
     const configUrl = `${pathToFileURL(path.join(repoRoot, "dashboard/vite.config.js")).href}?session-api-test=${Date.now()}`;
     const { default: createConfig } = await import(configUrl);
-    const config = createConfig({ mode: "development" });
-    // Config creation evicts the scanner module to pick up dev edits; install
-    // the fixture after that eviction so the handler uses this exact instance.
-    analytics = require("../src/lib/session-analytics");
-    previousBuild = analytics.buildSessionAnalytics;
-    analytics.buildSessionAnalytics = async () => { builds++; return []; };
+    // Simulate an old route module left in the CommonJS cache on config reload.
+    const staleSessions = require("../src/lib/local-api/sessions");
+    const config = createConfig({ command: "serve", mode: "development" });
     const cachePath = path.join(sandbox, "custom-tracker", "tracker", "sessions-browser-cache.json");
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     const plugin = config.plugins.find((item) => item?.name === "tokentracker-local-data-api");
     let middleware;
     plugin.configureServer({ middlewares: { use(value) { middleware = value; } } });
+
+    assert.notEqual(require("../src/lib/local-api/sessions"), staleSessions);
+    // Server configuration evicts the scanner module to pick up dev edits; install
+    // the fixture after that eviction so the handler uses this exact instance.
+    analytics = require("../src/lib/session-analytics");
+    previousBuild = analytics.buildSessionAnalytics;
+    analytics.buildSessionAnalytics = async () => { builds++; return []; };
 
     const context = await request(middleware, "/functions/tokentracker-context-health");
     assert.equal(context.nextCalled, false);
