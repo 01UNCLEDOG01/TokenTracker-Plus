@@ -432,6 +432,13 @@ test('W05 review fix: post-session profile evidence is rejected; missing timesta
   });
   assert.equal(noTimestamp.endpoint_kind, 'unknown');
   assert.equal(noTimestamp.provider_profile_evidence.fingerprint, null);
+  const missingCapture = buildSessionProvenanceRecord({
+    providerProfileEvidence: buildProviderProfileEvidence({ profile: { name: 'OpenAI', requires_openai_auth: true } }),
+    officialAccountAlias: ALIAS_A,
+    session: { session_id: 'sess-no-capture', timestamp: '2026-12-18T02:00:00Z', model_provider: 'custom' }
+  });
+  assert.equal(missingCapture.endpoint_kind, 'unknown');
+  assert.equal(missingCapture.provider_profile_evidence.fingerprint, null);
 });
 
 test('W05 review fix: loopback ranges and API-key official host are not classified as first party', () => {

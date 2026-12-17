@@ -95,13 +95,13 @@ function buildSessionProvenanceRecord({
   if (!sessionId) throw new Error('session_id is required');
   let evidence = providerProfileEvidence;
   const sessionTime = typeof s.timestamp === 'string' ? Date.parse(s.timestamp) : NaN;
-  if (evidence && evidence.available && evidence.captured_at) {
-    const capturedTime = Date.parse(evidence.captured_at);
+  if (evidence && evidence.available) {
+    const capturedTime = typeof evidence.captured_at === 'string' ? Date.parse(evidence.captured_at) : NaN;
     const bounded = Number.isFinite(sessionTime) && Number.isFinite(capturedTime);
     if (bounded && capturedTime > sessionTime) {
       throw new Error('provider_profile_evidence_postdates_session');
     }
-    if (!Number.isFinite(sessionTime) || !Number.isFinite(capturedTime)) {
+    if (!bounded) {
       // Cannot prove the profile was active when the session started.
       evidence = { captured_at: evidence.captured_at || null, source: evidence.source || null, available: false, profile: null, fingerprint: null };
     }
