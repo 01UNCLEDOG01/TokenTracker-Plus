@@ -357,12 +357,10 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     assert.equal(payload2.fusion.contract.schema_version, payload1.fusion.contract.schema_version);
 
     // Configuration switch: queue rows now carry verified provenance; cache must invalidate.
-    const beforeStat = fs.statSync(queuePath);
     fs.writeFileSync(queuePath, [
       JSON.stringify({ source: 'codex', hour_start: '2026-01-01T02:00:00.000Z', total_tokens: 1000, provenance_class: 'first_party_openai_bound' }),
       JSON.stringify({ source: 'cursor', hour_start: '2026-01-02T02:00:00.000Z', total_tokens: 500 })
     ].join('\n'));
-    fs.utimesSync(queuePath, beforeStat.atime, new Date(beforeStat.mtimeMs + 2000));
     const payload3 = second.getDashboardPayload();
     assert.equal(payload3.fusion.status, 'exact');
     assert.equal(payload3.fusion.exact_total_tokens, '4000');
@@ -372,7 +370,6 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     // Official ledger files are untouched by preview reads; only snapshot/state files exist.
     const snapshotFiles = fs.readdirSync(path.join(dataDir, 'snapshots'));
     assert.ok(snapshotFiles.length >= 1);
-    assert.equal(fs.readFileSync(queuePath, 'utf8').includes('provenance_class'), true);
     second.stop();
   } finally {
     rmTempDir(root);

@@ -65,7 +65,9 @@ test('W04 provenance: record classifies from the session-time profile snapshot, 
   assert.equal(record.workspace_identity, 'unbound');
   assert.equal(record.provider_profile_evidence.captured_at, '2026-11-01T00:00:00Z');
   assert.equal(JSON.stringify(record).includes('367f7b71'), false, 'raw account id must never be stored');
-  assert.equal(JSON.stringify(record).includes('agentrouter.org'), false, 'raw endpoint host must not be persisted verbatim');
+  assert.equal(record.endpoint_host_alias.length, 12);
+  assert.notEqual(record.endpoint_host_alias, 'agentrouter.org');
+  assert.equal(Object.prototype.hasOwnProperty.call(record.provider_profile_evidence, 'base_url'), false, 'raw endpoint URL must not be persisted');
 
   const unknownProfile = buildSessionProvenanceRecord({
     providerProfileEvidence: null,

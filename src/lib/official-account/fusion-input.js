@@ -75,9 +75,22 @@ function aggregateQueueRowsToFusionRows(rows) {
  * module never discovers or writes any production ledger on its own.
  */
 function readLocalLedgerFusionRows(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return { rows: [], source: 'missing' };
-  const stat = fs.statSync(filePath);
-  const text = fs.readFileSync(filePath, 'utf8');
+  if (!filePath) return { rows: [], source: 'missing' };
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { rows: [], source: 'missing' };
+    throw error;
+  }
+  let stat;
+  let text;
+  try {
+    stat = fs.fstatSync(fd);
+    text = fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
   const rows = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
