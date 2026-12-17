@@ -239,38 +239,52 @@ function canonicalizeProjectRef(remoteUrl) {
 
 async function resolveGitConfigPath(rootDir) {
   const gitPath = path.join(rootDir, ".git");
-  const st = await fs.stat(gitPath).catch(() => null);
-  if (!st) return null;
-  if (st.isDirectory()) {
+  // A worktree stores a pointer file here. Inspect and read the same open
+  // file. On Windows, opening an ordinary .git directory may itself fail.
+  let handle;
+  let content = null;
+  try {
+    handle = await fs.open(gitPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    try {
+      const stat = await handle.stat();
+      if (stat.isFile()) content = await handle.readFile("utf8");
+      else if (!stat.isDirectory()) return null;
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (handle || !["EISDIR", "EPERM", "EACCES"].includes(error.code)) return null;
+  }
+  if (content === null) {
     const configPath = path.join(gitPath, "config");
     const cfg = await fs.stat(configPath).catch(() => null);
     return cfg && cfg.isFile() ? configPath : null;
   }
-  if (st.isFile()) {
-    const content = await fs.readFile(gitPath, "utf8").catch(() => "");
-    const match = content.match(/gitdir:\s*(.+)/i);
-    if (!match) return null;
-    let gitDir = match[1].trim();
-    if (!gitDir) return null;
-    if (!path.isAbsolute(gitDir)) {
-      gitDir = path.resolve(rootDir, gitDir);
-    }
-    const configPath = path.join(gitDir, "config");
-    const cfg = await fs.stat(configPath).catch(() => null);
-    if (cfg && cfg.isFile()) return configPath;
+  return resolveWorktreeConfig(rootDir, content);
+}
 
-    const commonDirRaw = await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "");
-    const commonDirRel = commonDirRaw.trim();
-    if (!commonDirRel) return null;
-    let commonDir = commonDirRel;
-    if (!path.isAbsolute(commonDir)) {
-      commonDir = path.resolve(gitDir, commonDir);
-    }
-    const commonConfigPath = path.join(commonDir, "config");
-    const commonCfg = await fs.stat(commonConfigPath).catch(() => null);
-    return commonCfg && commonCfg.isFile() ? commonConfigPath : null;
+async function resolveWorktreeConfig(rootDir, content) {
+  const match = content.match(/gitdir:\s*(.+)/i);
+  if (!match) return null;
+  let gitDir = match[1].trim();
+  if (!gitDir) return null;
+  if (!path.isAbsolute(gitDir)) {
+    gitDir = path.resolve(rootDir, gitDir);
   }
-  return null;
+  const configPath = path.join(gitDir, "config");
+  const cfg = await fs.stat(configPath).catch(() => null);
+  if (cfg && cfg.isFile()) return configPath;
+
+  const commonDirRaw = await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "");
+  const commonDirRel = commonDirRaw.trim();
+  if (!commonDirRel) return null;
+  let commonDir = commonDirRel;
+  if (!path.isAbsolute(commonDir)) {
+    commonDir = path.resolve(gitDir, commonDir);
+  }
+  const commonConfigPath = path.join(commonDir, "config");
+  const commonCfg = await fs.stat(commonConfigPath).catch(() => null);
+  return commonCfg && commonCfg.isFile() ? commonConfigPath : null;
 }
 
 async function readGitRemoteUrl(configPath) {
