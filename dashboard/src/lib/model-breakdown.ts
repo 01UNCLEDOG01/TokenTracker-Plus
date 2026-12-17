@@ -175,6 +175,10 @@ function mergeSourcesByAlias(sources: any[]) {
     addTotalsInto(merged.totals, entry?.totals);
     if (entry?.totals?.conversation_count_unknown) merged.totals.conversation_count_unknown = true;
     if (entry?.totals?.cost_is_partial) merged.totals.cost_is_partial = true;
+    if (entry?.totals?.date_unknown_tokens) {
+      merged.totals.date_unknown_tokens =
+        (Number(merged.totals.date_unknown_tokens) || 0) + Number(entry.totals.date_unknown_tokens);
+    }
     merged.totals.cache_observed_input_tokens = mergeObservedSignal(
       merged.totals.cache_observed_input_tokens,
       entry?.totals?.cache_observed_input_tokens,
@@ -190,6 +194,11 @@ function mergeSourcesByAlias(sources: any[]) {
       addTotalsInto(modelRow.totals, model?.totals);
       if (model?.totals?.conversation_count_unknown) modelRow.totals.conversation_count_unknown = true;
       if (model?.totals?.cost_is_partial) modelRow.totals.cost_is_partial = true;
+      if (model?.date_unknown || model?.dateUnknown) modelRow.date_unknown = true;
+      if (model?.totals?.date_unknown_tokens) {
+        modelRow.totals.date_unknown_tokens =
+          (Number(modelRow.totals.date_unknown_tokens) || 0) + Number(model.totals.date_unknown_tokens);
+      }
       modelRow.totals.cache_observed_input_tokens = mergeObservedSignal(
         modelRow.totals.cache_observed_input_tokens,
         model?.totals?.cache_observed_input_tokens,
@@ -233,6 +242,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
         totalCostPartial,
         totalCredits,
         totalCny,
+        totalDateUnknownTokens: Math.max(0, toFiniteNumber(entry?.totals?.date_unknown_tokens) ?? 0),
         inputTokens: Math.max(0, toFiniteNumber(entry?.totals?.input_tokens) ?? 0),
         cacheRead: Math.max(0, toFiniteNumber(entry?.totals?.cached_input_tokens) ?? 0),
         cacheCreate: Math.max(0, toFiniteNumber(entry?.totals?.cache_creation_input_tokens) ?? 0),
@@ -276,6 +286,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const id = resolveModelId(model);
           const name = resolvedName;
           const dateUnknown = Boolean(model?.date_unknown || model?.dateUnknown);
+          const dateUnknownTokens = Math.max(0, toFiniteNumber(model?.totals?.date_unknown_tokens) ?? 0);
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
           const unpricedWithTokens =
             model?.pricing?.status === "unpriced" && modelTokens > 0 && !(Number(explicitModelCost) > 0);
@@ -361,6 +372,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             requests: modelRequests,
             ...(model?.totals?.conversation_count_unknown ? { requestsUnknown: true } : {}),
             ...(dateUnknown ? { dateUnknown: true } : {}),
+            ...(dateUnknownTokens > 0 ? { dateUnknownTokens } : {}),
             cost: modelCost,
             ...(modelCostPartial ? { costPartial: true } : {}),
             credits: modelCredits,
@@ -397,6 +409,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           ? { costPartial: true }
           : {}),
         usage: entry.totalTokens,
+        ...(entry.totalDateUnknownTokens > 0 ? { dateUnknownTokens: entry.totalDateUnknownTokens } : {}),
         requests: entry.totalRequests,
         // Bill money for the credits card sub-line (TRAE CN, 2026-12-13).
         credits: entry.totalCredits,
@@ -882,6 +895,7 @@ export function buildAllModels(fleetData: any) {
       requests: 0,
       requestsUnknown: false,
       dateUnknown: false,
+      dateUnknownTokens: 0,
       cost: 0,
       hasCost: false,
       costPartial: false,
@@ -896,6 +910,7 @@ export function buildAllModels(fleetData: any) {
     current.requests += requests;
     current.requestsUnknown = current.requestsUnknown || requestsUnknown;
     if (model?.dateUnknown) current.dateUnknown = true;
+    current.dateUnknownTokens += Math.max(0, Number(model?.dateUnknownTokens) || 0);
     // TRAE CN bill money sums across the same model in multiple tools the
     // same way cost does (display metric only — never cost).
     current.credits += credits;
@@ -950,6 +965,7 @@ export function buildAllModels(fleetData: any) {
       requests: model.requests,
       ...(model.requestsUnknown ? { requestsUnknown: true } : {}),
       ...(model.dateUnknown ? { dateUnknown: true } : {}),
+      ...(model.dateUnknownTokens > 0 ? { dateUnknownTokens: model.dateUnknownTokens } : {}),
       cost: model.hasCost ? model.cost : null,
       ...(model.costPartial ? { costPartial: true } : {}),
       credits: model.credits,

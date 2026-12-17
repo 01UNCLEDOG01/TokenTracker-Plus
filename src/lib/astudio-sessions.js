@@ -972,6 +972,7 @@ async function readAstudioSessions({
   let rows;
   let factsStore = null;
   let factsLock = null;
+  let cacheable = true;
   let finalStatKey = statKey;
   try {
     const threads = readThreads(db);
@@ -983,6 +984,7 @@ async function readAstudioSessions({
       } catch {
         factsLock = null;
       }
+      if (!factsLock) cacheable = false;
       factsStore = await loadAstudioFacts(factsHome);
       const overlayRoot = resolveAstudioOverlaySessionsRoot(paths.dbPath);
       const rollout = await readRolloutUsageFacts(overlayRoot, factsStore.bucket.rollout_sources);
@@ -1137,7 +1139,7 @@ async function readAstudioSessions({
     if (factsLock) await factsLock.release();
   }
 
-  rowCache.set(cacheKey, { statKey: finalStatKey, rows });
+  if (cacheable) rowCache.set(cacheKey, { statKey: finalStatKey, rows });
   return rows;
 }
 

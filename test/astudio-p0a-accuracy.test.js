@@ -617,3 +617,41 @@ test("P0-A local API keeps undated history out of date ranges and shows it only 
   assert.equal(datedTotal, 31);
   assert.equal(astudio.totals.total_tokens, 517);
 });
+
+test("P0-A local API keeps dated unknown-model usage separate from date-unconfirmed history", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "astudio-p0a-undated-split-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const queuePath = path.join(root, "queue.jsonl");
+  fs.writeFileSync(queuePath, "");
+  fs.writeFileSync(path.join(root, "session.queue.jsonl"), JSON.stringify({
+    source: "astudio", session_hash: "undated-split-1", model: "mixed",
+    started_at: "2026-12-17T03:00:00.000Z", ended_at: "2026-12-17T03:30:00.000Z",
+    usage_buckets: [{
+      timestamp: "2026-12-17T03:00:00.000Z", model: "unknown",
+      input_tokens: 20, cached_input_tokens: 80, output_tokens: 10,
+      request_count: 0, request_count_known: false,
+    }],
+    undated_usage: [{
+      model: "unknown", date_quality: "unknown",
+      tokens: { input_tokens: 3, cached_input_tokens: 482, output_tokens: 1, total_tokens: 486 },
+      request_count_known: false,
+    }],
+  }) + "\n");
+  const payload = await callEndpoint(
+    queuePath,
+    "/functions/tokentracker-usage-model-breakdown?from=2026-12-17&to=2026-12-17&tz=Asia/Hong_Kong&all_time=1",
+  );
+  const astudio = payload.sources.find((s) => s.source === "astudio");
+  const unknownRows = astudio.models.filter((m) => m.model === "unknown");
+  assert.equal(unknownRows.length, 2);
+  const datedUnknown = unknownRows.find((m) => !m.date_unknown);
+  const undatedUnknown = unknownRows.find((m) => m.date_unknown === true);
+  assert.equal(datedUnknown.model_id, "unknown");
+  assert.equal(datedUnknown.totals.total_tokens, 110);
+  assert.equal(datedUnknown.totals.date_unknown_tokens, undefined);
+  assert.notEqual(undatedUnknown.model_id, "unknown");
+  assert.equal(undatedUnknown.totals.total_tokens, 486);
+  assert.equal(undatedUnknown.totals.date_unknown_tokens, 486);
+  assert.equal(astudio.totals.total_tokens, 596);
+  assert.equal(astudio.totals.date_unknown_tokens, 486);
+});

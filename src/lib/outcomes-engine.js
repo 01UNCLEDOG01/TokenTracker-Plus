@@ -201,6 +201,9 @@ function computeQualityPerDollar(queueRows, outcomes, { from = "", to = "" } = {
   for (const row of queueRows || []) {
     if (!row || typeof row !== "object") continue; // tolerate a stray null/garbage line
     const day = dayOf(row.hour_start);
+    // Rows without an evidenced usage date cannot participate in a dated
+    // quality-per-dollar window (including the all-time ledger here).
+    if (!day) continue;
     if ((from || to) && !inWindow(day, from, to)) continue;
     const model = (row && row.model) || "unknown";
     const tool = (row && row.source) || "unknown";

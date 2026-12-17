@@ -104,6 +104,7 @@ describe("UsageOverview", () => {
         costPartial: true,
         requestsUnknown: true,
         dateUnknown: true,
+        dateUnknownTokens: 486,
       }],
     }];
     render(
@@ -137,6 +138,7 @@ describe("UsageOverview", () => {
         costPartial: true,
         requestsUnknown: true,
         dateUnknown: true,
+        dateUnknownTokens: 486,
       }],
     }];
     render(

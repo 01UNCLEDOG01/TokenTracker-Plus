@@ -120,7 +120,7 @@ export function useUsageData({
         }
       }
       // SWR fallback for long range / total period when today has no exact match yet:
-      if (cacheKey && from && storageKey.includes("." + from + ".")) {
+      if (!allTime && cacheKey && from && storageKey.includes("." + from + ".")) {
         const host = safeHost(baseUrl) || "default";
         const prefix = `tokentracker.usage.${cacheKey}.${scopeKey}.${host}.${from}.`;
         for (let i = 0; i < window.localStorage.length; i++) {
@@ -137,7 +137,7 @@ export function useUsageData({
         }
       }
       // SWR fallback for sub-ranges (e.g. day or week from an already-cached month):
-      if (cacheKey && from && to) {
+      if (!allTime && cacheKey && from && to) {
         const host = safeHost(baseUrl) || "default";
         const scopePrefix = `tokentracker.usage.${cacheKey}.${scopeKey}.${host}.`;
         for (let i = 0; i < window.localStorage.length; i++) {

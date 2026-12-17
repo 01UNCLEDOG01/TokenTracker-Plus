@@ -16,7 +16,8 @@ const crypto = require("node:crypto");
 const { getOrCreateMachineId } = require("./machine-id");
 
 const FACTS_SCHEMA = 1;
-const FACTS_LOCK_STALE_MS = 60_000;
+const FACTS_LOCK_STALE_MS = 300_000;
+const FACTS_LOCK_HEARTBEAT_MS = 30_000;
 
 function resolveAstudioFactsPath(home) {
   return path.join(path.resolve(String(home || "")), ".tokentracker", "tracker", "astudio-usage-facts.json");
@@ -278,33 +279,62 @@ async function saveAstudioFactsIfChanged(store) {
   return true;
 }
 
-// One short-lived lock directory next to the ledger serializes the
-// load/merge/save cycle across TokenTracker processes. A killed process leaves
-// only an empty directory that is safely reclaimed after the stale window;
-// no user data or recursive delete is involved.
+// A short-lived lock file next to the ledger serializes the load/merge/save
+// cycle across TokenTracker processes. It carries a unique owner token and a
+// heartbeat; release only removes our own lock, and a crashed process's lock
+// is reclaimed after the stale window. No user data or recursive delete is
+// involved.
 async function acquireAstudioFactsLock(factsFile, { timeoutMs = 10_000, pollMs = 50 } = {}) {
   const lockPath = `${factsFile}.lock`;
   const started = Date.now();
   while (true) {
+    const token = crypto.randomUUID();
+    let handle = null;
     try {
       await fs.promises.mkdir(path.dirname(factsFile), { recursive: true });
-      await fs.promises.mkdir(lockPath);
+      handle = await fs.promises.open(lockPath, "wx");
+      await handle.writeFile(JSON.stringify({ token, pid: process.pid, at: new Date().toISOString() }));
+      await handle.close();
+      handle = null;
+      const timer = setInterval(async () => {
+        try {
+          const raw = await fs.promises.readFile(lockPath, "utf8");
+          if (JSON.parse(raw)?.token !== token) {
+            clearInterval(timer);
+            return;
+          }
+          const now = new Date();
+          await fs.promises.utimes(lockPath, now, now);
+        } catch {
+          clearInterval(timer);
+        }
+      }, FACTS_LOCK_HEARTBEAT_MS);
+      timer.unref?.();
       return {
         path: lockPath,
+        token,
         release: async () => {
+          clearInterval(timer);
           try {
-            await fs.promises.rmdir(lockPath);
+            const raw = await fs.promises.readFile(lockPath, "utf8");
+            if (JSON.parse(raw)?.token !== token) return;
+          } catch {
+            return;
+          }
+          try {
+            await fs.promises.unlink(lockPath);
           } catch {
             /* already released or reclaimed as stale */
           }
         },
       };
     } catch (error) {
+      if (handle) await handle.close().catch(() => {});
       if (error?.code !== "EEXIST") throw error;
       try {
         const stat = await fs.promises.stat(lockPath);
         if (Date.now() - stat.mtimeMs > FACTS_LOCK_STALE_MS) {
-          await fs.promises.rmdir(lockPath);
+          await fs.promises.unlink(lockPath);
           continue;
         }
       } catch {

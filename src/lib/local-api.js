@@ -490,6 +490,9 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // GLM-5.3-Flash). The row keeps that id so the cloud ingest key stays
     // stable; the card shows the model Qoder's own client texts name.
     const mdl = (src === "qoder" || src === "qoder-cn") ? qoderIntlDisplayModel(row.model) : (row.model || "unknown");
+    // Undated history gets its own model bucket so a dated unknown-model row
+    // and the date-unconfirmed total are never merged into one misleading line.
+    const mdlKey = isUndated ? `date-unknown:${mdl}` : mdl;
     if (!bySource.has(src))
       bySource.set(src, { source: src, source_scope: getSourceScope(src), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, models: new Map() });
     const sa = bySource.get(src);
@@ -528,9 +531,9 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     sa.totals.conversation_count += row.conversation_count || 0;
     if (row.conversation_count_unknown) sa.totals.conversation_count_unknown = true;
     if (row.cost_is_partial) sa.totals.cost_is_partial = true;
-    if (!sa.models.has(mdl))
-      sa.models.set(mdl, { model: mdl, model_id: mdl, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
-    const ma = sa.models.get(mdl);
+    if (!sa.models.has(mdlKey))
+      sa.models.set(mdlKey, { model: mdl, model_id: mdlKey, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
+    const ma = sa.models.get(mdlKey);
     // #975: Codex Fast/Ultrafast subsets ride queue rows only when nonzero
     // (other sources never carry them). Aggregate tokens per tier; the
     // per-tier cost comes from differencing computeRowCost on synthetic

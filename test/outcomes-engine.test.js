@@ -187,3 +187,13 @@ test("computeQualityPerDollar: respects the [from,to] day window", () => {
   assert.strictEqual(res.totals.accepted, 1);
   assert.ok(Math.abs(res.totals.cost_usd - 0.95) < 1e-9); // only the 6-30 row
 });
+
+test("computeQualityPerDollar: ignores undated rows even without a day window", () => {
+  const queueRows = [
+    { source: "opencode", model: "kimi-k2.6", hour_start: "2026-06-30T10:00:00Z", input_tokens: 1_000_000, total_tokens: 1_000_000 },
+    { source: "astudio", model: "unknown", hour_start: null, date_unknown: true, input_tokens: 1_000_000, total_tokens: 1_000_000 },
+  ];
+  const res = computeQualityPerDollar(queueRows, [], {});
+  assert.strictEqual(res.totals.total_tokens, 1_000_000);
+  assert.ok(Math.abs(res.totals.cost_usd - 0.95) < 1e-9);
+});

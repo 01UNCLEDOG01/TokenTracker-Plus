@@ -450,7 +450,7 @@ export function UsageOverview({
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
   const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
   const undatedTokens = allModels.reduce(
-    (sum, model) => sum + (model?.dateUnknown ? Number(model.usage) || 0 : 0),
+    (sum, model) => sum + (Number(model?.dateUnknownTokens) || 0),
     0,
   );
   const showUndatedNotice = period === "total" && undatedTokens > 0;
