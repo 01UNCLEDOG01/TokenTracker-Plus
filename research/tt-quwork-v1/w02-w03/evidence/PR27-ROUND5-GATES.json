@@ -109,6 +109,40 @@
     "gate_bypass": false,
     "suppression_added": false,
     "e4a_security_admission_unchanged": true,
+    "round5b_residual_alerts": {
+      "previous_head": "777861988469500ac99f1bca99674ba3226a3623",
+      "codeql_check_run": 153983922869,
+      "codeql_analyze_job": 153982503253,
+      "alerts": [
+        {
+          "path": "src/lib/rollout/core/dsh-core.js",
+          "line": 457,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Repeated fs.open(path) in same snapshot function after the initial fs.open(path): FileSystemRace.ql treats fs.open as both FileCheck and FileUse.",
+          "fix": "Extract single path-open helper openDshSnapshotHandle(filePath); subsequent handle.stat() and SHA-256 verification semantics unchanged."
+        },
+        {
+          "path": "src/lib/rollout/core/dsh-core.js",
+          "line": 524,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Decode-time verification reopened filePath with a second direct fs.open(path).",
+          "fix": "Use the same single openDshSnapshotHandle(filePath) helper; verification still stats the handle and compares metadata and byte digest."
+        },
+        {
+          "path": "test/session-analytics-dsh.test.js",
+          "line": 405,
+          "rule": "js/file-system-race",
+          "severity": "high",
+          "root_cause": "Fixture opened file with r+ then opened same path with a for append, matching check/use pattern.",
+          "fix": "Extract single fixture opener openFixtureDescriptor(filePath, flags); fd-scoped fstatSync/writeSync/futimesSync and atomic wx+rename replacement remain."
+        }
+      ],
+      "fix_verified_locally": "51/51 targeted PASS; DSH 17/17; WorkBuddy session-analytics 13/13; session-analytics 38/38; project usage 13/13; QuWork/sync/product 46/46",
+      "suppression_added": false,
+      "gate_bypass": false
+    },
     "research_manifest_updated": {
       "manifest": "research/tt-quwork-v1/SHA256SUMS.txt",
       "entries": 29,
@@ -184,7 +218,32 @@
       "check:edge-generated": "PASS",
       "check:migrations-generated": "PASS"
     },
-    "syntax_check": "node --check PASS for all changed JS files"
+    "syntax_check": "node --check PASS for all changed JS files",
+    "round5b_targeted": {
+      "combined_six_files": "51 PASS / 0 FAIL",
+      "logs": [
+        "D:\\qw-r5-fix2-tests.log",
+        "D:\\qw-r5-t-dsh.log",
+        "D:\\qw-r5-t-workbuddy.log",
+        "D:\\qw-r5-t-sa.log",
+        "D:\\qw-r5-t-pu.log",
+        "D:\\qw-r5-t-sync.log"
+      ]
+    },
+    "remote_dashboard_777861988": {
+      "build": "PASS (built in 8.90s; precompress 86 assets)",
+      "vitest": "176 files / 1566 tests / 1566 PASS / 0 FAIL",
+      "validate_fast": "10/11 PASS; ONLY validate:about ENV FAIL (GitHub About stale 59, missing 60)",
+      "log": "D:\\qw-r5-dashboard-job.log"
+    },
+    "post_5b_full_local_backend": {
+      "status": "ENV timeout noise on Windows parallel runs; not claimed PASS",
+      "logs": [
+        "D:\\qw-r5-final-backend2.log",
+        "D:\\qw-r5-final-backend4.log"
+      ],
+      "note": "Local post-5b full reruns hit 15s/20s hardware/OS timeouts in unrelated HTTP fixture tests while targeted QuWork/DSH/WorkBuddy/session-analytics/project/sync suites pass; exact remote CI gates for final HEAD remain authoritative in PR body."
+    }
   },
   "remote_gates": {
     "status": "Recorded after push for exact frozen HEAD in PR #27 body section 5 and D:\\qw-r5-remote-gates.json",

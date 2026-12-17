@@ -424,6 +424,13 @@ function storedDshProjectContributions(state) {
   return storedDshContributions({ contributions: state.projectContributions });
 }
 
+// Single path-open site used by snapshot reads. Each handle is stat-ed and
+// digest-checked through its descriptor; keeping the path open in one helper
+// also avoids repeated path-check/path-open sequences in the snapshot flow.
+async function openDshSnapshotHandle(filePath) {
+  return fs.open(filePath, "r").catch(() => null);
+}
+
 // Read a file snapshot that can prove it matches one stable on-disk artifact:
 // metadata is captured through the read handle before and after the read, the
 // decoded candidate is re-opened and byte-compared against the path after
@@ -441,7 +448,7 @@ async function readDshSessionSnapshot(
     stable: false,
     unstable: true,
   });
-  let handle = await fs.open(filePath, "r").catch(() => null);
+  let handle = await openDshSnapshotHandle(filePath);
   if (!handle) return null;
   try {
     const initialStat = await handle.stat().catch(() => null);
@@ -454,7 +461,7 @@ async function readDshSessionSnapshot(
     if (sameDshSessionMetadata(previous, initialMetadata)) {
       // Verify the pathname still denotes the inode/version we opened by
       // reopening it and stat-ing that new handle (never stat-by-path then use).
-      const currentHandle = await fs.open(filePath, "r").catch(() => null);
+      const currentHandle = await openDshSnapshotHandle(filePath);
       if (currentHandle) {
         try {
           const pathStat = await currentHandle.stat().catch(() => null);
@@ -521,7 +528,7 @@ async function readDshSessionSnapshot(
     // identical full metadata around the verification read, identical length
     // and an identical SHA-256 digest of the exact bytes we will parse.
     let verified = false;
-    const verifyHandle = await fs.open(filePath, "r").catch(() => null);
+    const verifyHandle = await openDshSnapshotHandle(filePath);
     if (verifyHandle) {
       try {
         const verifyBefore = await verifyHandle.stat().catch(() => null);

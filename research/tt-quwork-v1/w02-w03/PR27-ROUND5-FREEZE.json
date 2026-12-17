@@ -25,13 +25,16 @@
     "P1-05 QuWork gateway attribution aliases and dedup test",
     "P1-06 W7 date-independent switched-window fixture and rollback/watermark assertions",
     "P1-07 CodeQL 7 High fixes (argv regex, fs races) without gate suppression",
+    "P1-07 second-pass CodeQL 3 High residual fixes via single path-open helpers in dsh-core and session-analytics-dsh fixture",
     "P2-02 product-facts 60-tool consistency and zh-CN getting-started docs",
     "Merge latest origin/main c5330a5c7 (PR #39, PR #40)"
   ],
   "local_validation": {
     "focused": "3 files / 26 tests / 26 PASS",
     "targeted": "13 files / 229 tests / 229 PASS",
-    "backend_integrated": "120 files / 1508 tests / 1503 PASS / 0 FAIL / 5 SKIP (exit 0)",
+    "round5b_targeted": "51/51 PASS; DSH 17/17; WorkBuddy session-analytics 13/13; session-analytics 38/38; project usage 13/13; QuWork/sync/product 46/46",
+    "backend_integrated": "120 files / 1508 tests / 1503 PASS / 0 FAIL / 5 SKIP (exit 0) at pre-5b head; post-5b full local rerun affected by Windows environment timeouts and recorded truthfully in PR body",
+    "dashboard_remote_evidence": "777861988: Build PASS; Vitest 176 files / 1566 tests / 1566 PASS / 0 FAIL; validate:about ENV FAIL (About 59 vs 60)",
     "validators": "validate:fast local PASS (11 items; About WARN without token); individual validators + generated-tree checks PASS",
     "p1_06_red_green": {
       "main_red": "D:\\qw-r5-p106-main-red.log (C02 FAIL original window rows untouched at 51e4019ce)",

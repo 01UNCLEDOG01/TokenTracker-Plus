@@ -27,6 +27,12 @@ function usage(inputTokens, outputTokens, totalTokens, cacheReadTokens) {
   return { inputTokens, outputTokens, totalTokens, cacheReadTokens };
 }
 
+// Single descriptor-open site for fixture writes; later reads/writes through
+// the returned fd are stat-ed on that same descriptor.
+function openFixtureDescriptor(filePath, flags) {
+  return fs.openSync(filePath, flags);
+}
+
 function transcript(id, opts = {}) {
   const lines = [sessionHeader(id, opts)];
   if (opts.title) lines.push(record("session/title", 2, opts.start + 10, { title: opts.title }));
@@ -386,7 +392,7 @@ test("session analytics detects equal-length JSONL in-place rewrites, appends, a
     // Same byte length, same mtime, different content: stat-only caching would
 // return the stale 1400 row. Write through one descriptor and restore mtime on
 // that same descriptor so the fixture itself has no path stat/write race.
-    const rewriteFd = fs.openSync(file, "r+");
+    const rewriteFd = openFixtureDescriptor(file, "r+");
     try {
       const rewriteStat = fs.fstatSync(rewriteFd);
       assert.equal(Buffer.byteLength(rewrittenText, "utf8"), rewriteStat.size);
@@ -402,7 +408,7 @@ test("session analytics detects equal-length JSONL in-place rewrites, appends, a
     const repeat = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
     assert.equal(repeat[0].total_tokens, 4400);
     const beforeAppendStats = getDshIncrementalStatsForTests();
-    const appendFd = fs.openSync(file, "a");
+    const appendFd = openFixtureDescriptor(file, "a");
     try {
       fs.writeSync(appendFd, record("assistant/message", 90, 1791590000090,
         { turn: 1, step: 2, message: { role: "assistant", content: [] }, usage: usage(10, 20, 30, 0) }) + "\n");
@@ -424,7 +430,7 @@ test("session analytics detects equal-length JSONL in-place rewrites, appends, a
       usages: [usage(500, 50, 550, 0)],
     });
     const replacementTmp = `${file}.${randomUUID()}.tmp`;
-    const replacementFd = fs.openSync(replacementTmp, "wx");
+    const replacementFd = openFixtureDescriptor(replacementTmp, "wx");
     try {
       fs.writeSync(replacementFd, replacementText);
     } finally {

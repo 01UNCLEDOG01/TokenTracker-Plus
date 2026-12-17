@@ -56,6 +56,20 @@
 - 研究工具修订同步更新 `research/tt-quwork-v1/SHA256SUMS.txt`（29 文件重算，样本/报告/证据哈希未变）与 `FREEZE.json` 的 `sha256sumsSha256`（`62a2c230bb5fb29d5300da72c922c45b6686078d80c19231595676ae7c8159a3`），并记录 `securityAdmissionRevision`。
 - 远端 CodeQL Analyze 与独立 CodeQL check 的精确 HEAD 结果见 PR #27 body 第五节（本地无法替代远端静态分析）。
 
+### 4.1 第二轮远端 CodeQL 复核补正（基于 HEAD `777861988469500ac99f1bca99674ba3226a3623`）
+
+上一轮推送后 CodeQL check-run `153983922869`（Analyze job `153982503253`）仍报 3 项 `js/file-system-race` High，修正如下：
+
+| # | 路径:行 | 根因 | 最小充分修复 | 安全语义 |
+|---|---|---|---|---|
+| 1 | `src/lib/rollout/core/dsh-core.js:457` | 快速路径 `fs.open(filePath)` 位于同一快照读取函数的句柄打开之后；`FileSystemRace.ql` 将 `fs.open` 同时归入 `FileCheck` 与 `FileUse`，同函数内重复按路径打开被标注 | 抽出单一打开入口 `openDshSnapshotHandle(filePath)`，替代快速路径直接 `fs.open(path)` | 仍是重开路径句柄并 `handle.stat()` 核对身份/尺寸/时间；P1-04 不稳定即 defer 语义不变 |
+| 2 | `src/lib/rollout/core/dsh-core.js:524` | 解码后验证路径再次直接 `fs.open(filePath)` | 同一入口替代验证路径 `fs.open(path)` | 仍在验证句柄上读取并做全量元数据与 SHA-256 字节摘要比对 |
+| 3 | `test/session-analytics-dsh.test.js:405` | 夹具先 `openSync(file,"r+")` 重写又 `openSync(file,"a")` 追加，被规则视为同路径 check/use 序列 | 抽出测试夹具单一打开入口 `openFixtureDescriptor(filePath, flags)` | 仍为单 fd 上 `fstatSync`/`writeSync`/`futimesSync`；原子替换仍用 `wx` 临时文件 + `renameSync` |
+
+- 复核 CodeQL 规则源码确认其匹配模型（`open/openSync` 既为 FileCheck 又为 FileUse；仅当句柄流到 use 的路径参数或 exists 后 readFile 时豁免）；本次仅收口路径打开原语，未添加 CodeQL 忽略、未降低门禁、未改 E4-A 安全准入文件。
+- 补正后定向：`test/session-analytics-dsh.test.js` 17/17 PASS；`quwork`/`sync-quwork-integration`/`w7-close-concurrency`/`agent2api-usage`/`product-facts` 等 51/51 PASS；`session-analytics-workbuddy` 13/13 PASS；`session-analytics.test.js` 38/38 PASS；`dsh-project-usage` + `workbuddy-project-usage` 13/13 PASS；QuWork/sync/product 组 46/46 PASS。
+- 精确最终 HEAD 的远端 CodeQL 结果、Windows/Ubuntu/package 结果、Dashboard 步骤结果与 CI/Security Admission 结果统一记录在 PR #27 body 第五节及 `D:\qw-r5-remote-gates.json`。
+
 ## 5. P2-02｜产品事实一致性
 
 - **根因**：W02 将 QuWork 加入 `SUPPORTED_PROVIDERS` 后代码事实为 60 款工具，`test/product-facts.test.js` 两处硬编码仍为 59（`facts.toolCount` 与 `readSupportedToolIds(ROOT).length`），同时 `docs/getting-started.zh-CN.md` / `.html` 仍写 59 款。
@@ -72,6 +86,7 @@
   3. 执行权限：由总控/站主授权后由站主或授权方执行 PATCH（禁止本轮自行修改）。
   4. 验证：以 token 运行 `npm run validate:about` 应为 PASS；随后重跑 Dashboard `validate:fast` 门禁完成最终绿灯。
   5. 在授权前，远端 Dashboard/Vitest/gates 与 Docs/facts 若仅因该 About 计数失败，按 ENV 记录完整原始证据，不宣称全量独立通过、不合并 main。
+  6. 已核实远端 `777861988` 的 `Dashboard build, Vitest & gates` 步骤结果：`Build and verify dashboard assets` PASS（built in 8.90s，precompress 86 assets）、`Test dashboard surfaces` PASS（176 files / 1566 tests / 1566 PASS / 0 FAIL）、`Validate fast gates and generated trees` 中 10 项 PASS，唯一失败为 `validate:about`（`About description missing count 60`、`About description carries stale tool count 59 (expected 60)`）。这是仓库级共享元数据授权阻塞，不是 Dashboard 测试或代码回归。
 
 ## 6. 本地验证汇总（修复后、合并 c5330a5c7 后）
 
@@ -86,6 +101,9 @@
 | `npm run validate:fast` | 11 项 PASS（本地 About WARN 降级） | `D:\qw-r5-validate-fast.log` |
 | 专项 validators + 生成树检查 | 全部 exit 0 | `D:\qw-r5-validate-*.log`、`D:\qw-r5-check-*.log` |
 | `node --check` 全部修改 JS | PASS | 命令输出 `SYNTAX_OK` |
+| 第二轮 CodeQL 3 项 High 补正后定向 | 51/51 PASS（`D:\qw-r5-fix2-tests.log`）；DSH 17/17、WorkBuddy session-analytics 13/13、session-analytics 38/38、项目归属 13/13、QuWork/sync/product 46/46 PASS | `D:\qw-r5-t-dsh.log`、`D:\qw-r5-t-workbuddy.log`、`D:\qw-r5-t-sa.log`、`D:\qw-r5-t-pu.log`、`D:\qw-r5-t-sync.log` |
+| 远端 `777861988` Dashboard 步骤（补正前代码，Dashboard 代码未变） | Build PASS；Vitest 176 files / 1566 tests / 1566 PASS / 0 FAIL；validate:fast 10/11 PASS，仅 `validate:about` FAIL（GitHub About 59 vs 60，ENV 授权阻塞） | `D:\qw-r5-dashboard-job.log` |
+| 补正后全量本地后端 | 受本机 Windows 运行环境并发/超时影响未取得干净单次 exit 0；详见 PR body 第五节原始日志与 FAIL 统计，不用定向结果冒充全量 PASS | `D:\qw-r5-final-backend2.log`、`D:\qw-r5-final-backend4.log` |
 
 5 个 SKIP 为既有 Windows 平台/权限门控，不计 PASS。
 

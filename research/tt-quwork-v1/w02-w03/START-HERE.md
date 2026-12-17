@@ -11,6 +11,6 @@
 - PR #27 复审补正交付：`PR27-CORRIGENDUM.md`、`PR27-FREEZE.json`、`evidence/P2-01-model-route-trace.json`、`evidence/PR27-CORRIGENDUM-TESTS.json`
 - PR #27 第三轮补正交付：`PR27-ROUND3.md`、`PR27-ROUND3-FREEZE.json`、`P2-01-ROUTED-MODEL-DESIGN.md`、`evidence/PR27-ROUND3-TESTS.json`
 - PR #27 集成收口交付：`PR27-ROUND4.md`、`PR27-ROUND4-FREEZE.json`、`evidence/PR27-ROUND4-TESTS.json`
-- PR #27 远端正式准入收口交付：`PR27-ROUND5.md`、`PR27-ROUND5-FREEZE.json`、`evidence/PR27-ROUND5-GATES.json`
+- PR #27 远端正式准入收口交付：`PR27-ROUND5.md`、`PR27-ROUND5-FREEZE.json`、`evidence/PR27-ROUND5-GATES.json`（含第二轮 CodeQL 3 项 High 补正记录；精确最终 HEAD 远端门禁见 PR #27 body 第五节）
 
 前序 W00-L/W01-L 冻结资产位于上级目录 `research/tt-quwork-v1/01`–`09`、`FREEZE.json`、`SHA256SUMS.txt`，本阶段未改动其原件。例外：PR #27 P1-07 安全准入修订仅修改上级 `tools/{asar-grep,asar-inspect,reconcile}.cjs` 三个研究工具（CodeQL High），并同步更新上级 `SHA256SUMS.txt` 与 `FREEZE.json` 的清单哈希；样本、报告与证据未改动。
