@@ -10,6 +10,9 @@ const { parseLosslessJson, canonicalStringify } = require('./lossless-json');
 const { runWithRetry, computeBackoff } = require('./retry');
 const provenance = require('./provenance');
 const fusion = require('./fusion');
+const provenanceStore = require('./provenance-store');
+const fusionInput = require('./fusion-input');
+const dataContract = require('./data-contract');
 
 module.exports = {
   OfficialAccountAdapter,
@@ -26,5 +29,8 @@ module.exports = {
   runWithRetry,
   computeBackoff,
   provenance,
-  fusion
+  fusion,
+  provenanceStore,
+  fusionInput,
+  dataContract
 };

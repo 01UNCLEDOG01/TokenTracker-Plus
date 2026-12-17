@@ -2443,6 +2443,18 @@ official_account.source.timezone,dashboard,DashboardPage,OfficialAccountActivity
 official_account.source.timezone_unknown,dashboard,DashboardPage,OfficialAccountActivityCard,source_timezone_unknown,unknown,,active
 official_account.source.identity,dashboard,DashboardPage,OfficialAccountActivityCard,source_identity,Identity stability: unverified; automatic cross-device merging is blocked.,,active
 official_account.source.isolation,dashboard,DashboardPage,OfficialAccountActivityCard,source_isolation,"This card uses an isolated ledger. It does not split hourly, model, device, project, or session data and is excluded from home totals, rankings, achievements, and cost statistics.",,active
+official_account.fusion.title,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_title,"Unified trustworthy total (read-only preview)",,active
+official_account.fusion.status.exact,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_exact,"Exact fusion",,active
+official_account.fusion.status.bounded,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_bounded,"Bounded range fusion",,active
+official_account.fusion.status.independent,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_independent,"Shown separately for now",,active
+official_account.fusion.exact_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_exact_value,"Deduplicated trustworthy total: {{tokens}}",,active
+official_account.fusion.range_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_range_value,"Deduplicated trustworthy range: {{lower}} – {{upper}}",,active
+official_account.fusion.range_hint,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_range_hint,"The lower bound keeps usage confirmed not to overlap; the upper bound also counts local Codex usage whose ownership is unconfirmed. The gap is the unverified portion; no model, device, or session attribution is invented.",,active
+official_account.fusion.official_included,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_official_included,"The official lifetime total is included in the range calculation; home totals and statistics pages keep their existing basis until fusion is enabled across all views.",,active
+official_account.fusion.independent_hint,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_independent_hint,"This account or workspace does not yet meet fusion conditions; the official ledger stays separate and is not included in home totals.",,active
+official_account.fusion.reason.unverified_overlap,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_unverified_overlap,"Some local Codex usage has unconfirmed ownership, so day-by-day overlap with official daily buckets cannot be proven.",,active
+official_account.fusion.reason.revision_pending,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_revision_pending,"The official ledger has a pending revision confirmation, so no exact value is reported yet.",,active
+official_account.fusion.reason.timezone,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_timezone,"The official daily bucket timezone is unverified, so date boundaries may be misaligned.",,active
 official_account.sync.status.current,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_current,Current,,active
 official_account.sync.status.stale,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_stale,Snapshot expired,,active
 official_account.sync.status.partial,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_partial,Incomplete data,,active

@@ -1,0 +1,200 @@
+'use strict';
+
+/**
+ * TT-OAI-V2 W04: immutable per-session provenance store.
+ *
+ * Rules enforced here:
+ *   - A provenance record is built ONLY from evidence captured for that
+ *     session at (or before) the session's creation time: the session's own
+ *     `session_meta` and the provider profile that was active then.
+ *   - The current config.toml must NEVER be used to retroactively overwrite a
+ *     historical session's provider/account/billing attribution. Callers must
+ *     resolve the historical profile snapshot themselves and pass it in.
+ *   - Records are append-only. The first record for a session_id wins; a later
+ *     conflicting record is rejected and reported, never overwritten.
+ *   - No credentials or raw endpoints with userinfo are stored.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { classifySessionProvenance, resolveEndpointEvidence, sanitizeProviderProfile } = require('./provenance');
+
+const SESSION_PROVENANCE_SCHEMA_VERSION = 'official-account-session-provenance/v1';
+
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/**
+ * Build the routing-only profile evidence that is stored with a session.
+ * The caller passes the profile that was active when the session was created.
+ */
+function buildProviderProfileEvidence({ profile, capturedAt = null, source = 'config_snapshot' } = {}) {
+  if (!profile || typeof profile !== 'object') {
+    return { captured_at: capturedAt, source, available: false, profile: null, fingerprint: null };
+  }
+  const sanitized = sanitizeProviderProfile({ providers: { slot: profile } }).providers.slot;
+  const canonical = JSON.stringify({
+    name: sanitized.name,
+    base_url: sanitized.base_url,
+    requires_openai_auth: sanitized.requires_openai_auth,
+    wire_api: sanitized.wire_api
+  });
+  return {
+    captured_at: capturedAt,
+    source,
+    available: true,
+    profile: sanitized,
+    fingerprint: sha256Hex(canonical).slice(0, 16)
+  };
+}
+
+/**
+ * Pick the provider profile snapshot that was active at `timestampIso` from a
+ * list of historical snapshots `{ captured_at, profile, source? }`.
+ * Snapshots later than the session are never considered.
+ */
+function resolveProviderProfileAt({ snapshots, timestampIso } = {}) {
+  if (!Array.isArray(snapshots) || typeof timestampIso !== 'string') return null;
+  const target = Date.parse(timestampIso);
+  if (!Number.isFinite(target)) return null;
+  let best = null;
+  for (const snap of snapshots) {
+    if (!snap || typeof snap.captured_at !== 'string') continue;
+    const t = Date.parse(snap.captured_at);
+    if (!Number.isFinite(t) || t > target) continue;
+    if (!best || t > Date.parse(best.captured_at)) best = snap;
+  }
+  return best || null;
+}
+
+/**
+ * Build an immutable provenance record for one session.
+ * `providerProfileEvidence` MUST come from the historical profile active at
+ * session creation (or be null/available:false when unknown).
+ */
+function buildSessionProvenanceRecord({
+  session,
+  providerProfileEvidence = null,
+  officialAccountAlias = null,
+  recordedAt = new Date().toISOString()
+} = {}) {
+  const s = session && typeof session === 'object' ? session : {};
+  const sessionId = typeof s.session_id === 'string' ? s.session_id : (typeof s.id === 'string' ? s.id : null);
+  if (!sessionId) throw new Error('session_id is required');
+  const profile = providerProfileEvidence && providerProfileEvidence.available && providerProfileEvidence.profile
+    ? providerProfileEvidence.profile
+    : null;
+  const endpointEvidence = resolveEndpointEvidence({
+    modelProvider: s.model_provider,
+    configSnapshot: { providers: { [String(s.model_provider || 'slot')]: profile } }
+  });
+  const classification = classifySessionProvenance({
+    session: s,
+    endpointEvidence,
+    officialAccountAlias
+  });
+  return {
+    schema_version: SESSION_PROVENANCE_SCHEMA_VERSION,
+    session_id: sessionId,
+    session_created_at: typeof s.timestamp === 'string' ? s.timestamp : null,
+    recorded_at: recordedAt,
+    provenance_class: classification.provenance_class,
+    account_binding: classification.account_binding,
+    endpoint_kind: classification.endpoint_kind,
+    // Persist only a short hash of the host; raw endpoint hosts stay out of the store.
+    endpoint_host_alias: classification.endpoint_host ? sha256Hex(String(classification.endpoint_host)).slice(0, 12) : null,
+    model_provider: classification.model_provider,
+    provider_profile_evidence: providerProfileEvidence && providerProfileEvidence.available
+      ? {
+          captured_at: providerProfileEvidence.captured_at || null,
+          source: providerProfileEvidence.source || null,
+          fingerprint: providerProfileEvidence.fingerprint || null,
+          requires_openai_auth: profile ? profile.requires_openai_auth : null,
+          has_base_url: Boolean(profile && typeof profile.base_url === 'string' && profile.base_url.trim() !== '')
+        }
+      : {
+          captured_at: providerProfileEvidence ? providerProfileEvidence.captured_at || null : null,
+          source: providerProfileEvidence ? providerProfileEvidence.source || null : null,
+          fingerprint: null,
+          requires_openai_auth: null,
+          has_base_url: null
+        },
+    evidence: classification.evidence
+  };
+}
+
+class SessionProvenanceStore {
+  constructor({ dataDir } = {}) {
+    if (!dataDir || typeof dataDir !== 'string') throw new Error('dataDir is required');
+    this.dataDir = path.resolve(dataDir);
+    this.filePath = path.join(this.dataDir, 'session-provenance.jsonl');
+  }
+
+  _readAllRaw() {
+    if (!fs.existsSync(this.filePath)) return [];
+    const text = fs.readFileSync(this.filePath, 'utf8');
+    const out = [];
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed && typeof parsed.session_id === 'string') out.push(parsed);
+      } catch (_) {
+        // Skip malformed lines without rewriting the file (append-only store).
+      }
+    }
+    return out;
+  }
+
+  get(sessionId) {
+    if (typeof sessionId !== 'string' || !sessionId) return null;
+    const all = this._readAllRaw();
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      if (all[i].session_id === sessionId) return all[i];
+    }
+    return null;
+  }
+
+  readAll() {
+    const map = new Map();
+    for (const rec of this._readAllRaw()) {
+      if (!map.has(rec.session_id)) map.set(rec.session_id, rec);
+    }
+    return map;
+  }
+
+  /**
+   * Append a record only if the session has no record yet. Existing records
+   * are immutable; a conflicting later record is reported and dropped.
+   */
+  appendIfAbsent(record) {
+    if (!record || typeof record.session_id !== 'string' || !record.session_id) {
+      throw new Error('record.session_id is required');
+    }
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const existing = this.get(record.session_id);
+    if (existing) {
+      const same = existing.provenance_class === record.provenance_class
+        && existing.account_binding === record.account_binding
+        && existing.endpoint_kind === record.endpoint_kind;
+      return {
+        stored: false,
+        conflict: !same,
+        reason: same ? 'duplicate_ignored' : 'immutable_existing_record_conflict',
+        record: existing
+      };
+    }
+    fs.appendFileSync(this.filePath, `${JSON.stringify(record)}\n`, 'utf8');
+    return { stored: true, conflict: false, reason: 'appended', record };
+  }
+}
+
+module.exports = {
+  SESSION_PROVENANCE_SCHEMA_VERSION,
+  buildProviderProfileEvidence,
+  resolveProviderProfileAt,
+  buildSessionProvenanceRecord,
+  SessionProvenanceStore
+};

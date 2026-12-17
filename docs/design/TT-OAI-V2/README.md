@@ -1,6 +1,6 @@
 # TT-OAI-V2｜官方账户账本融合与全局可信总量专项
 
-> 状态：W00–W03 完成初版（研究 + 纯函数引擎 + 单测）；W04 待接入产品面；W05 待独立验收；W06 待其他 Agent 收口后执行。
+> 状态：W00–W05 完成（研究 + 纯函数引擎/适配器/数据契约 + 只读预览产品实现 + 定向验收，精确融合 HOLD）；W06 待其他 Agent 收口后执行。
 > 基线：`origin/main`（`d421f2d7a`），TT-OAI-V1 已合并实现（v1.60.0）。
 
 ## 1. 专项目标
@@ -15,8 +15,8 @@
 | W01 | [W01-官方账本统计口径研究.md](./W01-官方账本统计口径研究.md) | 本地生成 `codex app-server generate-json-schema` 协议 schema（未入库） |
 | W02 | [W02-本地Codex来源溯源模型.md](./W02-本地Codex来源溯源模型.md) | `src/lib/official-account/provenance.js`、`test/official-account-v2-provenance.test.js` |
 | W03 | [W03-去重与融合算法研究.md](./W03-去重与融合算法研究.md) | `src/lib/official-account/fusion.js`、`test/official-account-v2-fusion.test.js` |
-| W04 | 待实施 | — |
-| W05 | 待独立验收 | — |
+| W04 | [W04-产品实现与统一数据契约.md](./W04-产品实现与统一数据契约.md) | `provenance-store.js`、`fusion-input.js`、`data-contract.js`、`sync-service.js`、`serve.js`、Dashboard 卡片与 `test/official-account-v2-w04.test.js` |
+| W05 | [W05-独立验收与证据矩阵.md](./W05-独立验收与证据矩阵.md) | `test/official-account-v2-w05-acceptance.test.js`、卡片三态测试、`validate:fast` |
 | W06 | 待其他 Agent 全部完成后执行 | — |
 
 ## 3. 纪律约束（本专项全程）
