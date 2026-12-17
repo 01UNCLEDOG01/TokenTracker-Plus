@@ -1,0 +1,327 @@
+{
+  "schema": "w06-windows-final-acceptance-summary/v1",
+  "executed_at": "2026-12-17T02:18:58.243Z",
+  "candidate_source_head": "19e02a9c985b9ca385f30778ff4ecac7f1e16aae",
+  "note": "Desensitized summary copied outside real-data dirs; exact dates, counts, workspace IDs, raw statistics, identity fields and real screenshots remain outside the repository.",
+  "external_receipt": {
+    "path": "TT-OAI-V1-W06/TT-OAI-V1-W06/evidence/w06-windows-final-acceptance.json",
+    "sha256": "a66d931ad822869de115f19c80bd1f713546c39056cc5251950a1730236033a9"
+  },
+  "formal_service_receipt": {
+    "path": "TT-OAI-V1-W06/real-run/w06-real-formal-service-receipt.json",
+    "sha256": "a48480ee3242189aad9bbc385a5ecef614b8cfd7ab57f31be8a1b1347d34caf2",
+    "results": [
+      {
+        "preference": "npm",
+        "ok": true,
+        "status": "current",
+        "duration_ms": 3000,
+        "client_version": "0.165.0",
+        "discovery_source": "npm-global-vendor",
+        "account_type": "chatgpt",
+        "plan_type": "plus",
+        "daily_buckets_present": true,
+        "data_state": "complete",
+        "stale": false,
+        "disabled": true,
+        "shutdown_complete": true
+      },
+      {
+        "preference": "desktop",
+        "ok": true,
+        "status": "current",
+        "duration_ms": 3212,
+        "client_version": "0.178.0-alpha.5",
+        "discovery_source": "desktop-bin-dir",
+        "account_type": "chatgpt",
+        "plan_type": "plus",
+        "daily_buckets_present": true,
+        "data_state": "complete",
+        "stale": false,
+        "disabled": true,
+        "shutdown_complete": true
+      }
+    ]
+  },
+  "api_chain": {
+    "initial": {
+      "status": 200,
+      "has_current": false,
+      "daily_buckets_present": false,
+      "auto_sync": null
+    },
+    "enable_sync": {
+      "status": 200,
+      "http_ok": true,
+      "duration_ms": 4051,
+      "result": {
+        "ok": true,
+        "status": "current",
+        "discarded": false,
+        "metadata": null
+      },
+      "payload": {
+        "has_current": true,
+        "account_type": "chatgpt",
+        "plan_type": "plus",
+        "stale": false,
+        "data_state": "complete",
+        "daily_buckets_present": true,
+        "latest_bucket_tokens_positive": true,
+        "summary_present": {
+          "lifetime": true,
+          "peak": true
+        },
+        "revision_count": 1,
+        "service_enabled": true,
+        "service_started": true,
+        "service_last_reason": "manual",
+        "service_last_error_category": null,
+        "auto_sync": {
+          "interval_ms": 1800000,
+          "max_backoff_ms": 14400000
+        }
+      }
+    },
+    "continuous_syncs": [
+      {
+        "round": 1,
+        "status": 200,
+        "http_ok": true,
+        "duration_ms": 4135,
+        "result_ok": true,
+        "result_status": "duplicate",
+        "discarded": false,
+        "head_changed": false,
+        "revision_kind": null,
+        "error_category": null,
+        "payload": {
+          "has_current": true,
+          "account_type": "chatgpt",
+          "plan_type": "plus",
+          "stale": false,
+          "data_state": "complete",
+          "daily_buckets_present": true,
+          "latest_bucket_tokens_positive": true,
+          "summary_present": {
+            "lifetime": true,
+            "peak": true
+          },
+          "revision_count": 1,
+          "service_enabled": true,
+          "service_started": true,
+          "service_last_reason": "manual",
+          "service_last_error_category": null,
+          "auto_sync": {
+            "interval_ms": 1800000,
+            "max_backoff_ms": 14400000
+          }
+        }
+      },
+      {
+        "round": 2,
+        "status": 200,
+        "http_ok": true,
+        "duration_ms": 2616,
+        "result_ok": true,
+        "result_status": "duplicate",
+        "discarded": false,
+        "head_changed": false,
+        "revision_kind": null,
+        "error_category": null,
+        "payload": {
+          "has_current": true,
+          "account_type": "chatgpt",
+          "plan_type": "plus",
+          "stale": false,
+          "data_state": "complete",
+          "daily_buckets_present": true,
+          "latest_bucket_tokens_positive": true,
+          "summary_present": {
+            "lifetime": true,
+            "peak": true
+          },
+          "revision_count": 1,
+          "service_enabled": true,
+          "service_started": true,
+          "service_last_reason": "manual",
+          "service_last_error_category": null,
+          "auto_sync": {
+            "interval_ms": 1800000,
+            "max_backoff_ms": 14400000
+          }
+        }
+      },
+      {
+        "round": 3,
+        "status": 200,
+        "http_ok": true,
+        "duration_ms": 3296,
+        "result_ok": true,
+        "result_status": "duplicate",
+        "discarded": false,
+        "head_changed": false,
+        "revision_kind": null,
+        "error_category": null,
+        "payload": {
+          "has_current": true,
+          "account_type": "chatgpt",
+          "plan_type": "plus",
+          "stale": false,
+          "data_state": "complete",
+          "daily_buckets_present": true,
+          "latest_bucket_tokens_positive": true,
+          "summary_present": {
+            "lifetime": true,
+            "peak": true
+          },
+          "revision_count": 1,
+          "service_enabled": true,
+          "service_started": true,
+          "service_last_reason": "manual",
+          "service_last_error_category": null,
+          "auto_sync": {
+            "interval_ms": 1800000,
+            "max_backoff_ms": 14400000
+          }
+        }
+      }
+    ],
+    "final_payload": {
+      "status": 200,
+      "has_current": true,
+      "account_type": "chatgpt",
+      "plan_type": "plus",
+      "stale": false,
+      "data_state": "complete",
+      "daily_buckets_present": true,
+      "latest_bucket_tokens_positive": true,
+      "summary_present": {
+        "lifetime": true,
+        "peak": true
+      },
+      "revision_count": 1,
+      "service_enabled": true,
+      "service_started": true,
+      "service_last_reason": "manual",
+      "service_last_error_category": null,
+      "auto_sync": {
+        "interval_ms": 1800000,
+        "max_backoff_ms": 14400000
+      }
+    },
+    "disable": {
+      "status": 200,
+      "http_ok": true,
+      "enabled": false
+    },
+    "shutdown_complete": true
+  },
+  "auto_sync": {
+    "accelerated_for_test": true,
+    "interval_ms": 2500,
+    "auto_start_delay_ms": 300,
+    "first_auto_sync": {
+      "elapsed_from_enable_ms": 4633,
+      "payload": {
+        "has_current": true,
+        "account_type": "chatgpt",
+        "plan_type": "plus",
+        "stale": false,
+        "data_state": "complete",
+        "daily_buckets_present": true,
+        "latest_bucket_tokens_positive": true,
+        "summary_present": {
+          "lifetime": true,
+          "peak": true
+        },
+        "revision_count": 1,
+        "service_enabled": true,
+        "service_started": true,
+        "service_last_reason": "auto",
+        "service_last_error_category": null,
+        "auto_sync": {
+          "interval_ms": 2500,
+          "max_backoff_ms": 14400000
+        }
+      },
+      "last_sync_result": {
+        "ok": true,
+        "status": "current",
+        "discarded": false,
+        "switch_detected": false,
+        "revision_kind": "initial",
+        "head_changed": true,
+        "error": null,
+        "metadata": {
+          "attempts": 1,
+          "client_kind": "desktop-builtin",
+          "client_version": "0.178.0-alpha.5",
+          "duration_ms": 3573,
+          "stderr_bytes": 0,
+          "account_context_confirmed": true,
+          "account_updated_notifications": 1
+        }
+      }
+    },
+    "second_auto_sync": {
+      "elapsed_since_first_attempt_ms": 5531,
+      "payload": {
+        "has_current": true,
+        "account_type": "chatgpt",
+        "plan_type": "plus",
+        "stale": false,
+        "data_state": "complete",
+        "daily_buckets_present": true,
+        "latest_bucket_tokens_positive": true,
+        "summary_present": {
+          "lifetime": true,
+          "peak": true
+        },
+        "revision_count": 1,
+        "service_enabled": true,
+        "service_started": true,
+        "service_last_reason": "auto",
+        "service_last_error_category": null,
+        "auto_sync": {
+          "interval_ms": 2500,
+          "max_backoff_ms": 14400000
+        }
+      },
+      "last_sync_result": {
+        "ok": true,
+        "status": "duplicate",
+        "discarded": false,
+        "switch_detected": false,
+        "revision_kind": null,
+        "head_changed": false,
+        "error": null,
+        "metadata": {
+          "attempts": 1,
+          "client_kind": "desktop-builtin",
+          "client_version": "0.178.0-alpha.5",
+          "duration_ms": 2636,
+          "stderr_bytes": 0,
+          "account_context_confirmed": true,
+          "account_updated_notifications": 1
+        }
+      }
+    },
+    "shutdown_complete": true
+  },
+  "ui_display": {
+    "renderer": "Edge headless + Playwright",
+    "heading_visible": true,
+    "has_metrics": true,
+    "has_latest_bucket_label": true,
+    "has_peak_label": true,
+    "shows_latest_official_date": true,
+    "loading_placeholder_gone": true,
+    "expanded": true,
+    "source_section_visible": true,
+    "isolation_note_visible": true,
+    "disable_button_visible": true,
+    "console_errors": 0,
+    "real_screenshots": "TT-OAI-V1-W06/evidence/w06-live-real-ui-{compact,expanded,full-integer}.png (outside repository, not committed)"
+  }
+}

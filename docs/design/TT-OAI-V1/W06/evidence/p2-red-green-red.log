@@ -1,0 +1,63 @@
+TAP version 13
+# Subtest: P2 redaction: whitelist preserves full structured error codes and drops arbitrary system strings
+not ok 1 - P2 redaction: whitelist preserves full structured error codes and drops arbitrary system strings
+  ---
+  duration_ms: 2.8732
+  type: 'test'
+  location: 'D:\\TokenTrackerPlus\\worktrees\\tt-oai-v1-integration\\test\\official-account-w06-p2-error-code.test.js:63:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    34-char whitelisted code must not be truncated
+    + actual - expected
+    
+    + 'INSTALLATION_ANCHOR_PERSIST_FAIL'
+    - 'INSTALLATION_ANCHOR_PERSIST_FAILED'
+                                       ^
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'INSTALLATION_ANCHOR_PERSIST_FAILED'
+  actual: 'INSTALLATION_ANCHOR_PERSIST_FAIL'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (D:\TokenTrackerPlus\worktrees\tt-oai-v1-integration\test\official-account-w06-p2-error-code.test.js:75:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.start (node:internal/test_runner/test:944:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+  ...
+# Subtest: P2 full chain: adapter -> sync-service -> local API returns complete redacted INSTALLATION_ANCHOR_PERSIST_FAILED
+not ok 2 - P2 full chain: adapter -> sync-service -> local API returns complete redacted INSTALLATION_ANCHOR_PERSIST_FAILED
+  ---
+  duration_ms: 136.944
+  type: 'test'
+  location: 'D:\\TokenTrackerPlus\\worktrees\\tt-oai-v1-integration\\test\\official-account-w06-p2-error-code.test.js:106:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    API must return the complete 34-character whitelisted error code
+    + actual - expected
+    
+    + 'INSTALLATION_ANCHOR_PERSIST_FAIL'
+    - 'INSTALLATION_ANCHOR_PERSIST_FAILED'
+                                       ^
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'INSTALLATION_ANCHOR_PERSIST_FAILED'
+  actual: 'INSTALLATION_ANCHOR_PERSIST_FAIL'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (D:\TokenTrackerPlus\worktrees\tt-oai-v1-integration\test\official-account-w06-p2-error-code.test.js:187:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 0
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5073.4507

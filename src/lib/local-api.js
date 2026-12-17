@@ -2633,6 +2633,7 @@ function createLocalApiHandler({
   serverVersion = null,
   trackerDataDir: isolatedTrackerDataDir = null,
   syncContext = null,
+  officialAccountService = null,
   achievementsCacheTtlMs = 15000,
   achievementsRebuildGraceMs = 4000,
   achievementsRebuildMinIntervalMs = 60_000,
@@ -3797,6 +3798,116 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         token: localAuthToken,
         ...(normalizedServerVersion ? { serverVersion: normalizedServerVersion } : {}),
       }));
+      return true;
+    }
+
+    // Official OpenAI account activity is an isolated feature: its ledger lives
+    // in a dedicated directory and never contributes to the existing Codex tool
+    // card, total usage, rankings, achievements, costs or device distribution.
+    if (p === "/functions/tokentracker-official-account") {
+      if (!officialAccountService) {
+        json(res, { ok: false, error: "official_account_unavailable" }, 501);
+        return true;
+      }
+      const method = String(req.method || "GET").toUpperCase();
+      if (method === "GET" || method === "HEAD") {
+        if (req.headers?.["sec-fetch-site"] === "cross-site" || !hasAllowedLoopbackOrigin(req.headers || {})) {
+          json(res, { ok: false, error: "Unauthorized" }, 401);
+          return true;
+        }
+        json(res, officialAccountService.getDashboardPayload({ probeDiscovery: true }));
+        return true;
+      }
+      if (method === "POST") {
+        if (!isAuthorizedLocalMutation(req)) {
+          json(res, { ok: false, error: "Unauthorized" }, 401);
+          return true;
+        }
+        let body = {};
+        try {
+          body = await readJsonBody(req);
+        } catch {
+          json(res, { ok: false, error: "Invalid JSON body" }, 400);
+          return true;
+        }
+        const action = typeof body?.action === "string" ? body.action : "";
+        const scopeKey = typeof body?.workspaceScopeKey === "string" ? body.workspaceScopeKey.trim() : "";
+        const scopeKeyIsSafe = /^[A-Za-z0-9_-]{1,128}$/.test(scopeKey)
+          && !["__proto__", "constructor", "prototype"].includes(scopeKey);
+        try {
+          if (action === "enable") {
+            officialAccountService.enable({ scheduleDelayMs: body?.sync === true ? 0 : undefined });
+            let syncResult = null;
+            if (body?.sync === true) {
+              syncResult = await officialAccountService.syncNow({ reason: "manual", forceDiscovery: true });
+            }
+            json(res, {
+              ok: true,
+              action,
+              result: syncResult,
+              payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }),
+            });
+            return true;
+          }
+          if (action === "disable") {
+            officialAccountService.disable();
+            json(res, { ok: true, action, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "sync") {
+            const result = await officialAccountService.syncNow({
+              reason: "manual",
+              forceDiscovery: body?.forceDiscovery !== false,
+            });
+            json(res, {
+              ok: true,
+              action,
+              result,
+              payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }),
+            });
+            return true;
+          }
+          if (action === "unbind") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.unbindWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "rebind") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.rebindWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "select") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.selectWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "setBinaryPreference") {
+            const result = officialAccountService.setBinaryPreference(body?.binaryPreference);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }) });
+            return true;
+          }
+          json(res, { ok: false, error: "Unsupported action" }, 400);
+          return true;
+        } catch (error) {
+          const category = error && typeof error.category === "string" ? error.category : "unknown";
+          json(res, { ok: false, error: category, category }, 400);
+          return true;
+        }
+      }
+      json(res, { error: "Method Not Allowed" }, 405);
       return true;
     }
 

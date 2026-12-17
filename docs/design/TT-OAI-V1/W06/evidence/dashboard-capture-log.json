@@ -1,0 +1,26 @@
+{
+  "url": "http://127.0.0.1:17889/",
+  "compactPath": "D:\\TokenTrackerPlus\\TT-OAI-V1-W06\\evidence\\w06-synthetic-ui-compact.png",
+  "expandedPath": "D:\\TokenTrackerPlus\\TT-OAI-V1-W06\\evidence\\w06-synthetic-ui-expanded.png",
+  "fullIntegerPath": "D:\\TokenTrackerPlus\\TT-OAI-V1-W06\\evidence\\w06-synthetic-ui-full-integer.png",
+  "compactInfo": {
+    "heading_visible": true,
+    "expand_button_visible": true,
+    "has_metrics": true,
+    "has_latest_bucket": true,
+    "has_peak": true,
+    "loading_placeholder_gone": true
+  },
+  "expandedInfo": {
+    "expanded_storage": "1",
+    "source_section_visible": true,
+    "isolation_note_visible": true,
+    "unbind_button_visible": true,
+    "disable_button_visible": true,
+    "full_integer_storage": "1",
+    "full_integer_formatted_present": true,
+    "rememberedExpanded": true,
+    "rememberedFullInteger": "1",
+    "consoleErrors": []
+  }
+}
