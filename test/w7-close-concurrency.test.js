@@ -287,16 +287,20 @@ test("C02 (T04/T05 PGlite slice): inside-tx cleanup/account-insert/device-insert
     // -3/+3 offsets can collide with a Monday-Sunday window on Thursday/Friday.
     const tokAlt = (await instance.db.query("SELECT public.leaderboard_read_version_token(true) AS tok")).rows[0].tok;
     const altGen = randomUUID();
+// Use a genuinely different week window (the previous 7-day window).
+    // A fixed "today +/- 3 days" range equals the current week on Thursdays,
+    // making this test replace the original window and fail by calendar date.
+    const shiftUtcDay = (day, delta) => {
+      const d = new Date(day);
+      d.setUTCDate(d.getUTCDate() + delta);
+      return d.toISOString().slice(0, 10);
+    };
+    const altFrom = shiftUtcDay(fromDay, -7);
+    const altTo = shiftUtcDay(toDay, -7);
     const origWindow = (await instance.db.query(
       "SELECT $1::date::text AS from_day, $2::date::text AS to_day",
       [fromDay, toDay],
     )).rows[0];
-    const altWindow = (await instance.db.query(
-      "SELECT ($1::date - 7)::text AS from_day, ($2::date - 7)::text AS to_day",
-      [fromDay, toDay],
-    )).rows[0];
-    const altFrom = altWindow.from_day;
-    const altTo = altWindow.to_day;
     assert.notEqual(
       `${altFrom}..${altTo}`,
       `${origWindow.from_day}..${origWindow.to_day}`,
