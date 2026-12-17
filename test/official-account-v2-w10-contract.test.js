@@ -15,6 +15,7 @@ const {
   buildFusionDataContract,
   buildLocalStatisticsDataContract,
 } = require('../src/lib/official-account/data-contract');
+const { computeFusion, computeFusionSet, FUSION_STATUS } = require('../src/lib/official-account/fusion');
 const { SessionProvenanceStore } = require('../src/lib/official-account/provenance-store');
 const { ProvenanceUsageStore } = require('../src/lib/official-account/provenance-usage');
 const { readLocalLedgerFusionRows } = require('../src/lib/official-account/fusion-input');
@@ -82,6 +83,52 @@ test('W10 fusion contract distinguishes exact, range and independent outcomes pe
   assert.equal(exact7d.views.lifetime.reason, 'fusion_exact_evaluated_for_7d_only');
 });
 
+function eligibleOfficial(overrides = {}) {
+  return {
+    workspace_scope_key: 'workspace-a',
+    account_alias: 'aaaaaaaaaaaa',
+    trust_state: 'verified_official',
+    timezone_status: 'utc_verified',
+    date_alignment: 'verified',
+    history_window_guaranteed: true,
+    missing_days_within_window: 0,
+    stale: false,
+    window_start: '2026-01-05',
+    window_end: '2026-01-10',
+    daily: [{ date: '2026-01-05', tokens: '100' }],
+    lifetime_tokens: '100',
+    ...overrides,
+  };
+}
+
+test('W10 fusion fail-closed: missing workspace partition is withheld and unguaranteed outside-window bound stays in upper band', () => {
+  const partitionedMissing = computeFusionSet({
+    officials: [eligibleOfficial()],
+    localRowsByWorkspace: new Map([['other-workspace', []]]),
+  });
+  assert.equal(partitionedMissing.per_workspace.length, 1);
+  assert.equal(partitionedMissing.per_workspace[0].result.status, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED);
+  assert.equal(partitionedMissing.per_workspace[0].result.exact_total_tokens, null);
+  assert.ok(partitionedMissing.per_workspace[0].result.reasons.includes('local_rows_for_workspace_missing'));
+
+  const outsideBoundRows = [{ date: '2026-01-01', component: 'local_codex_first_party_bound', tokens: '30' }];
+  const atRisk = computeFusion({
+    official: eligibleOfficial({ history_window_guaranteed: false }),
+    localRows: outsideBoundRows,
+  });
+  assert.equal(atRisk.status, FUSION_STATUS.BOUNDED);
+  assert.equal(atRisk.lower_bound_tokens, '100');
+  assert.equal(atRisk.upper_bound_tokens, '130');
+  assert.equal(atRisk.exact_total_tokens, null);
+
+  const guaranteed = computeFusion({
+    official: eligibleOfficial({ history_window_guaranteed: true }),
+    localRows: outsideBoundRows,
+  });
+  assert.equal(guaranteed.status, FUSION_STATUS.EXACT);
+  assert.equal(guaranteed.exact_total_tokens, '130');
+});
+
 test('W10 statistics endpoints expose the contract only on explicit opt-in without changing default responses', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-oai-v2-w10-endpoints-'));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -134,6 +181,7 @@ test('W11 redacted real-shape Codex rollout sample yields two provenance segment
     fs.mkdirSync(codexHome, { recursive: true });
     const configPath = path.join(codexHome, 'config.toml');
     fs.writeFileSync(configPath, [
+      'preferred_auth_method = "chatgpt"',
       'model_provider = "openai"',
       '[model_providers.custom]',
       'name = "Vendor"',

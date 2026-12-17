@@ -2,14 +2,59 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const DEFAULT_LOCK_TIMEOUT_MS = 5000;
 const DEFAULT_STALE_LOCK_MS = 30000;
+const LOCK_SCHEMA = 'official-account-provenance-lock/v1';
 
 function sleepSync(ms) {
   const buffer = new SharedArrayBuffer(4);
   Atomics.wait(new Int32Array(buffer), 0, 0, ms);
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return Boolean(error && error.code === 'EPERM');
+  }
+}
+
+function readLockSnapshot(lockPath) {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8');
+    let meta = null;
+    try { meta = JSON.parse(raw); } catch (_) { meta = null; }
+    return { raw, meta };
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    return null;
+  }
+}
+
+function isLockStale(lockPath, staleMs) {
+  let stat;
+  try {
+    stat = fs.statSync(lockPath);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+  const ageMs = Date.now() - stat.mtimeMs;
+  if (ageMs <= staleMs) return false;
+  const snapshot = readLockSnapshot(lockPath);
+  if (!snapshot) return false;
+  const meta = snapshot.meta;
+  // A live same-host holder is never stale just because it paused past the
+  // threshold; only reclaim when the holder is provably gone or unverifiable.
+  if (meta && Number.isInteger(meta.pid) && meta.hostname === os.hostname()) {
+    return !isProcessAlive(meta.pid);
+  }
+  return true;
 }
 
 function sha256Hex(value) {
@@ -37,26 +82,39 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
   const staleMs = Number.isFinite(options.staleMs) ? options.staleMs : DEFAULT_STALE_LOCK_MS;
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const startedAt = Date.now();
-  let fd = null;
-  while (fd === null) {
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const payload = JSON.stringify({
+    schema_version: LOCK_SCHEMA,
+    pid: process.pid,
+    hostname: os.hostname(),
+    nonce,
+    created_at: new Date().toISOString()
+  });
+  let acquired = false;
+  while (!acquired) {
     try {
-      fd = fs.openSync(lockPath, 'wx', 0o600);
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
       try {
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, created_at: new Date().toISOString() }));
+        fs.writeSync(fd, payload);
       } finally {
         fs.closeSync(fd);
-        fd = null;
       }
+      acquired = true;
       break;
     } catch (error) {
       if (error && error.code !== 'EEXIST') throw error;
-      try {
-        const stat = fs.statSync(lockPath);
-        if (Date.now() - stat.mtimeMs > staleMs) {
-          try { fs.unlinkSync(lockPath); } catch (_) { /* another process may have removed it */ }
-          continue;
+      if (isLockStale(lockPath, staleMs)) {
+        const before = readLockSnapshot(lockPath);
+        if (before) {
+          // Re-check the exact stale lock content before unlinking; if another
+          // contender already replaced it with a fresh live lock, leave it be.
+          const current = readLockSnapshot(lockPath);
+          if (current && current.raw === before.raw && isLockStale(lockPath, staleMs)) {
+            try { fs.unlinkSync(lockPath); } catch (_) { /* another process may have removed it */ }
+          }
         }
-      } catch (_) { /* lock may have disappeared; retry immediately */ }
+        continue;
+      }
       if (Date.now() - startedAt > timeoutMs) {
         const timeoutError = new Error('provenance_store_lock_timeout');
         timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
@@ -68,19 +126,24 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
   try {
     return fn();
   } finally {
-    try { fs.unlinkSync(lockPath); } catch (_) { /* best-effort lock release */ }
+    const snapshot = readLockSnapshot(lockPath);
+    if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
+      try { fs.unlinkSync(lockPath); } catch (_) { /* best-effort lock release */ }
+    }
   }
 }
 
 function readTextFileNoFollow(filePath) {
   let fd;
   try {
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY);
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    fd = fs.openSync(filePath, flags);
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;
     return fs.readFileSync(fd, 'utf8');
   } catch (error) {
     if (error && error.code === 'ENOENT') return null;
+    if (error && (error.code === 'ELOOP' || error.code === 'ENOTDIR')) return null;
     throw error;
   } finally {
     if (fd !== undefined) {

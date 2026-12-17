@@ -344,7 +344,10 @@ function computeFusion({ official, localRows, period = null } = {}) {
   const boundBoundarySum = sumRows(boundBoundary);
   const riskyBoundarySum = sumRows(riskyBoundary);
   const provenNonOfficialBoundarySum = sumRows(provenNonOfficialBoundary);
-  const outsideSum = sumRows(outsideCertain);
+  const outsideBound = outsideCertain.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const outsideNonBound = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const outsideBoundSum = sumRows(outsideBound);
+  const outsideSafeSum = sumRows(outsideNonBound);
 
   // Necessary consistency guard: a verified first-party-covered candidate
   // cannot exceed the official total that is supposed to cover it.
@@ -397,14 +400,20 @@ function computeFusion({ official, localRows, period = null } = {}) {
   const boundRisk = alignmentVerified
     ? (coveredCandidateAtRisk ? boundInteriorSum : 0n)
     : boundInteriorSum;
-  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk;
+  // First-party-bound rows dated outside the observed official window are NOT
+  // safe to add to the lower bound unless coverage of the official window is
+  // guaranteed: an unobserved official lifetime may still include them (older
+  // history outside the returned buckets). Keep them in the unknown band.
+  const outsideBoundRisk = coveredCandidateAtRisk ? outsideBoundSum : 0n;
+  const outsideBoundModelled = outsideBoundSum - outsideBoundRisk;
+  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk + outsideBoundRisk;
   const boundDroppedAsCovered = alignmentVerified && !coveredCandidateAtRisk ? boundInteriorSum : 0n;
 
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
   for (const caveat of coverageCaveats) reasons.push(caveat);
   const exact = !nonExactCaveat && riskyForRange === 0n;
 
-  const lower = officialSum + outsideSum + provenNonOfficialInsideSum + provenNonOfficialBoundarySum;
+  const lower = officialSum + outsideSafeSum + outsideBoundModelled + provenNonOfficialInsideSum + provenNonOfficialBoundarySum;
   const upper = lower + (exact ? 0n : riskyForRange);
 
   if (!fullWindowCovered) reasons.push('period_is_subset_of_official_window_alignment_verified');
@@ -430,14 +439,17 @@ function computeFusion({ official, localRows, period = null } = {}) {
       local_first_party_bound_dropped_as_covered_tokens: boundDroppedAsCovered.toString(),
       local_boundary_band_rows_included_in_range: boundBoundarySum + riskyBoundarySum > 0n,
       official_net_new_tokens: officialSum >= boundDroppedAsCovered ? (officialSum - boundDroppedAsCovered).toString() : '0',
-      unchanged_local_outside_window_tokens: outsideSum.toString()
+      local_outside_bound_tokens: outsideBoundSum.toString(),
+      local_outside_bound_dropped_as_at_risk: outsideBoundRisk.toString(),
+      local_outside_non_bound_counted: outsideSafeSum.toString(),
+      unchanged_local_outside_window_tokens: outsideSafeSum.toString()
     },
     breakdown: {
       official_account_openai: officialSum.toString(),
-      local_counted_in_lower_bound: (outsideSum + provenNonOfficialInsideSum + provenNonOfficialBoundarySum).toString(),
+      local_counted_in_lower_bound: (outsideSafeSum + outsideBoundModelled + provenNonOfficialInsideSum + provenNonOfficialBoundarySum).toString(),
       local_first_party_bound_dropped_as_covered: boundDroppedAsCovered.toString(),
       local_risky_inside_window: riskyForRange.toString(),
-      local_outside_window: outsideSum.toString()
+      local_outside_window: outsideSafeSum.toString()
     },
     reasons
   };
@@ -493,6 +505,14 @@ function computeFusionSet({ officials = [], localRows = [], localRowsByWorkspace
       if (list.length > 1) extraReasons.push('local_rows_not_partitioned_by_workspace');
     }
     if (list.length > 1 && !hasPartition) {
+      return {
+        workspace_scope_key: key,
+        result: withheldWorkspaceResult(official ? normalizeOfficial(official) : null, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED, extraReasons)
+      };
+    }
+    if (extraReasons.length > 0) {
+      // A partitioned multi-workspace request with a missing slice cannot fall
+      // back to an empty local ledger (which could otherwise look "exact").
       return {
         workspace_scope_key: key,
         result: withheldWorkspaceResult(official ? normalizeOfficial(official) : null, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED, extraReasons)

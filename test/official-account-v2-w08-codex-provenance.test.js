@@ -133,12 +133,28 @@ test('W08 config parser extracts routing evidence only and never leaks credentia
   assert.equal(snapshot.providers.custom.endpoint_kind, 'third_party_host');
 
   const official = buildSnapshotFromConfigText({
-    text: 'model_provider = "openai"\n',
+    text: 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n',
     capturedAt: '2026-12-10T00:00:00.000Z',
     source: 'config_file_mtime'
   });
   assert.equal(official.providers.openai.endpoint_kind, 'official_default');
   assert.equal(official.providers.openai.requires_openai_auth, true);
+
+  // A bare built-in openai selection without explicit auth mode is ambiguous
+  // between ChatGPT plan and OpenAI API-key billing: stay unknown.
+  const bareOpenAi = buildSnapshotFromConfigText({
+    text: 'model_provider = "openai"\n',
+    capturedAt: '2026-12-10T00:00:00.000Z',
+    source: 'config_file_mtime'
+  });
+  assert.equal(bareOpenAi, null);
+  const apiKeyOpenAi = buildSnapshotFromConfigText({
+    text: 'preferred_auth_method = "apikey"\nmodel_provider = "openai"\n',
+    capturedAt: '2026-12-10T00:00:00.000Z',
+    source: 'config_file_mtime'
+  });
+  assert.equal(apiKeyOpenAi.providers.openai.endpoint_kind, 'unknown');
+  assert.equal(apiKeyOpenAi.providers.openai.requires_openai_auth, false);
 
   const none = buildSnapshotFromConfigText({
     text: '[features]\nfoo = true\n',
@@ -155,10 +171,10 @@ test('W08 snapshot evidence uses only snapshots captured at or before the sessio
     fs.writeFileSync(backup, 'model_provider = "custom"\n[model_providers.custom]\nbase_url = "https://api.vendor.example/v1"\n', 'utf8');
     setMtime(backup, '2026-11-01T00:00:00.000Z');
     const current = path.join(home, 'config.toml');
-    fs.writeFileSync(current, 'model_provider = "openai"\n', 'utf8');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
     setMtime(current, '2026-12-10T00:00:00.000Z');
     const locked = path.join(home, 'config.toml.lock');
-    fs.writeFileSync(locked, 'model_provider = "openai"\n', 'utf8');
+    fs.writeFileSync(locked, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
     setMtime(locked, '2026-10-01T00:00:00.000Z');
 
     const snapshots = discoverCodexProfileSnapshots({ codexHome: home });
@@ -206,7 +222,7 @@ test('W08 Codex collector captures session-time provenance, handles identity cha
     ].join('\n'), 'utf8');
     setMtime(backup, '2026-11-01T00:00:00.000Z');
     const current = path.join(codexHome, 'config.toml');
-    fs.writeFileSync(current, 'model_provider = "openai"\n', 'utf8');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
     setMtime(current, '2026-12-10T00:00:00.000Z');
 
     const sessionId = '11111111-2222-4333-8444-555555555555';
@@ -281,7 +297,7 @@ test('W08 Codex collector restores provenance context across incremental resume'
     const codexHome = path.join(root, '.codex');
     fs.mkdirSync(codexHome, { recursive: true });
     const current = path.join(codexHome, 'config.toml');
-    fs.writeFileSync(current, 'model_provider = "openai"\n', 'utf8');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
     setMtime(current, '2026-12-01T00:00:00.000Z');
     const sessionId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     const rolloutPath = writeRollout(codexHome, `rollout-2026-12-05T00-00-00-${sessionId}.jsonl`, [
@@ -385,6 +401,45 @@ test('W08 Codex collector handles a provider slot absent from the session-time s
   }
 });
 
+test('W08 provenance flush failure never blocks local Codex usage collection', async () => {
+  const root = tempDir('tt-oai-w08-flush-fail-');
+  try {
+    const codexHome = path.join(root, '.codex');
+    fs.mkdirSync(codexHome, { recursive: true });
+    const current = path.join(codexHome, 'config.toml');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
+    setMtime(current, '2026-12-01T00:00:00.000Z');
+    const sessionId = '55555555-aaaa-4bbb-8ccc-dddddddddddd';
+    const rolloutPath = writeRollout(codexHome, `rollout-2026-12-05T00-00-00-${sessionId}.jsonl`, [
+      sessionMetaLine({ ts: '2026-12-05T00:00:00.000Z', sessionId, modelProvider: 'openai', creatorAccountId: OWN_ACCOUNT_ID }),
+      tokenCountLine({ ts: '2026-12-05T01:00:00.000Z', lastTokens: 90, totalTokens: 90 }),
+    ]);
+    const dataDir = path.join(root, 'tracker', 'official-account');
+    const queuePath = path.join(root, 'tracker', 'queue.jsonl');
+    const cursors = freshCursors();
+    const capture = createCodexProvenanceCapture({ dataDir, codexHome, officialAccountAlias: OWN_ALIAS });
+    const originalRecords = capture.stores.sessionStore.appendManyIfAbsent.bind(capture.stores.sessionStore);
+    const originalEvents = capture.stores.usageStore.appendEvents.bind(capture.stores.usageStore);
+    capture.stores.sessionStore.appendManyIfAbsent = () => { throw Object.assign(new Error('lock timeout'), { code: 'PROVENANCE_STORE_LOCK_TIMEOUT' }); };
+    capture.stores.usageStore.appendEvents = () => { throw Object.assign(new Error('lock timeout'), { code: 'PROVENANCE_STORE_LOCK_TIMEOUT' }); };
+
+    const result = await parseRolloutIncremental({ rolloutFiles: [{ path: rolloutPath, source: 'codex' }], cursors, queuePath, provenanceCapture: capture });
+    assert.equal(result.eventsAggregated, 1);
+    assert.equal(fs.readFileSync(queuePath, 'utf8').includes('"total_tokens":90'), true);
+
+    // Failed writes stay pending and succeed on a later retry instead of throwing.
+    capture.stores.sessionStore.appendManyIfAbsent = originalRecords;
+    capture.stores.usageStore.appendEvents = originalEvents;
+    const retry = capture.flush();
+    assert.equal(retry.errors, undefined);
+    assert.equal(retry.usage_events.stored, 1);
+    assert.equal(new SessionProvenanceStore({ dataDir }).get(sessionId).provenance_class, 'first_party_openai_bound');
+    assert.equal(new ProvenanceUsageStore({ dataDir }).readAll().length, 1);
+  } finally {
+    rmDir(root);
+  }
+});
+
 test('W08 cmdSync wires collector provenance end-to-end without touching operator data', async () => {
   const home = tempDir('tt-oai-w08-sync-');
   const saved = {};
@@ -401,7 +456,7 @@ test('W08 cmdSync wires collector provenance end-to-end without touching operato
     delete process.env.TOKENTRACKER_INSFORGE_BASE_URL;
     fs.mkdirSync(codexHome, { recursive: true });
     const current = path.join(codexHome, 'config.toml');
-    fs.writeFileSync(current, 'model_provider = "openai"\n', 'utf8');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
     setMtime(current, '2026-12-01T00:00:00.000Z');
     const ownerAlias = accountAliasFor('367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7');
     const snapshotDir = path.join(home, '.tokentracker', 'tracker', 'official-account', 'snapshots', '2ceae4fdb4cfc57d');

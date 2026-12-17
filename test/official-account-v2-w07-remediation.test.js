@@ -12,6 +12,7 @@ const { ProvenanceUsageStore } = require('../src/lib/official-account/provenance
 const { readLocalLedgerFusionRows, aggregateQueueRowsToFusionRows } = require('../src/lib/official-account/fusion-input');
 const { buildFusionDataContract } = require('../src/lib/official-account/data-contract');
 const { FUSION_STATUS } = require('../src/lib/official-account/fusion');
+const { withExclusiveLockSync } = require('../src/lib/official-account/append-only-store');
 
 function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -33,6 +34,41 @@ function runChildAppend(dir, record) {
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`child_exit_${code}`))));
   });
 }
+
+test('W07 store lock: live same-host holder is never stolen when old, dead holder is reclaimed', () => {
+  const dir = tempDir('tt-oai-w07-lock-');
+  try {
+    const lockPath = path.join(dir, 'store.lock');
+    const old = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    fs.writeFileSync(lockPath, JSON.stringify({
+      schema_version: 'official-account-provenance-lock/v1',
+      pid: process.pid,
+      hostname: os.hostname(),
+      nonce: 'live-holder',
+      created_at: '2000-01-01T00:00:00.000Z',
+    }), 'utf8');
+    fs.utimesSync(lockPath, old, old);
+    assert.throws(
+      () => withExclusiveLockSync(lockPath, () => 'entered', { timeoutMs: 40, staleMs: 10 }),
+      (error) => error && error.code === 'PROVENANCE_STORE_LOCK_TIMEOUT'
+    );
+    assert.equal(JSON.parse(fs.readFileSync(lockPath, 'utf8')).nonce, 'live-holder');
+
+    fs.writeFileSync(lockPath, JSON.stringify({
+      schema_version: 'official-account-provenance-lock/v1',
+      pid: 2147483647,
+      hostname: os.hostname(),
+      nonce: 'dead-holder',
+      created_at: '2000-01-01T00:00:00.000Z',
+    }), 'utf8');
+    fs.utimesSync(lockPath, old, old);
+    const value = withExclusiveLockSync(lockPath, () => 'entered', { timeoutMs: 200, staleMs: 10 });
+    assert.equal(value, 'entered');
+    assert.equal(fs.existsSync(lockPath), false);
+  } finally {
+    rmDir(dir);
+  }
+});
 
 test('W07 store: concurrent writers, idempotent retry, conflict detection and consistent get/readAll', async () => {
   const dir = tempDir('tt-oai-w07-store-');

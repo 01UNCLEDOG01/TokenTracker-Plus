@@ -82,7 +82,7 @@ function unquoteKey(key) {
  * or key is intentionally ignored and never returned.
  */
 function parseConfigTomlRouting(text) {
-  const result = { model_provider: null, providers: {} };
+  const result = { model_provider: null, auth_method: null, providers: {} };
   if (typeof text !== 'string' || !text) return result;
   let section = null;
   for (const rawLine of text.split(/\r?\n/)) {
@@ -110,6 +110,18 @@ function parseConfigTomlRouting(text) {
       if (key === 'model_provider') {
         const value = parseTomlScalar(kvMatch[2]);
         if (typeof value === 'string' && value.trim()) result.model_provider = value.trim();
+      } else if (key === 'preferred_auth_method' || key === 'forced_login_method' || key === 'auth_mode') {
+        // Only an explicit ChatGPT/API-key mode is evidence about billing;
+        // never infer it from current auth files or credentials.
+        const value = parseTomlScalar(kvMatch[2]);
+        if (typeof value === 'string') {
+          const normalized = value.trim().toLowerCase().replace(/[- ]/g, '_');
+          if (normalized === 'chatgpt' || normalized === 'chat_gpt' || normalized === 'chatgpt_auth' || normalized === 'oauth') {
+            result.auth_method = 'chatgpt';
+          } else if (normalized === 'apikey' || normalized === 'api_key') {
+            result.auth_method = 'api_key';
+          }
+        }
       }
       continue;
     }
@@ -128,12 +140,17 @@ function parseConfigTomlRouting(text) {
 
 function buildSnapshotFromConfigText({ text, capturedAt, source }) {
   const routing = parseConfigTomlRouting(text);
-  // Codex's built-in `openai` provider uses the default official endpoint with
-  // ChatGPT-auth billing unless a [model_providers.openai] table overrides it.
-  // Only treat it as official when the config explicitly selects it; a config
-  // with no routing evidence stays empty and produces unknown provenance.
+  // Codex's built-in `openai` provider is the official endpoint, but its
+  // billing subject depends on the auth mode (ChatGPT plan vs OpenAI API key).
+  // Only synthesize it when the config explicitly states the auth mode, or an
+  // explicit [model_providers.openai] table exists. A bare
+  // `model_provider = "openai"` without auth evidence stays unknown.
   if (routing.model_provider === 'openai' && !routing.providers.openai) {
-    routing.providers.openai = { name: 'OpenAI', requires_openai_auth: true };
+    if (routing.auth_method === 'chatgpt') {
+      routing.providers.openai = { name: 'OpenAI', requires_openai_auth: true };
+    } else if (routing.auth_method === 'api_key') {
+      routing.providers.openai = { name: 'OpenAI', requires_openai_auth: false };
+    }
   }
   const providers = {};
   for (const [slot, rawProfile] of Object.entries(routing.providers)) {
@@ -410,18 +427,35 @@ function createCodexProvenanceCapture({
     const events = [...pendingUsage.values()];
     let recordResult = { stored: 0, duplicates: 0, conflicts: 0, results: [] };
     let usageResult = { stored: 0, duplicates: 0, conflicts: 0, results: [] };
+    const errors = [];
+    let recordsSaved = records.length === 0;
+    let usageSaved = events.length === 0;
+    // Provenance persistence is an independent side-channel: a lock timeout or
+    // disk error here must never block or roll back the local usage ledger.
     if (records.length > 0) {
-      recordResult = sessionStore.appendManyIfAbsent(records);
+      try {
+        recordResult = sessionStore.appendManyIfAbsent(records);
+        recordsSaved = true;
+      } catch (error) {
+        errors.push({ store: 'session_provenance', code: error && error.code ? error.code : 'error', message: String(error && error.message ? error.message : error) });
+      }
     }
     if (events.length > 0) {
-      usageResult = usageStore.appendEvents(events);
+      try {
+        usageResult = usageStore.appendEvents(events);
+        usageSaved = true;
+      } catch (error) {
+        errors.push({ store: 'provenance_usage', code: error && error.code ? error.code : 'error', message: String(error && error.message ? error.message : error) });
+      }
     }
-    pendingRecords.clear();
-    pendingUsage.clear();
-    return {
+    if (recordsSaved) pendingRecords.clear();
+    if (usageSaved) pendingUsage.clear();
+    const result = {
       records: { stored: recordResult.stored, duplicates: recordResult.duplicates, conflicts: recordResult.conflicts },
       usage_events: { stored: usageResult.stored, duplicates: usageResult.duplicates, conflicts: usageResult.conflicts },
     };
+    if (errors.length > 0) result.errors = errors;
+    return result;
   }
 
   return {
