@@ -94,7 +94,7 @@ const LEFT_CARD_ORDER_DEFAULTS = [
   "qualityPerDollar",
   "sessionInsights",
 ];
-const RIGHT_CARD_ORDER_DEFAULTS = ["usageOverview", "dataDetails"];
+const RIGHT_CARD_ORDER_DEFAULTS = ["usageOverview", "officialAccount", "dataDetails"];
 
 function hasUsageValue(value, level) {
   if (typeof level === "number" && level > 0) return true;
@@ -509,6 +509,7 @@ export function DashboardPage({
     from,
     to,
     includeDaily: period !== "total",
+    allTime: period === "total",
     cacheKey,
     timeZone,
     tzOffsetMinutes,
@@ -568,6 +569,7 @@ export function DashboardPage({
     accountRevision,
     accountViewResolving,
     deviceId: selectedDevice,
+    allTime: period === "total",
   });
 
   const [projectUsageLimit, setProjectUsageLimit] = useState(3);
@@ -1762,6 +1764,7 @@ export function DashboardPage({
       onLeftReorder={dashboardCardOrder.left.reorder}
       rightCardOrder={dashboardCardOrder.right.order}
       onRightReorder={dashboardCardOrder.right.reorder}
+      showOfficialAccount={isLocalMode}
     />
     <ShareModal
       open={shareModalOpen}

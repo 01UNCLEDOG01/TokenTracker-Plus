@@ -372,6 +372,7 @@ export async function getUsageSummary({
   timeZone,
   tzOffsetMinutes,
   rolling = false,
+  allTime = false,
   accessToken,
 }: AnyRecord = {}) {
   if (isMockEnabled()) {
@@ -380,7 +381,8 @@ export async function getUsageSummary({
   const tzParams = buildTimeZoneParams({ timeZone, tzOffsetMinutes });
   const filterParams = buildFilterParams({ source, model, device });
   const rollingParams = rolling ? { rolling: "1" } : {};
-  return fetchLocalJson(PATHS.usageSummary, { from, to, ...filterParams, ...tzParams, ...rollingParams }, { accessToken });
+  const allTimeParams = allTime ? { all_time: "1" } : {};
+  return fetchLocalJson(PATHS.usageSummary, { from, to, ...filterParams, ...tzParams, ...rollingParams, ...allTimeParams }, { accessToken });
 }
 
 export async function getProjectUsageSummary({
@@ -820,6 +822,7 @@ export async function getUsageModelBreakdown({
   device,
   timeZone,
   tzOffsetMinutes,
+  allTime = false,
   accessToken,
 }: AnyRecord = {}) {
   if (isMockEnabled()) {
@@ -827,7 +830,13 @@ export async function getUsageModelBreakdown({
   }
   const tzParams = buildTimeZoneParams({ timeZone, tzOffsetMinutes });
   const filterParams = buildFilterParams({ source, device });
-  return fetchLocalJson(PATHS.usageModelBreakdown, { from, to, ...filterParams, ...tzParams }, { accessToken });
+  return fetchLocalJson(PATHS.usageModelBreakdown, {
+    from,
+    to,
+    ...filterParams,
+    ...tzParams,
+    ...(allTime ? { all_time: "1" } : {}),
+  }, { accessToken });
 }
 
 // Opt-in quality-per-dollar / Effective-Tokens lens. Reads the optional

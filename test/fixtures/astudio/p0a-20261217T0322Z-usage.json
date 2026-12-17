@@ -1,0 +1,671 @@
+{
+  "fixture": "astudio-p0a-2026-12-17T03:22Z",
+  "provenance": {
+    "source_database": "AStudio userdata/state.sqlite",
+    "snapshot_captured_at": "2026-12-17T03:22:14.164Z",
+    "snapshot_sha256": "4F33490D8AFC71ECAE9885200C39835610900E49F592B67298D3EEB579A1B198",
+    "sanitization": "thread ids, project ids and request ids are pseudonymized; titles, project refs and all message/content fields are omitted; token/model/timestamp fields are copied from the real snapshot",
+    "row_types": [
+      "thread.token-usage.updated",
+      "turn.gateway-usage.updated"
+    ]
+  },
+  "threads": [
+    {
+      "id": "thread-p0a-1",
+      "project_id": "proj-p0a",
+      "model_selection_json": "{\"provider\":\"acode\",\"model\":\"xopdsv4flash0731in\",\"options\":{\"reasoningEffort\":\"high\"}}",
+      "created_at": "2026-11-04T23:50:07.780Z",
+      "updated_at": "2026-12-16T19:18:21.448Z",
+      "turns": 13
+    },
+    {
+      "id": "thread-p0a-4",
+      "project_id": "proj-p0a",
+      "model_selection_json": "{\"provider\":\"acode\",\"model\":\"xdeepseek-flash-in\",\"options\":{\"reasoningEffort\":\"high\"}}",
+      "created_at": "2026-11-18T16:36:08.906Z",
+      "updated_at": "2026-11-18T18:08:24.436Z",
+      "turns": 7
+    },
+    {
+      "id": "thread-p0a-3",
+      "project_id": "proj-p0a",
+      "model_selection_json": "{\"provider\":\"acode\",\"model\":\"xdeepseek-flash-in\",\"options\":{\"reasoningEffort\":\"high\"}}",
+      "created_at": "2026-12-05T16:31:46.151Z",
+      "updated_at": "2026-12-05T17:47:27.747Z",
+      "turns": 6
+    },
+    {
+      "id": "thread-p0a-5",
+      "project_id": "proj-p0a",
+      "model_selection_json": "{\"provider\":\"acode\",\"model\":\"xdeepseek-flash-in\",\"options\":{\"reasoningEffort\":\"high\"}}",
+      "created_at": "2026-12-09T17:44:28.704Z",
+      "updated_at": "2026-12-16T19:18:26.604Z",
+      "turns": 1
+    },
+    {
+      "id": "thread-p0a-2",
+      "project_id": "proj-p0a",
+      "model_selection_json": "{\"provider\":\"acode\",\"model\":\"spark-x2.6\",\"options\":{\"reasoningEffort\":\"high\"}}",
+      "created_at": "2026-12-16T19:05:38.239Z",
+      "updated_at": "2026-12-17T03:16:53.570Z",
+      "turns": 13
+    }
+  ],
+  "token_events": [
+    {
+      "sequence": 36931,
+      "thread_id": "thread-p0a-1",
+      "created_at": "2026-11-18T16:34:05.621Z",
+      "usage": {
+        "inputTokens": 384408,
+        "totalInputTokens": 59654783,
+        "cachedInputTokens": 382720,
+        "totalCachedInputTokens": 58502400,
+        "outputTokens": 1208,
+        "totalOutputTokens": 178742,
+        "reasoningOutputTokens": 909,
+        "totalReasoningOutputTokens": 13554,
+        "usedTokens": 385616,
+        "totalProcessedTokens": 59833525
+      }
+    },
+    {
+      "sequence": 95074,
+      "thread_id": "thread-p0a-4",
+      "created_at": "2026-11-18T18:07:38.762Z",
+      "usage": {
+        "inputTokens": 246190,
+        "totalInputTokens": 20392053,
+        "cachedInputTokens": 246016,
+        "totalCachedInputTokens": 20246144,
+        "outputTokens": 691,
+        "totalOutputTokens": 111580,
+        "reasoningOutputTokens": 516,
+        "totalReasoningOutputTokens": 56385,
+        "usedTokens": 246881,
+        "totalProcessedTokens": 20503633
+      }
+    },
+    {
+      "sequence": 205851,
+      "thread_id": "thread-p0a-3",
+      "created_at": "2026-12-05T17:46:28.140Z",
+      "usage": {
+        "inputTokens": 465925,
+        "totalInputTokens": 57873581,
+        "cachedInputTokens": 465664,
+        "totalCachedInputTokens": 57649536,
+        "outputTokens": 147,
+        "totalOutputTokens": 230286,
+        "reasoningOutputTokens": 0,
+        "totalReasoningOutputTokens": 107470,
+        "usedTokens": 466072,
+        "totalProcessedTokens": 58103867
+      }
+    },
+    {
+      "sequence": 220136,
+      "thread_id": "thread-p0a-5",
+      "created_at": "2026-12-09T17:47:18.593Z",
+      "usage": {
+        "inputTokens": 95869,
+        "totalInputTokens": 2019880,
+        "cachedInputTokens": 95616,
+        "totalCachedInputTokens": 1977472,
+        "outputTokens": 851,
+        "totalOutputTokens": 22288,
+        "reasoningOutputTokens": 278,
+        "totalReasoningOutputTokens": 13776,
+        "usedTokens": 96720,
+        "totalProcessedTokens": 2042168
+      }
+    },
+    {
+      "sequence": 534639,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:11:35.603Z",
+      "usage": {
+        "inputTokens": 336138,
+        "totalInputTokens": 487132143,
+        "cachedInputTokens": 334080,
+        "totalCachedInputTokens": 483370944,
+        "outputTokens": 1313,
+        "totalOutputTokens": 729711,
+        "reasoningOutputTokens": 295,
+        "totalReasoningOutputTokens": 309316,
+        "usedTokens": 337451,
+        "totalProcessedTokens": 487861854
+      }
+    },
+    {
+      "sequence": 534681,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:11:48.245Z",
+      "usage": {
+        "inputTokens": 337501,
+        "totalInputTokens": 487469644,
+        "cachedInputTokens": 336128,
+        "totalCachedInputTokens": 483707072,
+        "outputTokens": 849,
+        "totalOutputTokens": 730560,
+        "reasoningOutputTokens": 85,
+        "totalReasoningOutputTokens": 309401,
+        "usedTokens": 338350,
+        "totalProcessedTokens": 488200204
+      }
+    },
+    {
+      "sequence": 534751,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:11:59.624Z",
+      "usage": {
+        "inputTokens": 338401,
+        "totalInputTokens": 487808045,
+        "cachedInputTokens": 337472,
+        "totalCachedInputTokens": 484044544,
+        "outputTokens": 427,
+        "totalOutputTokens": 730987,
+        "reasoningOutputTokens": 119,
+        "totalReasoningOutputTokens": 309520,
+        "usedTokens": 338828,
+        "totalProcessedTokens": 488539032
+      }
+    },
+    {
+      "sequence": 534826,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:12.983Z",
+      "usage": {
+        "inputTokens": 339218,
+        "totalInputTokens": 488147263,
+        "cachedInputTokens": 338368,
+        "totalCachedInputTokens": 484382912,
+        "outputTokens": 753,
+        "totalOutputTokens": 731740,
+        "reasoningOutputTokens": 138,
+        "totalReasoningOutputTokens": 309658,
+        "usedTokens": 339971,
+        "totalProcessedTokens": 488879003
+      }
+    },
+    {
+      "sequence": 534882,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:25.006Z",
+      "usage": {
+        "inputTokens": 340154,
+        "totalInputTokens": 488487417,
+        "cachedInputTokens": 339200,
+        "totalCachedInputTokens": 484722112,
+        "outputTokens": 504,
+        "totalOutputTokens": 732244,
+        "reasoningOutputTokens": 93,
+        "totalReasoningOutputTokens": 309751,
+        "usedTokens": 340658,
+        "totalProcessedTokens": 489219661
+      }
+    },
+    {
+      "sequence": 534988,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:33.459Z",
+      "usage": {
+        "inputTokens": 341831,
+        "totalInputTokens": 488829248,
+        "cachedInputTokens": 340096,
+        "totalCachedInputTokens": 485062208,
+        "outputTokens": 392,
+        "totalOutputTokens": 732636,
+        "reasoningOutputTokens": 220,
+        "totalReasoningOutputTokens": 309971,
+        "usedTokens": 342223,
+        "totalProcessedTokens": 489561884
+      }
+    },
+    {
+      "sequence": 535040,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:39.773Z",
+      "usage": {
+        "inputTokens": 342303,
+        "totalInputTokens": 489171551,
+        "cachedInputTokens": 341824,
+        "totalCachedInputTokens": 485404032,
+        "outputTokens": 196,
+        "totalOutputTokens": 732832,
+        "reasoningOutputTokens": 105,
+        "totalReasoningOutputTokens": 310076,
+        "usedTokens": 342499,
+        "totalProcessedTokens": 489904383
+      }
+    },
+    {
+      "sequence": 535059,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:45.561Z",
+      "usage": {
+        "inputTokens": 342862,
+        "totalInputTokens": 489514413,
+        "cachedInputTokens": 342272,
+        "totalCachedInputTokens": 485746304,
+        "outputTokens": 261,
+        "totalOutputTokens": 733093,
+        "reasoningOutputTokens": 21,
+        "totalReasoningOutputTokens": 310097,
+        "usedTokens": 343123,
+        "totalProcessedTokens": 490247506
+      }
+    },
+    {
+      "sequence": 535109,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:12:57.153Z",
+      "usage": {
+        "inputTokens": 343133,
+        "totalInputTokens": 489857546,
+        "cachedInputTokens": 342848,
+        "totalCachedInputTokens": 486089152,
+        "outputTokens": 971,
+        "totalOutputTokens": 734064,
+        "reasoningOutputTokens": 74,
+        "totalReasoningOutputTokens": 310171,
+        "usedTokens": 344104,
+        "totalProcessedTokens": 490591610
+      }
+    },
+    {
+      "sequence": 535170,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:17:05.763Z",
+      "usage": {
+        "inputTokens": 344370,
+        "totalInputTokens": 490201916,
+        "cachedInputTokens": 343104,
+        "totalCachedInputTokens": 486432256,
+        "outputTokens": 285,
+        "totalOutputTokens": 734349,
+        "reasoningOutputTokens": 83,
+        "totalReasoningOutputTokens": 310254,
+        "usedTokens": 344655,
+        "totalProcessedTokens": 490936265
+      }
+    },
+    {
+      "sequence": 535269,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:17:21.271Z",
+      "usage": {
+        "inputTokens": 347009,
+        "totalInputTokens": 490548925,
+        "cachedInputTokens": 344320,
+        "totalCachedInputTokens": 486776576,
+        "outputTokens": 360,
+        "totalOutputTokens": 734709,
+        "reasoningOutputTokens": 202,
+        "totalReasoningOutputTokens": 310456,
+        "usedTokens": 347369,
+        "totalProcessedTokens": 491283634
+      }
+    },
+    {
+      "sequence": 535314,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:17:29.875Z",
+      "usage": {
+        "inputTokens": 347425,
+        "totalInputTokens": 490896350,
+        "cachedInputTokens": 347008,
+        "totalCachedInputTokens": 487123584,
+        "outputTokens": 231,
+        "totalOutputTokens": 734940,
+        "reasoningOutputTokens": 63,
+        "totalReasoningOutputTokens": 310519,
+        "usedTokens": 347656,
+        "totalProcessedTokens": 491631290
+      }
+    },
+    {
+      "sequence": 535375,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:17:38.961Z",
+      "usage": {
+        "inputTokens": 348121,
+        "totalInputTokens": 491244471,
+        "cachedInputTokens": 347392,
+        "totalCachedInputTokens": 487470976,
+        "outputTokens": 312,
+        "totalOutputTokens": 735252,
+        "reasoningOutputTokens": 144,
+        "totalReasoningOutputTokens": 310663,
+        "usedTokens": 348433,
+        "totalProcessedTokens": 491979723
+      }
+    },
+    {
+      "sequence": 535450,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:18:48.197Z",
+      "usage": {
+        "inputTokens": 350534,
+        "totalInputTokens": 491595005,
+        "cachedInputTokens": 348096,
+        "totalCachedInputTokens": 487819072,
+        "outputTokens": 276,
+        "totalOutputTokens": 735528,
+        "reasoningOutputTokens": 149,
+        "totalReasoningOutputTokens": 310812,
+        "usedTokens": 350810,
+        "totalProcessedTokens": 492330533
+      }
+    },
+    {
+      "sequence": 535488,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:20:25.433Z",
+      "usage": {
+        "inputTokens": 351524,
+        "totalInputTokens": 491946529,
+        "cachedInputTokens": 350528,
+        "totalCachedInputTokens": 488169600,
+        "outputTokens": 178,
+        "totalOutputTokens": 735706,
+        "reasoningOutputTokens": 67,
+        "totalReasoningOutputTokens": 310879,
+        "usedTokens": 351702,
+        "totalProcessedTokens": 492682235
+      }
+    },
+    {
+      "sequence": 535539,
+      "thread_id": "thread-p0a-2",
+      "created_at": "2026-12-17T03:20:36.969Z",
+      "usage": {
+        "inputTokens": 352278,
+        "totalInputTokens": 492298807,
+        "cachedInputTokens": 351488,
+        "totalCachedInputTokens": 488521088,
+        "outputTokens": 273,
+        "totalOutputTokens": 735979,
+        "reasoningOutputTokens": 81,
+        "totalReasoningOutputTokens": 310960,
+        "usedTokens": 352551,
+        "totalProcessedTokens": 493034786
+      }
+    }
+  ],
+  "gateway_requests": [
+    {
+      "sequence": 534634,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:11:35.543Z",
+      "request_id": "req-f9079399",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 336138,
+        "cachedInputTokens": 334080,
+        "outputTokens": 1313,
+        "reasoningOutputTokens": 295
+      }
+    },
+    {
+      "sequence": 534676,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:11:48.077Z",
+      "request_id": "req-40d6aeb9",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 337501,
+        "cachedInputTokens": 336128,
+        "outputTokens": 849,
+        "reasoningOutputTokens": 85
+      }
+    },
+    {
+      "sequence": 534744,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:11:55.295Z",
+      "request_id": "req-1bed07d8",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 338401,
+        "cachedInputTokens": 337472,
+        "outputTokens": 427,
+        "reasoningOutputTokens": 119
+      }
+    },
+    {
+      "sequence": 534815,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:09.439Z",
+      "request_id": "req-3afcf341",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 339218,
+        "cachedInputTokens": 338368,
+        "outputTokens": 753,
+        "reasoningOutputTokens": 138
+      }
+    },
+    {
+      "sequence": 534870,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:23.030Z",
+      "request_id": "req-4d04f0ca",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 340154,
+        "cachedInputTokens": 339200,
+        "outputTokens": 504,
+        "reasoningOutputTokens": 93
+      }
+    },
+    {
+      "sequence": 534983,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:33.408Z",
+      "request_id": "req-87fc4658",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 341831,
+        "cachedInputTokens": 340096,
+        "outputTokens": 392,
+        "reasoningOutputTokens": 220
+      }
+    },
+    {
+      "sequence": 535035,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:38.731Z",
+      "request_id": "req-d65ca374",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 342303,
+        "cachedInputTokens": 341824,
+        "outputTokens": 196,
+        "reasoningOutputTokens": 105
+      }
+    },
+    {
+      "sequence": 535057,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:45.453Z",
+      "request_id": "req-775fe9a6",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 342862,
+        "cachedInputTokens": 342272,
+        "outputTokens": 261,
+        "reasoningOutputTokens": 21
+      }
+    },
+    {
+      "sequence": 535108,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a281f9-6777-7733-b4bf-7b1f89dc2008",
+      "created_at": "2026-12-17T03:12:57.113Z",
+      "request_id": "req-1002a8af",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 343133,
+        "cachedInputTokens": 342848,
+        "outputTokens": 971,
+        "reasoningOutputTokens": 74
+      }
+    },
+    {
+      "sequence": 535160,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:17:01.916Z",
+      "request_id": "req-0ff60c3e",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 344370,
+        "cachedInputTokens": 343104,
+        "outputTokens": 285,
+        "reasoningOutputTokens": 83
+      }
+    },
+    {
+      "sequence": 535264,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:17:13.661Z",
+      "request_id": "req-053dd8e6",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 347009,
+        "cachedInputTokens": 344320,
+        "outputTokens": 360,
+        "reasoningOutputTokens": 202
+      }
+    },
+    {
+      "sequence": 535306,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:17:26.998Z",
+      "request_id": "req-ebe632b5",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 347425,
+        "cachedInputTokens": 347008,
+        "outputTokens": 231,
+        "reasoningOutputTokens": 63
+      }
+    },
+    {
+      "sequence": 535370,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:17:36.337Z",
+      "request_id": "req-89c0921e",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 348121,
+        "cachedInputTokens": 347392,
+        "outputTokens": 312,
+        "reasoningOutputTokens": 144
+      }
+    },
+    {
+      "sequence": 535445,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:17:45.593Z",
+      "request_id": "req-8a24034a",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 350534,
+        "cachedInputTokens": 348096,
+        "outputTokens": 276,
+        "reasoningOutputTokens": 149
+      }
+    },
+    {
+      "sequence": 535483,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:18:52.644Z",
+      "request_id": "req-01aa0e56",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 351524,
+        "cachedInputTokens": 350528,
+        "outputTokens": 178,
+        "reasoningOutputTokens": 67
+      }
+    },
+    {
+      "sequence": 535533,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:20:30.902Z",
+      "request_id": "req-8851f64a",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 352278,
+        "cachedInputTokens": 351488,
+        "outputTokens": 273,
+        "reasoningOutputTokens": 81
+      }
+    },
+    {
+      "sequence": 535590,
+      "thread_id": "thread-p0a-2",
+      "turn_id": "01a28200-b020-7172-9a3b-1203864ff174",
+      "created_at": "2026-12-17T03:20:42.265Z",
+      "request_id": "req-080cc00d",
+      "requestedModel": "spark-x2.6",
+      "effectiveModel": "spark-x2.6",
+      "requestKind": "turn",
+      "usage": {
+        "inputTokens": 352827,
+        "cachedInputTokens": 352256,
+        "outputTokens": 229,
+        "reasoningOutputTokens": 98
+      }
+    }
+  ]
+}

@@ -24,26 +24,37 @@ const session = (overrides) => ({
   total_tokens: 100,
   tokens: { input_tokens: 60, output_tokens: 40 },
   cost_usd: 0.01,
+  usage_buckets: [{
+    timestamp: "2026-12-01T09:00:00.000Z",
+    model: "spark-v4",
+    input_tokens: 60,
+    cached_input_tokens: 0,
+    output_tokens: 40,
+    total_tokens: 100,
+    request_count: 1,
+    request_count_known: true,
+    date_quality: "exact_event",
+  }],
   ...overrides,
 });
 
-test("AStudio 会话按最近活跃日归属，不按创建日", async () => {
+test("AStudio emits dated rows from call buckets, not session start/end metadata", async () => {
   const { dir, file } = sidecarWith([session({})]);
   try {
     const rows = await astudioSidecarUsageRows(file);
     assert.equal(rows.length, 1);
-    assert.equal(rows[0].hour_start, "2026-12-08T09:00:00.000Z");
+    assert.equal(rows[0].hour_start, "2026-12-01T09:00:00.000Z");
     assert.equal(rows[0].total_tokens, 100);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("AStudio 会话缺少 ended_at 时回退到 started_at", async () => {
-  const { dir, file } = sidecarWith([session({ ended_at: null })]);
+test("legacy AStudio rows without usage_buckets are not falsely dated", async () => {
+  const { dir, file } = sidecarWith([session({ usage_buckets: undefined, ended_at: null })]);
   try {
     const rows = await astudioSidecarUsageRows(file);
-    assert.equal(rows[0].hour_start, "2026-12-01T09:00:00.000Z");
+    assert.equal(rows.length, 0, "started_at/ended_at are not usage-date evidence");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

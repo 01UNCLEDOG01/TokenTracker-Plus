@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Card, Select } from "../../components";
 import { formatUsdCurrency, toFiniteNumber } from "../../../lib/format";
-import { buildAllModels } from "../../../lib/model-breakdown";
+import { buildAllModels, modelDisplayName } from "../../../lib/model-breakdown";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { ProviderIcon } from "./ProviderIcon";
@@ -432,7 +432,7 @@ export function DataDetails({
                     className="border-b border-oai-gray-100 dark:border-oai-gray-800/60 hover:bg-oai-gray-50 dark:hover:bg-oai-gray-800/40 transition-colors"
                   >
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-black dark:text-oai-white font-mono">
-                      {model.name}
+                      {modelDisplayName(model, copy)}
                     </td>
                     <td
                       className="px-2.5 sm:px-4 py-2 oai-text-body-sm font-medium text-oai-black dark:text-oai-white tabular-nums"
@@ -444,10 +444,17 @@ export function DataDetails({
                       {model.share}%
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {model.cost == null ? "—" : formatUsdCurrency(model.cost, { currency, rate })}
+                      {model.cost == null
+                        ? "—"
+                        : (
+                            <span title={model.costPartial ? copy("sessions.cost.partial_title") : undefined}>
+                              {model.costPartial ? "≥" : ""}
+                              {formatUsdCurrency(model.cost, { currency, rate })}
+                            </span>
+                          )}
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {model.requests}
+                      {model.requestsUnknown ? "—" : model.requests}
                     </td>
                   </tr>
                 ))}
@@ -513,7 +520,10 @@ export function DataDetails({
                       {formatToolPercent(tool, copy)}%
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {formatUsdCurrency(tool?.usd, { currency, rate })}
+                      <span title={tool?.costPartial ? copy("sessions.cost.partial_title") : undefined}>
+                        {tool?.costPartial ? "≥" : ""}
+                        {formatUsdCurrency(tool?.usd, { currency, rate })}
+                      </span>
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
                       {Array.isArray(tool?.models) ? tool.models.length : 0}

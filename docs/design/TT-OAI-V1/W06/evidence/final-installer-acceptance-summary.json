@@ -1,0 +1,294 @@
+{
+  "schema": "tt-oai-v1/w06-final-installer-acceptance/v1",
+  "date": "2026-12-17",
+  "pr": {
+    "number": 35,
+    "state": "OPEN",
+    "draft": true,
+    "url": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35",
+    "base_sha": "fa03211a53d155d0e0ec8b76e6c0131d70655c05",
+    "candidate_source_sha": "080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5"
+  },
+  "scope": {
+    "source_modified": false,
+    "main_merged": false,
+    "released": false,
+    "production_cloud_written": false,
+    "production_ledger_written": false,
+    "production_install_overwritten": false,
+    "tokens_read_or_copied": false,
+    "login_state_modified": false,
+    "business_switched": false,
+    "paid_generation_called": false
+  },
+  "build": {
+    "commands": [
+      "TokenTrackerWin\\scripts\\bundle-node.ps1",
+      "dotnet publish TokenTrackerWin\\TokenTrackerWin.csproj -c Release -r win-x64 --self-contained true -o TokenTrackerWin\\publish",
+      "node scripts\\verify-windows-package.cjs",
+      "dotnet test TokenTrackerWin.Tests"
+    ],
+    "bundled_node_version": "v22.22.2",
+    "dashboard_dist_refs_validated": 6,
+    "edge_generated_check": "pass",
+    "package_manifest": {
+      "sourceSha": "080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5",
+      "version": "1.59.0",
+      "matchedInputs": 804,
+      "packageFiles": 1429,
+      "sha256": "f6a277711af7b9e4041e64bd5f6827190d1a4f3a51ca2c4933b717cb7384f3a8"
+    },
+    "dotnet_tests": {
+      "passed": 155,
+      "skipped": 1,
+      "skipped_test": "SymlinkDoesNotOverwriteItsTarget",
+      "failed": 0
+    },
+    "inno_setup_version": "6.7.4",
+    "installer": {
+      "file": "TokenTracker-plus-Setup-v1.59.0.exe",
+      "size_bytes": 90018111,
+      "sha256": "1795005d648b72494c550204d98d8d01bb8c100bca1c7d2b2abfcd91a19fa798"
+    },
+    "app_exe": {
+      "sha256": "28be06588ac3de6b30b15855aa6a2269e5ee709a662353540f2011e5c0b6c5f0",
+      "product_version": "1.59.0+080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5",
+      "file_version": "1.59.0.0"
+    }
+  },
+  "prior_installer": {
+    "file": "TokenTracker-plus-Setup-v1.58.0.exe",
+    "size_bytes": 89996156,
+    "sha256": "db8d7afb9b4bb50acd5d1574669ab48235b3ac66a691a72dd03fcbfc09f17bdd",
+    "product_version": "1.58.0+310018fa0426d497ae682d5ade3d5ac705d551ad"
+  },
+  "active_production_install": {
+    "path": "D:\\TokenTrackerPlus\\app\\TokenTracker.exe",
+    "process_id": 11364,
+    "product_version": "1.59.0+a93899ca3b6e9daa127a9c561992e0a9bbcc1604",
+    "sha256_before_and_after": "e696f10bcc6e96e90ca11d5e0aa9bc91b3146c6cd3cbb7fd2a09a11bff0c02f1",
+    "stopped_or_overwritten": false,
+    "uninstall_registry_restored": true,
+    "uninstall_registry_install_location": "D:\\TokenTrackerPlus\\app\\",
+    "uninstall_registry_display_version": "1.59.0"
+  },
+  "isolation": {
+    "root": "D:\\TokenTrackerPlus\\TT-OAI-V1-W06\\final-installer-build\\acceptance\\run-02",
+    "installer_flags": "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR=<isolated-dir>",
+    "uninstall_registry_backup_and_restore": true,
+    "fixture_kind": "synthetic",
+    "fixture_files": 12,
+    "queue_sha256": "873409fc480feb7b4e0f90b25a42bd9e7e3d689929588e85696de9dfed973d77",
+    "synthetic_summary_sha256": "baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4",
+    "synthetic_summary_totals": {
+      "days": 3,
+      "total_tokens": 7500,
+      "billable_total_tokens": 6600,
+      "total_cost_usd": "0.036025",
+      "conversation_count": 3
+    },
+    "synthetic_legacy_scope": "c1a077caf57e0ae5",
+    "synthetic_legacy_snapshot": "000001-2906f496749e",
+    "discarded_invalid_run": "run-01-discarded-copy-miss (fixture copy missed; not used as evidence)"
+  },
+  "installer_acceptance": {
+    "clean_v158_install_exit": 0,
+    "clean_v158_exe_version": "1.58.0+310018fa0426d497ae682d5ade3d5ac705d551ad",
+    "clean_v158_embedded_package_version": "1.58.0",
+    "upgrade_failure_injection": {
+      "installer_exit": 1,
+      "invalid_target": "Q:\\TT-OAI-V1-NO-DRIVE\\app",
+      "existing_install_preserved": true,
+      "existing_install_version_after_failure": "1.58.0+310018fa0426d497ae682d5ade3d5ac705d551ad"
+    },
+    "upgrade_to_candidate_exit": 0,
+    "upgraded_exe_version": "1.59.0+080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5",
+    "upgraded_embedded_package_version": "1.59.0",
+    "official_module_present": true
+  },
+  "existing_statistics_equivalence": {
+    "summary_old_vs_candidate_equal": true,
+    "summary_sha256_old": "baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4",
+    "summary_sha256_candidate": "baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4",
+    "summary_sha256_after_rollback": "baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4",
+    "achievements_cache_normalized_diff": "only savedAt and payload.generated_at timestamps differ",
+    "official_route_old": 404,
+    "official_route_candidate_disabled": 501,
+    "synthetic_fixture_file_hashes_unchanged_except_achievements_timestamp_cache": true,
+    "official_sync_summary_deep_equal": true,
+    "official_sync_summary_sha256": "9a2eada8b1373af8faebfa9b703a1972ad6ff078cc48c30a7e7de9859d919569",
+    "existing_collector_behavior_evidence": [
+      "git diff main...HEAD contains official-account modules/API/dashboard card only",
+      "windows full CI on frozen source HEAD 080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5 passed both Ubuntu and Windows Node suites",
+      "rollout-e3a2-behavioral-parity and workbuddy/codex collector tests passed in CI"
+    ]
+  },
+  "official_account_acceptance": {
+    "source": "installed candidate EmbeddedServer with isolated TOKENTRACKER_HOME and real Windows personal Plus Codex",
+    "migration_from_w05_r1": {
+      "legacy_scope_present": true,
+      "installation_anchor_present": true,
+      "control_revision": 0,
+      "enabled_after_migration": false,
+      "legacy_unbind_preserved": true,
+      "legacy_snapshot_file_retained": true
+    },
+    "initial_api": {
+      "status": 200,
+      "has_current": false,
+      "enabled": false
+    },
+    "enable_and_sync": {
+      "status": 200,
+      "ok": true,
+      "duration_ms": 5035,
+      "result_status": "current",
+      "discarded": false,
+      "account_type": "chatgpt",
+      "plan_type": "plus",
+      "data_state": "complete",
+      "stale": false,
+      "revision_count": 1
+    },
+    "manual_syncs": [
+      {
+        "round": 1,
+        "status": 200,
+        "ok": true,
+        "result_status": "duplicate",
+        "duration_ms": 3671,
+        "head_changed": false
+      },
+      {
+        "round": 2,
+        "status": 200,
+        "ok": true,
+        "result_status": "duplicate",
+        "duration_ms": 5931,
+        "head_changed": false
+      }
+    ],
+    "default_auto_sync": {
+      "interval_ms": 1800000,
+      "backoff_ms": 3600000,
+      "max_backoff_ms": 14400000,
+      "next_at_present": true,
+      "next_at_after_now": true
+    },
+    "restart_auto_sync": {
+      "elapsed_ms": 18555,
+      "ok": true,
+      "last_reason": "auto",
+      "stale": false,
+      "data_state": "complete"
+    },
+    "disable_restart": {
+      "disable_ok": true,
+      "enabled_after_restart": false,
+      "historical_current_retained": true
+    },
+    "unbind_restart_rebind_restart": {
+      "unbind_ok": true,
+      "unbind_snapshots_retained": true,
+      "unbind_current_after_unbind": false,
+      "unbind_persisted_after_restart": true,
+      "rebind_ok": true,
+      "rebind_current_restored": true,
+      "rebind_persisted_after_restart": true
+    },
+    "snapshot_recovery": {
+      "head_files_removed": 2,
+      "head_rebuilt_from_snapshots": true,
+      "snapshot_id_matches": true,
+      "revision_count": 1
+    },
+    "ledger_isolation": {
+      "official_dir": "tracker/official-account",
+      "official_dir_has_queue_jsonl": false,
+      "queue_sha_before": "873409fc480feb7b4e0f90b25a42bd9e7e3d689929588e85696de9dfed973d77",
+      "queue_sha_after": "873409fc480feb7b4e0f90b25a42bd9e7e3d689929588e85696de9dfed973d77",
+      "queue_unchanged": true,
+      "schema_version": "official-account-ledger/v2",
+      "control_revision": 16,
+      "enabled": true,
+      "raw_real_data_outside_repo_only": true
+    }
+  },
+  "serve_smoke": {
+    "root_status": 200,
+    "auth_status": 200,
+    "official_status": 200,
+    "official_enabled": false,
+    "official_has_current": false,
+    "summary_status": 200,
+    "dashboard_has_official_card_marker": true,
+    "runtime_copy_exists": true,
+    "runtime_copy_relative_path": "tracker/app",
+    "notifications_under_fake_profile": false,
+    "real_profile_paths_in_output": false
+  },
+  "dashboard_live": {
+    "heading_visible": true,
+    "has_metrics": true,
+    "has_latest_bucket_label": true,
+    "has_peak_label": true,
+    "source_section_visible": true,
+    "isolation_note_visible": true,
+    "disable_button_visible": true,
+    "console_errors": 0,
+    "real_screenshots_only_outside_repo": true
+  },
+  "rollback_and_reupgrade": {
+    "rollback_v158_install_exit": 0,
+    "rollback_exe_version": "1.58.0+310018fa0426d497ae682d5ade3d5ac705d551ad",
+    "rollback_embedded_package_version": "1.58.0",
+    "rollback_summary_sha256": "baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4",
+    "rollback_official_route": 404,
+    "rollback_official_account_dir_file_hashes_identical": true,
+    "reupgrade_candidate_exit": 0,
+    "reupgrade_enabled": true,
+    "reupgrade_control_revision": 16,
+    "reupgrade_installation_anchor_present": true,
+    "reupgrade_workspace_count": 2,
+    "reupgrade_snapshot_id_preserved": true,
+    "reupgrade_legacy_snapshot_retained": true,
+    "reupgrade_queue_sha256": "873409fc480feb7b4e0f90b25a42bd9e7e3d689929588e85696de9dfed973d77"
+  },
+  "local_final_validation": {
+    "official_account_tests": {
+      "files": 10,
+      "passed": 90,
+      "failed": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "duration_ms": 10759.2182
+    },
+    "validate_fast": "11 passed",
+    "validate_docs": "pass",
+    "validate_readme": "pass"
+  },
+  "ci_on_frozen_source_head": {
+    "head": "080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5",
+    "conclusion": "success",
+    "runs": {
+      "CI": 49960894141,
+      "CodeQL": 49960894333,
+      "Security Admission": 49960894199,
+      "Labeler": 49960894113
+    }
+  },
+  "remaining_env_and_research": [
+    "Business workspace authentication, member isolation and real Business display",
+    "macOS real client environment acceptance",
+    "official profile page exact cross-check",
+    "official statistics timezone and refresh delay",
+    "real historical revision sample",
+    "Work, Dot, sub-agent and cloud-only task coverage",
+    "cross-device account identity unification and official ledger merge"
+  ],
+  "observations": [
+    "Default requestTimeoutMs=10000 remains unchanged as a post-release observation item",
+    "Candidate build metadata is 1.59.0+080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5 while active install is 1.59.0+a93899ca3b6e9daa127a9c561992e0a9bbcc1604; formal external version increment decision remains with controller/owner",
+    "W05-R1 legacy synthetic unbound scope snapshot preserved; synthetic legacy snapshot remains unbound by design"
+  ]
+}

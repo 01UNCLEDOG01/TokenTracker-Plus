@@ -35,7 +35,7 @@ import { DateRangePopover, formatDateShort, getDateFnsLocale } from "./DateRange
 import { useAccountView } from "../../../contexts/AccountViewContext.jsx";
 import { ProviderIcon } from "./ProviderIcon.jsx";
 import { formatUsdCurrency } from "../../../lib/format";
-import { buildAllModels, hasModelTokenSplits } from "../../../lib/model-breakdown";
+import { buildAllModels, hasModelTokenSplits, modelDisplayName } from "../../../lib/model-breakdown";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel.jsx";
 
 const ALL_PROVIDERS_KEY = "__all__";
@@ -449,7 +449,13 @@ export function UsageOverview({
   );
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
   const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
+  const undatedTokens = allModels.reduce(
+    (sum, model) => sum + (Number(model?.dateUnknownTokens) || 0),
+    0,
+  );
+  const showUndatedNotice = period === "total" && undatedTokens > 0;
   const allCost = providers.reduce((sum, provider) => sum + (Number(provider.usd) || 0), 0);
+  const allCostPartial = providers.some((provider) => provider?.costPartial === true);
   const activeProvider =
     expandedProvider == null
       ? null
@@ -679,7 +685,7 @@ export function UsageOverview({
                 aria-controls="provider-details-all"
                 aria-label={copy("usage.overview.all_tools_card_aria", {
                   tokens: formatPositiveTokens(formatTokens, allUsage) || String(0),
-                  cost: formatCost(allCost, currency, rate) || `${getCurrencySymbol(currency)}0`,
+                  cost: `${allCostPartial ? "≥" : ""}${formatCost(allCost, currency, rate) || `${getCurrencySymbol(currency)}0`}`,
                   count: allModels.length,
                 })}
                 onClick={() =>
@@ -720,7 +726,10 @@ export function UsageOverview({
                 // the per-model rows below, and its official session counts
                 // are unreliable (Beta sessions don't report tokens), so
                 // credits never re-surface on a card.
-                const providerCost = formatCost(provider.usd, currency, rate);
+                const rawProviderCost = formatCost(provider.usd, currency, rate);
+                const providerCost = provider?.costPartial && rawProviderCost
+                  ? `≥${rawProviderCost}`
+                  : rawProviderCost;
                 const providerRequests = Math.max(0, Number(provider.requests) || 0);
                 const isCreditsCard = provider.usage <= 0 && Number(provider.credits) > 0;
                 const modelCount = copy("usage.overview.model_count", { count: provider.models.length });
@@ -776,6 +785,16 @@ export function UsageOverview({
                 );
               })}
             </div>
+
+            {showUndatedNotice ? (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                <span className="font-semibold">{copy("usage.overview.undated_history")}</span>
+                <span className="ml-1 tabular-nums">
+                  {formatPositiveTokens(formatTokens, undatedTokens)}
+                </span>
+                <span className="ml-2">{copy("usage.overview.undated_history_note")}</span>
+              </div>
+            ) : null}
 
             {/* A card toggles its details region; collapsed by default. (Two
                 sibling && guards, not a nested ternary — the ui-hardcode
@@ -975,9 +994,9 @@ function ModelRowHeader({ model, tokensLabel, costLabel, expandable, isExpanded 
     <>
       <span
         className="col-start-1 row-start-1 min-w-0 text-sm text-oai-gray-700 dark:text-oai-gray-300 truncate"
-        title={model.name}
+                  title={modelDisplayName(model, copy)}
       >
-        {model.name}
+                  {modelDisplayName(model, copy)}
       </span>
       <span
         title={formatTokensTooltip(model.usage)}
@@ -1034,10 +1053,14 @@ function ModelUsageRows({ models, color }) {
           (Math.max(0, Number(model.costCny) || 0) > 0
             ? `¥${Number(model.costCny).toFixed(2)}`
             : null);
-        const costLabel =
-          model.ceilingCost != null && baseCostLabel
-            ? `${baseCostLabel} ${copy("usage.overview.trae_row_estimate_marker")}`
+        const rawCostLabel =
+          model.costPartial && baseCostLabel
+            ? `≥${baseCostLabel}`
             : baseCostLabel;
+        const costLabel =
+          model.ceilingCost != null && rawCostLabel
+            ? `${rawCostLabel} ${copy("usage.overview.trae_row_estimate_marker")}`
+            : rawCostLabel;
         const clampedShare = Math.max(0, Math.min(100, Number(model.share) || 0));
         const rowKey = model.id || model.name;
         // A row expands only when the backend supplied token-type splits;

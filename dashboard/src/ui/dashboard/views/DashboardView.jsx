@@ -22,6 +22,7 @@ import { SortableCard } from "../components/SortableCard.jsx";
 import { FadeIn } from "../../foundation/FadeIn.jsx";
 import { QualityPerDollarCard } from "../components/QualityPerDollarCard.jsx";
 import { SessionInsightsCard } from "../components/SessionInsightsCard.jsx";
+import { OfficialAccountActivityCard } from "../components/OfficialAccountActivityCard.jsx";
 import { LoginCard } from "../../../components/LoginCard.jsx";
 import { DashboardSkeleton } from "../../../components/DashboardSkeleton.jsx";
 import { cn } from "../../../lib/cn";
@@ -208,6 +209,7 @@ export function DashboardView(props) {
     onLeftReorder,
     rightCardOrder,
     onRightReorder,
+    showOfficialAccount,
   } = props;
 
   // Header 和 Footer 已简化
@@ -230,6 +232,7 @@ export function DashboardView(props) {
 
   const rightVisible = {
     usageOverview: true,
+    officialAccount: Boolean(showOfficialAccount) && !screenshotMode,
     dataDetails: !screenshotMode,
   };
   const visibleRightOrder = (rightCardOrder || []).filter(
@@ -358,6 +361,13 @@ export function DashboardView(props) {
               selectedDevice={selectedDevice}
               onDeviceChange={onDeviceChange}
             />
+          </FadeIn>
+        );
+      }
+      case "officialAccount": {
+        return (
+          <FadeIn delay={delay}>
+            <OfficialAccountActivityCard />
           </FadeIn>
         );
       }

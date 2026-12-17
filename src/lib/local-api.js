@@ -219,11 +219,13 @@ async function readSessionSidecarRows(sidecarPath) {
 // its usage rows at read time so its usage-page card shares one aggregation
 // path with the queue-backed cards (summary, daily, model breakdown, heatmap).
 //
-// Session-level data only: the app reports cumulative per-thread token
-// counters, never per-event timestamps. Attribute the whole session to its
-// LAST active day (ended_at, falling back to started_at) — a thread created
-// weeks ago and used today belongs to today, not to its creation day. This is
-// an attribution, not an exact per-day split: no per-day token data exists.
+// New AStudio sessions carry per-model/per-time usage buckets: gateway
+// settlements supply real model ids and timestamps, while the un-attributed
+// cumulative remainder is an explicit "unknown" bucket. Older/unbucketed
+// sidecar rows are still readable, but their legacy current-model attribution
+// is not trusted: they are emitted as unknown model with canonical tokens
+// (raw input minus cache reads) and unknown request counts. Never claim a
+// session's current model for its whole historical usage.
 async function astudioSidecarUsageRows(sidecarPath) {
   const rows = [];
   const seen = new Set();
@@ -237,25 +239,84 @@ async function astudioSidecarUsageRows(sidecarPath) {
       if (seen.has(identity)) return;
       seen.add(identity);
     }
-    const activeMs = Date.parse(session?.ended_at || "") || Date.parse(session?.started_at || "");
-    if (!Number.isFinite(activeMs) || !(Number(session?.total_tokens) > 0)) return;
-    const hour = new Date(activeMs);
-    hour.setUTCMinutes(0, 0, 0);
-    rows.push({
-      source: "astudio",
-      model: String(session.model || "unknown"),
-      hour_start: hour.toISOString(),
-      total_tokens: Number(session.total_tokens) || 0,
-      cost_usd: Number(session.cost_usd) || 0,
-      // Session sidecar rows carry the token split under `tokens`, not at the
-      // top level (unlike queue rows) — read from there, not session.input_tokens.
-      input_tokens: Number(session.tokens?.input_tokens) || 0,
-      cached_input_tokens: Number(session.tokens?.cached_input_tokens) || 0,
-      cache_creation_input_tokens: Number(session.tokens?.cache_creation_input_tokens) || 0,
-      output_tokens: Number(session.tokens?.output_tokens) || 0,
-      reasoning_output_tokens: Number(session.tokens?.reasoning_output_tokens) || 0,
-      conversation_count: 1,
-    });
+    const emit = ({ model, timestampMs, tokens, requestCount, requestCountKnown, costUsd, costPartial }) => {
+      if (!Number.isFinite(timestampMs)) return;
+      const hour = new Date(timestampMs);
+      hour.setUTCMinutes(0, 0, 0);
+      const input = Number(tokens.input_tokens) || 0;
+      const cached = Number(tokens.cached_input_tokens) || 0;
+      const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
+      const output = Number(tokens.output_tokens) || 0;
+      const reasoning = Number(tokens.reasoning_output_tokens) || 0;
+      const total = input + cached + cacheCreate + output;
+      if (!(total > 0)) return;
+      rows.push({
+        source: "astudio",
+        model: String(model || "unknown"),
+        hour_start: hour.toISOString(),
+        total_tokens: total,
+        cost_usd: Number(costUsd) || 0,
+        input_tokens: input,
+        cached_input_tokens: cached,
+        cache_creation_input_tokens: cacheCreate,
+        output_tokens: output,
+        reasoning_output_tokens: reasoning,
+        conversation_count: requestCountKnown ? Math.max(0, Number(requestCount) || 0) : 0,
+        ...(requestCountKnown ? {} : { conversation_count_unknown: true }),
+        ...(costPartial ? { cost_is_partial: true } : {}),
+      });
+    };
+    if (Array.isArray(session?.usage_buckets)) {
+      for (const bucket of session.usage_buckets) {
+        const ts = Date.parse(bucket?.timestamp || "");
+        emit({
+          model: bucket?.model || "unknown",
+          timestampMs: ts,
+          tokens: bucket || {},
+          requestCount: bucket?.request_count,
+          requestCountKnown: bucket?.request_count_known === true,
+          costUsd: bucket?.cost_usd,
+          costPartial:
+            session?.cost_is_partial === true ||
+            bucket?.cost_is_partial === true ||
+            String(bucket?.model || "unknown") === "unknown",
+        });
+      }
+      // Undated history is not a date-range row. Emit it with no hour_start
+      // and an explicit marker; only the all-time total paths opt into it.
+      for (const entry of Array.isArray(session?.undated_usage) ? session.undated_usage : []) {
+        const tokens = entry?.tokens && typeof entry.tokens === "object" ? entry.tokens : {};
+        const input = Number(tokens.input_tokens) || 0;
+        const cached = Number(tokens.cached_input_tokens) || 0;
+        const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
+        const output = Number(tokens.output_tokens) || 0;
+        const reasoning = Number(tokens.reasoning_output_tokens) || 0;
+        const total = input + cached + cacheCreate + output;
+        if (!(total > 0)) continue;
+        rows.push({
+          source: "astudio",
+          model: String(entry?.model || "unknown"),
+          hour_start: null,
+          date_unknown: true,
+          date_quality: entry?.date_quality || "unknown",
+          total_tokens: total,
+          cost_usd: 0,
+          input_tokens: input,
+          cached_input_tokens: cached,
+          cache_creation_input_tokens: cacheCreate,
+          output_tokens: output,
+          reasoning_output_tokens: reasoning,
+          conversation_count: 0,
+          conversation_count_unknown: true,
+          cost_is_partial: true,
+        });
+      }
+      return;
+    }
+    // Legacy fallback (pre-bucket sidecar rows) has no dated evidence and no
+    // model evidence. Ended/started timestamps are lifecycle metadata, not
+    // usage dates, so do not emit a fabricated daily row. The row stays in the
+    // sidecar/session ledger for a future rebuild; date-range views omit it.
   });
   return rows;
 }
@@ -412,20 +473,26 @@ function cursorsMtimeMs(qp) {
  * across the dashboard's request fan-out. Throws PRICING_REVISION_CHANGED
  * when the pricing catalog reloads mid-loop (the endpoint then retries).
  */
-async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp }) {
+async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp, allTime = false }) {
   const pricingRevision = getPricingRevision();
   const bySource = new Map();
   let processed = 0;
   for (const row of scopedRows) {
     if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
-    if (!row.hour_start) continue;
-    const day = rowDayKey(row, timeZoneContext);
-    if (day < from || day > to) continue;
+    const isUndated = !row.hour_start && row.date_unknown === true;
+    if (!row.hour_start && !(allTime && isUndated)) continue;
+    if (row.hour_start) {
+      const day = rowDayKey(row, timeZoneContext);
+      if (day < from || day > to) continue;
+    }
     const src = row.source || "unknown";
     // Qoder's transcripts name their router, not a model ("gfmodel" for
     // GLM-5.3-Flash). The row keeps that id so the cloud ingest key stays
     // stable; the card shows the model Qoder's own client texts name.
     const mdl = (src === "qoder" || src === "qoder-cn") ? qoderIntlDisplayModel(row.model) : (row.model || "unknown");
+    // Undated history gets its own model bucket so a dated unknown-model row
+    // and the date-unconfirmed total are never merged into one misleading line.
+    const mdlKey = isUndated ? `date-unknown:${mdl}` : mdl;
     if (!bySource.has(src))
       bySource.set(src, { source: src, source_scope: getSourceScope(src), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, models: new Map() });
     const sa = bySource.get(src);
@@ -436,6 +503,9 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     sa.totals.cached_input_tokens += row.cached_input_tokens || 0;
     sa.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     sa.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+    if (isUndated) {
+      sa.totals.date_unknown_tokens = (sa.totals.date_unknown_tokens || 0) + (row.total_tokens || 0);
+    }
     // TRAE CN bill money (credits/¥, parser-captured from the official bill):
     // display metrics for the dashboard's credits card — they ride alongside
     // the token columns and never enter total_cost_usd (owner ruling: the
@@ -459,9 +529,11 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // tokens) carry their activity solely as conversation_count — thread it
     // through so the dashboard can surface "0 tokens / N requests".
     sa.totals.conversation_count += row.conversation_count || 0;
-    if (!sa.models.has(mdl))
-      sa.models.set(mdl, { model: mdl, model_id: mdl, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
-    const ma = sa.models.get(mdl);
+    if (row.conversation_count_unknown) sa.totals.conversation_count_unknown = true;
+    if (row.cost_is_partial) sa.totals.cost_is_partial = true;
+    if (!sa.models.has(mdlKey))
+      sa.models.set(mdlKey, { model: mdl, model_id: mdlKey, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
+    const ma = sa.models.get(mdlKey);
     // #975: Codex Fast/Ultrafast subsets ride queue rows only when nonzero
     // (other sources never carry them). Aggregate tokens per tier; the
     // per-tier cost comes from differencing computeRowCost on synthetic
@@ -480,7 +552,13 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     ma.totals.cached_input_tokens += row.cached_input_tokens || 0;
     ma.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     ma.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+    if (isUndated) {
+      ma.date_unknown = true;
+      ma.totals.date_unknown_tokens = (ma.totals.date_unknown_tokens || 0) + (row.total_tokens || 0);
+    }
     ma.totals.conversation_count += row.conversation_count || 0;
+    if (row.conversation_count_unknown) ma.totals.conversation_count_unknown = true;
+    if (row.cost_is_partial) ma.totals.cost_is_partial = true;
     if (Number(row.credits) > 0) {
       ma.totals.credits = Math.round(((ma.totals.credits || 0) + Number(row.credits)) * 1e6) / 1e6;
     }
@@ -498,6 +576,10 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // row is intact. Summing the base columns first and pricing once silently
     // dropped every premium — same tokens, fewer dollars than the hero.
     ma.totals.total_cost_usd = Number(ma.totals.total_cost_usd || 0) + foldTraeRowCost(row, computeRowCost(row));
+    if (ma.pricing?.status === "unpriced" && (Number(row.total_tokens) > 0 || Number(ma.totals.total_tokens) > 0)) {
+      ma.totals.cost_is_partial = true;
+      sa.totals.cost_is_partial = true;
+    }
   }
   if (pricingRevision !== getPricingRevision()) throw PRICING_REVISION_CHANGED;
 
@@ -523,12 +605,18 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
 
   const sources = Array.from(bySource.values()).map((s) => {
     s.models = Array.from(s.models.values())
-      .map((m) => ({
-        ...m,
-        speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
-        cache_observed_hit_rate: observedHitOf(m.model_id),
-        totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
-      }))
+      .map((m) => {
+        if (m.pricing?.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
+          m.totals.cost_is_partial = true;
+          s.totals.cost_is_partial = true;
+        }
+        return {
+          ...m,
+          speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
+          cache_observed_hit_rate: observedHitOf(m.model_id),
+          totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
+        };
+      })
       .sort((a, b) => b.totals.total_tokens - a.totals.total_tokens);
     const sourceCost = s.models.reduce((sum, m) => sum + Number(m.totals.total_cost_usd), 0);
     s.totals.total_cost_usd = sourceCost.toFixed(6);
@@ -2633,6 +2721,7 @@ function createLocalApiHandler({
   serverVersion = null,
   trackerDataDir: isolatedTrackerDataDir = null,
   syncContext = null,
+  officialAccountService = null,
   achievementsCacheTtlMs = 15000,
   achievementsRebuildGraceMs = 4000,
   achievementsRebuildMinIntervalMs = 60_000,
@@ -3800,6 +3889,116 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return true;
     }
 
+    // Official OpenAI account activity is an isolated feature: its ledger lives
+    // in a dedicated directory and never contributes to the existing Codex tool
+    // card, total usage, rankings, achievements, costs or device distribution.
+    if (p === "/functions/tokentracker-official-account") {
+      if (!officialAccountService) {
+        json(res, { ok: false, error: "official_account_unavailable" }, 501);
+        return true;
+      }
+      const method = String(req.method || "GET").toUpperCase();
+      if (method === "GET" || method === "HEAD") {
+        if (req.headers?.["sec-fetch-site"] === "cross-site" || !hasAllowedLoopbackOrigin(req.headers || {})) {
+          json(res, { ok: false, error: "Unauthorized" }, 401);
+          return true;
+        }
+        json(res, officialAccountService.getDashboardPayload({ probeDiscovery: true }));
+        return true;
+      }
+      if (method === "POST") {
+        if (!isAuthorizedLocalMutation(req)) {
+          json(res, { ok: false, error: "Unauthorized" }, 401);
+          return true;
+        }
+        let body = {};
+        try {
+          body = await readJsonBody(req);
+        } catch {
+          json(res, { ok: false, error: "Invalid JSON body" }, 400);
+          return true;
+        }
+        const action = typeof body?.action === "string" ? body.action : "";
+        const scopeKey = typeof body?.workspaceScopeKey === "string" ? body.workspaceScopeKey.trim() : "";
+        const scopeKeyIsSafe = /^[A-Za-z0-9_-]{1,128}$/.test(scopeKey)
+          && !["__proto__", "constructor", "prototype"].includes(scopeKey);
+        try {
+          if (action === "enable") {
+            officialAccountService.enable({ scheduleDelayMs: body?.sync === true ? 0 : undefined });
+            let syncResult = null;
+            if (body?.sync === true) {
+              syncResult = await officialAccountService.syncNow({ reason: "manual", forceDiscovery: true });
+            }
+            json(res, {
+              ok: true,
+              action,
+              result: syncResult,
+              payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }),
+            });
+            return true;
+          }
+          if (action === "disable") {
+            officialAccountService.disable();
+            json(res, { ok: true, action, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "sync") {
+            const result = await officialAccountService.syncNow({
+              reason: "manual",
+              forceDiscovery: body?.forceDiscovery !== false,
+            });
+            json(res, {
+              ok: true,
+              action,
+              result,
+              payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }),
+            });
+            return true;
+          }
+          if (action === "unbind") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.unbindWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "rebind") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.rebindWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "select") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.selectWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "setBinaryPreference") {
+            const result = officialAccountService.setBinaryPreference(body?.binaryPreference);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: true }) });
+            return true;
+          }
+          json(res, { ok: false, error: "Unsupported action" }, 400);
+          return true;
+        } catch (error) {
+          const category = error && typeof error.category === "string" ? error.category : "unknown";
+          json(res, { ok: false, error: category, category }, 400);
+          return true;
+        }
+      }
+      json(res, { error: "Method Not Allowed" }, 405);
+      return true;
+    }
+
     if (p === "/api/queue-revision") {
       if (String(req.method || "GET").toUpperCase() !== "GET") {
         json(res, { error: "Method Not Allowed" }, 405);
@@ -4789,6 +4988,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-usage-summary") {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
+      const allTime = url.searchParams.get("all_time") === "1";
       const timeZoneContext = getTimeZoneContext(url);
       const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
       const allDaily = await aggregateByDay(rows, timeZoneContext);
@@ -4808,6 +5008,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         },
         { total_tokens: 0, billable_total_tokens: 0, total_cost_usd: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0 },
       );
+      // Undated history is not part of any day range. Only the explicit
+      // all-time total opts into it, and only for the lifetime total below —
+      // rolling windows and date rows remain dated evidence only.
+      const undatedRows = allTime
+        ? rows.filter((row) => row && !row.hour_start && row.date_unknown === true)
+        : [];
+      const undated = undatedRows.reduce(
+        (acc, row) => {
+          acc.total_tokens += row.total_tokens || 0;
+          acc.billable_total_tokens += row.billable_total_tokens ?? row.total_tokens ?? 0;
+          acc.total_cost_usd += computeRowCost(row);
+          acc.input_tokens += row.input_tokens || 0;
+          acc.output_tokens += row.output_tokens || 0;
+          acc.cached_input_tokens += row.cached_input_tokens || 0;
+          acc.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
+          acc.reasoning_output_tokens += row.reasoning_output_tokens || 0;
+          return acc;
+        },
+        { total_tokens: 0, billable_total_tokens: 0, total_cost_usd: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count_unknown: true },
+      );
+      if (undated.total_tokens > 0) {
+        for (const key of ["total_tokens", "billable_total_tokens", "total_cost_usd", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"]) {
+          totals[key] += undated[key];
+        }
+        totals.date_unknown_tokens = undated.total_tokens;
+        totals.cost_is_partial = true;
+        totals.conversation_count_unknown = true;
+      }
       const totalCost = totals.total_cost_usd;
 
       const todayParts = getZonedParts(new Date(), timeZoneContext);
@@ -4844,6 +5072,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       json(res, {
         from, to, days: daily.length, scope, excluded_sources: excludedSources,
         totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
+        ...(undated.total_tokens > 0 ? { undated: { ...undated, total_cost_usd: undated.total_cost_usd.toFixed(6) } } : {}),
         rolling: {
           last_7d: { from: l7fromStr, to: todayStr, active_days: l7.length, totals: l7t },
           last_30d: { from: l30fromStr, to: todayStr, active_days: l30.length, totals: l30t, avg_per_active_day: l30.length > 0 ? Math.round(l30t.billable_total_tokens / l30.length) : 0 },
@@ -5165,6 +5394,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-usage-model-breakdown") {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
+      const allTime = url.searchParams.get("all_time") === "1";
       const timeZoneContext = getTimeZoneContext(url);
       const { rows: scopedRows, scope, excludedSources } = await scopedRowsForUrl(url);
       // The full O(rows) re-price is the heaviest aggregate on the dashboard
@@ -5177,8 +5407,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       try {
         result = await modelBreakdownReadMemo(
           scopedRows,
-          `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${cursorsMtimeMs(qp)}`,
-          () => computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp }),
+          `${timeZoneContextKey(timeZoneContext)}|${from}|${to}|${allTime ? "all" : "dated"}|${cursorsMtimeMs(qp)}`,
+          () => computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, from, to, qp, allTime }),
         );
       } catch (error) {
         if (error === PRICING_REVISION_CHANGED) return handleLocalApi(req, res, url);
