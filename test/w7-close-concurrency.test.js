@@ -285,8 +285,16 @@ test("C02 (T04/T05 PGlite slice): inside-tx cleanup/account-insert/device-insert
     // T05: Different periods & switched window maintain independent watermarks
     const tokAlt = (await instance.db.query("SELECT public.leaderboard_read_version_token(true) AS tok")).rows[0].tok;
     const altGen = randomUUID();
-    const altFrom = utcDayOffset(-3);
-    const altTo = utcDayOffset(3);
+    // Use a genuinely different week window (the previous 7-day window).
+    // A fixed "today +/- 3 days" range equals the current week on Thursdays,
+    // making this test replace the original window and fail by calendar date.
+    const shiftUtcDay = (day, delta) => {
+      const d = new Date(day);
+      d.setUTCDate(d.getUTCDate() + delta);
+      return d.toISOString().slice(0, 10);
+    };
+    const altFrom = shiftUtcDay(fromDay, -7);
+    const altTo = shiftUtcDay(toDay, -7);
     await instance.db.query(
       `INSERT INTO public.tokentracker_leaderboard_snapshot_staging
         (generation_id,is_device_row,period,from_day,to_day,user_id,device_id,rank,display_name,total_tokens,estimated_cost_usd,is_public)
