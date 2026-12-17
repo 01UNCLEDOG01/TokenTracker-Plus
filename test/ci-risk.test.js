@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { classifyCiRisk } = require("../scripts/lib/ci-risk.cjs");
-const { detectChangedFilesFromEnv, shouldRunE3bBaseline } = require("../scripts/ci-detect-changes.cjs");
+const { detectChangedFilesFromEnv, shouldRunE3bBaseline, shouldRunE3dBaseline } = require("../scripts/ci-detect-changes.cjs");
 
 test("docs-only PR routes exclusively to docs-gate without heavy jobs", () => {
   const res = classifyCiRisk(["README.md", "docs/SUPABASE-DEPLOY.md"], {
@@ -176,4 +176,17 @@ test("E3-B mandatory baseline gate runs only for Ark/CI changes on Node matrix",
 
   const failedDecision = classifyCiRisk([], { detectionFailed: true, eventName: "pull_request" });
   assert.equal(shouldRunE3bBaseline(null, failedDecision), true);
+});
+
+
+test("E3-D mandatory baseline gate runs only for local-api/CI changes on Node matrix", () => {
+  const apiDecision = classifyCiRisk(["src/lib/local-api.js"], { eventName: "pull_request" });
+  assert.equal(shouldRunE3dBaseline(["src/lib/local-api.js"], apiDecision), true);
+  assert.equal(shouldRunE3dBaseline(["src/lib/local-api/helpers.js"], apiDecision), true);
+  assert.equal(shouldRunE3dBaseline(["test/local-api-e3d-behavioral-parity.test.js"], apiDecision), true);
+  assert.equal(shouldRunE3dBaseline(["src/lib/zed-parser.js"], apiDecision), false);
+  const docsDecision = classifyCiRisk(["README.md"], { eventName: "pull_request" });
+  assert.equal(shouldRunE3dBaseline(["README.md"], docsDecision), false);
+  const failedDecision = classifyCiRisk([], { detectionFailed: true, eventName: "pull_request" });
+  assert.equal(shouldRunE3dBaseline(null, failedDecision), true);
 });
