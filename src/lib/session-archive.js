@@ -49,6 +49,13 @@ function usageRow(value, bucket = false) {
   const out = numbers(value, TOKEN_FIELDS);
   if (typeof value?.model === "string") out.model = value.model;
   if (bucket && typeof value?.timestamp === "string") out.timestamp = value.timestamp;
+  if (bucket) {
+    if (Number.isFinite(value?.request_count) && value.request_count >= 0) out.request_count = value.request_count;
+    if (typeof value?.request_count_known === "boolean") out.request_count_known = value.request_count_known;
+    if (typeof value?.history_complete === "boolean") out.history_complete = value.history_complete;
+    if (typeof value?.token_scope === "string") out.token_scope = value.token_scope;
+    if (typeof value?.time_basis === "string") out.time_basis = value.time_basis;
+  }
   if (!bucket && value?.performance) out.performance = numbers(value.performance, PERFORMANCE_FIELDS);
   return out;
 }

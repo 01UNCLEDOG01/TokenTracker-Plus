@@ -173,6 +173,12 @@ function mergeSourcesByAlias(sources: any[]) {
       bySource.set(source, merged);
     }
     addTotalsInto(merged.totals, entry?.totals);
+    if (entry?.totals?.conversation_count_unknown) merged.totals.conversation_count_unknown = true;
+    if (entry?.totals?.cost_is_partial) merged.totals.cost_is_partial = true;
+    if (entry?.totals?.date_unknown_tokens) {
+      merged.totals.date_unknown_tokens =
+        (Number(merged.totals.date_unknown_tokens) || 0) + Number(entry.totals.date_unknown_tokens);
+    }
     merged.totals.cache_observed_input_tokens = mergeObservedSignal(
       merged.totals.cache_observed_input_tokens,
       entry?.totals?.cache_observed_input_tokens,
@@ -186,6 +192,13 @@ function mergeSourcesByAlias(sources: any[]) {
         merged.models.set(id, modelRow);
       }
       addTotalsInto(modelRow.totals, model?.totals);
+      if (model?.totals?.conversation_count_unknown) modelRow.totals.conversation_count_unknown = true;
+      if (model?.totals?.cost_is_partial) modelRow.totals.cost_is_partial = true;
+      if (model?.date_unknown || model?.dateUnknown) modelRow.date_unknown = true;
+      if (model?.totals?.date_unknown_tokens) {
+        modelRow.totals.date_unknown_tokens =
+          (Number(modelRow.totals.date_unknown_tokens) || 0) + Number(model.totals.date_unknown_tokens);
+      }
       modelRow.totals.cache_observed_input_tokens = mergeObservedSignal(
         modelRow.totals.cache_observed_input_tokens,
         model?.totals?.cache_observed_input_tokens,
@@ -220,13 +233,16 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
       // card sub-line. Zero-token sources keep the honest 0.00% grid row.
       const totalCredits = Math.max(0, toFiniteNumber(entry?.totals?.credits) ?? 0);
       const totalCny = Math.max(0, toFiniteNumber(entry?.totals?.cost_cny) ?? 0);
+      const totalCostPartial = Boolean(entry?.totals?.cost_is_partial);
       return {
         source: entry?.source,
         totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
         totalRequests,
         totalCost: Number.isFinite(totalCost) ? totalCost : 0,
+        totalCostPartial,
         totalCredits,
         totalCny,
+        totalDateUnknownTokens: Math.max(0, toFiniteNumber(entry?.totals?.date_unknown_tokens) ?? 0),
         inputTokens: Math.max(0, toFiniteNumber(entry?.totals?.input_tokens) ?? 0),
         cacheRead: Math.max(0, toFiniteNumber(entry?.totals?.cached_input_tokens) ?? 0),
         cacheCreate: Math.max(0, toFiniteNumber(entry?.totals?.cache_creation_input_tokens) ?? 0),
@@ -266,9 +282,15 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const rawTokens = resolveDisplayTokens(model?.totals);
           const modelTokens = Number.isFinite(rawTokens) ? Math.max(0, rawTokens) : 0;
           const modelRequests = Math.max(0, toFiniteNumber(model?.totals?.conversation_count) ?? 0);
-          const name = resolveModelName(model, safeCopy("shared.placeholder.short"));
+          const resolvedName = resolveModelName(model, safeCopy("shared.placeholder.short"));
           const id = resolveModelId(model);
+          const name = resolvedName;
+          const dateUnknown = Boolean(model?.date_unknown || model?.dateUnknown);
+          const dateUnknownTokens = Math.max(0, toFiniteNumber(model?.totals?.date_unknown_tokens) ?? 0);
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
+          const unpricedWithTokens =
+            model?.pricing?.status === "unpriced" && modelTokens > 0 && !(Number(explicitModelCost) > 0);
+          const modelCostPartial = Boolean(model?.totals?.cost_is_partial) || unpricedWithTokens;
           // TRAE CN bill money rides the model totals (slots 10/11): the
           // per-model row shows it where a token total would sit for
           // zero-token models (owner ruling 2026-12-13 — the credits card
@@ -282,7 +304,9 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           // real explicit cost.
           const modelCost =
             modelTokens > 0
-              ? explicitModelCost != null
+              ? unpricedWithTokens
+                ? null
+                : explicitModelCost != null
                 ? explicitModelCost
                 : entry.totalCost > 0 && entry.totalTokens > 0
                   ? (modelTokens / entry.totalTokens) * entry.totalCost
@@ -346,7 +370,11 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             share,
             usage: modelTokens,
             requests: modelRequests,
+            ...(model?.totals?.conversation_count_unknown ? { requestsUnknown: true } : {}),
+            ...(dateUnknown ? { dateUnknown: true } : {}),
+            ...(dateUnknownTokens > 0 ? { dateUnknownTokens } : {}),
             cost: modelCost,
+            ...(modelCostPartial ? { costPartial: true } : {}),
             credits: modelCredits,
             costCny: modelCny,
             tokens,
@@ -377,7 +405,11 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
         totalPercent: String(totalPercent),
         totalPercentValue: totalPercentRaw,
         usd: entry.totalCost,
+        ...(entry.totalCostPartial || models.some((model: any) => model?.costPartial)
+          ? { costPartial: true }
+          : {}),
         usage: entry.totalTokens,
+        ...(entry.totalDateUnknownTokens > 0 ? { dateUnknownTokens: entry.totalDateUnknownTokens } : {}),
         requests: entry.totalRequests,
         // Bill money for the credits card sub-line (TRAE CN, 2026-12-13).
         credits: entry.totalCredits,
@@ -824,6 +856,7 @@ export function buildAllModels(fleetData: any) {
       // Request-only rows (issue 948) carry no usage but do carry a request count.
       // Zero-token credit rows (TRAE CN, 2026-12-13) carry bill money instead.
       const requests = Math.max(0, toFiniteNumber(model?.requests) ?? 0);
+      const requestsUnknown = Boolean(model?.requestsUnknown || model?.totals?.conversation_count_unknown);
       const credits = Math.max(0, toFiniteNumber(model?.credits) ?? 0);
       if ((usage == null || usage <= 0) && requests <= 0 && credits <= 0) continue;
       // usage stays 0 for request-only rows; normalize once so the aggregation
@@ -840,6 +873,7 @@ export function buildAllModels(fleetData: any) {
         name,
         usage: usageValue,
         requests,
+        requestsUnknown,
         credits: Math.max(0, toFiniteNumber(model?.credits) ?? 0),
         costCny: Math.max(0, toFiniteNumber(model?.costCny) ?? 0),
       });
@@ -850,17 +884,26 @@ export function buildAllModels(fleetData: any) {
     modelRows.map((row) => ({ name: row.name, weight: row.usage })),
   );
 
-  for (const { model, name, usage, requests, credits, costCny } of modelRows) {
+  for (const { model, name, usage, requests, requestsUnknown, credits, costCny } of modelRows) {
     const identity = resolveAggregateModelIdentity(name, bareNames);
     if (!identity) continue;
-    const { key } = identity;
+    const baseKey = identity.key;
+    const dateUnknown = Boolean(model?.dateUnknown);
+    // Date-unconfirmed history is a separate accounting line even when its
+    // underlying model name is also "unknown"; never merge it into the dated
+    // model-unconfirmed line or relabel that dated usage.
+    const key = dateUnknown ? `${baseKey}::date-unknown` : baseKey;
     const current = byModel.get(key) || {
-      id: key,
+      id: dateUnknown && typeof model?.id === "string" && model.id ? model.id : key,
       name: identity.name,
       usage: 0,
       requests: 0,
+      requestsUnknown: false,
+      dateUnknown: false,
+      dateUnknownTokens: 0,
       cost: 0,
       hasCost: false,
+      costPartial: false,
       credits: 0,
       costCny: 0,
       nameWeight: 0,
@@ -870,6 +913,9 @@ export function buildAllModels(fleetData: any) {
     };
     current.usage += usage;
     current.requests += requests;
+    current.requestsUnknown = current.requestsUnknown || requestsUnknown;
+    if (model?.dateUnknown) current.dateUnknown = true;
+    current.dateUnknownTokens += Math.max(0, Number(model?.dateUnknownTokens) || 0);
     // TRAE CN bill money sums across the same model in multiple tools the
     // same way cost does (display metric only — never cost).
     current.credits += credits;
@@ -880,6 +926,7 @@ export function buildAllModels(fleetData: any) {
       current.tokens[splitKey] += Math.max(0, Number(splits[splitKey]) || 0);
     }
     const cost = toFiniteNumber(model?.cost);
+    if (model?.costPartial) current.costPartial = true;
     if (cost != null) {
       current.cost += cost;
       current.hasCost = true;
@@ -903,8 +950,8 @@ export function buildAllModels(fleetData: any) {
       }
     }
     // Preserve the spelling from the source that contributes the most.
-    if (bareNames.has(key)) {
-      current.name = bareNames.get(key);
+    if (bareNames.has(baseKey)) {
+      current.name = bareNames.get(baseKey);
     } else if (usage >= current.nameWeight) {
       current.name = name;
       current.nameWeight = usage;
@@ -921,7 +968,11 @@ export function buildAllModels(fleetData: any) {
       name: model.name,
       usage: model.usage,
       requests: model.requests,
+      ...(model.requestsUnknown ? { requestsUnknown: true } : {}),
+      ...(model.dateUnknown ? { dateUnknown: true } : {}),
+      ...(model.dateUnknownTokens > 0 ? { dateUnknownTokens: model.dateUnknownTokens } : {}),
       cost: model.hasCost ? model.cost : null,
+      ...(model.costPartial ? { costPartial: true } : {}),
       credits: model.credits,
       costCny: model.costCny,
       tokens: { ...model.tokens },
@@ -935,6 +986,20 @@ export function buildAllModels(fleetData: any) {
       if (b.usage !== a.usage) return b.usage - a.usage;
       return String(a.name).localeCompare(String(b.name));
     });
+}
+
+/**
+ * Human-facing model label. Keep the raw model id untouched in the data
+ * contract (backend/other consumers rely on "unknown"); only the UI turns it
+ * into the explicit "historical usage (model unconfirmed)" wording.
+ */
+export function modelDisplayName(model: any, safeCopy: (key: string) => string) {
+  if (model?.dateUnknown) return safeCopy("usage.overview.undated_history");
+  const id = resolveModelId(model);
+  if (id === "unknown" || String(model?.name || "").trim().toLowerCase() === "unknown") {
+    return safeCopy("usage.overview.unknown_model_history");
+  }
+  return model?.name || id || safeCopy("shared.placeholder.short");
 }
 
 export function buildTopModels(modelBreakdown: any, { limit = 3, copyFn }: AnyRecord = {}) {

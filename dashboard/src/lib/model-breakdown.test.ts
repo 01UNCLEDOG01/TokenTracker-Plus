@@ -7,10 +7,140 @@ import {
   buildTraeCostInterval,
   buildTopModels,
   hasModelTokenSplits,
+  modelDisplayName,
   modelTokenSplitsTotal,
 } from "./model-breakdown";
 
 describe("buildFleetData", () => {
+  it("keeps unknown request coverage and computes cache hit from canonical non-cached input", () => {
+    const response = {
+      sources: [
+        {
+          source: "astudio",
+          totals: {
+            input_tokens: 3_777_719,
+            cached_input_tokens: 488_521_088,
+            cache_creation_input_tokens: 0,
+            conversation_count: 17,
+            conversation_count_unknown: true,
+          },
+          models: [
+            {
+              model_id: "spark-x2.6",
+              name: "spark-x2.6",
+              totals: {
+                input_tokens: 3_777_719,
+                cached_input_tokens: 488_521_088,
+                cache_creation_input_tokens: 0,
+                conversation_count: 17,
+                conversation_count_unknown: true,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const fleet = buildFleetData(response);
+    expect(fleet[0].cacheHitRate).toBe(99);
+    const model = fleet[0].models[0];
+    expect(model.cacheHitRate).toBe(99);
+    expect(model.requests).toBe(17);
+    expect(model.requestsUnknown).toBe(true);
+    const all = buildAllModels(fleet);
+    expect(all.find((row: any) => row.id === "spark-x2.6")?.requestsUnknown).toBe(true);
+  });
+
+  it("labels unconfirmed history clearly, leaves unpriced cost unknown and marks partial costs", () => {
+    const copyFn = (key: string) =>
+      key === "usage.overview.unknown_model_history" ? "History (model unconfirmed)" : key;
+    const fleet = buildFleetData({
+      sources: [{
+        source: "astudio",
+        totals: {
+          total_tokens: 200,
+          total_cost_usd: "0.05",
+          cost_is_partial: true,
+        },
+        models: [
+          {
+            model_id: "unknown",
+            totals: {
+              total_tokens: 100,
+              total_cost_usd: "0",
+              cost_is_partial: true,
+            },
+            pricing: { status: "unpriced" },
+          },
+          {
+            model_id: "spark-x2.6",
+            totals: { total_tokens: 100, total_cost_usd: "0.05" },
+            pricing: { status: "priced" },
+          },
+        ],
+      }],
+    }, { copyFn });
+    expect(fleet[0].costPartial).toBe(true);
+    const unknown = fleet[0].models.find((model: any) => model.id === "unknown");
+    expect(unknown.name).toBe("unknown");
+    expect(modelDisplayName(unknown, copyFn)).toBe("History (model unconfirmed)");
+    expect(unknown.cost).toBeNull();
+    expect(unknown.costPartial).toBe(true);
+    const known = fleet[0].models.find((model: any) => model.id === "spark-x2.6");
+    expect(known.cost).toBe(0.05);
+    const all = buildAllModels(fleet);
+    const allUnknown = all.find((row: any) => row.id === "unknown");
+    expect(allUnknown?.cost).toBeNull();
+    expect(allUnknown?.costPartial).toBe(true);
+  });
+
+  it("marks undated history only on its own all-time model line and labels it explicitly", () => {
+    const copyFn = (key: string) =>
+      key === "usage.overview.undated_history" ? "Historical usage (date unconfirmed)" : key;
+    const fleet = buildFleetData({
+      sources: [{
+        source: "astudio",
+        totals: { total_tokens: 627, date_unknown_tokens: 486 },
+        models: [
+          { model_id: "spark-x2.6", totals: { total_tokens: 31, total_cost_usd: "0.000001" }, pricing: { status: "priced" } },
+          {
+            model_id: "unknown",
+            pricing: { status: "unpriced" },
+            totals: { total_tokens: 110, total_cost_usd: "0", conversation_count_unknown: true, cost_is_partial: true },
+          },
+          {
+            model_id: "date-unknown:unknown",
+            date_unknown: true,
+            pricing: { status: "unpriced" },
+            totals: {
+              total_tokens: 486,
+              total_cost_usd: "0",
+              date_unknown_tokens: 486,
+              conversation_count_unknown: true,
+              cost_is_partial: true,
+            },
+          },
+        ],
+      }],
+    }, { copyFn });
+    const dated = fleet[0].models.find((m: any) => m.id === "spark-x2.6");
+    const datedUnknown = fleet[0].models.find((m: any) => m.id === "unknown");
+    const undated = fleet[0].models.find((m: any) => m.id === "date-unknown:unknown");
+    expect(dated.dateUnknown).toBeUndefined();
+    expect(datedUnknown.dateUnknown).toBeUndefined();
+    expect(undated.dateUnknown).toBe(true);
+    expect(undated.dateUnknownTokens).toBe(486);
+    expect(modelDisplayName(undated, copyFn)).toBe("Historical usage (date unconfirmed)");
+    const all = buildAllModels(fleet);
+    expect(all.find((m: any) => m.id === "spark-x2.6")?.dateUnknown).toBeUndefined();
+    const allDatedUnknown = all.find((m: any) => m.id === "unknown");
+    const allUndated = all.find((m: any) => m.id === "date-unknown:unknown");
+    expect(allDatedUnknown?.dateUnknown).toBeUndefined();
+    expect(allDatedUnknown?.usage).toBe(110);
+    expect(allUndated?.dateUnknown).toBe(true);
+    expect(allUndated?.usage).toBe(486);
+    expect(allUndated?.dateUnknownTokens).toBe(486);
+  });
+
   it("keeps two decimal places for small provider percentages", () => {
     const fleet = buildFleetData({
       sources: [

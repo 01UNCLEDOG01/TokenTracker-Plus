@@ -272,7 +272,7 @@ function getRowPricing(row) {
   }
   // AStudio uses iFlytek MaaS fixed prices and does not inherit DeepSeek public API
   // time-based discounts.
-  if (String(row?.source || "").toLowerCase() === "acode") return pricing;
+  if (["acode", "astudio"].includes(String(row?.source || "").toLowerCase())) return pricing;
   if (!isDeepSeekTimePricedModel(row?.model) || !isDeepSeekOffPeak(row)) return pricing;
   return {
     ...pricing,
@@ -328,6 +328,13 @@ function computeRowCost(row) {
   const reasoningIncludedInOutput =
     row.source === "codex" ||
     row.source === "acode" ||
+    row.source === "astudio" ||
+    // Verified raw agent-JSONL usage where reasoning is a subset of the raw
+    // output field (2026-12-17 autoclaw: 127/127 messages; cola: 3/3).
+    // junie has no verified raw sample on this machine, so it is intentionally
+    // not exempted here.
+    row.source === "autoclaw" ||
+    row.source === "cola" ||
     row.source === "every-code" ||
     row.source === "omo" ||
     row.source === "cline" ||

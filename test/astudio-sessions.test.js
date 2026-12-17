@@ -66,21 +66,34 @@ test("readAstudioSessions keeps only threads with token usage, last cumulative e
   assert.equal(row.source, "astudio");
   assert.equal(row.session_id, "thread-a");
   assert.equal(row.title, "有用量的事件会话");
-  assert.equal(row.model, "xopdsv4flash0731in");
+  // No gateway settlement exists in this fixture, so the current selection is
+  // not allowed to claim the whole thread's history.
+  assert.equal(row.model, "unknown");
+  assert.equal(row.selected_model, "xopdsv4flash0731in");
   assert.equal(row.usage_source, USAGE_SOURCE);
   assert.equal(row.usage_precision, "reported");
-  assert.equal(row.tokens.input_tokens, 200, "last cumulative event, not a sum over events");
+  // Raw input includes cache reads: canonical non-cached input = 200 - 180.
+  assert.equal(row.tokens.input_tokens, 20, "non-cached input");
   assert.equal(row.tokens.cached_input_tokens, 180);
   assert.equal(row.tokens.output_tokens, 30);
   assert.equal(row.tokens.reasoning_output_tokens, 5);
-  assert.equal(row.total_tokens, 235);
+  assert.equal(row.total_tokens, 230, "input + cache + output; reasoning stays a subset");
+  assert.equal(row.usage_is_incomplete, true);
+  assert.equal(row.model_calls, 0);
+  assert.equal(row.model_calls_is_partial, true);
+  assert.equal(row.usage_buckets.length, 0, "no dated evidence exists for this fixture");
+  assert.equal(row.undated_usage.length, 1);
+  assert.equal(row.undated_usage[0].model, "unknown");
+  assert.equal(row.undated_usage[0].tokens.total_tokens, 230);
+  assert.equal(row.undated_usage[0].date_quality, "unknown");
+  assert.equal(row.undated_usage[0].request_count_known, false);
   assert.equal(row.turns, 2);
   assert.equal(row.project_key, "proj-1");
   assert.equal(row.project_ref, "D:\\AStudio Workspaces\\proj1");
   assert.equal(row.started_at, "2026-11-04T23:50:00.000Z");
   assert.equal(row.ended_at, "2026-11-18T16:34:00.000Z");
   assert.equal(row.model_usage.length, 1);
-  assert.equal(row.model_usage[0].model, "xopdsv4flash0731in");
+  assert.equal(row.model_usage[0].model, "unknown");
 });
 
 test("readAstudioSessions is invisible without an install and caches by db stat key", async (t) => {
