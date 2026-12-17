@@ -4099,12 +4099,14 @@ async function cmdSync(argv, context = {}) {
     let uploadAttempted = false;
     let autoUploadDecision = null;
     let uploadFailureRecorded = false;
+    const uploadEligible = canUpload() && (opts.auto || opts.publishAccount) && runtime.deviceToken && runtime.baseUrl &&
+      (!isBackgroundLightweightSync || opts.publishAccount);
     const failQueueStat = async (error) => {
       // A queue stat fault is a real local upload failure: record backoff in the
       // existing throttle state and, for auto sync, schedule one bounded retry.
       // pendingBytes is unknown here, so never use 0 to drive a success/reset
       // decision; the error still propagates to the caller.
-      if (!uploadFailureRecorded) {
+      if (uploadEligible && canUpload() && !uploadFailureRecorded) {
         uploadThrottleState = recordUploadFailure({
           nowMs: Date.now(),
           state: uploadThrottleState,
@@ -4114,7 +4116,7 @@ async function cmdSync(argv, context = {}) {
         uploadFailureRecorded = true;
         await writeJson(uploadThrottlePath, uploadThrottleState);
       }
-      if (opts.auto && !opts.publishAccount) {
+      if (uploadEligible && canUpload() && opts.auto && !opts.publishAccount) {
         const retryAtMs = Number(uploadThrottleState?.nextAllowedAtMs || 0);
         if (retryAtMs > Date.now()) {
           await scheduleAutoRetry({
@@ -4131,8 +4133,7 @@ async function cmdSync(argv, context = {}) {
       throw error;
     };
 
-    if (canUpload() && (opts.auto || opts.publishAccount) && runtime.deviceToken && runtime.baseUrl &&
-        (!isBackgroundLightweightSync || opts.publishAccount)) {
+    if (uploadEligible) {
       const uploadStateBefore = (await readJson(queueStatePath)) || { offset: 0 };
       let queueSizeBefore;
       try {

@@ -200,10 +200,23 @@ test("cmdSync pre-upload stat failure fails closed, records bounded retry, and r
     assert.equal(retry.reason, "queue-stat");
     assert.equal(retry.retryAtMs, throttle.nextAllowedAtMs);
 
+    // A repeated stat fault must keep/advance the retry marker, never clear it
+    // or report a completed run merely because the pending size is unknown.
+    const secondFailed = await x.run("always");
+    assert.notEqual(secondFailed.code, 0);
+    assert.equal(x.ingestBodies.length, 0);
+    const throttle2 = JSON.parse(await fsp.readFile(path.join(x.tracker, "upload.throttle.json"), "utf8"));
+    assert.ok(throttle2.backoffStep > throttle.backoffStep);
+    assert.ok(throttle2.nextAllowedAtMs >= throttle.nextAllowedAtMs);
+    const retry2 = JSON.parse(await fsp.readFile(path.join(x.tracker, "auto.retry.json"), "utf8"));
+    assert.equal(retry2.reason, "queue-stat");
+    assert.equal(retry2.retryAtMs, throttle2.nextAllowedAtMs);
+    assert.equal(JSON.parse(await fsp.readFile(x.queueStatePath, "utf8")).offset, 0);
+
     // Advance only the recorded backoff (existing retry mechanism), then verify recovery.
-    throttle.nextAllowedAtMs = Date.now() - 1;
-    throttle.backoffUntilMs = Date.now() - 1;
-    await fsp.writeFile(path.join(x.tracker, "upload.throttle.json"), JSON.stringify(throttle));
+    throttle2.nextAllowedAtMs = Date.now() - 1;
+    throttle2.backoffUntilMs = Date.now() - 1;
+    await fsp.writeFile(path.join(x.tracker, "upload.throttle.json"), JSON.stringify(throttle2));
     x.setMode("never");
     const recovered = await x.run("never");
     assert.equal(recovered.code, 0, recovered.stderr);
@@ -220,6 +233,79 @@ test("cmdSync pre-upload stat failure fails closed, records bounded retry, and r
     assert.equal(x.ingestBodies.length, 1);
   } finally {
     await fsp.rm(x.tracker, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("cmdSync stat failure with cloud sync disabled does not recreate or schedule a retry", async (t) => {
+  const x = await setupCmdSyncStatCase(t, "always");
+  try {
+    await fsp.writeFile(path.join(x.tracker, "cloud-sync-pref.json"), JSON.stringify({ enabled: false }));
+    await fsp.writeFile(path.join(x.tracker, "auto.retry.json"), JSON.stringify({
+      version: 1, retryAtMs: Date.now() + 60_000, reason: "backlog", pendingBytes: 10,
+    }));
+    const failed = await x.run("always");
+    assert.notEqual(failed.code, 0, "a stat failure must still fail closed without an upload path");
+    assert.match(failed.stderr, /SYNC_ERR EACCES/);
+    assert.equal(x.ingestBodies.length, 0);
+    assert.equal(await fsp.readFile(x.queuePath, "utf8"), x.originalQueue);
+    assert.equal(JSON.parse(await fsp.readFile(x.queueStatePath, "utf8")).offset, 0);
+    assert.equal(fs.existsSync(path.join(x.tracker, "auto.retry.json")), false,
+      "opt-out clears legacy retries and a local stat fault must not recreate one");
+    const throttlePath = path.join(x.tracker, "upload.throttle.json");
+    assert.equal(fs.existsSync(throttlePath), false, "no upload failure/backoff is recorded while upload is disabled");
+  } finally {
+    await fsp.rm(x.tracker, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("auto-retry worker fires a queue-stat retry whose pendingBytes is only the 0 placeholder", async (t) => {
+  const { buildAutoRetryScript } = require("../src/lib/sync/auto-retry");
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-w27-retry-worker-"));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  const retryPath = path.join(dir, "auto.retry.json");
+  const markerPath = path.join(dir, "spawned.txt");
+  const trackerScript = path.join(dir, "tracker.js");
+  await fsp.writeFile(trackerScript, `require("node:fs").writeFileSync(${JSON.stringify(markerPath)}, process.argv.slice(2).join(" "));\n`);
+  const scriptPath = path.join(dir, "retry-worker.cjs");
+  await fsp.writeFile(scriptPath, buildAutoRetryScript({
+    retryPath, trackerBinPath: trackerScript, fallbackPkg: "unused", delayMs: 10,
+  }));
+  const runWorker = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [scriptPath], { env: { ...process.env } });
+    let stderr = "";
+    child.stderr.on("data", (c) => { stderr += c; });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve({ code, stderr }));
+  });
+  try {
+    await fsp.writeFile(retryPath, JSON.stringify({
+      version: 1, retryAtMs: Date.now() + 300, reason: "queue-stat", pendingBytes: 0,
+      source: "auto-queue-stat", syncSource: "gemini",
+    }));
+    const first = await runWorker();
+    assert.equal(first.code, 0, first.stderr);
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !fs.existsSync(markerPath)) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(fs.existsSync(markerPath), true,
+      "the retry worker must fire even when pendingBytes is the unknown-size placeholder 0");
+    const argv = await fsp.readFile(markerPath, "utf8");
+    assert.match(argv, /--auto/);
+    assert.match(argv, /--from-retry/);
+    assert.match(argv, /--source gemini/);
+
+    // Negative: the worker's cancellation check is the retry deadline, not the
+    // pendingBytes field. A far-future deadline must not spawn a sync early.
+    await fsp.rm(markerPath, { force: true });
+    await fsp.writeFile(retryPath, JSON.stringify({
+      version: 1, retryAtMs: Date.now() + 5000, reason: "queue-stat", pendingBytes: 0,
+      source: "auto-queue-stat", syncSource: "gemini",
+    }));
+    const second = await runWorker();
+    assert.equal(second.code, 0, second.stderr);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(fs.existsSync(markerPath), false);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
