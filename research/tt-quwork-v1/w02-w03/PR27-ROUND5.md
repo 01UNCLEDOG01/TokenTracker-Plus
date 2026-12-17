@@ -10,7 +10,8 @@
 - 最新 main 集成提交：`46f54cbf58f4db8e0adcda5d9ede9544d0cde80b`，父提交为 `a709e5a30a1185400708ee05d02111421d6394c1` 与 `c5330a5c7818e0c7d4a8b8a9e62ca5f1a7f2ef36`。
 - 合并 `test/w7-close-concurrency.test.js` 时出现冲突：保留 main（PR #40）的 `shiftUtcDay` 日期无关实现，并附加上一轮要求的“切换窗口不等于原窗口、原窗口水位保持不变、切换窗口独立水位”断言；未覆盖或丢弃 main 任何提交。其余 main 变更（`src/commands/sync.js`、`src/lib/sync/queue-upload.js`、`test/sync-safe-stat-size.test.js`、`test/commandcode-parser.test.js`）自动合并原样保留。
 - 合并后复核 QuWork 入口仍完整：`src/commands/sync.js:259` 导入 `parseQuWorkIncremental`、`:1972` `sourceAllowed("quwork")`、`:3983` records、`:4043` buckets；`src/lib/sync/helpers.js:77` 保留 `"quwork"`。
-- 冻结候选 HEAD 以包含本报告的 PR #27 head 为准；冻结标识 `TT-QUWORK-V1-PR27-ROUND5-20261217T0210Z`。
+- 最新 main 补同步：`fa03211a53d155d0e0ec8b76e6c0131d70655c05`（PR #41 `fix/security-admission-trigger-hygiene`，仅改 `.github/workflows/security-admission.yml`、`scripts/check-security-admission.cjs`、`test/security-admission.test.js`）通过 `git merge --no-edit origin/main` 无冲突合入独立分支，未覆盖他人代码；目的为同步安全准入触发卫生并确保最终 CodeQL/Security Admission 上下文对齐。仍停在独立分支，未将 PR 合并入 main。
+- 合并后 `test/security-admission.test.js` 32/32 PASS；冻结候选 HEAD 以包含本报告的 PR #27 head 为准；冻结标识 `TT-QUWORK-V1-PR27-ROUND5-20261217T0210Z`。
 - 远端精确门禁结果（针对本冻结 HEAD）记录在 PR #27 body 第五节及本机 `D:\qw-r5-remote-gates.json`；不在远端门禁完成后再提交仓库文档，以避免改变冻结 HEAD 导致门禁失效。
 
 ## 2. P1-05｜Gateway 来源契约
