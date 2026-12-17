@@ -336,7 +336,16 @@ function evaluateSecurityEvidence({
         checkRun,
       };
     }
-    return { state: "pass", reason: "codeql-verified", workflowRun: prior.workflowRun, analyzeJob: prior.analyzeJob, checkRun };
+    return {
+      state: "pass",
+      reason: "codeql-verified",
+      workflowRun: prior.workflowRun,
+      analyzeJob: prior.analyzeJob,
+      checkRun,
+      reusedPriorRun: true,
+      currentWorkflowRun: workflowRun,
+      currentAnalyzeJob: analyzeJob,
+    };
   }
   if (checkStart > analyzeEnd + ASSOCIATION_GRACE_MS) {
     return { state: "fail", reason: "codeql-check-outside-run-window", workflowRun, analyzeJob, checkRun };
@@ -357,7 +366,16 @@ function evaluateSecurityEvidence({
       checkRun,
     };
   }
-  return { state: "pass", reason: "codeql-verified", workflowRun, analyzeJob, checkRun };
+  return {
+    state: "pass",
+    reason: "codeql-verified",
+    workflowRun,
+    analyzeJob,
+    checkRun,
+    reusedPriorRun: false,
+    currentWorkflowRun: workflowRun,
+    currentAnalyzeJob: analyzeJob,
+  };
 }
 
 function assertPrMatchesHead(pr, expectedSha, prNumber) {
@@ -508,13 +526,28 @@ async function runSecurityAdmission({
         attempts: attempt,
         ...selfChangeMeta,
         evidence: {
-          workflowRunId: verdict.workflowRun?.id ?? null,
-          workflowRunUrl: verdict.workflowRun?.html_url ?? null,
-          analyzeJobId: verdict.analyzeJob?.id ?? null,
-          analyzeJobConclusion: verdict.analyzeJob?.conclusion ?? null,
-          checkRunId: verdict.checkRun?.id ?? null,
-          checkRunUrl: verdict.checkRun?.details_url ?? null,
-          checkRunConclusion: verdict.checkRun?.conclusion ?? null,
+          reusedFromPriorRun: Boolean(verdict.reusedPriorRun),
+          currentRun: {
+            workflowRunId: verdict.currentWorkflowRun?.id ?? null,
+            workflowRunUrl: verdict.currentWorkflowRun?.html_url ?? null,
+            workflowRunConclusion: verdict.currentWorkflowRun?.conclusion ?? null,
+            analyzeJobId: verdict.currentAnalyzeJob?.id ?? null,
+            analyzeJobConclusion: verdict.currentAnalyzeJob?.conclusion ?? null,
+          },
+          reusedRun: verdict.reusedPriorRun
+            ? {
+                workflowRunId: verdict.workflowRun?.id ?? null,
+                workflowRunUrl: verdict.workflowRun?.html_url ?? null,
+                workflowRunConclusion: verdict.workflowRun?.conclusion ?? null,
+                analyzeJobId: verdict.analyzeJob?.id ?? null,
+                analyzeJobConclusion: verdict.analyzeJob?.conclusion ?? null,
+              }
+            : null,
+          codeqlCheck: {
+            id: verdict.checkRun?.id ?? null,
+            url: verdict.checkRun?.details_url ?? null,
+            conclusion: verdict.checkRun?.conclusion ?? null,
+          },
         },
       };
     }
