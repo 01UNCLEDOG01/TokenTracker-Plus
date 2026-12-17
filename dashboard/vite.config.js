@@ -1168,7 +1168,7 @@ async function proxyToLocalCli(req, res) {
   }
 }
 
-function localDataApiPlugin() {
+function createDevLocalApiHandler() {
   // Pet packages are implemented in the current checkout's local API. Do not
   // proxy these routes to :7680: a developer may have an older packaged app
   // running there, which would make the import UI silently disappear even
@@ -1185,6 +1185,12 @@ function localDataApiPlugin() {
   // outside dashboard's module graph). Only a Vite config reload / full restart
   // re-runs this eviction — e.g. the Sessions browser title (ai-title /
   // thread_name) and fragment merging will keep serving stale data until then.
+  // The facade now imports route handlers from local-api/. Refresh only
+  // that subtree, without evicting unrelated modules in this Vite process.
+  const routeDir = path.join(REPO_ROOT, "src", "lib", "local-api") + path.sep;
+  for (const id of Object.keys(esmRequire.cache)) {
+    if (id.startsWith(routeDir)) delete esmRequire.cache[id];
+  }
   for (const modulePath of ["../src/lib/local-api", "../src/lib/session-analytics"]) {
     try {
       delete esmRequire.cache[esmRequire.resolve(modulePath)];
@@ -1193,11 +1199,15 @@ function localDataApiPlugin() {
     }
   }
   const { createLocalApiHandler, resolveQueuePath } = esmRequire("../src/lib/local-api");
-  const handleRepoLocalApi = createLocalApiHandler({ queuePath: resolveQueuePath() });
+  return createLocalApiHandler({ queuePath: resolveQueuePath() });
+}
 
+function localDataApiPlugin() {
   return {
     name: "tokentracker-local-data-api",
     configureServer(server) {
+      // Resolving the build config must not open the user's tracker state.
+      const handleRepoLocalApi = createDevLocalApiHandler();
       // 添加中间件到最前面，拦截所有请求
       server.middlewares.use((req, res, next) => {
         if (typeof req.url !== "string") {
