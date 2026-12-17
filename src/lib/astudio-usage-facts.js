@@ -279,30 +279,28 @@ async function saveAstudioFactsIfChanged(store) {
   return true;
 }
 
-// A short-lived lock file next to the ledger serializes the load/merge/save
-// cycle across TokenTracker processes. It carries a unique owner token and a
-// heartbeat; release only removes our own lock, and a crashed process's lock
-// is reclaimed after the stale window. No user data or recursive delete is
-// involved.
+// A short-lived lock directory next to the ledger serializes the load/merge/save
+// cycle across TokenTracker processes. A unique empty owner subdirectory
+// identifies the holder; release only removes our own marker and the lock
+// directory, and a crashed process's lock is reclaimed after the stale window.
+// No user data or recursive delete is involved.
 async function acquireAstudioFactsLock(factsFile, { timeoutMs = 10_000, pollMs = 50 } = {}) {
   const lockPath = `${factsFile}.lock`;
   const started = Date.now();
   while (true) {
     const token = crypto.randomUUID();
-    let handle = null;
     try {
       await fs.promises.mkdir(path.dirname(factsFile), { recursive: true });
-      handle = await fs.promises.open(lockPath, "wx");
-      await handle.writeFile(JSON.stringify({ token, pid: process.pid, at: new Date().toISOString() }));
-      await handle.close();
-      handle = null;
+      await fs.promises.mkdir(lockPath);
+      const ownerPath = path.join(lockPath, token);
+      try {
+        await fs.promises.mkdir(ownerPath);
+      } catch (error) {
+        await fs.promises.rmdir(lockPath).catch(() => {});
+        throw error;
+      }
       const timer = setInterval(async () => {
         try {
-          const raw = await fs.promises.readFile(lockPath, "utf8");
-          if (JSON.parse(raw)?.token !== token) {
-            clearInterval(timer);
-            return;
-          }
           const now = new Date();
           await fs.promises.utimes(lockPath, now, now);
         } catch {
@@ -313,28 +311,35 @@ async function acquireAstudioFactsLock(factsFile, { timeoutMs = 10_000, pollMs =
       return {
         path: lockPath,
         token,
+        ownerPath,
         release: async () => {
           clearInterval(timer);
+          // Our unique marker is the ownership proof: if a stale reclaimer
+          // removed it, this release cannot remove another process's lock.
           try {
-            const raw = await fs.promises.readFile(lockPath, "utf8");
-            if (JSON.parse(raw)?.token !== token) return;
+            await fs.promises.rmdir(ownerPath);
           } catch {
             return;
           }
           try {
-            await fs.promises.unlink(lockPath);
+            await fs.promises.rmdir(lockPath);
           } catch {
             /* already released or reclaimed as stale */
           }
         },
       };
     } catch (error) {
-      if (handle) await handle.close().catch(() => {});
       if (error?.code !== "EEXIST") throw error;
       try {
         const stat = await fs.promises.stat(lockPath);
         if (Date.now() - stat.mtimeMs > FACTS_LOCK_STALE_MS) {
-          await fs.promises.unlink(lockPath);
+          const entries = await fs.promises.readdir(lockPath, { withFileTypes: true }).catch(() => []);
+          for (const entry of entries) {
+            if (entry.isDirectory()) {
+              await fs.promises.rmdir(path.join(lockPath, entry.name)).catch(() => {});
+            }
+          }
+          await fs.promises.rmdir(lockPath).catch(() => {});
           continue;
         }
       } catch {
