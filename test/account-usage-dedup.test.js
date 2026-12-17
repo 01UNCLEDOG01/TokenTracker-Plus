@@ -498,7 +498,11 @@ test("local queue readers never surface session-state control records as usage r
   );
   assert.match(localApi, /require\("\.\/local-api\/helpers"\)/, "local-api must import the extracted helper module");
   assert.match(localApi, /queueRowFoldKey,/, "local-api facade must keep queueRowFoldKey exported");
-  const sync = readRepoFile("src/commands/sync.js");
+  // E3-C: the queue batch reader / upload body moved into src/lib/sync/queue-upload.js.
+  const sync = [
+    readRepoFile("src/commands/sync.js"),
+    readRepoFile("src/lib/sync/queue-upload.js"),
+  ].join("\n");
   assert.match(
     sync,
     /kind === "account_session_state"/,

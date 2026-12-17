@@ -15,8 +15,6 @@
 // An empty active_changes array means everything is operational. Anything we
 // cannot parse throws, so the caller falls back instead of inventing "all good".
 
-const DEEPSEEK_STATUS_URL = "https://status.deepseek.com/";
-
 const RSC_PUSH_RE = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
 
 const CHANGE_STATUS_TO_INDICATOR = {
@@ -153,5 +151,4 @@ function parseDeepSeekStatusPage(html) {
 
 module.exports = {
   parseDeepSeekStatusPage,
-  DEEPSEEK_STATUS_URL,
 };
