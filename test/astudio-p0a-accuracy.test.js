@@ -171,20 +171,28 @@ test("P0-A real sanitized AStudio fixture: before/after cache, model, request an
     total_tokens: 5_863_439,
     request_count: 17,
     request_count_known: true,
-    token_scope: "gateway_request",
-    time_basis: "gateway_settlement",
+    request_id_known_count: 17,
+    token_scope: "astudio_call",
+    time_basis: "call_event",
+    date_quality: "exact_event",
     history_complete: false,
   });
-  const unknownBucket = active.usage_buckets.find((bucket) => bucket.model === "unknown");
-  assert.equal(unknownBucket.total_tokens, 487_171_347);
-  assert.equal(unknownBucket.input_tokens, 3_758_570);
-  assert.equal(unknownBucket.cached_input_tokens, 482_684_608);
-  assert.equal(unknownBucket.output_tokens, 728_169);
-  assert.equal(unknownBucket.reasoning_output_tokens, 308_923);
-  assert.equal(unknownBucket.request_count_known, false);
-  assert.equal(unknownBucket.request_count, 0);
-  assert.equal(unknownBucket.timestamp, "2026-12-17T03:11:35.603Z");
-  assert.ok(active.usage_buckets.every((bucket) => bucket.model !== "xdeepseek-flash-in" && bucket.model !== "xopdsv4flash0731in"));
+  assert.equal(active.usage_buckets.length, 1, "unknown-date history is not emitted as a dated bucket");
+  assert.equal(active.usage_buckets.reduce((sum, bucket) => sum + bucket.total_tokens, 0), 5_863_439);
+  const activeUndated = active.undated_usage[0];
+  assert.equal(activeUndated.total_tokens, undefined);
+  assert.equal(activeUndated.tokens.total_tokens, 487_171_347);
+  assert.equal(activeUndated.tokens.input_tokens, 3_758_570);
+  assert.equal(activeUndated.tokens.cached_input_tokens, 482_684_608);
+  assert.equal(activeUndated.tokens.output_tokens, 728_169);
+  assert.equal(activeUndated.tokens.reasoning_output_tokens, 308_923);
+  assert.equal(activeUndated.model, "unknown");
+  assert.equal(activeUndated.date_quality, "unknown");
+  assert.equal(activeUndated.timestamp, undefined, "unknown history must not carry a fake date");
+  assert.equal(activeUndated.request_count_known, false);
+  assert.equal(activeUndated.request_count, 0);
+  assert.equal(active.date_unknown_tokens, 487_171_347);
+  assert.equal(active.usage_buckets.some((bucket) => bucket.model === "unknown"), false);
 
   // Threads with no retained model-bearing gateway events must not use their
   // current selection as historical proof. Their usage moves to the retained
@@ -194,36 +202,37 @@ test("P0-A real sanitized AStudio fixture: before/after cache, model, request an
   assert.equal(oldXopdsv.model, "unknown");
   assert.equal(oldXopdsv.total_tokens, 59_833_525);
   assert.equal(oldXopdsv.tokens.input_tokens, 1_152_383);
-  assert.equal(oldXopdsv.usage_buckets[0].timestamp, "2026-11-18T16:34:05.621Z");
+  assert.equal(oldXopdsv.usage_buckets[0].timestamp, "2026-11-18T16:30:00.000Z");
+  assert.equal(oldXopdsv.usage_buckets[0].date_quality, "cumulative_delta_event");
+  assert.equal(oldXopdsv.usage_buckets[0].total_tokens, 385_616);
+  assert.equal(oldXopdsv.date_unknown_tokens, 59_447_909);
   assert.equal(oldXopdsv.model_calls, 0);
   assert.equal(oldXopdsv.model_calls_is_partial, true);
   assert.equal(oldXopdsv.usage_buckets[0].request_count_known, false);
 
   const oldXdeepseek = rows.find(({ row }) => row.session_id === "thread-p0a-5").row;
   assert.equal(oldXdeepseek.model, "unknown");
-  assert.equal(oldXdeepseek.usage_buckets[0].timestamp, "2026-12-09T17:47:18.593Z");
+  assert.equal(oldXdeepseek.usage_buckets[0].timestamp, "2026-12-09T17:30:00.000Z");
+  assert.equal(oldXdeepseek.date_unknown_tokens, 1_945_448);
 
   // Local usage rows split per bucket and retain per-model request coverage.
   const sidecar = path.join(root, "sidecar.jsonl");
   fs.writeFileSync(sidecar, rows.map(({ row }) => JSON.stringify({ ...row, session_hash: `h-${row.session_id}` })).join("\n") + "\n");
   const usageRows = await astudioSidecarUsageRows(sidecar);
   const today = usageRows.filter((row) => localDay(row.hour_start) === "2026-12-17");
-  assert.deepEqual(today.map((row) => row.model).sort(), ["spark-x2.6", "unknown"]);
+  assert.deepEqual(today.map((row) => row.model).sort(), ["spark-x2.6"]);
   const todaySpark = today.find((row) => row.model === "spark-x2.6");
-  const todayUnknown = today.find((row) => row.model === "unknown");
   assert.equal(todaySpark.input_tokens, 19_149);
   assert.equal(todaySpark.cached_input_tokens, 5_836_480);
   assert.equal(todaySpark.conversation_count, 17);
   assert.equal(todaySpark.conversation_count_unknown, undefined);
-  assert.equal(todayUnknown.conversation_count, 0);
-  assert.equal(todayUnknown.conversation_count_unknown, true);
-  const todayInput = todaySpark.input_tokens + todayUnknown.input_tokens;
-  const todayCached = todaySpark.cached_input_tokens + todayUnknown.cached_input_tokens;
-  const todayTotal = todaySpark.total_tokens + todayUnknown.total_tokens;
-  assert.equal(todayInput, 3_777_719);
-  assert.equal(todayCached, 488_521_088);
-  assert.equal(todayTotal, 493_034_786);
-  const fixedHitRate = todayCached / (todayInput + todayCached);
+  assert.equal(todaySpark.total_tokens, 5_863_439);
+  // The session's lifetime ledger still reconciles to the real cumulative
+  // total, and its full historical hit rate is 99.2326%. The daily view only
+  // shows dated call evidence (spark) and excludes the undated remainder.
+  const fixedHitRate =
+    active.tokens.cached_input_tokens /
+    (active.tokens.input_tokens + active.tokens.cached_input_tokens);
   assert.ok(Math.abs(fixedHitRate - 0.992326) < 0.00001, `cache hit rate ${fixedHitRate}`);
   const todayCost = today.reduce((sum, row) => sum + computeRowCost(row), 0);
   assert.ok(Math.abs(todayCost - 0.06475917) < 0.0000001, `fixed today cost ${todayCost}`);
@@ -258,7 +267,11 @@ test("P0-A real sanitized AStudio fixture: before/after cache, model, request an
   assert.ok(Math.abs(legacySparkCost - 69.40752529) < 1e-8);
   // Fixed model attribution leaves only 17 settled spark requests known; the
   // historical remainder is explicitly unknown rather than re-labelled.
-  assert.equal(active.usage_buckets.reduce((sum, bucket) => sum + bucket.total_tokens, 0), active.total_tokens);
+  assert.equal(
+    active.usage_buckets.reduce((sum, bucket) => sum + bucket.total_tokens, 0) +
+      active.undated_usage.reduce((sum, entry) => sum + entry.tokens.total_tokens, 0),
+    active.total_tokens,
+  );
   assert.equal(active.model_usage.reduce((sum, row) => sum + row.total_tokens, 0), active.total_tokens);
   assert.ok(active.usage_buckets.every((bucket) => bucket.history_complete === false));
 
@@ -269,13 +282,10 @@ test("P0-A real sanitized AStudio fixture: before/after cache, model, request an
   assert.equal(repriced.model, "mixed");
   assert.equal(repriced.cost_is_partial, true);
   const repricedSpark = repriced.usage_buckets.find((bucket) => bucket.model === "spark-x2.6");
-  const repricedUnknown = repriced.usage_buckets.find((bucket) => bucket.model === "unknown");
   assert.ok(Math.abs(repriced.cost_usd - 0.06475917) < 0.0000001, `repriced cost ${repriced.cost_usd}`);
   assert.ok(Math.abs(repricedSpark.cost_usd - 0.06475917) < 0.0000001);
   assert.equal(repricedSpark.request_count, 17);
   assert.equal(repricedSpark.request_count_known, true);
-  assert.equal(repricedUnknown.cost_usd, 0);
-  assert.equal(repricedUnknown.request_count_known, false);
   assert.equal(repriced.model_usage.find((row) => row.model === "unknown").pricing.status, "unpriced");
 });
 
@@ -318,11 +328,14 @@ test("P0-A model switching, A→B→A, cross-day, no-request switch, append and 
   assert.equal(row.model_usage.find((m) => m.model === "Model-A").total_tokens, 165);
   assert.equal(row.model_usage.find((m) => m.model === "Model-B").total_tokens, 110);
   assert.equal(row.model_usage.find((m) => m.model === "unknown").total_tokens, 55);
-  assert.equal(row.usage_buckets.reduce((sum, bucket) => sum + bucket.total_tokens, 0), 330);
+  assert.equal(row.usage_buckets.reduce((sum, bucket) => sum + bucket.total_tokens, 0), 275);
+  assert.equal(row.undated_usage.length, 1);
+  assert.equal(row.undated_usage[0].tokens.total_tokens, 55);
+  assert.equal(row.undated_usage[0].date_quality, "unknown");
+  assert.equal(row.undated_usage[0].timestamp, undefined);
   const day1 = row.usage_buckets.filter((bucket) => localDay(bucket.timestamp) === "2026-12-16");
   const day2 = row.usage_buckets.filter((bucket) => localDay(bucket.timestamp) === "2026-12-17");
   assert.equal(day1.find((bucket) => bucket.model === "Model-A").total_tokens, 110);
-  assert.equal(day1.find((bucket) => bucket.model === "unknown").total_tokens, 55);
   assert.equal(day2.find((bucket) => bucket.model === "Model-B").total_tokens, 110);
   assert.equal(day2.find((bucket) => bucket.model === "Model-A").total_tokens, 55);
   assert.equal(row.usage_buckets.filter((bucket) => bucket.model === "Model-A").reduce((sum, b) => sum + b.request_count, 0), 2);
@@ -376,8 +389,9 @@ test("P0-A model switching, A→B→A, cross-day, no-request switch, append and 
   assert.equal(row.usage_buckets.find((bucket) => bucket.model === "Model-A" && localDay(bucket.timestamp) === "2026-12-16").total_tokens, 110);
   assert.equal(row.usage_buckets.find((bucket) => bucket.model === "Model-A" && localDay(bucket.timestamp) === "2026-12-17").total_tokens, 55);
   assert.equal(row.usage_buckets.filter((bucket) => bucket.model === "Model-B").reduce((sum, bucket) => sum + bucket.total_tokens, 0), 132);
-  assert.equal(row.usage_buckets.find((bucket) => bucket.model === "unknown").total_tokens, 55);
-  assert.equal(row.usage_buckets.find((bucket) => bucket.model === "unknown").timestamp, "2026-12-16T15:50:00.000Z");
+  assert.equal(row.usage_buckets.some((bucket) => bucket.model === "unknown"), false);
+  assert.equal(row.undated_usage.reduce((sum, entry) => sum + entry.tokens.total_tokens, 0), 55);
+  assert.ok(row.undated_usage.every((entry) => entry.date_quality === "unknown"));
   assert.equal(row.model_calls, 4);
   assert.ok(row.usage_buckets.every((bucket) => bucket.model !== "Model-C"));
 
@@ -466,12 +480,12 @@ test("P0-A missing model, zero cache, all cache, exclusive canonical input and l
   assert.equal(exclusive.cached_input_tokens, 50);
   assert.equal(exclusive.total_tokens, 160);
   assert.equal(exclusive.conversation_count, 2);
-  const legacy = usage.find((row) => row.model === "unknown");
-  assert.equal(legacy.input_tokens, 20);
-  assert.equal(legacy.cached_input_tokens, 180);
-  assert.equal(legacy.total_tokens, 230);
-  assert.equal(legacy.conversation_count, 0);
-  assert.equal(legacy.conversation_count_unknown, true);
+  assert.equal(
+    usage.find((row) => row.model === "unknown"),
+    undefined,
+    "legacy rows have no evidence-backed usage date/model and must not be emitted as dated rows",
+  );
+  assert.equal(usage.length, 1);
 });
 
 test("P0-A pricing: AStudio uses fixed pricing and reasoning is a subset of output", () => {
@@ -487,7 +501,7 @@ test("P0-A pricing: AStudio uses fixed pricing and reasoning is a subset of outp
   };
   const cost = computeRowCost(row);
   assert.ok(Math.abs(cost - 10 * 0.5 / 1_000_000) < 1e-12, "reasoning subset is not billed twice");
-  for (const source of ["autoclaw", "cola", "junie"]) {
+  for (const source of ["autoclaw", "cola"]) {
     const agentCost = computeRowCost({ ...row, source });
     assert.ok(Math.abs(agentCost - 10 * 0.5 / 1_000_000) < 1e-12, `${source} folded reasoning is a subset`);
   }
@@ -536,4 +550,6 @@ test("P0-A local API preserves per-model request coverage and never invents a se
   assert.equal(unknown.totals.conversation_count_unknown, true);
   assert.equal(astudio.totals.conversation_count_unknown, true);
   assert.equal(astudio.totals.conversation_count, 17);
+  assert.equal(astudio.totals.cost_is_partial, true, "unpriced/unknown models make total cost a lower bound");
+  assert.equal(unknown.totals.cost_is_partial, true);
 });

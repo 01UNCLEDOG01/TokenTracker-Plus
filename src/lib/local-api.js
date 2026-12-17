@@ -239,7 +239,7 @@ async function astudioSidecarUsageRows(sidecarPath) {
       if (seen.has(identity)) return;
       seen.add(identity);
     }
-    const emit = ({ model, timestampMs, tokens, requestCount, requestCountKnown, costUsd }) => {
+    const emit = ({ model, timestampMs, tokens, requestCount, requestCountKnown, costUsd, costPartial }) => {
       if (!Number.isFinite(timestampMs)) return;
       const hour = new Date(timestampMs);
       hour.setUTCMinutes(0, 0, 0);
@@ -263,9 +263,10 @@ async function astudioSidecarUsageRows(sidecarPath) {
         reasoning_output_tokens: reasoning,
         conversation_count: requestCountKnown ? Math.max(0, Number(requestCount) || 0) : 0,
         ...(requestCountKnown ? {} : { conversation_count_unknown: true }),
+        ...(costPartial ? { cost_is_partial: true } : {}),
       });
     };
-    if (Array.isArray(session?.usage_buckets) && session.usage_buckets.length > 0) {
+    if (Array.isArray(session?.usage_buckets)) {
       for (const bucket of session.usage_buckets) {
         const ts = Date.parse(bucket?.timestamp || "");
         emit({
@@ -275,31 +276,18 @@ async function astudioSidecarUsageRows(sidecarPath) {
           requestCount: bucket?.request_count,
           requestCountKnown: bucket?.request_count_known === true,
           costUsd: bucket?.cost_usd,
+          costPartial:
+            session?.cost_is_partial === true ||
+            bucket?.cost_is_partial === true ||
+            String(bucket?.model || "unknown") === "unknown",
         });
       }
       return;
     }
-    // Legacy fallback (pre-bucket sidecar rows): preserve readability and
-    // token totals but stop propagating the untrusted session model.
-    const activeMs = Date.parse(session?.ended_at || "") || Date.parse(session?.started_at || "");
-    if (!Number.isFinite(activeMs) || !(Number(session?.total_tokens) > 0)) return;
-    const rawInput = Number(session.tokens?.input_tokens) || 0;
-    const cached = Number(session.tokens?.cached_input_tokens) || 0;
-    const cacheCreate = Number(session.tokens?.cache_creation_input_tokens) || 0;
-    emit({
-      model: "unknown",
-      timestampMs: activeMs,
-      tokens: {
-        input_tokens: Math.max(0, rawInput - cached),
-        cached_input_tokens: cached,
-        cache_creation_input_tokens: cacheCreate,
-        output_tokens: session.tokens?.output_tokens,
-        reasoning_output_tokens: session.tokens?.reasoning_output_tokens,
-      },
-      requestCount: 0,
-      requestCountKnown: false,
-      costUsd: session.cost_usd,
-    });
+    // Legacy fallback (pre-bucket sidecar rows) has no dated evidence and no
+    // model evidence. Ended/started timestamps are lifecycle metadata, not
+    // usage dates, so do not emit a fabricated daily row. The row stays in the
+    // sidecar/session ledger for a future rebuild; date-range views omit it.
   });
   return rows;
 }
@@ -504,6 +492,7 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // through so the dashboard can surface "0 tokens / N requests".
     sa.totals.conversation_count += row.conversation_count || 0;
     if (row.conversation_count_unknown) sa.totals.conversation_count_unknown = true;
+    if (row.cost_is_partial) sa.totals.cost_is_partial = true;
     if (!sa.models.has(mdl))
       sa.models.set(mdl, { model: mdl, model_id: mdl, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
     const ma = sa.models.get(mdl);
@@ -527,6 +516,7 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     ma.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
     ma.totals.conversation_count += row.conversation_count || 0;
     if (row.conversation_count_unknown) ma.totals.conversation_count_unknown = true;
+    if (row.cost_is_partial) ma.totals.cost_is_partial = true;
     if (Number(row.credits) > 0) {
       ma.totals.credits = Math.round(((ma.totals.credits || 0) + Number(row.credits)) * 1e6) / 1e6;
     }
@@ -544,6 +534,10 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // row is intact. Summing the base columns first and pricing once silently
     // dropped every premium — same tokens, fewer dollars than the hero.
     ma.totals.total_cost_usd = Number(ma.totals.total_cost_usd || 0) + foldTraeRowCost(row, computeRowCost(row));
+    if (ma.pricing?.status === "unpriced" && (Number(row.total_tokens) > 0 || Number(ma.totals.total_tokens) > 0)) {
+      ma.totals.cost_is_partial = true;
+      sa.totals.cost_is_partial = true;
+    }
   }
   if (pricingRevision !== getPricingRevision()) throw PRICING_REVISION_CHANGED;
 
@@ -569,12 +563,18 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
 
   const sources = Array.from(bySource.values()).map((s) => {
     s.models = Array.from(s.models.values())
-      .map((m) => ({
-        ...m,
-        speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
-        cache_observed_hit_rate: observedHitOf(m.model_id),
-        totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
-      }))
+      .map((m) => {
+        if (m.pricing?.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
+          m.totals.cost_is_partial = true;
+          s.totals.cost_is_partial = true;
+        }
+        return {
+          ...m,
+          speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
+          cache_observed_hit_rate: observedHitOf(m.model_id),
+          totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
+        };
+      })
       .sort((a, b) => b.totals.total_tokens - a.totals.total_tokens);
     const sourceCost = s.models.reduce((sum, m) => sum + Number(m.totals.total_cost_usd), 0);
     s.totals.total_cost_usd = sourceCost.toFixed(6);

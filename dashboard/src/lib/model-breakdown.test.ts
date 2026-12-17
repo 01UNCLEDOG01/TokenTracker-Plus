@@ -49,6 +49,48 @@ describe("buildFleetData", () => {
     expect(all.find((row: any) => row.id === "spark-x2.6")?.requestsUnknown).toBe(true);
   });
 
+  it("labels unconfirmed history clearly, leaves unpriced cost unknown and marks partial costs", () => {
+    const copyFn = (key: string) =>
+      key === "usage.overview.unknown_model_history" ? "History (model unconfirmed)" : key;
+    const fleet = buildFleetData({
+      sources: [{
+        source: "astudio",
+        totals: {
+          total_tokens: 200,
+          total_cost_usd: "0.05",
+          cost_is_partial: true,
+        },
+        models: [
+          {
+            model_id: "unknown",
+            totals: {
+              total_tokens: 100,
+              total_cost_usd: "0",
+              cost_is_partial: true,
+            },
+            pricing: { status: "unpriced" },
+          },
+          {
+            model_id: "spark-x2.6",
+            totals: { total_tokens: 100, total_cost_usd: "0.05" },
+            pricing: { status: "priced" },
+          },
+        ],
+      }],
+    }, { copyFn });
+    expect(fleet[0].costPartial).toBe(true);
+    const unknown = fleet[0].models.find((model: any) => model.id === "unknown");
+    expect(unknown.name).toBe("History (model unconfirmed)");
+    expect(unknown.cost).toBeNull();
+    expect(unknown.costPartial).toBe(true);
+    const known = fleet[0].models.find((model: any) => model.id === "spark-x2.6");
+    expect(known.cost).toBe(0.05);
+    const all = buildAllModels(fleet);
+    const allUnknown = all.find((row: any) => row.name === "History (model unconfirmed)");
+    expect(allUnknown?.cost).toBeNull();
+    expect(allUnknown?.costPartial).toBe(true);
+  });
+
   it("keeps two decimal places for small provider percentages", () => {
     const fleet = buildFleetData({
       sources: [

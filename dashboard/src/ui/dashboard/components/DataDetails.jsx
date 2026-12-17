@@ -444,7 +444,14 @@ export function DataDetails({
                       {model.share}%
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {model.cost == null ? "—" : formatUsdCurrency(model.cost, { currency, rate })}
+                      {model.cost == null
+                        ? "—"
+                        : (
+                            <span title={model.costPartial ? copy("sessions.cost.partial_title") : undefined}>
+                              {model.costPartial ? "≥" : ""}
+                              {formatUsdCurrency(model.cost, { currency, rate })}
+                            </span>
+                          )}
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
                       {model.requestsUnknown ? "—" : model.requests}
@@ -513,7 +520,10 @@ export function DataDetails({
                       {formatToolPercent(tool, copy)}%
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {formatUsdCurrency(tool?.usd, { currency, rate })}
+                      <span title={tool?.costPartial ? copy("sessions.cost.partial_title") : undefined}>
+                        {tool?.costPartial ? "≥" : ""}
+                        {formatUsdCurrency(tool?.usd, { currency, rate })}
+                      </span>
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
                       {Array.isArray(tool?.models) ? tool.models.length : 0}

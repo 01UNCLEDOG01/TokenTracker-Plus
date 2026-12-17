@@ -450,6 +450,7 @@ export function UsageOverview({
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
   const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
   const allCost = providers.reduce((sum, provider) => sum + (Number(provider.usd) || 0), 0);
+  const allCostPartial = providers.some((provider) => provider?.costPartial === true);
   const activeProvider =
     expandedProvider == null
       ? null
@@ -679,7 +680,7 @@ export function UsageOverview({
                 aria-controls="provider-details-all"
                 aria-label={copy("usage.overview.all_tools_card_aria", {
                   tokens: formatPositiveTokens(formatTokens, allUsage) || String(0),
-                  cost: formatCost(allCost, currency, rate) || `${getCurrencySymbol(currency)}0`,
+                  cost: `${allCostPartial ? "≥" : ""}${formatCost(allCost, currency, rate) || `${getCurrencySymbol(currency)}0`}`,
                   count: allModels.length,
                 })}
                 onClick={() =>
@@ -720,7 +721,10 @@ export function UsageOverview({
                 // the per-model rows below, and its official session counts
                 // are unreliable (Beta sessions don't report tokens), so
                 // credits never re-surface on a card.
-                const providerCost = formatCost(provider.usd, currency, rate);
+                const rawProviderCost = formatCost(provider.usd, currency, rate);
+                const providerCost = provider?.costPartial && rawProviderCost
+                  ? `≥${rawProviderCost}`
+                  : rawProviderCost;
                 const providerRequests = Math.max(0, Number(provider.requests) || 0);
                 const isCreditsCard = provider.usage <= 0 && Number(provider.credits) > 0;
                 const modelCount = copy("usage.overview.model_count", { count: provider.models.length });
@@ -1034,10 +1038,14 @@ function ModelUsageRows({ models, color }) {
           (Math.max(0, Number(model.costCny) || 0) > 0
             ? `¥${Number(model.costCny).toFixed(2)}`
             : null);
-        const costLabel =
-          model.ceilingCost != null && baseCostLabel
-            ? `${baseCostLabel} ${copy("usage.overview.trae_row_estimate_marker")}`
+        const rawCostLabel =
+          model.costPartial && baseCostLabel
+            ? `≥${baseCostLabel}`
             : baseCostLabel;
+        const costLabel =
+          model.ceilingCost != null && rawCostLabel
+            ? `${rawCostLabel} ${copy("usage.overview.trae_row_estimate_marker")}`
+            : rawCostLabel;
         const clampedShare = Math.max(0, Math.min(100, Number(model.share) || 0));
         const rowKey = model.id || model.name;
         // A row expands only when the backend supplied token-type splits;

@@ -174,6 +174,7 @@ function mergeSourcesByAlias(sources: any[]) {
     }
     addTotalsInto(merged.totals, entry?.totals);
     if (entry?.totals?.conversation_count_unknown) merged.totals.conversation_count_unknown = true;
+    if (entry?.totals?.cost_is_partial) merged.totals.cost_is_partial = true;
     merged.totals.cache_observed_input_tokens = mergeObservedSignal(
       merged.totals.cache_observed_input_tokens,
       entry?.totals?.cache_observed_input_tokens,
@@ -188,6 +189,7 @@ function mergeSourcesByAlias(sources: any[]) {
       }
       addTotalsInto(modelRow.totals, model?.totals);
       if (model?.totals?.conversation_count_unknown) modelRow.totals.conversation_count_unknown = true;
+      if (model?.totals?.cost_is_partial) modelRow.totals.cost_is_partial = true;
       modelRow.totals.cache_observed_input_tokens = mergeObservedSignal(
         modelRow.totals.cache_observed_input_tokens,
         model?.totals?.cache_observed_input_tokens,
@@ -222,11 +224,13 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
       // card sub-line. Zero-token sources keep the honest 0.00% grid row.
       const totalCredits = Math.max(0, toFiniteNumber(entry?.totals?.credits) ?? 0);
       const totalCny = Math.max(0, toFiniteNumber(entry?.totals?.cost_cny) ?? 0);
+      const totalCostPartial = Boolean(entry?.totals?.cost_is_partial);
       return {
         source: entry?.source,
         totalTokens: Number.isFinite(totalTokens) ? totalTokens : 0,
         totalRequests,
         totalCost: Number.isFinite(totalCost) ? totalCost : 0,
+        totalCostPartial,
         totalCredits,
         totalCny,
         inputTokens: Math.max(0, toFiniteNumber(entry?.totals?.input_tokens) ?? 0),
@@ -268,9 +272,13 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const rawTokens = resolveDisplayTokens(model?.totals);
           const modelTokens = Number.isFinite(rawTokens) ? Math.max(0, rawTokens) : 0;
           const modelRequests = Math.max(0, toFiniteNumber(model?.totals?.conversation_count) ?? 0);
-          const name = resolveModelName(model, safeCopy("shared.placeholder.short"));
+          const resolvedName = resolveModelName(model, safeCopy("shared.placeholder.short"));
           const id = resolveModelId(model);
+          const name = id === "unknown" ? safeCopy("usage.overview.unknown_model_history") : resolvedName;
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
+          const unpricedWithTokens =
+            model?.pricing?.status === "unpriced" && modelTokens > 0 && !(Number(explicitModelCost) > 0);
+          const modelCostPartial = Boolean(model?.totals?.cost_is_partial) || unpricedWithTokens;
           // TRAE CN bill money rides the model totals (slots 10/11): the
           // per-model row shows it where a token total would sit for
           // zero-token models (owner ruling 2026-12-13 — the credits card
@@ -284,7 +292,9 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           // real explicit cost.
           const modelCost =
             modelTokens > 0
-              ? explicitModelCost != null
+              ? unpricedWithTokens
+                ? null
+                : explicitModelCost != null
                 ? explicitModelCost
                 : entry.totalCost > 0 && entry.totalTokens > 0
                   ? (modelTokens / entry.totalTokens) * entry.totalCost
@@ -350,6 +360,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             requests: modelRequests,
             ...(model?.totals?.conversation_count_unknown ? { requestsUnknown: true } : {}),
             cost: modelCost,
+            ...(modelCostPartial ? { costPartial: true } : {}),
             credits: modelCredits,
             costCny: modelCny,
             tokens,
@@ -380,6 +391,9 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
         totalPercent: String(totalPercent),
         totalPercentValue: totalPercentRaw,
         usd: entry.totalCost,
+        ...(entry.totalCostPartial || models.some((model: any) => model?.costPartial)
+          ? { costPartial: true }
+          : {}),
         usage: entry.totalTokens,
         requests: entry.totalRequests,
         // Bill money for the credits card sub-line (TRAE CN, 2026-12-13).
@@ -867,6 +881,7 @@ export function buildAllModels(fleetData: any) {
       requestsUnknown: false,
       cost: 0,
       hasCost: false,
+      costPartial: false,
       credits: 0,
       costCny: 0,
       nameWeight: 0,
@@ -887,6 +902,7 @@ export function buildAllModels(fleetData: any) {
       current.tokens[splitKey] += Math.max(0, Number(splits[splitKey]) || 0);
     }
     const cost = toFiniteNumber(model?.cost);
+    if (model?.costPartial) current.costPartial = true;
     if (cost != null) {
       current.cost += cost;
       current.hasCost = true;
@@ -930,6 +946,7 @@ export function buildAllModels(fleetData: any) {
       requests: model.requests,
       ...(model.requestsUnknown ? { requestsUnknown: true } : {}),
       cost: model.hasCost ? model.cost : null,
+      ...(model.costPartial ? { costPartial: true } : {}),
       credits: model.credits,
       costCny: model.costCny,
       tokens: { ...model.tokens },

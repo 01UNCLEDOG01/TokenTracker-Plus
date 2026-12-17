@@ -622,6 +622,7 @@
   "sessions.duration.hours": "{{hours}}時間 {{minutes}}分",
   "sessions.project.unknown": "無題のセッション",
   "sessions.model.unknown": "不明なモデル",
+  "usage.overview.unknown_model_history": "履歴利用量（モデル未確認）",
   "sessions.resume.copy_aria": "再開コマンドをコピー：{{command}}",
   "sessions.resume.copied": "再開コマンドをコピーしました",
   "sessions.resume.copy_failed": "コマンドをコピーできませんでした",

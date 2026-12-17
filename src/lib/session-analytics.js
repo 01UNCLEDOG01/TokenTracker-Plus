@@ -196,7 +196,7 @@ const {
 // usage, lists CodeArts sessions, and reads TRAE CN's per-request ledger.
 // v51 treats TRAE/TRAE CN as database-backed sources so every session is
 // retained across forced and warm rebuilds.
-const SIDECAR_VERSION = 52;
+const SIDECAR_VERSION = 53;
 const EDIT_TOOLS = new Set([
   "apply_patch",
   "edit",

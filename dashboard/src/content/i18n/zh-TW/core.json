@@ -715,6 +715,7 @@
   "sessions.duration.hours": "{{hours}} 時 {{minutes}} 分",
   "sessions.project.unknown": "未命名工作階段",
   "sessions.model.unknown": "未知模型",
+  "usage.overview.unknown_model_history": "歷史用量（模型未確認）",
   "sessions.resume.copy_aria": "複製恢復命令：{{command}}",
   "sessions.resume.copied": "已複製恢復命令",
   "sessions.resume.copy_failed": "無法複製命令",

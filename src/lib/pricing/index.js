@@ -329,12 +329,12 @@ function computeRowCost(row) {
     row.source === "codex" ||
     row.source === "acode" ||
     row.source === "astudio" ||
-    // Agent-JSONL adapters that explicitly fold reasoning into output_tokens
-    // (claudeShapedUsage / junie / tuanjie-cowork): reasoning is a subset,
-    // never a second output-rate line item.
+    // Verified raw agent-JSONL usage where reasoning is a subset of the raw
+    // output field (2026-12-17 autoclaw: 127/127 messages; cola: 3/3).
+    // junie has no verified raw sample on this machine, so it is intentionally
+    // not exempted here.
     row.source === "autoclaw" ||
     row.source === "cola" ||
-    row.source === "junie" ||
     row.source === "every-code" ||
     row.source === "omo" ||
     row.source === "cline" ||

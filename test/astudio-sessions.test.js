@@ -81,9 +81,12 @@ test("readAstudioSessions keeps only threads with token usage, last cumulative e
   assert.equal(row.usage_is_incomplete, true);
   assert.equal(row.model_calls, 0);
   assert.equal(row.model_calls_is_partial, true);
-  assert.equal(row.usage_buckets.length, 1);
-  assert.equal(row.usage_buckets[0].model, "unknown");
-  assert.equal(row.usage_buckets[0].request_count_known, false);
+  assert.equal(row.usage_buckets.length, 0, "no dated evidence exists for this fixture");
+  assert.equal(row.undated_usage.length, 1);
+  assert.equal(row.undated_usage[0].model, "unknown");
+  assert.equal(row.undated_usage[0].tokens.total_tokens, 230);
+  assert.equal(row.undated_usage[0].date_quality, "unknown");
+  assert.equal(row.undated_usage[0].request_count_known, false);
   assert.equal(row.turns, 2);
   assert.equal(row.project_key, "proj-1");
   assert.equal(row.project_ref, "D:\\AStudio Workspaces\\proj1");
