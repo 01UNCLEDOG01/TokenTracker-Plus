@@ -196,7 +196,55 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     evidenceRows.push({ edition, model, hits, volume });
   }
 
-  if ((!Array.isArray(buckets) || buckets.length === 0) && stateRows.length === 0) {
+  // AStudio undated history is a full per-device snapshot, not hourly rows:
+  // it carries no confirmed date and must never be mapped onto a fake hour.
+  // Presence of the key (including an empty array) is meaningful: it replaces
+  // the device's previous undated snapshot, clearing it after local correction.
+  const astudioUndatedProvided = Object.prototype.hasOwnProperty.call(body, "astudio_undated");
+  const rawAstudioUndated = astudioUndatedProvided ? body.astudio_undated : null;
+  if (astudioUndatedProvided && !Array.isArray(rawAstudioUndated)) {
+    return json({ error: "Invalid AStudio undated snapshot" }, 400);
+  }
+  const astudioUndatedInput = (rawAstudioUndated as Record<string, unknown>[] | null) ?? [];
+  if (astudioUndatedInput.length > 200) {
+    return json({ error: "Too many AStudio undated rows (max 200)" }, 400);
+  }
+  const astudioUndatedRows: Record<string, unknown>[] = [];
+  for (const r of astudioUndatedInput) {
+    const model = typeof r?.model === "string" ? r.model.trim() : "";
+    const dateQuality = typeof r?.date_quality === "string" ? r.date_quality.trim() : "unknown";
+    if (!model || model.length > 200 || !dateQuality || dateQuality.length > 64) {
+      return json({ error: "Invalid AStudio undated row" }, 400);
+    }
+    const tokenSplitUnknown = r?.token_split_unknown === true;
+    const nums: Record<string, number> = {};
+    let tokensOk = true;
+    for (const k of TOKEN_KEYS) {
+      const v = Number(r?.[k] ?? 0);
+      if (!Number.isSafeInteger(v) || v < 0) tokensOk = false;
+      else nums[k] = v;
+    }
+    if (!tokensOk || nums.total_tokens <= 0) {
+      return json({ error: "Invalid AStudio undated row" }, 400);
+    }
+    if (
+      !tokenSplitUnknown &&
+      nums.total_tokens !==
+        nums.input_tokens + nums.cached_input_tokens + nums.cache_creation_input_tokens + nums.output_tokens
+    ) {
+      return json({ error: "Invalid AStudio undated row" }, 400);
+    }
+    astudioUndatedRows.push({
+      model,
+      date_quality: dateQuality,
+      token_split_unknown: tokenSplitUnknown,
+      ...nums,
+      conversation_count_unknown: true,
+      cost_is_partial: true,
+    });
+  }
+
+  if ((!Array.isArray(buckets) || buckets.length === 0) && stateRows.length === 0 && !astudioUndatedProvided) {
     return json({ error: "No usage buckets provided" }, 400);
   }
   if (buckets.length > 500) {
@@ -259,6 +307,10 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     // Bill money rides the row to the hourly ledger (2026-12-13). Absent → 0.
     credits: b.credits == null ? 0 : Number(b.credits),
     cost_cny: b.cost_cny == null ? 0 : Number(b.cost_cny),
+    // These flags are persisted in tokentracker_usage_quality, not in the
+    // hourly table's numeric columns. They only trust explicit booleans.
+    conversation_count_unknown: b.conversation_count_unknown === true,
+    cost_is_partial: b.cost_is_partial === true,
   }));
 
   // Dedupe within the batch by (hour_start, source, model), keeping the row
@@ -307,12 +359,22 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       ))
     : Array.from(dedupedMap.values());
 
+  const rowQuality = rows.map((r) => ({
+    hour_start: r.hour_start,
+    source: r.source,
+    model: r.model,
+    conversation_count_unknown: r.conversation_count_unknown === true,
+    cost_is_partial: r.cost_is_partial === true,
+  }));
+
   try {
-    const result = await cloudRpc(client, "cloud_ingest_usage", {
+    const result = await cloudRpc(client, "cloud_ingest_usage_v2", {
       p_token_hash: tokenHash, p_rows: rows, p_states: stateRows,
       p_upload_id: typeof body.upload_id === "string" && /^[0-9a-f-]{36}$/i.test(body.upload_id)
         ? body.upload_id : null,
       p_evidence: evidenceRows,
+      p_row_quality: rowQuality,
+      p_astudio_undated: astudioUndatedProvided ? astudioUndatedRows : null,
     });
     if (!result.ok) return cloudFailure(result, corsHeaders);
     return json(result);

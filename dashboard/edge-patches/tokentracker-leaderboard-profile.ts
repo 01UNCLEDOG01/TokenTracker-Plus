@@ -540,7 +540,7 @@ function getModelPricing(model: string, source = "") {
   }
 
   if (source.toLowerCase() === "workbuddy-ai" && model.trim().toLowerCase() === "auto") return ZERO_PRICING;
-  if (source.toLowerCase() === "acode") {
+  if (source.toLowerCase() === "acode" || source.toLowerCase() === "astudio") {
     const normalized = normalizeIFlytekMaasModel(model);
     // Undisclosed routing must not inherit generic aliases or fuzzy prices.
     if (normalized === "auto" || normalized.endsWith("-auto")) return ZERO_PRICING;
@@ -826,7 +826,7 @@ function getRowPricing(row: { model?: string; source?: string; hour_start?: stri
     const reference = getModelPricing("qwen3.8-flash");
     if (reference && (reference.input || reference.output)) return reference;
   }
-  if ((row.source || "").toLowerCase() === "acode") return pricing;
+  if (["acode", "astudio"].includes((row.source || "").toLowerCase())) return pricing;
   // Trae CN underscore-spells the deepseek ids (deepseek_v4_pro); fold the
   // separator before the family check so those rows reach the time-of-use
   // discount, mirroring isDeepSeekTimePricedModel in src/lib/pricing/index.js.
@@ -1026,7 +1026,7 @@ function computeRowCost(row: UsageRow): number {
       : rawModel;
   const p = getRowPricing({ ...row, model: modelForPricing });
   const reasoningIncludedInOutput =
-    row.source === "codex" || row.source === "acode" || row.source === "every-code" ||
+    row.source === "codex" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
     row.source === "cline" || row.source === "omo" || row.source === "muse";
   const reasoningCost = reasoningIncludedInOutput
     ? 0

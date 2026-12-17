@@ -243,6 +243,11 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // W8-B: track updated_at, archive_revision, and devices.created_at in
     // accounting epoch triggers while keeping zero-row/no-op suppression intact.
     {id:"51-leaderboard-w8-parity-and-triggers",sql:read("migrations/20261215000000_leaderboard-w8-parity-and-triggers.sql")},
+    // TT-TRUST-V1 P0-B: carry AStudio dated rows through the existing queue /
+    // ingest path, preserve unknown-request / partial-cost flags in a sparse
+    // quality table, store undated AStudio history separately (all-time only),
+    // and expose canonical quality metadata to the account edges.
+    {id:"52-astudio-cloud-sync",sql:read("migrations/20261218120000_astudio-cloud-sync.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

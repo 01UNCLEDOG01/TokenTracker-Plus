@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const ESTIMATE_REPORTING_SOURCES = new Set(["cursor", "antigravity"]);
 
-const QUEUE_SKIP_KINDS = new Set(["account_session_state", "account_sync_watermark"]);
+const QUEUE_SKIP_KINDS = new Set(["account_session_state", "account_sync_watermark", "astudio_undated"]);
 
 const LEADERBOARD_PROVIDER_COLUMNS = [
   ["gpt_tokens", (source) => source === "codex" || source === "every-code"],

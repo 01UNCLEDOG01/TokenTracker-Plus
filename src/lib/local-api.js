@@ -26,6 +26,7 @@ const { createCloudDeviceTokenStore } = require("./cloud-device-token");
 const { parseBearerToken } = require("./bearer-token");
 const { t3QuotaSourceConfig, isT3QuotaAuthorized, buildT3QuotaResponse } = require("./t3-quota-source");
 const { writeJsonAtomicSync } = require("./atomic-json");
+const { astudioUsageRowsFromSessions } = require("./astudio-derived-rows");
 const { inspectLock } = require("./fs");
 const { captureBadgeEarnedValues } = require("./badge-earned-values");
 const { fetchProviderServiceStatus } = require("./provider-status");
@@ -227,98 +228,11 @@ async function readSessionSidecarRows(sidecarPath) {
 // (raw input minus cache reads) and unknown request counts. Never claim a
 // session's current model for its whole historical usage.
 async function astudioSidecarUsageRows(sidecarPath) {
-  const rows = [];
-  const seen = new Set();
+  const sessions = [];
   await streamSessionSidecarLines(sidecarPath, (session) => {
-    if (String(session?.source || "") !== "astudio") return;
-    // A sidecar rebuild can leave an older AStudio row alongside the fresh
-    // one. Deduplicate by the session identity when it exists; never invent a
-    // key from token counts, which would drop genuinely separate sessions.
-    const identity = session?.session_hash || session?.id;
-    if (identity) {
-      if (seen.has(identity)) return;
-      seen.add(identity);
-    }
-    const emit = ({ model, timestampMs, tokens, requestCount, requestCountKnown, costUsd, costPartial }) => {
-      if (!Number.isFinite(timestampMs)) return;
-      const hour = new Date(timestampMs);
-      hour.setUTCMinutes(0, 0, 0);
-      const input = Number(tokens.input_tokens) || 0;
-      const cached = Number(tokens.cached_input_tokens) || 0;
-      const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
-      const output = Number(tokens.output_tokens) || 0;
-      const reasoning = Number(tokens.reasoning_output_tokens) || 0;
-      const total = input + cached + cacheCreate + output;
-      if (!(total > 0)) return;
-      rows.push({
-        source: "astudio",
-        model: String(model || "unknown"),
-        hour_start: hour.toISOString(),
-        total_tokens: total,
-        cost_usd: Number(costUsd) || 0,
-        input_tokens: input,
-        cached_input_tokens: cached,
-        cache_creation_input_tokens: cacheCreate,
-        output_tokens: output,
-        reasoning_output_tokens: reasoning,
-        conversation_count: requestCountKnown ? Math.max(0, Number(requestCount) || 0) : 0,
-        ...(requestCountKnown ? {} : { conversation_count_unknown: true }),
-        ...(costPartial ? { cost_is_partial: true } : {}),
-      });
-    };
-    if (Array.isArray(session?.usage_buckets)) {
-      for (const bucket of session.usage_buckets) {
-        const ts = Date.parse(bucket?.timestamp || "");
-        emit({
-          model: bucket?.model || "unknown",
-          timestampMs: ts,
-          tokens: bucket || {},
-          requestCount: bucket?.request_count,
-          requestCountKnown: bucket?.request_count_known === true,
-          costUsd: bucket?.cost_usd,
-          costPartial:
-            session?.cost_is_partial === true ||
-            bucket?.cost_is_partial === true ||
-            String(bucket?.model || "unknown") === "unknown",
-        });
-      }
-      // Undated history is not a date-range row. Emit it with no hour_start
-      // and an explicit marker; only the all-time total paths opt into it.
-      for (const entry of Array.isArray(session?.undated_usage) ? session.undated_usage : []) {
-        const tokens = entry?.tokens && typeof entry.tokens === "object" ? entry.tokens : {};
-        const input = Number(tokens.input_tokens) || 0;
-        const cached = Number(tokens.cached_input_tokens) || 0;
-        const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
-        const output = Number(tokens.output_tokens) || 0;
-        const reasoning = Number(tokens.reasoning_output_tokens) || 0;
-        const total = input + cached + cacheCreate + output;
-        if (!(total > 0)) continue;
-        rows.push({
-          source: "astudio",
-          model: String(entry?.model || "unknown"),
-          hour_start: null,
-          date_unknown: true,
-          date_quality: entry?.date_quality || "unknown",
-          total_tokens: total,
-          cost_usd: 0,
-          input_tokens: input,
-          cached_input_tokens: cached,
-          cache_creation_input_tokens: cacheCreate,
-          output_tokens: output,
-          reasoning_output_tokens: reasoning,
-          conversation_count: 0,
-          conversation_count_unknown: true,
-          cost_is_partial: true,
-        });
-      }
-      return;
-    }
-    // Legacy fallback (pre-bucket sidecar rows) has no dated evidence and no
-    // model evidence. Ended/started timestamps are lifecycle metadata, not
-    // usage dates, so do not emit a fabricated daily row. The row stays in the
-    // sidecar/session ledger for a future rebuild; date-range views omit it.
+    if (String(session?.source || "") === "astudio") sessions.push(session);
   });
-  return rows;
+  return astudioUsageRowsFromSessions(sessions);
 }
 
 
@@ -1380,12 +1294,18 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
     const raccoonRows = includeJoycode && !hasQueuedRaccoon ? raccoonOfficeUsageRows() : [];
     // AStudio's conversation sessions live in the sidecar, not the queue —
     // derived at read time so its card shares the same aggregation path.
+    // Once cloud sync persists canonical AStudio queue rows, prefer the fresh
+    // sidecar-derived rows locally (filtering the queued mirror) so local
+    // totals never double-count and never lag behind newly settled buckets.
     const astudioRows = await astudioSidecarUsageRows(
       path.join(path.dirname(queuePath), "session.queue.jsonl"),
     );
-    const mergedRows = estimatedRows.length || intlCreditRows.length || joycodeRows.length || raccoonRows.length || astudioRows.length
-      ? dedupedRows.concat(estimatedRows, intlCreditRows, joycodeRows, raccoonRows, astudioRows)
+    const localBaseRows = astudioRows.length
+      ? dedupedRows.filter((row) => String(row?.source || "").toLowerCase() !== "astudio")
       : dedupedRows;
+    const mergedRows = estimatedRows.length || intlCreditRows.length || joycodeRows.length || raccoonRows.length || astudioRows.length
+      ? localBaseRows.concat(estimatedRows, intlCreditRows, joycodeRows, raccoonRows, astudioRows)
+      : localBaseRows;
     return {
       scope,
       allRows: mergedRows,

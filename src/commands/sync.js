@@ -286,6 +286,7 @@ const {
 const { compactPendingQueue, iterateQueueLines, sessionSnapshotMs, UPLOAD_INFLIGHT_FILE } = require("../lib/upload-queue");
 const { readTraeEvidencePools, evidenceRowsForUpload } = require("../lib/trae-fold-evidence");
 const { persistQoderEstimateRows } = require("../lib/qoder-estimate-upload");
+const { persistAstudioCloudRows } = require("../lib/astudio-cloud-sync");
 const { persistVyceaiUsageRows } = require("../lib/vyceai-usage");
 const AUTO_UPLOAD_CONFIG = {
   intervalMs: 15 * 60_000,
@@ -4254,6 +4255,22 @@ async function cmdSync(argv, context = {}) {
         }
       } catch (vyceaiError) {
         console.error(`[vyceai] usage persistence failed (non-fatal): ${vyceaiError?.message || vyceaiError}`);
+      }
+      // Land canonical AStudio dated/undated usage into the queue before the
+      // upload. AStudio lives in its own SQLite/session sidecar rather than
+      // queue.jsonl; without this bridge the local card showed data while the
+      // cloud account aggregate never received a single AStudio row.
+      try {
+        const persistedAstudio = await persistAstudioCloudRows({
+          queuePath,
+          statePath: path.join(trackerDir, "astudio-cloud-sync-state.json"),
+          home: os.homedir(),
+        });
+        if (persistedAstudio.appended > 0) {
+          console.log(`[astudio] queued ${persistedAstudio.appended} cloud rows (dated ${persistedAstudio.appendedDated}, removed ${persistedAstudio.removedDated}, undated snapshots ${persistedAstudio.appendedUndated})`);
+        }
+      } catch (astudioError) {
+        console.error(`[astudio] cloud persistence failed (non-fatal): ${astudioError?.message || astudioError}`);
       }
       await compactPendingQueue({ queuePath, offset: Number(state.offset || 0) });
       uploadAttempted = true;

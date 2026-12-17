@@ -77,7 +77,7 @@ test('ingest preserves within-batch MAX and reports the authoritative cooldown w
   await environment(t,{database:{from(table){
     assert.equal(table,'tokentracker_device_tokens');const query={select(){return query},eq(){return query},is(){return query},
       async maybeSingle(){return {data:{user_id:userId,device_id:deviceId},error:null};}};return query;
-  },rpc:async(name,args)=>{assert.equal(name,'cloud_ingest_usage');captured=args;
+  },rpc:async(name,args)=>{assert.equal(name,'cloud_ingest_usage_v2');captured=args;
     return {data:{ok:false,code:'cloud_sync_throttled',status:429,retry_after_seconds:86400,next_allowed_at:'2026-10-05T00:00:00Z'},error:null};
   }}});
   const handler=await load('tokentracker-ingest');const uploadId=randomUUID();
