@@ -599,6 +599,21 @@ function commitFrozenAtomic(temp, outArg) {
   }
 }
 
+/** Verifies that a merged frozen file still matches the canonical generator. */
+function verifyMergedInit(generatedSql, mergedSql) {
+  const { compareInitMigration } = require("../check-edge-generated.cjs");
+  const delta = compareInitMigration(
+    Buffer.from(generatedSql, "utf8"),
+    Buffer.from(mergedSql, "utf8"),
+    { HISTORICAL_HOSTED_CRLF_CHECKSUMS },
+    { ignoreEol: true },
+  );
+  if (delta.diffs.length) {
+    throw new Error(`[FROZEN_INIT_DRIFT] merged init mismatch: ${delta.diffs.join("; ")}; frozen init was not written`);
+  }
+  return delta;
+}
+
 function writeGeneratedInit(outArg, sql) {
   if (path.resolve(outArg) !== DEFAULT_OUT) {
     fs.writeFileSync(outArg, sql, "utf8");
@@ -635,8 +650,18 @@ function writeGeneratedInit(outArg, sql) {
       return { action: "skip", kind: decision.kind };
     }
     const merged = mergeNewStepsIntoFrozen(committed, sql, decision.additions);
-    const mode = fs.fstatSync(fd).mode & 0o777;
+    verifyMergedInit(sql, merged); // fail closed before any staging or write
+    const openedStat = fs.fstatSync(fd);
+    const mode = openedStat.mode & 0o777;
     const temp = stageFrozenAtomic(outArg, merged, mode);
+    // Only one governed generator may write this path. Detect a replacement
+    // between opening and commit; descriptor identity/size/mtime must match.
+    const currentStat = fs.statSync(outArg);
+    if (currentStat.ino !== openedStat.ino || currentStat.size !== openedStat.size
+      || currentStat.mtimeMs !== openedStat.mtimeMs) {
+      try { fs.unlinkSync(temp); } catch (_ignored) { /* temp may not exist */ }
+      throw new Error("[FROZEN_INIT_DRIFT] frozen init changed concurrently; not written");
+    }
     // Windows cannot rename over a file that is still open via its descriptor.
     fs.closeSync(fd);
     fd = null;
@@ -677,5 +702,6 @@ module.exports = {
   splitInitMigration,
   classifyFrozenInitDelta,
   mergeNewStepsIntoFrozen,
+  verifyMergedInit,
   writeGeneratedInit,
 };

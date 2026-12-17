@@ -407,3 +407,71 @@ test("E4-B W09: a missing frozen init is generated fresh and supports clean inst
   )).rows;
   assert.equal(upgraded[0].checksum, historical);
 });
+
+test("E4-B W27: appended step preserves existing gaps and merged tree is verified pre-write", (t) => {
+  const dir = makeFixture(t);
+  const before = generated(dir, INIT_NAME).toString("utf8");
+  const manifestPath = path.join(dir, "scripts", "self-host", "manifest.cjs");
+  const marker = "  ];\n}\nmodule.exports={root,read,functionSql,privateFunctions,steps};";
+  const text = fs.readFileSync(manifestPath, "utf8");
+  fs.writeFileSync(manifestPath, text.replace(marker,
+    '    {id:"99-e4b-w27-probe",sql:"SELECT 1 AS e4b_w27_probe;"},\n' + marker), "utf8");
+  buildMigrationsCli(dir);
+
+  const after = generated(dir, INIT_NAME).toString("utf8");
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const beforeParts = mod.splitInitMigration(before);
+  const afterParts = mod.splitInitMigration(after);
+  const afterIndex = new Map(afterParts.blocks.map((block, index) => [block.id, index]));
+  for (let index = 0; index < beforeParts.blocks.length - 1; index += 1) {
+    const left = beforeParts.blocks[index].id;
+    const right = beforeParts.blocks[index + 1].id;
+    const afterLeft = afterIndex.get(left);
+    if (afterLeft !== undefined && afterIndex.get(right) === afterLeft + 1) {
+      assert.equal(
+        afterParts.gapAfter[afterLeft],
+        beforeParts.gapAfter[index],
+        `gap between ${left} and ${right} changed`,
+      );
+    }
+  }
+
+  const canonical = mod.buildSupabaseMigrationSql();
+  assert.equal(mod.verifyMergedInit(canonical, after).diffs.length, 0);
+  const frozen40 = afterParts.blocks.find((block) => block.id === "40-trae-coverage-cursor-decouple");
+  const tampered = after.replace(frozen40.text, frozen40.text.replace(/[a-f0-9]{64}/, "f".repeat(64)));
+  assert.throws(() => mod.verifyMergedInit(canonical, tampered), /merged init mismatch/);
+});
+
+test("E4-B W27: a temp-file write failure leaves the original and cleans up", (t) => {
+  const dir = makeFixture(t);
+  const manifestPath = path.join(dir, "scripts", "self-host", "manifest.cjs");
+  const marker = "  ];\n}\nmodule.exports={root,read,functionSql,privateFunctions,steps};";
+  const text = fs.readFileSync(manifestPath, "utf8");
+  fs.writeFileSync(manifestPath, text.replace(marker,
+    '    {id:"99-e4b-w27-temp-probe",sql:"SELECT 1 AS e4b_w27_temp_probe;"},\n' + marker), "utf8");
+
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const initPath = path.join(dir, "supabase", "migrations", INIT_NAME);
+  const before = fs.readFileSync(initPath);
+  const nodeFs = require("node:fs");
+  const originalWrite = nodeFs.writeFileSync;
+  nodeFs.writeFileSync = (target, ...args) => {
+    if (String(target).includes(".e4b-")) {
+      throw Object.assign(new Error("simulated temp write failure"), { code: "EIO" });
+    }
+    return originalWrite(target, ...args);
+  };
+  try {
+    assert.throws(
+      () => mod.writeGeneratedInit(initPath, mod.buildSupabaseMigrationSql()),
+      /simulated temp write failure/,
+    );
+  } finally {
+    nodeFs.writeFileSync = originalWrite;
+  }
+  assert.ok(fs.readFileSync(initPath).equals(before), "original frozen init was changed");
+  const leftovers = fs.readdirSync(path.join(dir, "supabase", "migrations"))
+    .filter((name) => name.includes(".e4b-"));
+  assert.deepEqual(leftovers, []);
+});
