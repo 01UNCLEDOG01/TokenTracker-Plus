@@ -18,14 +18,14 @@
 
 ### 2.1 主线集成与冲突解决
 
-- 集成候选：在 PR #35 分支 `feat/tt-oai-v1-integration` 合入最新 `origin/main`（`6863a5729e39725cf3f55a4d59b6e459780f2dd9`，含 PR #24 E3-D、PR #27 TT-QUWORK-V1、PR #37 及 E4 系列），集成提交 `eadfaf0cfc64f563331d4c52c29d014ae1f51d91`。完整继承最新主线新增的 `AGENTS.md` 治理规则与 `test/quwork-w05-cloud-cross-device.test.js`。
+- 集成候选：在 PR #35 分支 `feat/tt-oai-v1-integration` 依次合入最新 `origin/main`（`6863a5729e39725cf3f55a4d59b6e459780f2dd9`、随后 `d38bcef40c745e49550ad8e6227d48884802b2d6`，含 PR #24 E3-D、PR #27 TT-QUWORK-V1、PR #37、PR #44 及 E4 系列），构建与隔离验收所用源码 SHA 为 `adcd7d41f4f2d0dce2ccdfd62331f9cb71bb587b`。完整继承最新主线治理规则、`test/quwork-w05-cloud-cross-device.test.js` 与 `test/vite-pet-api.test.js`。
 - `dashboard/src/content/copy.csv` 唯一内容冲突：按加性方式同时保留官方账户全部键与 QuWork 新增 `usage.overview.quwork_notice_title` / `usage.overview.quwork_notice_body`，未覆盖任一侧。
 - `src/commands/serve.js` 自动合并：构建、包验证、Dashboard 渲染及隔离安装验收均验证官方账户挂载与主线 QuWork 行为同时生效。
 - 工具真值保持 60 款；`validate:about`、`validate:readme`、`validate:docs`、`validate:fast` 全部通过。
 
 ### 2.2 本地定向回归与文档/安全门禁（系统 Node v24.19.0）
 
-- 三专项联合定向测试（官方账户 11 个测试文件、QuWork 3 个测试文件、E3-D 行为等价、DSH 解析）：**14 个文件，tests 145 / pass 145 / fail 0 / skipped 0**（含主线新增 `test/quwork-w05-cloud-cross-device.test.js`）。
+- 三专项联合定向测试（官方账户 11 个测试文件、QuWork 3 个测试文件、E3-D 行为等价、DSH 解析、Vite API 初始化）：**15 个文件，tests 147 / pass 147 / fail 0 / skipped 0**（含主线新增 `test/quwork-w05-cloud-cross-device.test.js` 与 `test/vite-pet-api.test.js`）。
 - 文档与版本门禁：
   - `validate:copy`：`Copy registry ok: 2474 entries, 1950 keys used`（exit 0）；
   - `validate:versions`：`All managed versions match v1.60.0`；
@@ -36,13 +36,13 @@
 - Windows .NET（`dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj --configuration Release`）：**共 156，通过 155，跳过 1（SymlinkDoesNotOverwriteItsTarget，平台守卫），失败 0**。
 - 本机完整回归记录（受本机高负载与 Windows `fs.symlinkSync` EBADF 限制，不作为功能红）：`npm run test:all` tests 5655 / pass 5588 / fail 5（均为 symlink EBADF 或本机 15–240 秒硬超时，无产品断言失败）/ skipped 51 / cancelled 11；受影响超时文件单进程系统 Node 复跑 tests 54 / pass 49 / fail 0 / skipped 5；Dashboard 全量 Tests 1572 / pass 1570，2 例仅因本机 5 秒/30 秒超时，单文件复跑通过（PerksPage 例 6034ms，需临时 `--testTimeout=30000`）。最终以 GitHub Ubuntu/Windows CI 结果为准。
 
-### 2.3 联合候选安装包构建与隔离验收（构建自 `eadfaf0cf`）
+### 2.3 联合候选安装包构建与隔离验收（构建自 `adcd7d41f`）
 
-- 构建链：Dashboard PET 生产构建 → `bundle-node.ps1`（内嵌 Node v22.22.2 + 生产依赖）→ `dotnet publish -c Release -r win-x64 --self-contained true` → 暂存 `EmbeddedServer` → `verify-windows-package.cjs`（`sourceSha=eadfaf0cfc64f563331d4c52c29d014ae1f51d91`、`version=1.60.0`、`matchedInputs=817`、`packageFiles=1442`）→ 便携 zip → Inno Setup 6。
-- `TokenTracker-plus-Setup-v1.60.0.exe`：90,026,753 字节，SHA-256 `52abe380e139d95b099367e59190c7ec7a3766729f0de61d2c2f6d6150518b64`。
-- `TokenTracker-win-x64-v1.60.0.zip`：124,850,952 字节，SHA-256 `738730018d39f9602d72d1dc03da7937b14345477560bd966236d049497f3f6e`。
-- 隔离安装验收 `run-01`（`ACCEPTANCE_OK`，基线为已验收 v1.59.0 安装包 SHA-256 `1795005d…fa798`；合成 fixture；现役生产 exe 哈希前后未变）：
-  1. 隔离目录安装 v1.59.0（ProductVersion `1.59.0+080d2bb44…`），再原位升级 v1.60.0（`1.60.0+eadfaf0cf…`）。
+- 构建链：Dashboard PET 生产构建 → `bundle-node.ps1`（内嵌 Node v22.22.2 + 生产依赖）→ `dotnet publish -c Release -r win-x64 --self-contained true` → 暂存 `EmbeddedServer` → `verify-windows-package.cjs`（`sourceSha=adcd7d41f4f2d0dce2ccdfd62331f9cb71bb587b`、`version=1.60.0`、`matchedInputs=817`、`packageFiles=1442`）→ 便携 zip → Inno Setup 6。
+- `TokenTracker-plus-Setup-v1.60.0.exe`：90,025,060 字节，SHA-256 `3f2ce0672aafeb9b224f169034b692ab7093482b36ffd1681cb55bf41fd1646e`。
+- `TokenTracker-win-x64-v1.60.0.zip`：124,850,956 字节，SHA-256 `3a434f5d6b5a264a5005de904f8819bc5c58d24b740ca39cc3d076ae7b0ee0a3`。
+- 隔离安装验收 `run-03`（`ACCEPTANCE_OK`，基线为已验收 v1.59.0 安装包 SHA-256 `1795005d…fa798`；合成 fixture；现役生产 exe 哈希前后未变）：
+  1. 隔离目录安装 v1.59.0（ProductVersion `1.59.0+080d2bb44…`），再原位升级 v1.60.0（`1.60.0+adcd7d41f…`）。
   2. 升级前后 3 行合成 fixture 的 summary SHA-256 均为 `baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4`（总 Token 7500、billable 6600、USD 0.036025）；`queue.jsonl` 与旧官方快照哈希不变。
   3. 非法目标目录升级注入失败：安装器 exit 4，既有 v1.60.0 exe 哈希与版本不变。
   4. 真实 Windows 个人 ChatGPT Plus 官方账户全链：W05-R1 旧账本迁移成功（安装身份锚生成、默认停用、旧解绑保留）；启用后迁移完成、读取 plan=`plus` / account=`chatgpt` / data_state=`complete`、32 个日桶；两次手动同步均 `duplicate`（4.9s / 6.4s）；30 分钟自动配置及重启后自动同步触发（19.4s，last_reason=`auto`）；停用重启不丢快照；解绑后 `has_current=false`，重新绑定恢复 `has_current=true`；删除 head 后从快照恢复成功；官方同步前后主账本 summary 完全一致、`queue.jsonl` 未变、官方目录无 `queue` 文件。
