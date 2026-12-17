@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./dashboard/public/app-icon.png" width="96" height="96" alt="TokenTracker Plus Logo" />
   <h1>TokenTracker Plus (TT-plus)</h1>
-  <p><strong>59개 AI 코딩 도구와 IDE에서 실제 토큰 비용, 세션 구조, 실시간 생성 속도를 추적</strong></p>
+  <p><strong>60개 AI 코딩 도구와 IDE에서 실제 토큰 비용, 세션 구조, 실시간 생성 속도를 추적</strong></p>
   <p>
     <a href="./README.md">简体中文</a> · <a href="./README.zh-TW.md">繁體中文</a> · <a href="./README.en.md">English</a> · <a href="./README.ja.md">日本語</a> · <b>한국어</b> · <a href="./README.pt-BR.md">Português (BR)</a>
   </p>
@@ -13,7 +13,7 @@
 
 ## ✨ 주요 기능
 
-- 🔌 **59개 도구 자동 연결(설정 불필요)** —— Claude Code / Codex / Cursor / Qoder / Kimi 등 59개 AI 코딩 도구의 로컬 로그를 자동 감지. 로그인·API 키·클라우드 불필요. 로컬 Codex CLI 로그인이 있는 Windows에서는 네이티브 로그를 남기지 않는 '웹에서 시작해 로컬 PC에서 실행하는' Codex Work 작업도 보완합니다.
+- 🔌 **60개 도구 자동 연결(설정 불필요)** —— Claude Code / Codex / Cursor / Qoder / Kimi 등 60개 AI 코딩 도구의 로컬 로그를 자동 감지. 로그인·API 키·클라우드 불필요. 로컬 Codex CLI 로그인이 있는 Windows에서는 네이티브 로그를 남기지 않는 '웹에서 시작해 로컬 PC에서 실행하는' Codex Work 작업도 보완합니다.
 - 💰 **무료 모델도 정가로 계상** —— 업스트림의 `-free` → 0원 규칙을 거부하고, 무료 라우트도 공식 정가로 평가. 공짜로 쓴 가치를 한눈에 확인. Cursor Grok Bot은 Cursor 사용 이벤트가 반환한 공식 청구 금액을 우선하며, CSV와 이벤트가 정확히 같은 토큰량일 때만 한쪽을 선택하고 중복 합산하지 않습니다.
 - ⚡ **밀리초 단위 tok/s 스트림** —— 청크별 지속 시간과 추론 토큰을 분리해 세션 단위 생성 속도를 정확히 측정.
 - 🌲 **세션 계층 분석** —— 메인 세션 / 서브에이전트 / 도구 호출 단위로 비용이 큰 작업을 추적. Antigravity는 네이티브 실행 중/완료 상태를 표시하고, Kiro CLI는 T3 Code의 검증된 제목과 위임 관계를 사용합니다.
@@ -38,7 +38,7 @@
 | 기능 | ⚡ **TokenTracker Plus (본 포크)** | 📦 **원본 TokenTracker (업스트림)** | 🪟 **Token Monitor (TM)** |
 |:---|:---:|:---:|:---:|
 | **포지션과 아키텍처** | **매크로 전체 장부 + 심층 토폴로지 + 실시간 속도** | 범용 대시보드(공식 클라우드 호스팅 포함) | 미니멀 데스크톱 상시 표시 |
-| **지원 AI 도구 수** | **59종**(국내외 주요 도구와 로컬 버전 포괄) | 47종 | ~15종(주요 모델 API와 일반 CLI 중심) |
+| **지원 AI 도구 수** | **60종**(국내외 주요 도구와 로컬 버전 포괄) | 47종 | ~15종(주요 모델 API와 일반 CLI 중심) |
 | **쿼터 추적** | **✅ 37개 소스**(실시간 한도 창과 리셋 카운트다운) | 10개 프로바이더 | ⚠️ 기본 잔액 표시 |
 | **주요 조작 방식** | **Windows 트레이 + macOS 메뉴 막대 + Web 대시보드 + 위젯(Windows) + CLI** | macOS 메뉴 막대 + Web 대시보드 + 위젯 + CLI | 데스크톱 상시 표시 |
 | **데이터와 프라이버시** | **100% 로컬 우선**(강제 업로드 없음, 다중 소스 WAL 대응) | 로컬 SQLite + 공식 클라우드 동기화(선택) | 로컬 SQLite WAL(매크로 이력 리포트 없음) |
@@ -82,6 +82,7 @@
 | **ZCode** | 세션 계층 하위 분해와 밀리초 tok/s 포착; 자체 채널은 output만 기록하고 게이트웨이 대사로 입력과 캐시를 보완 |
 | **Qoder** | 국제판과 중국판의 모델 세분화와 크레딧 대사 |
 | **DeepSeek Harness** | 다중 프레임 zstd 해제와 실시간 tok/s 스트림 계산 |
+| **QuWork** | 독립 데스크톱 수집기(`source=quwork`): DSH 세션 파서 코어를 재사용해 `~/.qurwork-desktop-dsh/.dsh/sessions`를 읽기 전용으로 스캔. `QUWORK_DSH_HOME` / `TOKENTRACKER_QUWORK_HOME` 재정의 지원. 크레딧과 실제 과금은 미공개로 알 수 없음 유지 |
 | **TRAE CN**(字节跳动) | 요청 단위 해석 통합 아키텍처와 세션 드릴다운; 캐시 적중은 추정치(클라이언트는 2026-09 이후 캐시 필드를 기록하지 않음). 정식판 세션은 토큰을 계속 보고함; Beta 세션은 공식 청구서에 토큰이 기록되지 않고 크레딧 과금만 제공(크레딧과 ¥ 금액 표시, 비용 합산에는 미포함) |
 | **TRAE**(국제판) | 요청 단위 해석으로 정확한 캐시 판독; 다중 설치 복사본을 요청 id로 중복 제거 |
 
@@ -112,11 +113,11 @@ git clone https://github.com/01UNCLEDOG01/TokenTracker-Plus.git
 cd TokenTracker-Plus
 npm install
 node bin/tracker.js   # 첫 실행: 훅 자동 설치 + 동기화 + Dashboard 열기
-node bin/tracker.js status   # 59개 도구 연결 상태
+node bin/tracker.js status   # 60개 도구 연결 상태
 node bin/tracker.js doctor   # 진단
 ```
 
-로컬 Dashboard는 Windows / macOS 데스크톱판이 기본 `http://localhost:17680`, CLI `serve`는 기본 `7680`입니다. 지원 도구 전체 목록은 [중국어 README](./README.md#-支持的-ai-工具列表59-款)를 참고하세요(CLI / VS Code 확장 / IDE 총 59종).
+로컬 Dashboard는 Windows / macOS 데스크톱판이 기본 `http://localhost:17680`, CLI `serve`는 기본 `7680`입니다. 지원 도구 전체 목록은 [중국어 README](./README.md#-支持的-ai-工具列表60-款)를 참고하세요(CLI / VS Code 확장 / IDE 총 60종).
 
 ## 💰 과금과 히트맵
 

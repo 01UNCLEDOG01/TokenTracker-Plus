@@ -17,6 +17,8 @@
   "limits.status.client_not_running": "{app} 未執行——開啟並登入後可讀取配額。",
   "usage.overview.kiro_notice_title": "CLI Token 估算",
   "usage.overview.kiro_notice_body": "Kiro CLI 未提供 Token 計數時，按新增使用者訊息、工具輸出和助手文字約 4 字元/Token 估算。不包含重複傳送的歷史、系統上下文和快取用量。美元金額按模型費率估算，不代表 Kiro 積分帳單。",
+  "usage.overview.quwork_notice_title": "QuWork 實際扣費未公開",
+  "usage.overview.quwork_notice_body": "QuWork Token 數來自其本機會話日誌實測。美元金額是按模型費率計算的 API 參考估算，不代表 QuWork 點數扣費；真實點數餘額與點數消耗保持未知（未驗證到官方用量介面或匯出能力）。",
   "provider.display.workbuddy_ai": "WorkBuddy AI",
   "header.auth.sign_in_aria": "登入",
   "login.back_home": "返回首頁",

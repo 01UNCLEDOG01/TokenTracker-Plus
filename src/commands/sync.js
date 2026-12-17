@@ -255,6 +255,8 @@ const {
   resolveDroidModel,
   resolveDshSessionFiles,
   parseDshIncremental,
+  resolveQuWorkSessionFiles,
+  parseQuWorkIncremental,
   resolveCommandCodeSessionFiles,
   parseCommandCodeIncremental,
   parseTraeCnApiIncremental,
@@ -1958,6 +1960,44 @@ async function cmdSync(argv, context = {}) {
           }
         } catch (err) {
           warnProviderParseFailure("DeepSeek Harness", err, opts);
+        }
+      }
+    }
+
+    // ── QuWork — independent desktop client (`source=quwork`) ──
+    // QuWork ships an embedded DSH runtime and persists the same session log
+    // format under its own product-owned root, so it reuses the DSH parser core
+    // while keeping a separate source, cursor ledger, and namespace.
+    let quworkResult = { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0, deferredMigrations: 0 };
+    if (sourceAllowed("quwork")) {
+      const quworkSessionFiles = await resolveQuWorkSessionFiles(process.env);
+      if (quworkSessionFiles.length > 0) {
+        if (progress?.enabled) {
+          progress.start(
+            `Parsing QuWork ${renderBar(0)} 0/${formatNumber(
+              quworkSessionFiles.length,
+            )} sessions | buckets 0`,
+          );
+        }
+        try {
+          quworkResult = await parseQuWorkIncremental({
+            sessionFiles: quworkSessionFiles,
+            cursors,
+            queuePath,
+            projectQueuePath,
+            onProgress: makeProviderProgress("QuWork"),
+          });
+          if (quworkResult.deferredMigrations > 0) {
+            warnProviderParseFailure(
+              "QuWork",
+              new Error(
+                `${quworkResult.deferredMigrations} artifact migration(s) deferred; inspect cursors.quwork.deferredMigrations and retry after the replacement is complete`,
+              ),
+              opts,
+            );
+          }
+        } catch (err) {
+          warnProviderParseFailure("QuWork", err, opts);
         }
       }
     }
@@ -3940,6 +3980,7 @@ async function cmdSync(argv, context = {}) {
       zedResult.recordsProcessed +
       gooseResult.recordsProcessed +
       dshResult.recordsProcessed +
+      quworkResult.recordsProcessed +
       commandCodeResult.recordsProcessed +
       droidResult.recordsProcessed;
     const totalBuckets =
@@ -3999,6 +4040,7 @@ async function cmdSync(argv, context = {}) {
       zedResult.bucketsQueued +
       gooseResult.bucketsQueued +
       dshResult.bucketsQueued +
+      quworkResult.bucketsQueued +
       commandCodeResult.bucketsQueued +
       droidResult.bucketsQueued +
       (gatewayRepairResult.bucketsQueued || 0);
@@ -4098,11 +4140,49 @@ async function cmdSync(argv, context = {}) {
     let uploadResult = { inserted: 0, skipped: 0 };
     let uploadAttempted = false;
     let autoUploadDecision = null;
+    let uploadFailureRecorded = false;
+    const uploadEligible = canUpload() && (opts.auto || opts.publishAccount) && runtime.deviceToken && runtime.baseUrl &&
+      (!isBackgroundLightweightSync || opts.publishAccount);
+    const failQueueStat = async (error) => {
+      // A queue stat fault is a real local upload failure: record backoff in the
+      // existing throttle state and, for auto sync, schedule one bounded retry.
+      // pendingBytes is unknown here, so never use 0 to drive a success/reset
+      // decision; the error still propagates to the caller.
+      if (uploadEligible && canUpload() && !uploadFailureRecorded) {
+        uploadThrottleState = recordUploadFailure({
+          nowMs: Date.now(),
+          state: uploadThrottleState,
+          error,
+          attemptId: process.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID,
+        });
+        uploadFailureRecorded = true;
+        await writeJson(uploadThrottlePath, uploadThrottleState);
+      }
+      if (uploadEligible && canUpload() && opts.auto && !opts.publishAccount) {
+        const retryAtMs = Number(uploadThrottleState?.nextAllowedAtMs || 0);
+        if (retryAtMs > Date.now()) {
+          await scheduleAutoRetry({
+            trackerDir,
+            retryAtMs,
+            reason: "queue-stat",
+            pendingBytes: 0,
+            source: autoSourceScope ? `${autoSourceScope}-queue-stat` : "auto-queue-stat",
+            syncSource: autoSourceScope,
+            autoRetryNoSpawn: runtime.autoRetryNoSpawn,
+          });
+        }
+      }
+      throw error;
+    };
 
-    if (canUpload() && (opts.auto || opts.publishAccount) && runtime.deviceToken && runtime.baseUrl &&
-        (!isBackgroundLightweightSync || opts.publishAccount)) {
+    if (uploadEligible) {
       const uploadStateBefore = (await readJson(queueStatePath)) || { offset: 0 };
-      const queueSizeBefore = await safeStatSize(queuePath);
+      let queueSizeBefore;
+      try {
+        queueSizeBefore = await safeStatSize(queuePath);
+      } catch (error) {
+        await failQueueStat(error);
+      }
       const pendingBytesBefore = Math.max(
         0,
         queueSizeBefore - Number(uploadStateBefore.offset || 0),
@@ -4229,6 +4309,7 @@ async function cmdSync(argv, context = {}) {
           error: e,
           attemptId: process.env.TOKENTRACKER_LOCAL_SYNC_ATTEMPT_ID,
         });
+        uploadFailureRecorded = true;
         await writeJson(uploadThrottlePath, uploadThrottleState);
         if (!opts.auto) {
           process.stderr.write(`Upload error: ${e?.message || e}\n`);
@@ -4241,7 +4322,12 @@ async function cmdSync(argv, context = {}) {
     }
 
     const afterState = (await readJson(queueStatePath)) || { offset: 0 };
-    const queueSize = await safeStatSize(queuePath);
+    let queueSize;
+    try {
+      queueSize = await safeStatSize(queuePath);
+    } catch (error) {
+      await failQueueStat(error);
+    }
     // Only the main queue is uploaded by drainQueueToCloud. project.queue.jsonl
     // is local project-usage state, so counting it here creates false backlog
     // and can keep auto retry alive even after cloud sync has drained.

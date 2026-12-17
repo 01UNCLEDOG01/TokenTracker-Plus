@@ -1,0 +1,14 @@
+{
+  "freeze_id": "TT-QUWORK-V1-W02-W03-FREEZE-20261217T0320Z",
+  "task": "TT-QUWORK-V1 W02-W03",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "base_commit": "d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e",
+  "upstream_main_merged": "6bc84ccb705e998d7dbcd9b14b75d84f352e3733",
+  "implementation_commit": "b41b9ce898d0604cfc7147e7b2be79e64857ef65",
+  "merge_commit": "8218279d1",
+  "candidate_report_commit": "cf2214958c8d88f55c92879eea3b1a958dd74215",
+  "frozen_at_utc": "2026-12-16T19:27:48Z",
+  "golden_sample": { "events": 119, "input": 143267, "output": 54038, "cache_read": 17408768, "total": 17606073 },
+  "validation": "PASS"
+}

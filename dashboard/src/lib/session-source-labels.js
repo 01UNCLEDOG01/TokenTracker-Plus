@@ -13,6 +13,7 @@ const SESSION_SOURCE_LABELS = {
   workbuddy: "WorkBuddy",
   "workbuddy-ai": "WorkBuddy AI",
   dsh: "DeepSeek Harness",
+  quwork: "QuWork",
   qoder: "Qoder",
   "qoder-cn": "Qoder CN",
   zcode: "ZCode",

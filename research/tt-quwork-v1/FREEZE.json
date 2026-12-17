@@ -1,0 +1,30 @@
+{
+  "freezeId": "TT-QUWORK-V1-RESEARCH-FREEZE-20261217T0122Z",
+  "createdAt": "2026-12-16T17:27:30.279Z",
+  "task": "TT-QUWORK-V1 W00-L/W01-L",
+  "repoBaseline": "d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e",
+  "installedTTPlus": "1.59.0+a93899ca3b6e9daa127a9c561992e0a9bbcc1604",
+  "quworkVersion": "1.8.5",
+  "embeddedDshVersion": "0.2.3-alpha.4",
+  "fileCount": 29,
+  "sha256sumsFile": "SHA256SUMS.txt",
+  "sha256sumsSha256": "62a2c230bb5fb29d5300da72c922c45b6686078d80c19231595676ae7c8159a3",
+  "securityAdmissionRevision": {
+    "task": "TT-QUWORK-V1 PR #27 P1-07 CodeQL High remediation",
+    "date": "2026-12-17",
+    "changedFiles": [
+      "tools/asar-grep.cjs",
+      "tools/asar-inspect.cjs",
+      "tools/reconcile.cjs"
+    ],
+    "note": "Only utility scripts changed (argv regex injection and path stat/read race); all sample, report, and evidence hashes remain unchanged. Manifest sha256sumsSha256 updated to match."
+  },
+  "keyHashes": {
+    "samples/quwork-main-session/session.v4.jsonl.zstd": "3cbb6f2b4f5e07b62aa772316bef7f07e8803c3261dfc1b7f6817f071e8c379c",
+    "isolated-reconcile/reconciliation.json": "95a51fa48209248562d8ff258dd24b6f7f7f002d9e14d07814e7fc1c66a1cffe",
+    "samples/quwork-main-session/usage-aggregate.json": "e33deb8acc27365bbbff7718d8ac9b1c144bceec4865662059e3e2b2e5769c8a"
+  },
+  "committed": false,
+  "w02Started": false,
+  "mainMerged": false
+}
