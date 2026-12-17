@@ -1,0 +1,6 @@
+--- tail ---
+[ABOUT-GATE] WARN GitHub About not checked (rate-limited, no token) — fix locally with: PATCH /repos/.../description
+[ABOUT-GATE] PASSED.
+validate-fast: validate:about ok (1924 ms)
+
+validate-fast: 11 项全部通过
