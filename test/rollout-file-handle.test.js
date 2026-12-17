@@ -38,7 +38,8 @@ async function fixture(t) {
 test("Kiro explicit sessions pair cursor metadata with the read and close on skip and invalid JSON", async (t) => {
   const root = await fixture(t);
   const file = path.join(root, "session.json");
-  await fs.copyFile(path.join(__dirname, "fixtures/kiro-cli/active-source.json"), file);
+  const original = await fs.readFile(path.join(__dirname, "fixtures/kiro-cli/active-source.json"));
+  await fs.writeFile(file, original, { flag: "wx" });
   const calls = observe(t, file);
   const cursors = {};
   const parse = () => parseKiroCliIncremental({
@@ -47,7 +48,7 @@ test("Kiro explicit sessions pair cursor metadata with the read and close on ski
   assert.equal((await parse()).recordsProcessed, 2);
   assert.deepEqual(calls.splice(0), ["open", "stat", "readFile", "close"]);
   const before = { ...cursors.kiroCli.fileOffsets[file] };
-  assert.equal(before.size, (await fs.stat(file)).size);
+  assert.equal(before.size, original.byteLength);
   assert.equal((await parse()).recordsProcessed, 0);
   assert.deepEqual(calls.splice(0), ["open", "stat", "close"]);
   await fs.writeFile(file, "{");
