@@ -516,51 +516,62 @@ async function readRolloutUsageFacts(sessionsRoot, existingSources = {}) {
   }).filter(Boolean);
   for (const file of files) {
     const relKey = path.relative(sessionsRoot, file).split(path.sep).join("/");
-    let stat;
+    let handle;
     try {
-      stat = await fs.promises.stat(file);
+      handle = await fs.promises.open(file, "r");
     } catch {
       result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
       continue;
     }
-    const existing = existingSources[relKey];
-    if (existing && existing.bytes === stat.size && existing.mtime_ms === stat.mtimeMs) {
-      result.unchangedFiles += 1;
-      continue;
-    }
-    let buffer;
     try {
-      buffer = await fs.promises.readFile(file);
-    } catch {
-      result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
-      continue;
+      let stat;
+      try {
+        stat = await handle.stat();
+      } catch {
+        result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
+        continue;
+      }
+      const existing = existingSources[relKey];
+      if (existing && existing.bytes === stat.size && existing.mtime_ms === stat.mtimeMs) {
+        result.unchangedFiles += 1;
+        continue;
+      }
+      let buffer;
+      try {
+        buffer = await handle.readFile();
+      } catch {
+        result.diagnostics.unreadableFiles = (result.diagnostics.unreadableFiles || 0) + 1;
+        continue;
+      }
+      const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
+      if (existing && existing.sha256 === sha256) {
+        result.unchangedFiles += 1;
+        result.parsedSources[relKey] = { ...existing, bytes: stat.size, mtime_ms: stat.mtimeMs };
+        continue;
+      }
+      const parsed = parseRolloutBuffer(buffer, relKey);
+      if (!parsed.sessionId) {
+        const match = path.basename(file).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+        if (match) parsed.sessionId = match[0];
+      }
+      for (const call of parsed.calls) {
+        call.provider_thread_id = call.provider_thread_id || parsed.sessionId || null;
+      }
+      result.calls.push(...parsed.calls);
+      result.parsedFiles += 1;
+      result.parsedSources[relKey] = {
+        sha256,
+        bytes: buffer.length,
+        mtime_ms: stat.mtimeMs,
+        session_id: parsed.sessionId || null,
+        parsed_at: new Date().toISOString(),
+        call_count: parsed.calls.length,
+        anomalies: parsed.anomalies,
+        rel_path: relKey,
+      };
+    } finally {
+      await handle.close().catch(() => {});
     }
-    const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
-    if (existing && existing.sha256 === sha256) {
-      result.unchangedFiles += 1;
-      result.parsedSources[relKey] = { ...existing, bytes: stat.size, mtime_ms: stat.mtimeMs };
-      continue;
-    }
-    const parsed = parseRolloutBuffer(buffer, relKey);
-    if (!parsed.sessionId) {
-      const match = path.basename(file).match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-      if (match) parsed.sessionId = match[0];
-    }
-    for (const call of parsed.calls) {
-      call.provider_thread_id = call.provider_thread_id || parsed.sessionId || null;
-    }
-    result.calls.push(...parsed.calls);
-    result.parsedFiles += 1;
-    result.parsedSources[relKey] = {
-      sha256,
-      bytes: buffer.length,
-      mtime_ms: stat.mtimeMs,
-      session_id: parsed.sessionId || null,
-      parsed_at: new Date().toISOString(),
-      call_count: parsed.calls.length,
-      anomalies: parsed.anomalies,
-      rel_path: relKey,
-    };
   }
   return result;
 }

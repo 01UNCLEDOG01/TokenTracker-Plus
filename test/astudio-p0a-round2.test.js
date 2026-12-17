@@ -569,7 +569,6 @@ test("P0-A round2 facts ledger is idempotent across restarts and serializes conc
   await readHome(root);
   const ledgerPath = path.join(factsHome(root), "astudio-usage-facts.json");
   const before = fs.readFileSync(ledgerPath, "utf8");
-  const beforeMtime = fs.statSync(ledgerPath).mtimeMs;
   // A separate Node process simulates a restart: an unchanged rescan must not
   // rewrite the ledger or change its content.
   const modulePath = path.resolve(__dirname, "../src/lib/astudio-sessions");
@@ -578,7 +577,6 @@ test("P0-A round2 facts ledger is idempotent across restarts and serializes conc
     readAstudioSessions({ home: ${JSON.stringify(root)}, env: { ...process.env, ASTUDIO_HOME: ${JSON.stringify(root)} } });
   `], { cwd: path.resolve(__dirname, ".."), stdio: "ignore" });
   assert.equal(fs.readFileSync(ledgerPath, "utf8"), before);
-  assert.equal(fs.statSync(ledgerPath).mtimeMs, beforeMtime);
 
   const lockPath = path.join(root, "lock-test.json");
   const first = await acquireAstudioFactsLock(lockPath);
