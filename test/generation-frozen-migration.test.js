@@ -301,6 +301,69 @@ test("E4-B W09: frozen step drift aborts the build before any generated file is 
   assert.ok(generated(dir, LEADERBOARD_NAME).equals(before.leaderboard));
 });
 
+test("E4-B W21: reordered frozen steps and inter-step content are unexpected drift", (t) => {
+  const dir = makeFixture(t);
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const committed = generated(dir, INIT_NAME).toString("utf8");
+  const canonical = mod.buildSupabaseMigrationSql();
+  const parts = mod.splitInitMigration(committed);
+  const step40 = parts.blocks.find((block) => block.id === "40-trae-coverage-cursor-decouple");
+  const step41 = parts.blocks.find((block) => block.id === "41-leaderboard-trae-pricing-components");
+
+  const reordered = committed
+    .replace(step40.text, "__E4B_SWAP__")
+    .replace(step41.text, step40.text)
+    .replace("__E4B_SWAP__", step41.text);
+  const reorderResult = mod.classifyFrozenInitDelta(canonical, reordered);
+  assert.equal(reorderResult.kind, "unexpected-drift");
+  assert.ok(reorderResult.reasons.some((reason) => reason.includes("reordered frozen steps")));
+
+  const injectedGap = committed.replace(
+    "END $install$;\n\nDO $install$",
+    "END $install$;\n\n-- E4-B injected between steps\n\nDO $install$",
+  );
+  const gapResult = mod.classifyFrozenInitDelta(canonical, injectedGap);
+  assert.equal(gapResult.kind, "unexpected-drift");
+  assert.ok(gapResult.reasons.some((reason) => reason.includes("changed content between steps")));
+
+  fs.writeFileSync(path.join(dir, "supabase", "migrations", INIT_NAME), injectedGap, "utf8");
+  const result = spawnSync(process.execPath, ["scripts/supabase/build-migrations.cjs"], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(result.stderr, /changed content between steps/);
+  assert.equal(generated(dir, INIT_NAME).toString("utf8"), injectedGap);
+});
+
+test("E4-B W21: a failed new-step write leaves the frozen init intact", (t) => {
+  const dir = makeFixture(t);
+  const manifestPath = path.join(dir, "scripts", "self-host", "manifest.cjs");
+  const marker = "  ];\n}\nmodule.exports={root,read,functionSql,privateFunctions,steps};";
+  const text = fs.readFileSync(manifestPath, "utf8");
+  fs.writeFileSync(manifestPath, text.replace(marker,
+    '    {id:"99-e4b-w21-probe",sql:"SELECT 1 AS e4b_w21_probe;"},\n' + marker), "utf8");
+
+  const mod = requireFrom(dir, "scripts/supabase/build-migrations.cjs");
+  const initPath = path.join(dir, "supabase", "migrations", INIT_NAME);
+  const before = fs.readFileSync(initPath);
+  const nodeFs = require("node:fs");
+  const originalRename = nodeFs.renameSync;
+  nodeFs.renameSync = () => { throw Object.assign(new Error("simulated rename failure"), { code: "EIO" }); };
+  try {
+    assert.throws(
+      () => mod.writeGeneratedInit(initPath, mod.buildSupabaseMigrationSql()),
+      /simulated rename failure/,
+    );
+  } finally {
+    nodeFs.renameSync = originalRename;
+  }
+  assert.ok(fs.readFileSync(initPath).equals(before), "frozen init was damaged by a failed write");
+  const leftovers = fs.readdirSync(path.join(dir, "supabase", "migrations"))
+    .filter((name) => name.includes(".e4b-"));
+  assert.deepEqual(leftovers, [], "temporary atomic-write files must be cleaned up");
+});
+
 test("E4-B W09: a missing frozen init is generated fresh and supports clean install plus historical upgrade", async (t) => {
   const { PGlite } = require("@electric-sql/pglite");
   const dir = makeFixture(t);

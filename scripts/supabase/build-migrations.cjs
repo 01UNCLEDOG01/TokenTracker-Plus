@@ -410,8 +410,10 @@ function splitInitMigration(sql) {
   if (parts.length < 2) throw new Error("init migration has no install blocks");
   const header = parts.shift();
   const blocks = [];
+  const gapAfter = [];
   let footer = "";
-  for (const part of parts) {
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index];
     const endAt = part.indexOf(INSTALL_BLOCK_END);
     if (endAt < 0) throw new Error("init migration has an unterminated install block");
     const text = INSTALL_BLOCK_START + part.slice(0, endAt + INSTALL_BLOCK_END.length);
@@ -419,11 +421,12 @@ function splitInitMigration(sql) {
     if (!idMatch) throw new Error("install block has no step id");
     blocks.push({ id: idMatch[1], text });
     const rest = part.slice(endAt + INSTALL_BLOCK_END.length);
-    if (rest.trim()) footer = rest;
+    gapAfter.push(rest);
+    if (index === parts.length - 1) footer = rest;
   }
   const ids = blocks.map((block) => block.id);
   if (new Set(ids).size !== ids.length) throw new Error("init migration has duplicate step ids");
-  return { header, footer, blocks };
+  return { header, footer, blocks, gapAfter };
 }
 
 /**
@@ -465,7 +468,25 @@ function classifyFrozenInitDelta(generatedSql, committedSql) {
   if (gen.footer !== cur.footer) outcome.reasons.push("footer drift");
 
   const genIds = new Set(gen.blocks.map((block) => block.id));
+  const curIds = new Set(cur.blocks.map((block) => block.id));
   const curById = new Map(cur.blocks.map((block) => [block.id, block]));
+  const genOrder = gen.blocks.map((block) => block.id);
+  const curOrder = cur.blocks.map((block) => block.id);
+  const commonGenOrder = genOrder.filter((id) => curIds.has(id));
+  const commonCurOrder = curOrder.filter((id) => genIds.has(id));
+  if (commonGenOrder.join("\0") !== commonCurOrder.join("\0")) {
+    outcome.reasons.push("reordered frozen steps");
+  }
+  const genIndexById = new Map(genOrder.map((id, index) => [id, index]));
+  for (let index = 0; index < curOrder.length - 1; index += 1) {
+    const left = curOrder[index];
+    const right = curOrder[index + 1];
+    const genLeft = genIndexById.get(left);
+    const genRight = genIndexById.get(right);
+    if (genLeft !== undefined && genRight === genLeft + 1 && cur.gapAfter[index] !== gen.gapAfter[genLeft]) {
+      outcome.reasons.push(`changed content between steps: ${left}, ${right}`);
+    }
+  }
   const removed = cur.blocks.filter((block) => !genIds.has(block.id)).map((block) => block.id);
   if (removed.length) outcome.reasons.push(`removed frozen steps: ${removed.join(", ")}`);
   outcome.additions = gen.blocks.filter((block) => !curById.has(block.id)).map((block) => block.id);
@@ -553,12 +574,28 @@ function mergeNewStepsIntoFrozen(committedSql, generatedSql, additions) {
  * frozen hosted init. No other generated file is written when the frozen init
  * shows unexpected drift.
  */
-function writeViaHandle(fd, text) {
-  const buffer = Buffer.from(text, "utf8");
-  fs.ftruncateSync(fd, 0);
-  let written = 0;
-  while (written < buffer.length) {
-    written += fs.writeSync(fd, buffer, written, buffer.length - written, 0);
+/**
+ * Replaces the frozen init atomically: write a sibling temporary file first,
+ * then rename it over the original. A write/I/O failure therefore leaves the
+ * previous frozen bytes intact instead of a truncated half-file.
+ */
+function stageFrozenAtomic(outArg, text, mode) {
+  const temp = `${outArg}.e4b-${process.pid}-${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(temp, text, { flag: "wx", mode });
+    return temp;
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch (_ignored) { /* temp may not exist */ }
+    throw error;
+  }
+}
+
+function commitFrozenAtomic(temp, outArg) {
+  try {
+    fs.renameSync(temp, outArg);
+  } catch (error) {
+    try { fs.unlinkSync(temp); } catch (_ignored) { /* temp may not exist */ }
+    throw error;
   }
 }
 
@@ -598,11 +635,16 @@ function writeGeneratedInit(outArg, sql) {
       return { action: "skip", kind: decision.kind };
     }
     const merged = mergeNewStepsIntoFrozen(committed, sql, decision.additions);
-    writeViaHandle(fd, merged);
+    const mode = fs.fstatSync(fd).mode & 0o777;
+    const temp = stageFrozenAtomic(outArg, merged, mode);
+    // Windows cannot rename over a file that is still open via its descriptor.
+    fs.closeSync(fd);
+    fd = null;
+    commitFrozenAtomic(temp, outArg);
     console.log(`Frozen init updated (${decision.additions.length} new migration step(s): ${decision.additions.join(", ")})`);
     return { action: "write", kind: decision.kind };
   } finally {
-    fs.closeSync(fd);
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 
@@ -635,4 +677,5 @@ module.exports = {
   splitInitMigration,
   classifyFrozenInitDelta,
   mergeNewStepsIntoFrozen,
+  writeGeneratedInit,
 };
