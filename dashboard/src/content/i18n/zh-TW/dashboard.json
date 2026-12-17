@@ -1153,5 +1153,9 @@
   "official_account.fusion.reason.missing_days": "官方視窗內存在缺失日桶，無法確認逐日覆蓋率，暫不輸出精確值。",
   "official_account.fusion.reason.stale": "官方快照已過期，資料可能已修訂，暫不輸出精確值。",
   "official_account.fusion.reason.inconsistent": "本機已綁定的首方用量超過官方對應總量，或工作空間分區存在衝突，已阻斷融合。",
-  "official_account.fusion.reason.official_data_invalid": "官方帳本缺少必要的身分、視窗或覆蓋中繼資料，或累計值與日桶之和不一致，暫不具備融合條件。"
+  "official_account.fusion.reason.official_data_invalid": "官方帳本缺少必要的身分、視窗或覆蓋中繼資料，或累計值與日桶之和不一致，暫不具備融合條件。",
+  "official_account.fusion.reason.identity_unverified": "官方帳戶身分穩定性尚未驗證，或工作空間身分存在合併阻斷，無法確認與本機用量屬於同一主體。",
+  "official_account.fusion.reason.local_ledger_unavailable": "本機帳本暫不可用，無法與官方帳本核對重疊範圍，因此不輸出融合總量。",
+  "official_account.fusion.reason.outside_official_window": "所選週期位於官方帳本統計視窗之外，官方資料不適用於該週期，僅展示獨立帳本。",
+  "official_account.fusion.reason.invalid_period": "所選統計週期無效，無法計算融合結果。"
 }

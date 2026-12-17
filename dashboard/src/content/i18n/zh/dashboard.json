@@ -1122,5 +1122,9 @@
   "official_account.fusion.reason.missing_days": "官方窗口内存在缺失日桶，无法确认逐日覆盖率，暂不输出精确值。",
   "official_account.fusion.reason.stale": "官方快照已过期，数据可能已修订，暂不输出精确值。",
   "official_account.fusion.reason.inconsistent": "本地已绑定的首方用量超过官方对应总量，或工作空间分区存在冲突，已阻断融合。",
-  "official_account.fusion.reason.official_data_invalid": "官方账本缺少必要的身份、窗口或覆盖元数据，或累计值与日桶之和不一致，暂不具备融合条件。"
+  "official_account.fusion.reason.official_data_invalid": "官方账本缺少必要的身份、窗口或覆盖元数据，或累计值与日桶之和不一致，暂不具备融合条件。",
+  "official_account.fusion.reason.identity_unverified": "官方账户身份稳定性尚未验证，或工作空间身份存在合并阻断，无法确认与本地用量属于同一主体。",
+  "official_account.fusion.reason.local_ledger_unavailable": "本地账本暂不可用，无法与官方账本核对重叠范围，因此不输出融合总量。",
+  "official_account.fusion.reason.outside_official_window": "所选周期位于官方账本统计窗口之外，官方数据不适用于该周期，仅展示独立账本。",
+  "official_account.fusion.reason.invalid_period": "所选统计周期无效，无法计算融合结果。"
 }

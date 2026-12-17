@@ -425,6 +425,86 @@ test('W08 Codex collector handles a provider slot absent from the session-time s
   }
 });
 
+test('W08 multi-home isolation: Codex profile snapshots never leak across distinct Codex homes', () => {
+  const root = tempDir('tt-oai-w08-multi-home-');
+  try {
+    const homeA = path.join(root, 'home-a', '.codex');
+    const homeB = path.join(root, 'home-b', '.codex');
+    fs.mkdirSync(homeA, { recursive: true });
+    fs.mkdirSync(homeB, { recursive: true });
+    const configA = path.join(homeA, 'config.toml');
+    fs.writeFileSync(configA, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
+    setMtime(configA, '2026-11-01T00:00:00.000Z');
+    const configB = path.join(homeB, 'config.toml');
+    fs.writeFileSync(configB, [
+      'preferred_auth_method = "chatgpt"',
+      'model_provider = "openai"',
+      '[model_providers.openai]',
+      'base_url = "https://api.vendor.example/v1"',
+    ].join('\n'), 'utf8');
+    setMtime(configB, '2026-12-10T00:00:00.000Z');
+
+    const snapshots = discoverCodexProfileSnapshots({ codexHome: homeA, codexHomes: [homeA, homeB] });
+    assert.equal(snapshots.length, 2);
+    const aliases = new Set(snapshots.map((snapshot) => snapshot.home_alias));
+    assert.equal(aliases.size, 2);
+    assert.ok([...aliases].every((alias) => typeof alias === 'string' && alias.length === 12));
+
+    const dataDir = path.join(root, 'tracker', 'official-account');
+    const capture = createCodexProvenanceCapture({ dataDir, codexHome: homeA, codexHomes: [homeA, homeB], officialAccountAlias: OWN_ALIAS });
+    // Session under homeA occurs after homeB's newer config mtime; it must still
+    // resolve homeA's official default profile, not homeB's third-party proxy.
+    const contextA = capture.onSessionMeta({
+      sessionId: 'a1a1a1a1-1111-4111-8111-111111111111',
+      filePath: path.join(homeA, 'sessions', 'rollout-home-a.jsonl'),
+      timestamp: '2026-12-15T00:00:00.000Z',
+      modelProvider: 'openai',
+      creatorAccountId: OWN_ACCOUNT_ID,
+    });
+    const contextB = capture.onSessionMeta({
+      sessionId: 'b2b2b2b2-2222-4222-8222-222222222222',
+      filePath: path.join(homeB, 'sessions', 'rollout-home-b.jsonl'),
+      timestamp: '2026-12-15T00:00:00.000Z',
+      modelProvider: 'openai',
+      creatorAccountId: OWN_ACCOUNT_ID,
+    });
+    assert.equal(contextA.endpoint_kind, 'official_default');
+    assert.equal(contextA.billing_entity, 'openai_official_account');
+    assert.equal(contextB.endpoint_kind, 'third_party_host');
+    assert.equal(contextB.billing_entity, 'third_party_provider');
+    assert.notEqual(contextA.provenance_id, contextB.provenance_id);
+
+    capture.onUsageEvent({
+      source: 'codex',
+      context: contextA,
+      fileSessionId: 'rollout-home-a',
+      eventKey: 'a1a1a1a1-1111-4111-8111-111111111111:2026-12-15T01:00:00.000Z',
+      tokenTimestamp: '2026-12-15T01:00:00.000Z',
+      bucketStart: '2026-12-15T01:00:00.000Z',
+      model: 'gpt-5-codex',
+      totalTokens: 10,
+    });
+    capture.onUsageEvent({
+      source: 'codex',
+      context: contextB,
+      fileSessionId: 'rollout-home-b',
+      eventKey: 'b2b2b2b2-2222-4222-8222-222222222222:2026-12-15T01:00:00.000Z',
+      tokenTimestamp: '2026-12-15T01:00:00.000Z',
+      bucketStart: '2026-12-15T01:00:00.000Z',
+      model: 'gpt-5-codex',
+      totalTokens: 20,
+    });
+    const flushed = capture.flush();
+    assert.equal(flushed.errors, undefined);
+    assert.equal(flushed.records.stored, 2);
+    const stored = new SessionProvenanceStore({ dataDir });
+    assert.equal(stored.get('a1a1a1a1-1111-4111-8111-111111111111').endpoint_kind, 'official_default');
+    assert.equal(stored.get('b2b2b2b2-2222-4222-8222-222222222222').endpoint_kind, 'third_party_host');
+  } finally {
+    rmDir(root);
+  }
+});
+
 test('W08/D-6 repair corrected delta supersedes same stable event instead of double counting', () => {
   const root = tempDir('tt-oai-w08-supersede-');
   try {
@@ -492,9 +572,16 @@ test('W08 provenance flush failure never blocks local Codex usage collection', a
     capture.stores.sessionStore.appendManyIfAbsent = () => { throw Object.assign(new Error('lock timeout'), { code: 'PROVENANCE_STORE_LOCK_TIMEOUT' }); };
     capture.stores.usageStore.appendEvents = () => { throw Object.assign(new Error('lock timeout'), { code: 'PROVENANCE_STORE_LOCK_TIMEOUT' }); };
 
-    const result = await parseRolloutIncremental({ rolloutFiles: [{ path: rolloutPath, source: 'codex' }], cursors, queuePath, provenanceCapture: capture });
+    const diagnostics = {};
+    const result = await parseRolloutIncremental({ rolloutFiles: [{ path: rolloutPath, source: 'codex' }], cursors, queuePath, diagnostics, provenanceCapture: capture });
     assert.equal(result.eventsAggregated, 1);
     assert.equal(fs.readFileSync(queuePath, 'utf8').includes('"total_tokens":90'), true);
+    assert.equal(result.provenanceFlush.errors.length, 2);
+    assert.equal(diagnostics.provenance_flush.error_count, 2);
+    assert.equal(diagnostics.provenance_flush.pending_records, 1);
+    assert.equal(diagnostics.provenance_flush.pending_usage_events, 1);
+    assert.ok(diagnostics.provenance_flush.error_codes.includes('session_provenance:PROVENANCE_STORE_LOCK_TIMEOUT'));
+    assert.ok(diagnostics.provenance_flush.error_codes.includes('provenance_usage:PROVENANCE_STORE_LOCK_TIMEOUT'));
 
     // Failed writes stay pending and succeed on a later retry instead of throwing.
     capture.stores.sessionStore.appendManyIfAbsent = originalRecords;
@@ -502,8 +589,65 @@ test('W08 provenance flush failure never blocks local Codex usage collection', a
     const retry = capture.flush();
     assert.equal(retry.errors, undefined);
     assert.equal(retry.usage_events.stored, 1);
+    assert.equal(fs.existsSync(path.join(dataDir, 'provenance-capture-pending.json')), false);
     assert.equal(new SessionProvenanceStore({ dataDir }).get(sessionId).provenance_class, 'first_party_openai_bound');
     assert.equal(new ProvenanceUsageStore({ dataDir }).readAll().length, 1);
+  } finally {
+    rmDir(root);
+  }
+});
+
+test('W08 failed provenance flush survives process exit through sidecar outbox and retries in a fresh capture', () => {
+  const root = tempDir('tt-oai-w08-outbox-');
+  try {
+    const codexHome = path.join(root, '.codex');
+    fs.mkdirSync(codexHome, { recursive: true });
+    const current = path.join(codexHome, 'config.toml');
+    fs.writeFileSync(current, 'preferred_auth_method = "chatgpt"\nmodel_provider = "openai"\n', 'utf8');
+    setMtime(current, '2026-12-01T00:00:00.000Z');
+    const dataDir = path.join(root, 'tracker', 'official-account');
+    const capture = createCodexProvenanceCapture({ dataDir, codexHome, officialAccountAlias: OWN_ALIAS });
+    const context = capture.onSessionMeta({
+      sessionId: '77777777-aaaa-4bbb-8ccc-dddddddddddd',
+      timestamp: '2026-12-05T00:00:00.000Z',
+      modelProvider: 'openai',
+      creatorAccountId: OWN_ACCOUNT_ID,
+    });
+    assert.ok(context && context.provenance_id);
+    capture.onUsageEvent({
+      source: 'codex',
+      context,
+      fileSessionId: 'rollout-outbox',
+      eventKey: '77777777-aaaa-4bbb-8ccc-dddddddddddd:2026-12-05T01:00:00.000Z',
+      tokenTimestamp: '2026-12-05T01:00:00.000Z',
+      bucketStart: '2026-12-05T01:00:00.000Z',
+      model: 'gpt-5-codex',
+      totalTokens: 42,
+    });
+    capture.stores.sessionStore.appendManyIfAbsent = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+    capture.stores.usageStore.appendEvents = () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); };
+    const failed = capture.flush();
+    assert.equal(failed.errors.length, 2);
+    assert.equal(failed.pending.records, 1);
+    assert.equal(failed.pending.usage_events, 1);
+    const outboxPath = path.join(dataDir, 'provenance-capture-pending.json');
+    assert.equal(fs.existsSync(outboxPath), true);
+    const outbox = JSON.parse(fs.readFileSync(outboxPath, 'utf8'));
+    assert.equal(outbox.records.length, 1);
+    assert.equal(outbox.usage_events.length, 1);
+
+    // A new process/capture restores the outbox before collecting new usage.
+    const nextCapture = createCodexProvenanceCapture({ dataDir, codexHome, officialAccountAlias: OWN_ALIAS });
+    const recovered = nextCapture.flush();
+    assert.equal(recovered.errors, undefined);
+    assert.equal(recovered.records.stored, 1);
+    assert.equal(recovered.usage_events.stored, 1);
+    assert.equal(recovered.pending.records, 0);
+    assert.equal(recovered.pending.usage_events, 0);
+    assert.equal(fs.existsSync(outboxPath), false);
+    const record = new SessionProvenanceStore({ dataDir }).get('77777777-aaaa-4bbb-8ccc-dddddddddddd');
+    assert.equal(record.provenance_class, 'first_party_openai_bound');
+    assert.equal(new ProvenanceUsageStore({ dataDir }).readAll()[0].total_tokens, '42');
   } finally {
     rmDir(root);
   }

@@ -8,6 +8,8 @@ const path = require('node:path');
 const DEFAULT_LOCK_TIMEOUT_MS = 5000;
 const DEFAULT_STALE_LOCK_MS = 30000;
 const LOCK_SCHEMA = 'official-account-provenance-lock/v1';
+const LOCK_GUARD_SCHEMA = 'official-account-provenance-lock-guard/v1';
+const UNSAFE_PATH_CODE = 'PROVENANCE_STORE_UNSAFE_PATH';
 
 function sleepSync(ms) {
   const buffer = new SharedArrayBuffer(4);
@@ -24,42 +26,90 @@ function isProcessAlive(pid) {
   }
 }
 
-function readLockSnapshot(lockPath) {
+function unsafePathError(reason) {
+  const error = new Error(`provenance_store_unsafe_path:${reason}`);
+  error.code = UNSAFE_PATH_CODE;
+  return error;
+}
+
+function sameFileIdentity(openedStat, onDiskStat) {
+  if (!openedStat || !onDiskStat) return false;
+  if (!openedStat.isFile() || !onDiskStat.isFile() || onDiskStat.isSymbolicLink()) return false;
+  if (openedStat.dev !== onDiskStat.dev || openedStat.ino !== onDiskStat.ino) return false;
+  // A filesystem that reports no inode identity cannot prove that the opened
+  // descriptor and the current path still refer to the same file. Fail closed.
+  if (openedStat.ino === 0n && onDiskStat.ino === 0n) return false;
+  return true;
+}
+
+/**
+ * Open a path without following a symlink and prove (via bigint dev/ino) that
+ * the opened descriptor is the regular file currently named by filePath.
+ * On Windows O_NOFOLLOW is unavailable, so the post-open lstat identity check
+ * is what prevents an opened symlink/reparse-point target from being trusted.
+ */
+function openVerifiedRegularFile(filePath, flags, mode) {
+  let fd;
   try {
-    const raw = fs.readFileSync(lockPath, 'utf8');
-    let meta = null;
-    try { meta = JSON.parse(raw); } catch (_) { meta = null; }
-    return { raw, meta };
+    fd = mode === undefined ? fs.openSync(filePath, flags) : fs.openSync(filePath, flags, mode);
+    const openedStat = fs.fstatSync(fd, { bigint: true });
+    if (!openedStat.isFile()) throw unsafePathError('not_regular_file');
+    const onDiskStat = fs.lstatSync(filePath, { bigint: true });
+    if (!sameFileIdentity(openedStat, onDiskStat)) throw unsafePathError('identity_mismatch_or_symlink');
+    return { fd, stat: openedStat };
   } catch (error) {
-    if (error && error.code === 'ENOENT') return null;
-    return null;
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch (_) { /* best-effort */ }
+    }
+    throw error;
   }
 }
 
-function isLockStale(lockPath, staleMs) {
-  let stat;
+function closeFdQuietly(fd) {
+  if (fd === undefined) return;
+  try { fs.closeSync(fd); } catch (_) { /* best-effort */ }
+}
+
+function readLockSnapshot(lockPath) {
+  let opened;
   try {
-    stat = fs.statSync(lockPath);
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return false;
-    throw error;
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    opened = openVerifiedRegularFile(lockPath, flags);
+    const raw = fs.readFileSync(opened.fd, 'utf8');
+    let meta = null;
+    try { meta = JSON.parse(raw); } catch (_) { meta = null; }
+    return {
+      raw,
+      meta,
+      mtimeMs: Number(opened.stat.mtimeMs),
+      dev: opened.stat.dev,
+      ino: opened.stat.ino,
+    };
+  } catch (_) {
+    // Missing, symlinked, replaced or unreadable lock paths are not inspected
+    // or followed. A live lock is therefore never deleted through a link.
+    return null;
+  } finally {
+    if (opened) closeFdQuietly(opened.fd);
   }
-  const ageMs = Date.now() - stat.mtimeMs;
-  if (ageMs <= staleMs) return false;
-  const snapshot = readLockSnapshot(lockPath);
+}
+
+function isLockSnapshotStale(snapshot, staleMs) {
   if (!snapshot) return false;
   const meta = snapshot.meta;
-  // A live same-host holder is never stale just because it paused past the
-  // threshold; only reclaim when the holder is provably gone or unverifiable.
-  if (meta && Number.isInteger(meta.pid) && meta.hostname === os.hostname()) {
-    return !isProcessAlive(meta.pid);
+  if (meta && Number.isInteger(meta.pid)) {
+    if (meta.hostname === os.hostname() || !meta.hostname) {
+      // Same-host (or legacy host-less) lock: an alive pid is never stolen,
+      // even when a long-running sync exceeds staleMs. A dead pid is safe to
+      // reclaim immediately so a crash does not stall the next writer for the
+      // entire stale threshold.
+      return !isProcessAlive(meta.pid);
+    }
+    return Date.now() - snapshot.mtimeMs > staleMs;
   }
-  // Legacy lock metadata without a hostname is assumed local so a live pid is
-  // never reclaimed by mistake.
-  if (meta && Number.isInteger(meta.pid) && !meta.hostname) {
-    return !isProcessAlive(meta.pid);
-  }
-  return true;
+  // Empty/malformed lock left by a crash between create and write: only age
+  // can establish staleness.
+  return Date.now() - snapshot.mtimeMs > staleMs;
 }
 
 function sha256Hex(value) {
@@ -82,99 +132,179 @@ function canonicalJson(value) {
   return JSON.stringify(canonicalize(value));
 }
 
+function tryCreateExclusiveLockFile(filePath, payload) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'wx', 0o600);
+    try {
+      fs.writeSync(fd, payload);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+      fd = undefined;
+    }
+    return true;
+  } catch (error) {
+    if (error && error.code === 'EEXIST') return false;
+    throw error;
+  } finally {
+    if (fd !== undefined) closeFdQuietly(fd);
+  }
+}
+
+function buildLockPayload(schema, nonce) {
+  return JSON.stringify({
+    schema_version: schema,
+    pid: process.pid,
+    hostname: os.hostname(),
+    nonce,
+    created_at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Move a stale lock out of the way atomically. Renaming is the ownership
+ * transition: only the mover may delete the quarantined inode, so a concurrent
+ * reclaimer can never unlink a replacement lock installed after the stale one
+ * was removed. If the moved file no longer matches the expected stale content
+ * (a racer replaced it between inspection and rename), restore it on a
+ * best-effort basis instead of deleting a live lock.
+ */
+function quarantineStaleLock(lockPath, expectedSnapshot) {
+  const quarantinePath = `${lockPath}.stale.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    fs.renameSync(lockPath, quarantinePath);
+  } catch (_) {
+    return false;
+  }
+  const moved = readLockSnapshot(quarantinePath);
+  const sameContent = Boolean(moved && expectedSnapshot && moved.raw === expectedSnapshot.raw);
+  if (!sameContent) {
+    let restored = false;
+    try {
+      fs.linkSync(quarantinePath, lockPath);
+      restored = true;
+    } catch (_) {
+      try {
+        fs.copyFileSync(quarantinePath, lockPath, fs.constants.COPYFILE_EXCL);
+        restored = true;
+      } catch (_) { /* destination already exists or restore unsupported */ }
+    }
+    if (restored) {
+      try { fs.unlinkSync(quarantinePath); } catch (_) { /* best-effort */ }
+    } else {
+      try { fs.unlinkSync(quarantinePath); } catch (_) { /* best-effort */ }
+    }
+    return false;
+  }
+  try { fs.unlinkSync(quarantinePath); } catch (_) { /* best-effort */ }
+  return true;
+}
+
+function acquireReclaimGuard(guardPath, staleMs, timeoutMs) {
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const payload = buildLockPayload(LOCK_GUARD_SCHEMA, nonce);
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (true) {
+    if (tryCreateExclusiveLockFile(guardPath, payload)) return nonce;
+    const snapshot = readLockSnapshot(guardPath);
+    if (snapshot && isLockSnapshotStale(snapshot, staleMs)) {
+      // A crashed reclaimer can leave its short-lived guard behind. Recover it
+      // with the same atomic quarantine protocol so it cannot permanently clog
+      // future reclaim attempts.
+      quarantineStaleLock(guardPath, snapshot);
+      continue;
+    }
+    if (Date.now() >= deadline) return null;
+    sleepSync(5);
+  }
+}
+
+function releaseReclaimGuard(guardPath, nonce) {
+  if (!nonce) return;
+  const snapshot = readLockSnapshot(guardPath);
+  if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
+    try { fs.unlinkSync(guardPath); } catch (_) { /* best-effort */ }
+  }
+}
+
 function withExclusiveLockSync(lockPath, fn, options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_LOCK_TIMEOUT_MS;
   const staleMs = Number.isFinite(options.staleMs) ? options.staleMs : DEFAULT_STALE_LOCK_MS;
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const startedAt = Date.now();
   const nonce = crypto.randomBytes(8).toString('hex');
-  const payload = JSON.stringify({
-    schema_version: LOCK_SCHEMA,
-    pid: process.pid,
-    hostname: os.hostname(),
-    nonce,
-    created_at: new Date().toISOString()
-  });
+  const payload = buildLockPayload(LOCK_SCHEMA, nonce);
+  const guardPath = `${lockPath}.reclaim`;
+  const timeoutError = () => {
+    const error = new Error('provenance_store_lock_timeout');
+    error.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
+    return error;
+  };
   let acquired = false;
   while (!acquired) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx', 0o600);
-      try {
-        fs.writeSync(fd, payload);
-      } finally {
-        fs.closeSync(fd);
-      }
+    if (tryCreateExclusiveLockFile(lockPath, payload)) {
       acquired = true;
       break;
-    } catch (error) {
-      if (error && error.code !== 'EEXIST') throw error;
-      const elapsedMs = Date.now() - startedAt;
-      if (elapsedMs > timeoutMs) {
-        const timeoutError = new Error('provenance_store_lock_timeout');
-        timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
-        throw timeoutError;
-      }
-      if (isLockStale(lockPath, staleMs)) {
-        const before = readLockSnapshot(lockPath);
-        if (before) {
-          // Re-check the exact stale lock content before unlinking; if another
-          // contender already replaced it with a fresh live lock, leave it be.
-          const current = readLockSnapshot(lockPath);
-          if (current && current.raw === before.raw && isLockStale(lockPath, staleMs)) {
-            try { fs.unlinkSync(lockPath); } catch (_) { /* another process may have removed it */ }
-          }
-        }
-        if (Date.now() - startedAt > timeoutMs) {
-          const timeoutError = new Error('provenance_store_lock_timeout');
-          timeoutError.code = 'PROVENANCE_STORE_LOCK_TIMEOUT';
-          throw timeoutError;
-        }
-        sleepSync(5);
-        continue;
-      }
-      sleepSync(5);
     }
+    if (Date.now() - startedAt > timeoutMs) throw timeoutError();
+    const snapshot = readLockSnapshot(lockPath);
+    if (snapshot && isLockSnapshotStale(snapshot, staleMs)) {
+      const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+      const guardNonce = acquireReclaimGuard(guardPath, staleMs, Math.min(remainingMs, 1000));
+      if (guardNonce) {
+        try {
+          // Re-check under the guard: another reclaimer may have already
+          // replaced the stale lock with a fresh live lease.
+          const freshSnapshot = readLockSnapshot(lockPath);
+          if (freshSnapshot && isLockSnapshotStale(freshSnapshot, staleMs)) {
+            quarantineStaleLock(lockPath, freshSnapshot);
+          }
+        } finally {
+          releaseReclaimGuard(guardPath, guardNonce);
+        }
+      }
+      if (Date.now() - startedAt > timeoutMs) throw timeoutError();
+      sleepSync(5);
+      continue;
+    }
+    sleepSync(5);
   }
   try {
     return fn();
   } finally {
-    const snapshot = readLockSnapshot(lockPath);
-    if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
-      try { fs.unlinkSync(lockPath); } catch (_) { /* best-effort lock release */ }
+    // Serialize token validation + unlink with stale reclaimers so this owner
+    // can never delete a replacement lock or be deleted mid-release.
+    const guardNonce = acquireReclaimGuard(
+      guardPath,
+      staleMs,
+      Math.min(1000, Math.max(50, timeoutMs)),
+    );
+    try {
+      const snapshot = readLockSnapshot(lockPath);
+      if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
+        try { fs.unlinkSync(lockPath); } catch (_) { /* best-effort lock release */ }
+      }
+    } finally {
+      if (guardNonce) releaseReclaimGuard(guardPath, guardNonce);
     }
   }
 }
 
 function readTextFileNoFollow(filePath) {
-  let fd;
+  let opened;
   try {
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-    fd = fs.openSync(filePath, flags);
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return null;
-    // Platforms without O_NOFOLLOW (Windows) reject symlinks after opening
-    // and before reading; the opened fd is closed below without returning data.
-    if (!fs.constants.O_NOFOLLOW) {
-      try {
-        fs.readlinkSync(filePath);
-        return null;
-      } catch (error) {
-        if (error && error.code === 'ENOENT') return null;
-        if (!error || error.code !== 'EINVAL') {
-          if (error && (error.code === 'ENOTDIR' || error.code === 'UNKNOWN')) return null;
-          throw error;
-        }
-      }
-    }
-    return fs.readFileSync(fd, 'utf8');
+    opened = openVerifiedRegularFile(filePath, flags);
+    return fs.readFileSync(opened.fd, 'utf8');
   } catch (error) {
-    if (error && error.code === 'ENOENT') return null;
-    if (error && (error.code === 'ELOOP' || error.code === 'ENOTDIR')) return null;
+    // Safe degradation: an absent, symlinked, replaced or unreadable file is
+    // treated as "no trustworthy contents" (null), never as a partial read of
+    // a link target or as a crash that aborts local sync.
+    if (error && (typeof error.code === 'string' || error.code === UNSAFE_PATH_CODE)) return null;
     throw error;
   } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch (_) { /* best-effort */ }
-    }
+    if (opened) closeFdQuietly(opened.fd);
   }
 }
 
@@ -200,39 +330,54 @@ function readJsonlFile(filePath) {
   return parseJsonlText(readTextFileNoFollow(filePath));
 }
 
+function openForAppendVerified(filePath) {
+  const noFollow = fs.constants.O_NOFOLLOW || 0;
+  const appendFlags = fs.constants.O_RDWR | fs.constants.O_APPEND | noFollow;
+  try {
+    return openVerifiedRegularFile(filePath, appendFlags);
+  } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+  // Create-if-absent is atomic (O_EXCL). If another writer won the race, open
+  // and verify the existing regular file instead of following a link.
+  try {
+    return openVerifiedRegularFile(
+      filePath,
+      appendFlags | fs.constants.O_CREAT | fs.constants.O_EXCL,
+      0o600,
+    );
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      return openVerifiedRegularFile(filePath, appendFlags);
+    }
+    throw error;
+  }
+}
+
 function appendJsonlLines(filePath, rows) {
   if (!rows || rows.length === 0) return;
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  let prefix = '';
-  // Recover from a writer crash that left a partial trailing line without a
-  // newline: start the new append on a fresh line so this and later rows stay
-  // parseable while the incomplete line remains ignored.
-  let readFd;
+  let opened;
   try {
-    readFd = fs.openSync(filePath, 'r');
-    const stat = fs.fstatSync(readFd);
-    if (stat.isFile() && stat.size > 0) {
+    // The same verified descriptor is used to inspect the tail and append, so
+    // the read path and write path cannot disagree about which file (or link
+    // target) is being modified.
+    opened = openForAppendVerified(filePath);
+    const { fd, stat } = opened;
+    let prefix = '';
+    // Recover from a writer crash that left a partial trailing line without a
+    // newline: start the new append on a fresh line so this and later rows stay
+    // parseable while the incomplete line remains ignored.
+    if (stat.size > 0n) {
       const tail = Buffer.alloc(1);
-      const bytesRead = fs.readSync(readFd, tail, 0, 1, stat.size - 1);
+      const bytesRead = fs.readSync(fd, tail, 0, 1, Number(stat.size - 1n));
       if (bytesRead === 1 && tail[0] !== 0x0a) prefix = '\n';
     }
-  } catch (error) {
-    if (!error || error.code !== 'ENOENT') throw error;
-  } finally {
-    if (readFd !== undefined) {
-      try { fs.closeSync(readFd); } catch (_) { /* best-effort */ }
-    }
-  }
-  const payload = `${prefix}${rows.map((row) => JSON.stringify(row)).join('\n')}\n`;
-  let fd;
-  try {
-    fd = fs.openSync(filePath, 'a', 0o600);
+    const payload = `${prefix}${rows.map((row) => JSON.stringify(row)).join('\n')}\n`;
     fs.writeFileSync(fd, payload, 'utf8');
     fs.fsyncSync(fd);
   } finally {
-    if (fd !== undefined) {
-      try { fs.closeSync(fd); } catch (_) { /* best-effort */ }
-    }
+    if (opened) closeFdQuietly(opened.fd);
   }
 }
 

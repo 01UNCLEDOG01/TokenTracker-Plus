@@ -108,12 +108,20 @@ function buildProviderProfileEvidence({ profile, capturedAt, source } = {}) {
   };
 }
 
-function resolveProviderProfileAt({ snapshots, timestampIso } = {}) {
+function resolveProviderProfileAt({ snapshots, timestampIso, homeAlias = null } = {}) {
   const ts = toIsoMs(timestampIso);
   if (ts === null || !Array.isArray(snapshots)) return null;
+  const scope = typeof homeAlias === 'string' && homeAlias.trim() ? homeAlias.trim() : null;
+  let candidates = snapshots;
+  if (scope) {
+    const scoped = snapshots.filter((snapshot) => snapshot && snapshot.home_alias === scope);
+    candidates = scoped.length > 0
+      ? scoped
+      : snapshots.filter((snapshot) => snapshot && !snapshot.home_alias);
+  }
   let selected = null;
   let selectedPrimary = null;
-  for (const snapshot of snapshots) {
+  for (const snapshot of candidates) {
     if (!snapshot || typeof snapshot !== 'object') continue;
     const capturedMs = toIsoMs(snapshot.captured_at);
     if (capturedMs === null || capturedMs > ts) continue;
