@@ -14,7 +14,9 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 
 > **PR #35 最终发布前收口（历史记录）**：P1 复审基线 `fd568fb1119c1082a0ab71727176c8a77ad242b8` → P2 源码提交 `d7b34b058c1a67a299977de02b88ad5d5354f9d3`。P2 安全白名单修复使 `INSTALLATION_ANCHOR_PERSIST_FAILED` 经 adapter → sync-service → 正式 API 完整保留且不泄露任意系统错误内容；P2 红 0/2 → 绿 3/3，官方账户专项 90/90 通过，`validate:fast` 11 项通过。真实同步阻塞只读诊断确认两个官方客户端均在 `account/read` 返回 JSON-RPC `-32603 workspace routing discovery timed out`（ENV `ENV-W06-LIVE-SYNC-WORKSPACE-ROUTING`），详见 `16-W06-PR35最终收口P2修复与真实同步阻塞诊断报告.md` 与 `evidence/p2-*`；补正后停在总控与站主最终发布裁定点。
 
-> **Windows 现役 Codex 同步阻塞专项排查与实机验收（2026-12-17，最新结论）**：根因已定位为本机 `C:\Users\Administrator\.codex\.env` 曾配置失效本地代理（`HTTP_PROXY`/`HTTPS_PROXY`），非官方服务故障、非 cwd、非 W06 适配器缺陷；现场该 `.env` 已修正为仅 `NO_PROXY` 并于 `09:55:10` 重启 Codex Desktop。受控注入失效回环代理可复现官方客户端 `initialize` 阶段 `-32603 workspace routing discovery failed`；移除后冻结 W06 候选从多个 cwd 均成功。已用冻结候选完成正式服务双客户端真实同步、正式本地 API 启用/连续 3 次读取/停用、加速自动同步 2 轮及 Dashboard Edge/Playwright 真实渲染（`consoleErrors=0`），读取到 `plus` 最新日桶窗口（最新日桶存在，具体日期与数量仅仓库外记录；`data_state=complete`、`stale=false`）。官方账户专项 90/90、`validate:fast` 11/11 通过；详见 `17-W06-Windows现役Codex同步阻塞专项排查与实机验收报告.md` 与 `evidence/windows-final-*`。**当前 Windows 现役环境可稳定读取最新官方账户数据；剩余 ENV 不再包含 Windows 实时同步。** PR #35 保持 Draft，待总控复审与站主最终裁定。
+> **Windows 现役 Codex 同步阻塞专项排查与实机验收（2026-12-17，历史结论）**：根因已定位为本机 `C:\Users\Administrator\.codex\.env` 曾配置失效本地代理（`HTTP_PROXY`/`HTTPS_PROXY`），非官方服务故障、非 cwd、非 W06 适配器缺陷；现场该 `.env` 已修正为仅 `NO_PROXY` 并于 `09:55:10` 重启 Codex Desktop。受控注入失效回环代理可复现官方客户端 `initialize` 阶段 `-32603 workspace routing discovery failed`；移除后冻结 W06 候选从多个 cwd 均成功。已用冻结候选完成正式服务双客户端真实同步、正式本地 API 启用/连续 3 次读取/停用、加速自动同步 2 轮及 Dashboard Edge/Playwright 真实渲染（`consoleErrors=0`），读取到 `plus` 最新日桶窗口（最新日桶存在，具体日期与数量仅仓库外记录；`data_state=complete`、`stale=false`）。官方账户专项 90/90、`validate:fast` 11/11 通过；详见 `17-W06-Windows现役Codex同步阻塞专项排查与实机验收报告.md` 与 `evidence/windows-final-*`。**当前 Windows 现役环境可稳定读取最新官方账户数据；剩余 ENV 不再包含 Windows 实时同步。** PR #35 保持 Draft，待总控复审与站主最终裁定。
+
+> **最终发布候选安装包验收（2026-12-17，最新结论）**：以冻结候选 `080d2bb446af8dd95bc8263a9ca9b35f3eeb8bf5` 按正式规范构建 Windows 安装包 `TokenTracker-plus-Setup-v1.59.0.exe`（`90,018,111` 字节，SHA256 `1795005d648b72494c550204d98d8d01bb8c100bca1c7d2b2abfcd91a19fa798`；包核验 `matchedInputs=804`、`packageFiles=1429`；.NET 155 通过/1 跳过/0 失败），并在外部隔离目录使用合成 fixture + 真实 Windows 个人 Plus 账户完成 v1.58.0 安装 → 非法目标失败注入 → 升级候选 → 既有统计等价 → 官方账户默认停用/启用同步/连续读取/自动同步/停用/解绑/重启/快照恢复 → Dashboard 实机渲染 → 回退 v1.58.0 → 再升级候选；现役安装版与真实账本未被触碰，临时卸载注册表键已还原。详见 `18-W06-Windows正式安装包验收与发布候选报告.md` 与 `evidence/final-installer-acceptance-summary.json`。**Windows 个人 ChatGPT Plus 发布候选验收通过；Business、macOS 等仍为剩余 ENV；PR #35 保持 Draft，不合并、不发布，等待总控与站主最终裁定。**
 ## 1. 任务执行总览
 
 | 任务 | 状态 | 证据 |
@@ -28,11 +30,12 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | W06-F 现有统计保护 | 完成 | `06-W06-F现有统计保护与行为等价验证.md`；isolation 2 项 |
 | W06-G 真实平台与完整回归 | 完成；Windows 实时同步已恢复并验收 | `07-W06-真实平台运行回执与ENV说明.md`、`08-W06-测试报告与覆盖矩阵.md`、`09-W06-回归门禁与CI报告.md`；远端 CI/CodeQL 全绿；`17-...md` |
 | Windows 现役 Codex 同步阻塞专项排查与实机验收 | 完成 | `17-W06-Windows现役Codex同步阻塞专项排查与实机验收报告.md`；`evidence/windows-final-*`；正式服务/API/自动同步/Dashboard 实机验收通过 |
-| 安全/隐私 | 完成 | `10-W06-安全隐私与生产数据保护审查.md`；82 项专项 + 静态引用面 + CodeQL pass |
+| 最终发布候选 Windows 安装包构建与隔离验收 | 完成 | `18-W06-Windows正式安装包验收与发布候选报告.md`；`evidence/final-installer-acceptance-summary.json`；正式构建、升级/失败注入、统计等价、官方同步、Dashboard、回退/再升级全链路通过；真实原始证据仅仓库外 `final-installer-build/acceptance/run-02` |
+| 安全/隐私 | 完成 | `10-W06-安全隐私与生产数据保护审查.md`；官方账户专项 90/90（含 P2 补正后）+ 静态引用面 + CodeQL pass |
 | 性能/后台资源 | 完成 | `11-W06-性能后台资源与进程生命周期报告.md` |
-| 安装/升级/停用/回退 | 完成测试与 CI 打包覆盖 | `12-W06-安装升级停用回退验证.md`；Windows package & .NET tests pass |
-| 风险/ENV/发布建议 | 完成 | `13-W06-已知风险剩余ENV与发布候选建议.md` |
-| W01-C 剩余研究 | 持续推进，多项 ENV | `14-W01-C剩余实证进展与站主配合清单.md` |
+| 安装/升级/停用/回退 | 完成（正式安装包实机验收） | `12-W06-安装升级停用回退验证.md`、`18-...md`；隔离安装/升级/回退/再升级与快照恢复通过；正式包核验与 .NET tests pass |
+| 风险/ENV/发布建议 | 完成 | `13-W06-已知风险剩余ENV与发布候选建议.md`、`17-...md`、`18-...md` |
+| W01-C 剩余研究 | 持续推进，多项 ENV | `14-W01-C剩余实证进展与站主配合清单.md`；不阻塞 Windows 个人 Plus 首发 |
 | 证据索引与 SHA256 | 完成 | 本文件第 8 节 |
 
 ## 2. 源码变更清单
@@ -77,6 +80,7 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 - P1 复审补正后：10 个测试文件 **87/87 通过**（`official-account-all-tests-pr35-fix.log`），`validate:fast` 11 项通过（`validate-fast-pr35-fix.log`）。
 - P2 最终收口后：11 个测试文件 **90/90 通过**（`official-account-all-tests-p2-fix.log`），`validate:fast` 11 项通过（`validate-fast-p2-fix.log`）；P2 专项红 `0/2` → 绿 `3/3`（`p2-red-green-red.log` / `p2-red-green-green.log`）。
 - Windows 专项复核（2026-12-17，未改产品源码）：`test/official-account*.test.js` 共 10 个测试文件 **90/90 通过**（`evidence/windows-final-official-account-tests.log`）；`npm run validate:fast` **11 项通过**（`evidence/windows-final-validate-fast.log`）。
+- 最终安装包验收（2026-12-17，未改产品源码）：正式构建 `bundle-node.ps1`、`dotnet publish`、`verify-windows-package`（`matchedInputs=804`、`packageFiles=1429`）、`TokenTrackerWin.Tests` **155 通过 / 1 跳过 / 0 失败**、Inno Setup `6.7.4` 编译均通过；隔离验收全链路通过，详见 `18-...md` 与 `evidence/final-installer-acceptance-summary.json`。
 - 新增 Dashboard 卡片测试：**6/6 通过**（`dashboard-tests-full.log` 第 815 行；定向复跑 4 文件 42 passed / 2 个既有无关失败，卡片 6 项全部通过）。
 - 快速门禁：`npm run validate:fast` **11 项通过**（`validate-fast-final.log`）；`validate:dist`、`check:edge-generated`、`check:migrations-generated`、`validate:docs`、`validate:readme` 通过。
 - Dashboard：`typecheck` pass、`lint` pass、`build` pass（`dashboard-typecheck.log` / `dashboard-lint.log` / `dashboard-build.log`）。
@@ -102,13 +106,13 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 
 ## 7. W01-C、剩余风险与 ENV
 
-- 最新 ENV 状态（2026-12-17 Windows 专项后）：`ENV-W06-LIVE-SYNC-WORKSPACE-ROUTING` 已关闭（根因本机 `.codex/.env` 失效代理，修正后冻结候选实机验收通过）。剩余 ENV：官方个人资料页对照、统计时区/日桶出现时间/刷新延迟、真实历史修订样本、Work/Dot/子代理/纯云任务覆盖、Business 认证与成员隔离、macOS 实机、完整安装包交互式实机回退。本机全量测试环境限制已由远端双平台 CI 覆盖；Draft PR 的 `Docs & fact gates`/`Windows bundled Node suite` 为工作流配置 skipped。
-- 已清除的站主一次性配合事项：恢复官方 `account/read` / workspace routing（对应 14 号文档原第 1 项已完成）；其余可选事项仍保留在 `14-W01-C剩余实证进展与站主配合清单.md` 与 `17-...md` 第 6 节。
-- 发布候选建议：本分支作为 Draft PR #35 集成候选提交总控独立审查；Windows 现役环境真实同步已验收通过，可在总控复审后由总控与站主决定最终发布；当前仍不合并 `main`、不发布、不写生产数据。官方账户功能默认停用，保留 10 秒请求超时作为集成观察项；Business/macOS 等未实机验收项不得扩大宣称。
+- 最新 ENV 状态（2026-12-17 最终安装包验收后）：`ENV-W06-LIVE-SYNC-WORKSPACE-ROUTING` 已关闭（根因本机 `.codex/.env` 失效代理，修正后冻结候选实机验收通过）；Windows 安装包/升级/回退实机项已完成。剩余 ENV：官方个人资料页对照、统计时区/日桶出现时间/刷新延迟、真实历史修订样本、Work/Dot/子代理/纯云任务覆盖、Business 认证与成员隔离、macOS 实机、10 秒 `requestTimeoutMs` 观察项（非阻塞）。本机全量测试环境限制已由远端双平台 CI 覆盖；Draft PR 的 `Docs & fact gates`/`Windows bundled Node suite` 为工作流配置 skipped。
+- 已清除的站主一次性配合事项：恢复官方 `account/read` / workspace routing（对应 14 号文档原第 1 项已完成）；其余可选事项仍保留在 `14-W01-C剩余实证进展与站主配合清单.md`、`17-...md` 与 `18-...md` 第 10 节。
+- 发布候选建议：本分支作为 Draft PR #35 集成候选提交总控独立审查；Windows 现役环境真实同步、正式安装包构建/升级/回退与 Dashboard 实机验收均已通过，可在总控复审后由总控与站主决定最终合并/发布、对外版本号及现役安装版更新方案；当前仍不合并 `main`、不发布、不写生产数据。官方账户功能默认停用，保留 10 秒请求超时作为集成观察项；Business/macOS 等未实机验收项不得扩大宣称。
 
 ## 8. 证据索引与 SHA256
 
-### 8.1 仓库归档编号文档（17 份；本联合回执自身哈希由仓库外最终清单记录）
+### 8.1 仓库归档编号文档（18 份；本联合回执自身哈希由仓库外最终清单记录）
 
 | 文档 | SHA256 |
 | --- | --- |
@@ -129,6 +133,7 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `15-W06-PR35总控复审补正报告.md` | `24723ff9c489ec3f20cb47b79218d6669bbcdcc1d171a3ed065021b1236fc757` |
 | `16-W06-PR35最终收口P2修复与真实同步阻塞诊断报告.md` | `5a1566897ab549049eefa05554bd5feb6b37b060916414550ae1401febdc2a8a` |
 | `17-W06-Windows现役Codex同步阻塞专项排查与实机验收报告.md` | `85437a308cc34c250b6fd0ebafa26e2f52ed16567a943ee1739e911064c11236` |
+| `18-W06-Windows正式安装包验收与发布候选报告.md` | `fd6ee8108607dcadc02b094c22ce6bf459a55811f6b25e12be04a2c8754b00b1` |
 
 ### 8.2 仓库归档合成截图与日志
 
@@ -150,6 +155,7 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `evidence/windows-final-official-account-tests.log` | `8ca3509fdfa20d989f3c0e8c6714d31f7aa5b14b1d7083d1a0f322da046949fa` |
 | `evidence/windows-final-validate-fast.log` | `2b562660c09d0a7a1a7196e33c8b6ca56f172c12adcd53a8076cdd9fa9fadcc4` |
 | `evidence/windows-final-acceptance-summary.json` | `538e048e90248f2c4b40cc03d0aab2bfe2df47265818cabb6d6f0cf0532b7540` |
+| `evidence/final-installer-acceptance-summary.json` | `7bf767ecfa85689c7a13fd0a0918c8832e932d26deb252fd8a2abd66dbae84bd` |
 
 ### 8.3 源码与测试关键文件（P2 最终收口提交 `d7b34b058` 后的最终源码）
 
@@ -191,6 +197,10 @@ Draft PR：#35 https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/35（Draft
 | `TT-OAI-V1-W06/final-acceptance/` | Windows 专项隔离数据目录与运行副本（含真实快照，禁止提交） |
 | `TT-OAI-V1-W06/evidence/w06-live-real-ui-*.png` | Windows 专项真实数据 Dashboard 截图（禁止提交） |
 | `TT-OAI-V1-W06/run-w06-final-acceptance.cjs`、`capture-w06-live-real.cjs` | Windows 专项仓库外验收与真实渲染脚本（保留溯源） |
+| `TT-OAI-V1-W06/final-installer-build/TokenTracker-plus-Setup-v1.59.0.exe`、`windows-package-manifest.json` | 正式候选安装包（90,018,111 字节，SHA256 `1795005d…fa798`）与包核验清单（外部、不提交） |
+| `TT-OAI-V1-W06/final-installer-build/acceptance-scripts/*.cjs` | 本轮隔离验收脚本（fixture、handler 基线、正式 API 真实同步、serve smoke、Dashboard 渲染、账本校验） |
+| `TT-OAI-V1-W06/final-installer-build/acceptance/run-02/` | 全部有效隔离验收证据（JSON、日志、2 张真实 Dashboard 截图、隔离安装与 fixture 副本；含真实数据，禁止提交） |
+| `TT-OAI-V1-W06/final-installer-build/acceptance/reg-backup/prod-uninstall.reg` | 现役卸载注册表键备份（已用于还原现役 InstallLocation；保留溯源） |
 
 ## 9. 纪律声明
 
