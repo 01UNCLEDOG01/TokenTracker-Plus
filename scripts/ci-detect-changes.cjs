@@ -26,6 +26,24 @@ function shouldRunE3bBaseline(changedFiles, decision) {
   });
 }
 
+const E3D_BASELINE_PATTERNS = [
+  /^src\/lib\/local-api(?:\.js|\/)/,
+  /^test\/local-api-e3d-behavioral-parity\.test\.js$/,
+  /^test\/account-usage-dedup\.test\.js$/,
+  /^\.github\/workflows\/ci\.yml$/,
+];
+
+function shouldRunE3dBaseline(changedFiles, decision) {
+  if (!decision?.matrix?.runUbuntuNode) return false;
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return decision.profile === "full" || decision.profile === "core-high-risk";
+  }
+  return changedFiles.some((file) => {
+    const normalized = String(file || "").trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    return E3D_BASELINE_PATTERNS.some((re) => re.test(normalized));
+  });
+}
+
 function detectChangedFilesFromEnv(env = process.env, deps = {}) {
   const eventName = env.GITHUB_EVENT_NAME || "";
   const ref = env.GITHUB_REF || "";
@@ -133,6 +151,7 @@ function main() {
     shard_count: decision.matrix.shardCount,
     has_macos_changes: decision.hasMacosChanges,
     run_e3b_baseline: shouldRunE3bBaseline(detection.changedFiles, decision),
+    run_e3d_baseline: shouldRunE3dBaseline(detection.changedFiles, decision),
   };
 
   writeGithubOutput(process.env.GITHUB_OUTPUT, outputs);
@@ -145,6 +164,7 @@ function main() {
 module.exports = {
   detectChangedFilesFromEnv,
   shouldRunE3bBaseline,
+  shouldRunE3dBaseline,
 };
 
 if (require.main === module) main();
