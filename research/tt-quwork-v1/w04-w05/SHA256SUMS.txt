@@ -1,0 +1,7 @@
+05a5e2f0b388a26f9fafdaa9c65bb67b23800b6b6868acd0e8cbbf712b68383b  test/quwork-w05-cloud-cross-device.test.js
+e473ec899b59a36d8f053990a447d6a05c2e439a06fe8f118443464352f4d246  research/tt-quwork-v1/w04-w05/W04-QUOTA-RESEARCH.md
+fae350e520bacf93a4629b485c3fc42fb7ad0422b32fa76e5878ed0b313ee6a9  research/tt-quwork-v1/w04-w05/W05-CLOUD-CROSS-DEVICE-ACCEPTANCE.md
+337ae3f6838c73e485be46c4ee3ea62b4fd29a3802efaaa548299f3df24df897  research/tt-quwork-v1/w04-w05/W04-W05-SUMMARY.md
+e02f054dae97927412981435a1f13a4db69a41bed2f371418b7ac6e4f035ef69  research/tt-quwork-v1/w04-w05/evidence/POSTMERGE-VALIDATE-FAST-SUMMARY.txt
+92e567c22f3b47cf21a9e14525da974b41d2481fbfae96d435850c5457b0e6b8  research/tt-quwork-v1/w04-w05/evidence/W05-HISTORY-COMPAT-SUMMARY.txt
+85941fa9ee770273735ebbdcc6b088c2d0890854dcef03b53efb1dc8a4aadfec  research/tt-quwork-v1/w04-w05/evidence/W05-ISOLATED-TEST.log

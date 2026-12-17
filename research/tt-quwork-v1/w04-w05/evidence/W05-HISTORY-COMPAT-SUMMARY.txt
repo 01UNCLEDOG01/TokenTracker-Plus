@@ -1,0 +1,22 @@
+--- head ---
+TAP version 13
+# Subtest: account-level and dedicated-fold sources are excluded from the overlay
+ok 1 - account-level and dedicated-fold sources are excluded from the overlay
+  ---
+  duration_ms: 2.9977
+  type: 'test'
+  ...
+# Subtest: a row already uploaded contributes only its growth, not its whole value
+--- tail ---
+  duration_ms: 50.4318
+  type: 'test'
+  ...
+1..249
+# tests 257
+# suites 0
+# pass 257
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 39381.9969
