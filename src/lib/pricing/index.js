@@ -334,7 +334,6 @@ function computeRowCost(row) {
     // never a second output-rate line item.
     row.source === "autoclaw" ||
     row.source === "cola" ||
-    row.source === "tuanjie-cowork" ||
     row.source === "junie" ||
     row.source === "every-code" ||
     row.source === "omo" ||

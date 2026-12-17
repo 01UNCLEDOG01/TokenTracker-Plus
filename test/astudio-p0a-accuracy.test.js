@@ -487,7 +487,7 @@ test("P0-A pricing: AStudio uses fixed pricing and reasoning is a subset of outp
   };
   const cost = computeRowCost(row);
   assert.ok(Math.abs(cost - 10 * 0.5 / 1_000_000) < 1e-12, "reasoning subset is not billed twice");
-  for (const source of ["autoclaw", "cola", "tuanjie-cowork", "junie"]) {
+  for (const source of ["autoclaw", "cola", "junie"]) {
     const agentCost = computeRowCost({ ...row, source });
     assert.ok(Math.abs(agentCost - 10 * 0.5 / 1_000_000) < 1e-12, `${source} folded reasoning is a subset`);
   }
