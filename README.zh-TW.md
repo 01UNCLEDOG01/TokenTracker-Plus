@@ -1,13 +1,13 @@
 <div align="center">
   <img src="./dashboard/public/app-icon.png" width="96" height="96" alt="TokenTracker Plus Logo" />
   <h1>TokenTracker Plus (TT-plus)</h1>
-  <p><strong>跨 59 款 AI 編碼工具與 IDE，看清你到底在 AI 上花了多少錢與即時 Token 速率</strong></p>
+  <p><strong>跨 60 款 AI 編碼工具與 IDE，看清你到底在 AI 上花了多少錢與即時 Token 速率</strong></p>
   <p>
     <a href="./README.md">简体中文</a> · <b>繁體中文</b> · <a href="./README.en.md">English</a> · <a href="./README.ja.md">日本語</a> · <a href="./README.ko.md">한국어</a> · <a href="./README.pt-BR.md">Português (BR)</a>
   </p>
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
-    <a href="#-支援的-ai-工具列表59-款"><img src="https://img.shields.io/badge/AI%20Tools-59%20Supported-brightgreen.svg" alt="59 Supported AI Tools" /></a>
+    <a href="#-支援的-ai-工具列表60-款"><img src="https://img.shields.io/badge/AI%20Tools-60%20Supported-brightgreen.svg" alt="60 Supported AI Tools" /></a>
     <a href="#-快速開始"><img src="https://img.shields.io/badge/Desktop-Windows%20%7C%20macOS-9cf.svg" alt="Desktop" /></a>
     <a href="#-數據與隱私準則"><img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20First-success.svg" alt="100% Offline First" /></a>
     <a href="#-核心特性"><img src="https://img.shields.io/badge/Speed%20Engine-tok%2Fs%20Capture-orange.svg" alt="Speed Engine" /></a>
@@ -18,7 +18,7 @@
 
 > 💡 **關於本倉庫**：TT-plus 是基於原作者 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT 許可）深度重構的單機與自託管增強版。核心目標是**100% 本地優先**、**真值計費**、**會話拓撲下鑽**與**全鏈路 Token 生成速率即時捕獲**。上游版權歸原作者所有，本改造同樣遵循 MIT 協議開源。上游官方不為此 fork 提供支援或背書。
 
-[✨ 核心特性](#-核心特性) · [🔌 支援的工具](#-支援的-ai-工具列表59-款) · [⚡ 快速開始](#-快速開始) · [💰 計費與熱力圖](#-費用口徑與熱力圖準則) · [🖼️ 介面預覽](#-介面預覽) · [🆚 三方對比](#-為什麼選-tokentracker-plus) · [🔒 數據與隱私](#-數據與隱私準則) · [📜 使用指南](./docs/getting-started.zh-CN.md) · [❤️ 支持本項目](./SPONSOR.md)
+[✨ 核心特性](#-核心特性) · [🔌 支援的工具](#-支援的-ai-工具列表60-款) · [⚡ 快速開始](#-快速開始) · [💰 計費與熱力圖](#-費用口徑與熱力圖準則) · [🖼️ 介面預覽](#-介面預覽) · [🆚 三方對比](#-為什麼選-tokentracker-plus) · [🔒 數據與隱私](#-數據與隱私準則) · [📜 使用指南](./docs/getting-started.zh-CN.md) · [❤️ 支持本項目](./SPONSOR.md)
 
 ---
 
@@ -44,7 +44,7 @@ node bin/tracker.js
 
 # 常用操作
 node bin/tracker.js sync       # 手動增量同步
-node bin/tracker.js status     # 查看 59 款工具 hook / 解析器掛接狀態
+node bin/tracker.js status     # 查看 60 款工具 hook / 解析器掛接狀態
 node bin/tracker.js status --json  # 機器可讀 JSON 輸出（供 AI Agent 管道處理）
 node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 ```
@@ -52,7 +52,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 **30 秒內你能看到什麼：**
 - 📊 **本地 Dashboard**（Windows / macOS 桌面版預設 `http://localhost:17680`；CLI `node bin/tracker.js serve` 預設 `7680`）—— 總花費、每日趨勢、按模型明細、項目歸屬與會話拓撲。
 - ⚡ **多來源 Token 生成速率捕獲** —— 根據各來源的時間戳與輸出 token 計算會話級 `tok/s`，思考 token 單獨記錄。
-- 🔌 **全自動掃描掛接** —— 自動識別掛接本地已安裝的 59 款 AI 編碼工具，零帳號綁定、零 API Key 洩漏風險。Windows 桌面端在本機存在 Codex CLI 登入態時，還會補採「網頁發起、本機執行」且沒有原生日誌的 Codex Work 任務。（可選：個別限額卡需自行重新整理本地憑證，如 Qoder 限額卡用倉庫根目錄的 `Qoder-*-刷新Cookie` 指令碼；核心用量統計零設定可用。）
+- 🔌 **全自動掃描掛接** —— 自動識別掛接本地已安裝的 60 款 AI 編碼工具，零帳號綁定、零 API Key 洩漏風險。Windows 桌面端在本機存在 Codex CLI 登入態時，還會補採「網頁發起、本機執行」且沒有原生日誌的 Codex Work 任務。（可選：個別限額卡需自行重新整理本地憑證，如 Qoder 限額卡用倉庫根目錄的 `Qoder-*-刷新Cookie` 指令碼；核心用量統計零設定可用。）
 - 🏆 **74 枚成就全量離線判定** —— 100% 按本機用量、會話、Skill 使用記錄與福利卡領取標記解鎖，無需連接公網排行榜服務。同一瀏覽器保留已觀察到的最高階位，首次載入舊快取也不會退階；用量與占比仍顯示真實現值。
 
 > **想要原生桌面端？**
@@ -64,7 +64,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 
 ## ✨ 核心特性
 
-- 🔌 **專為多平台重度開發者打造（支援 59 款工具）** —— 專為日常混合使用多款 AI 客戶端的高強度極客設計。無論是終端 CLI、VS Code / Cursor 插件，還是原生桌面 IDE，一鍵免密掛接全部碎片化帳本，無需來回切換 10+ 網站查帳。
+- 🔌 **專為多平台重度開發者打造（支援 60 款工具）** —— 專為日常混合使用多款 AI 客戶端的高強度極客設計。無論是終端 CLI、VS Code / Cursor 插件，還是原生桌面 IDE，一鍵免密掛接全部碎片化帳本，無需來回切換 10+ 網站查帳。
 - 💰 **全網獨家：Free 模型真值計費（看清自己到底白嫖賺了多少）** —— 堅決拒絕上游將 -free 路由粗暴歸零！免費/限免模型一律按官方公開刊例價折算真實算力價值，清清楚楚量化自己薅到了多少真金白銀的算力，專屬解鎖【白嫖之光】勳章與【零元精算巨匠】極客稱號。Cursor Grok Bot 優先採用 Cursor 用量事件回傳的官方扣款金額；CSV 與事件只有在 token 完全相同時才擇一，絕不疊加。
 - ⚡ **多來源 Token 生成速率捕獲** —— 自研多源速率解析與 SQLite WAL 交易感知，毫秒級流式分段，獨立核算思考模型推理 tokens，精準輸出會話級 	ok/s。
 - 🏠 **100% 本地優先與嚴格隱私保護** —— 跑在本地。直接讀取本機日誌與資料庫，程式碼正文、Prompt 絕不離開你的電腦，嚴禁收錄或洩漏任何個人敏感帳號資訊。
@@ -149,7 +149,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 | 功能維度 | ⚡ **TokenTracker Plus (本分支)** | 📦 **原版 TokenTracker (上游)** | 🪟 **Token Monitor (TM)** |
 |:---|:---:|:---:|:---:|
 | **定位與架構** | **宏觀全局帳本 + 深度拓撲 + 即時速率** | 通用全能看板（含官方雲託管） | 極簡桌面即時懸浮窗 |
-| **支援的 AI 工具數** | **59 款**（覆蓋國內外全譜系工具與本地端） | 47 款 | ~15 款（主要覆蓋主流模型 API 與常見 CLI） |
+| **支援的 AI 工具數** | **60 款**（覆蓋國內外全譜系工具與本地端） | 47 款 | ~15 款（主要覆蓋主流模型 API 與常見 CLI） |
 | **限額追蹤** | **✅ 37 項配額/餘額來源**（即時限額窗口與重置倒數計時） | 10 家 provider | ⚠️ 基礎限額展示 |
 | **主要交互方式** | **Windows 系統匣 + macOS 選單列 + Web Dashboard + 小組件（Windows）+ CLI** | macOS 選單列 + Web Dashboard + 小組件 + CLI | 桌面極簡懸浮窗 |
 | **數據隱私與存儲** | **100% 本地優先**（零強制外傳，多端 WAL 感知） | 本地 SQLite + 可選官方雲端同步 | 本地 SQLite WAL（無宏觀歷史報表） |
@@ -166,9 +166,9 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 
 ---
 
-## 🔌 支援的 AI 工具列表（59 款）
+## 🔌 支援的 AI 工具列表（60 款）
 
-本倉庫當前支援 **59 款 AI 編碼工具**（以 `src/commands/init.js` 的 `SUPPORTED_PROVIDERS` 為準）：**47 款為 TT 原版支援**（上游共 47 款），**12 款為本 fork 新增**（AutoClaw、Cola、Tuanjie Cowork、Agent2API、Loomy、CodeArts Agent、Magpie、商湯小浣熊、DeepAI Code、Junie、OpenCodeReview、Amp），另有小米 MiMo 由原版 Mimo 正名。先列 TT 原版能力，fork 的新增與增強單獨說明。
+本倉庫當前支援 **60 款 AI 編碼工具**（以 `src/commands/init.js` 的 `SUPPORTED_PROVIDERS` 為準）：**47 款為 TT 原版支援**（上游共 47 款），**13 款為本 fork 新增**（AutoClaw、Cola、Tuanjie Cowork、Agent2API、Loomy、CodeArts Agent、Magpie、商湯小浣熊、DeepAI Code、Junie、OpenCodeReview、Amp、QuWork），另有小米 MiMo 由原版 Mimo 正名。先列 TT 原版能力，fork 的新增與增強單獨說明。
 
 ### TT 原版支援（47 款）
 
@@ -243,6 +243,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 | **ZCode** | 會話層下鑽與毫秒級 tok/s 擷取；自加渠道只記 output，按逐請求對帳從網關補回輸入與快取 |
 | **Qoder** | 支援國際版與國內版細化模型與積分對帳 |
 | **DeepSeek Harness** | 多幀 zstd 解壓與即時 tok/s 流式計算 |
+| **QuWork** | 獨立桌面端採集器（`source=quwork`）：複用 DSH 工作階段解析核心，唯讀 `~/.qurwork-desktop-dsh/.dsh/sessions`；支援 `QUWORK_DSH_HOME` / `TOKENTRACKER_QUWORK_HOME` 覆寫；點數與實際扣費未公開，保持未知 |
 | **TRAE CN** (字節跳動) | 逐請求解析合併架構與會話拓撲下鑽；快取命中為估算值（用戶端 2026-09 後不再寫快取欄位）。正式版會話照常上報 Token；Beta 版會話官方帳單不記 Token，僅報積分計費（積分與 ¥ 金額展示，不計入成本合計） |
 | **TRAE** (國際版) | 逐請求解析並讀取精確快取；多安裝副本按請求 id 去重 |
 
@@ -266,7 +267,7 @@ node bin/tracker.js doctor     # 運行系統診斷與健康檢查
 
 ```mermaid
 flowchart LR
-    A["59 款 AI 編碼工具<br/>(Claude Code · Codex · Cursor · Gemini · Antigravity · OpenCode · ZCode · DSH · Qoder 等)"] -->|Hook 觸發 / 被動探測| B[TokenTracker Plus 核心引擎]
+    A["60 款 AI 編碼工具<br/>(Claude Code · Codex · Cursor · Gemini · Antigravity · OpenCode · ZCode · DSH · Qoder 等)"] -->|Hook 觸發 / 被動探測| B[TokenTracker Plus 核心引擎]
     B -->|速率解析 & 思考Token拆分<br/>SQLite WAL 交易感知| C[(本地 SQLite & 佇列快照)]
     C --> D[Web Dashboard 介面]
     C --> E[Windows 系統匣 & 藥丸]

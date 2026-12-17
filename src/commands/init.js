@@ -164,6 +164,7 @@ const SUPPORTED_PROVIDERS = [
   "AnythingLLM Desktop",
   "Claude Science",
   "DeepSeek Harness",
+  "QuWork",
   "TRAE CN",
   "TRAE",
   "LM Studio",

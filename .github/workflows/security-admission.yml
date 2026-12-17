@@ -1,19 +1,10 @@
 name: Security Admission
+# 生命周期：仅 opened/synchronize/reopened；避免草稿转正式或手动触发导致同 SHA 同名检查重复。
 
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
-    inputs:
-      pr_number:
-        description: "Open PR number to verify manually"
-        required: true
-        type: string
-      expected_head_sha:
-        description: "Exact PR head SHA (40 hex chars)"
-        required: true
-        type: string
+    types: [opened, synchronize, reopened]
 
 concurrency:
   group: security-admission-${{ github.event.pull_request.number }}
@@ -44,6 +35,6 @@ jobs:
       - name: Verify applicable CodeQL evidence for the exact PR head
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || inputs.expected_head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/check-security-admission.cjs

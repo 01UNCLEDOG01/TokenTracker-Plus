@@ -48,6 +48,7 @@ export const AGENT_LOGOS = [
   { id: 31, name: "AnythingLLM", provider: "anythingllm" },
   { id: 32, name: "Claude Science", provider: "claude-science" },
   { id: 33, name: "DeepSeek Harness", provider: "dsh" },
+  { id: 64, name: "QuWork", provider: "quwork" },
   {
     id: 34,
     // No hardcoded English fallback name: every consumer renders through

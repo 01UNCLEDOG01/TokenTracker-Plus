@@ -88,6 +88,13 @@ describe("formatProviderDisplayName", () => {
     expect(formatProviderDisplayName("COMMAND_CODE")).toBe("Command Code");
   });
 
+  it.each([["quwork", "QuWork"], ["QUWORK", "QuWork"], ["QuWork", "QuWork"]])(
+    "uses the QuWork product name for %s",
+    (value, expected) => {
+      expect(formatProviderDisplayName(value)).toBe(expected);
+    },
+  );
+
   it("uses the registered DeepSeek Harness product name for current and legacy sources", () => {
     expect(formatProviderDisplayName("dsh")).toBe("DeepSeek Harness");
     expect(formatProviderDisplayName("deepseek")).toBe("DeepSeek Harness");

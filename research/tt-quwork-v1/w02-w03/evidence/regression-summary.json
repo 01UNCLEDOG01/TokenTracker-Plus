@@ -1,0 +1,36 @@
+{
+  "task": "TT-QUWORK-V1 W02-W03",
+  "final_merged_branch_head_at_test_time": "8218279d1",
+  "backend_targeted": {
+    "files": 38,
+    "tests": 756,
+    "pass": 751,
+    "fail": 0,
+    "skipped": 5,
+    "skip_reason": "5 existing Windows platform symlink/permission-dependent tests; not ENV and not counted as PASS",
+    "log": "qw-core-regression-final.log",
+    "includes_quwork_specific": { "file": "test/quwork.test.js", "tests": 10, "pass": 10, "fail": 0 }
+  },
+  "dashboard_full_vitest": {
+    "files": 176,
+    "tests": 1566,
+    "pass_first_parallel_run": 1565,
+    "fail_first_parallel_run": 1,
+    "failure": "LeaderboardPage.test.jsx timing-sensitive test under full parallel load; unrelated to QuWork",
+    "isolated_rerun": { "files": 1, "tests": 19, "pass": 19, "fail": 0 }
+  },
+  "dashboard_targeted_quwork_related": { "files": 8, "tests": 165, "pass": 165, "fail": 0 },
+  "dashboard_typecheck": "PASS",
+  "dashboard_eslint": "PASS",
+  "dashboard_build": "PASS",
+  "dashboard_fingerprint": "1e358884917256d6",
+  "validators": {
+    "validate:copy": "PASS",
+    "validate:locale": "PASS",
+    "validate:guardrails": "PASS",
+    "validate:ui-hardcode": "PASS",
+    "validate:readme": "PASS",
+    "validate:docs": "PASS",
+    "validate:fast": "FAIL (ENV: validate:about remote GitHub About still says 59 tools; local surfaces 60 and in sync)"
+  }
+}

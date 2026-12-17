@@ -30,7 +30,7 @@ test("collectProductFacts extracts consistent non-empty product counts from code
   assert.equal(facts.badgeCount, 74);
   assert.equal(facts.titleCount, 20);
   assert.equal(facts.limitCount, 37);
-  assert.equal(facts.toolCount, 59);
+  assert.equal(facts.toolCount, 60);
   assert.equal(facts.perkCount, 95);
   assert.deepEqual(facts.quantiles, ["P30", "P55", "P75", "P88", "P95", "P98.5"]);
 });
@@ -48,7 +48,7 @@ test("badge catalog entries, title entries, and perks categories agree across re
   assert.ok(perks.categories.length > 0);
   assert.equal(perks.providers.length, 95);
   assert.equal(readLimitProviderIds(ROOT).length, 37);
-  assert.equal(readSupportedToolIds(ROOT).length, 59);
+  assert.equal(readSupportedToolIds(ROOT).length, 60);
   assert.equal(readHeatmapQuantiles(ROOT).length, 6);
 });
 
