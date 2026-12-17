@@ -278,8 +278,12 @@ test('W05 matrix: data contract keeps non-fusable views on local basis and never
     assert.equal(available, false, `${dim} must not be attributed to the official ledger`);
   }
   const exact = buildFusionDataContract({ status: 'exact', official_included: true, exact_total_tokens: '10', lower_bound_tokens: '10', upper_bound_tokens: '10' });
-  assert.equal(exact.views.today.basis, 'fused_exact');
-  assert.equal(exact.views.today.official_included_in_view, true);
+  // Exact result was evaluated all-time: only lifetime may claim fused_exact.
+  assert.equal(exact.views.lifetime.basis, 'fused_exact');
+  assert.equal(exact.views.lifetime.official_included_in_view, true);
+  assert.equal(exact.views.today.basis, 'local_ledger_with_separate_fusion_exact');
+  assert.equal(exact.views.today.official_included_in_view, false);
+  assert.equal(exact.views.last_7_days.basis, 'local_ledger_with_separate_fusion_exact');
   assert.equal(exact.views.model_breakdown.fusion_applied, false);
   const independent = buildFusionDataContract({ status: 'independent_only', official_included: false });
   assert.equal(independent.views.today.basis, 'local_ledger_with_independent_official_ledger');
@@ -362,9 +366,14 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
       JSON.stringify({ source: 'cursor', hour_start: '2026-01-02T02:00:00.000Z', total_tokens: 500 })
     ].join('\n'));
     const payload3 = second.getDashboardPayload();
-    assert.equal(payload3.fusion.status, 'exact');
-    assert.equal(payload3.fusion.exact_total_tokens, '4000');
-    assert.equal(payload3.fusion.contract.views.today.basis, 'fused_exact');
+    // Synthetic official snapshot has history_window_guaranteed=false and an
+    // unverified timezone, so even a fully bound local row may not yield exact.
+    assert.equal(payload3.fusion.status, 'bounded');
+    assert.equal(payload3.fusion.exact_total_tokens, null);
+    assert.equal(payload3.fusion.lower_bound_tokens, '4000');
+    assert.equal(payload3.fusion.upper_bound_tokens, '5000');
+    assert.ok(payload3.fusion.reasons.includes('official_history_window_coverage_not_guaranteed'));
+    assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_separate_fusion_range');
     assert.equal(payload3.fusion.contract.views.model_breakdown.fusion_applied, false);
 
     // Official ledger files are untouched by preview reads; only snapshot/state files exist.
@@ -374,4 +383,85 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
   } finally {
     rmTempDir(root);
   }
+});
+
+test('W05 review fix: local ledger fold matches canonical queue reader semantics (last-wins, skip kinds, estimate retraction)', () => {
+  const helpers = require('../src/lib/local-api/helpers');
+  const { foldLocalLedgerRows } = require('../src/lib/official-account/fusion-input');
+  const raw = [
+    { source: 'codex', model: 'gpt-5', hour_start: '2026-12-01T01:00:00.000Z', total_tokens: 100 },
+    { source: 'codex', model: 'gpt-5', hour_start: '2026-12-01T01:00:00.000Z', total_tokens: 250 },
+    { source: 'cursor', model: 'auto', hour_start: '2026-12-01T02:00:00.000Z', total_tokens: 400 },
+    { source: 'cursor', model: 'auto', hour_start: '2026-12-01T02:00:00.000Z', total_tokens: 0 },
+    { source: 'antigravity', model: 'gemini', hour_start: '2026-12-01T03:00:00.000Z', total_tokens: 500 },
+    { source: 'antigravity', model: 'gemini', hour_start: '2026-12-01T03:00:00.000Z', total_tokens: 0, usage_retracted: true },
+    { kind: 'account_session_state', source: 'codex', hour_start: '2026-12-01T04:00:00.000Z', total_tokens: 9999 },
+    { kind: 'account_sync_watermark', hour_start: '2026-12-01T05:00:00.000Z', total_tokens: 9999 },
+    { source: 'trae', model: 'm', hour_start: '2026-12-01T06:00:00.000Z', total_tokens: 10 },
+    { source: 'trae', model: 'm', hour_start: '2026-12-01T06:00:00.000Z', total_tokens: 35 }
+  ];
+  const expected = new Map();
+  for (const row of raw) {
+    const key = helpers.queueRowFoldKey(row);
+    if (key === null) continue;
+    expected.set(key, expected.has(key) ? helpers.resolveQueueRow(expected.get(key), row) : row);
+  }
+  const ours = foldLocalLedgerRows(raw);
+  assert.equal(ours.length, expected.size);
+  const byKey = new Map(ours.map((r) => [helpers.queueRowFoldKey(r), r]));
+  for (const [key, exp] of expected.entries()) assert.deepEqual(byKey.get(key), exp);
+  const rows = aggregateQueueRowsToFusionRows(raw);
+  const total = rows.reduce((sum, r) => sum + BigInt(r.tokens), 0n);
+  assert.equal(total, 250n + 400n + 0n + 35n);
+});
+
+test('W05 review fix: post-session profile evidence is rejected; missing timestamps discard evidence', () => {
+  const lateProfile = buildProviderProfileEvidence({
+    profile: { name: 'OpenAI', requires_openai_auth: true, wire_api: 'responses' },
+    capturedAt: '2026-12-18T00:40:00Z'
+  });
+  assert.throws(() => buildSessionProvenanceRecord({
+    providerProfileEvidence: lateProfile,
+    officialAccountAlias: ALIAS_A,
+    session: { session_id: 'sess-late', timestamp: '2026-11-10T08:00:00Z', model_provider: 'custom', creator_account_id: '367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7' }
+  }), /provider_profile_evidence_postdates_session/);
+  const noTimestamp = buildSessionProvenanceRecord({
+    providerProfileEvidence: lateProfile,
+    officialAccountAlias: ALIAS_A,
+    session: { session_id: 'sess-no-ts', model_provider: 'custom' }
+  });
+  assert.equal(noTimestamp.endpoint_kind, 'unknown');
+  assert.equal(noTimestamp.provider_profile_evidence.fingerprint, null);
+});
+
+test('W05 review fix: loopback ranges and API-key official host are not classified as first party', () => {
+  const { resolveEndpointEvidence } = require('../src/lib/official-account/provenance');
+  for (const url of ['http://127.0.0.2:3425/v1', 'http://127.9.9.9:8080/v1', 'http://0.0.0.0:3425/v1']) {
+    const ev = resolveEndpointEvidence({ modelProvider: 'custom', configSnapshot: { providers: { custom: { base_url: url, requires_openai_auth: true } } } });
+    assert.equal(ev.kind, 'loopback_unverified', url);
+  }
+  const apiKey = resolveEndpointEvidence({ modelProvider: 'openai', configSnapshot: { providers: { openai: { base_url: 'https://api.openai.com/v1' } } } });
+  assert.equal(apiKey.kind, 'unknown');
+  assert.equal(apiKey.reason, 'official_host_without_openai_auth_api_key_billing');
+  const official = resolveEndpointEvidence({ modelProvider: 'openai', configSnapshot: { providers: { openai: { base_url: 'https://api.openai.com/v1', requires_openai_auth: true } } } });
+  assert.equal(official.kind, 'official_openai_host');
+});
+
+test('W05 review fix: coverage gaps, missing days or stale snapshot block exact fusion', () => {
+  const rows = [{ date: '2026-01-01', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: '400' }];
+  for (const [field, value, reason] of [
+    ['history_window_guaranteed', false, 'official_history_window_coverage_not_guaranteed'],
+    ['missing_days_within_window', 1, 'official_missing_days_within_window'],
+    ['stale', true, 'official_snapshot_stale']
+  ]) {
+    const r = computeFusion({ official: officialFixture({ [field]: value }), localRows: rows });
+    assert.equal(r.status, FUSION_STATUS.BOUNDED, reason);
+    assert.equal(r.exact_total_tokens, null);
+    assert.equal(r.lower_bound_tokens, '1000');
+    assert.equal(r.upper_bound_tokens, '1400');
+    assert.ok(r.reasons.includes(reason));
+  }
+  const clean = computeFusion({ official: officialFixture({ history_window_guaranteed: true, missing_days_within_window: 0, stale: false }), localRows: rows });
+  assert.equal(clean.status, FUSION_STATUS.EXACT);
+  assert.equal(clean.exact_total_tokens, '1000');
 });

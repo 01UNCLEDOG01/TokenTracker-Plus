@@ -33,6 +33,41 @@ const PROVENANCE_TO_COMPONENT = Object.freeze({
 
 const ALLOWED_COMPONENTS = new Set(Object.values(LOCAL_COMPONENTS));
 
+// Same fold key / skip list / supersede rule as the local queue reader
+// helpers. Kept in sync by test/official-account-v2-w05-acceptance.test.js.
+const QUEUE_SKIP_KINDS = new Set(['account_session_state', 'account_sync_watermark']);
+const ESTIMATE_REPORTING_SOURCES = new Set(['cursor', 'antigravity']);
+
+function localLedgerFoldKey(row) {
+  if (row && row.kind && QUEUE_SKIP_KINDS.has(row.kind)) return null;
+  return `${row.source || ''}|${row.model || ''}|${row.hour_start || ''}`;
+}
+
+function resolveLocalLedgerRow(existing, incoming) {
+  const source = String(incoming && incoming.source || '').toLowerCase();
+  if (!ESTIMATE_REPORTING_SOURCES.has(source)) return incoming;
+  const retracted = source === 'antigravity' && incoming.usage_retracted === true
+    && ['total_tokens', 'input_tokens', 'cached_input_tokens', 'cache_creation_input_tokens',
+      'output_tokens', 'reasoning_output_tokens', 'billable_total_tokens', 'total_cost_usd']
+      .every((field) => (Number(incoming[field]) || 0) === 0);
+  if (!retracted && existing && (Number(existing.total_tokens) || 0) > 0 && (Number(incoming.total_tokens) || 0) === 0) {
+    return existing;
+  }
+  return incoming;
+}
+
+/** Canonical last-wins fold over hourly ledger rows (never mutates input rows). */
+function foldLocalLedgerRows(rows) {
+  const folded = new Map();
+  for (const raw of Array.isArray(rows) ? rows : []) {
+    if (!raw || typeof raw !== 'object') continue;
+    const key = localLedgerFoldKey(raw);
+    if (key === null) continue;
+    folded.set(key, folded.has(key) ? resolveLocalLedgerRow(folded.get(key), raw) : raw);
+  }
+  return Array.from(folded.values());
+}
+
 function componentForQueueRow(row) {
   if (row && typeof row.provenance_class === 'string' && PROVENANCE_TO_COMPONENT[row.provenance_class]) {
     return PROVENANCE_TO_COMPONENT[row.provenance_class];
@@ -41,10 +76,10 @@ function componentForQueueRow(row) {
   return LOCAL_COMPONENTS.OTHER_TOOLS;
 }
 
-/** Aggregate hourly ledger rows into [{date, component, tokens}] using UTC date labels. */
+/** Fold then aggregate hourly ledger rows into [{date, component, tokens}] using UTC date labels. */
 function aggregateQueueRowsToFusionRows(rows) {
   const bucket = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
+  for (const row of foldLocalLedgerRows(rows)) {
     if (!row || typeof row !== 'object') continue;
     const hourStart = typeof row.hour_start === 'string' ? row.hour_start : '';
     const date = hourStart.slice(0, 10);
@@ -149,6 +184,14 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
       : null,
     window_start: coverage.windowStart || null,
     window_end: coverage.windowEnd || null,
+    // Coverage caveats from the official view. A window whose history is not
+    // guaranteed (or that has missing days / a stale snapshot) must never
+    // produce an exact fused total.
+    history_window_guaranteed: coverage.historyWindowGuaranteed === true,
+    missing_days_within_window: Number.isFinite(Number(coverage.missingDaysWithinWindow))
+      ? Number(coverage.missingDaysWithinWindow)
+      : null,
+    stale: view.stale === true,
     revision: {
       pending_confirmation: Boolean(view.revision && view.revision.pending_confirmation)
     }
@@ -163,6 +206,7 @@ function computeFusionPreview({ currentView, accountAlias = null, localRows = []
 module.exports = {
   PROVENANCE_TO_COMPONENT,
   componentForQueueRow,
+  foldLocalLedgerRows,
   aggregateQueueRowsToFusionRows,
   readLocalLedgerFusionRows,
   createLocalLedgerFusionRowsProvider,

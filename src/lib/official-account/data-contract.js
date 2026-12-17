@@ -43,8 +43,10 @@ const VIEWS = Object.freeze({
 /**
  * @param {object|null} fusion result from computeFusion (or null when no
  *        official workspace is bound).
+ * @param {{evaluatedPeriod?: string|null}} [options] period the fusion result
+ *        was computed for; null means all-time / lifetime.
  */
-function buildFusionDataContract(fusion) {
+function buildFusionDataContract(fusion, { evaluatedPeriod = null } = {}) {
   const exact = Boolean(fusion && fusion.status === 'exact' && fusion.official_included === true);
   const range = Boolean(
     fusion
@@ -52,16 +54,18 @@ function buildFusionDataContract(fusion) {
     && fusion.lower_bound_tokens != null
     && fusion.upper_bound_tokens != null
   );
+  const exactPeriod = exact ? (evaluatedPeriod || 'lifetime') : null;
   const views = {};
   for (const [name, def] of Object.entries(VIEWS)) {
     let basis = 'local_ledger';
     let reason = def.reason || null;
     if (def.fusion_capable) {
-      if (exact) {
-        // Exact fusion is representable only for the specific period the
-        // engine evaluated. Other periods keep local basis until evaluated.
+      if (exact && def.period === exactPeriod) {
         basis = 'fused_exact';
         reason = 'fusion_exact_for_evaluated_period';
+      } else if (exact) {
+        basis = 'local_ledger_with_separate_fusion_exact';
+        reason = 'fusion_exact_evaluated_for_lifetime_only';
       } else if (range) {
         basis = 'local_ledger_with_separate_fusion_range';
         reason = 'fusion_not_exact';

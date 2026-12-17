@@ -93,8 +93,21 @@ function buildSessionProvenanceRecord({
   const s = session && typeof session === 'object' ? session : {};
   const sessionId = typeof s.session_id === 'string' ? s.session_id : (typeof s.id === 'string' ? s.id : null);
   if (!sessionId) throw new Error('session_id is required');
-  const profile = providerProfileEvidence && providerProfileEvidence.available && providerProfileEvidence.profile
-    ? providerProfileEvidence.profile
+  let evidence = providerProfileEvidence;
+  const sessionTime = typeof s.timestamp === 'string' ? Date.parse(s.timestamp) : NaN;
+  if (evidence && evidence.available && evidence.captured_at) {
+    const capturedTime = Date.parse(evidence.captured_at);
+    const bounded = Number.isFinite(sessionTime) && Number.isFinite(capturedTime);
+    if (bounded && capturedTime > sessionTime) {
+      throw new Error('provider_profile_evidence_postdates_session');
+    }
+    if (!Number.isFinite(sessionTime) || !Number.isFinite(capturedTime)) {
+      // Cannot prove the profile was active when the session started.
+      evidence = { captured_at: evidence.captured_at || null, source: evidence.source || null, available: false, profile: null, fingerprint: null };
+    }
+  }
+  const profile = evidence && evidence.available && evidence.profile
+    ? evidence.profile
     : null;
   const endpointEvidence = resolveEndpointEvidence({
     modelProvider: s.model_provider,
@@ -126,17 +139,17 @@ function buildSessionProvenanceRecord({
     model_identity_basis: 'session_meta_has_no_model_field',
     workspace_identity: 'unbound',
     workspace_identity_basis: 'workspace_scope_key_is_not_a_permanent_identity',
-    provider_profile_evidence: providerProfileEvidence && providerProfileEvidence.available
+    provider_profile_evidence: evidence && evidence.available
       ? {
-          captured_at: providerProfileEvidence.captured_at || null,
-          source: providerProfileEvidence.source || null,
-          fingerprint: providerProfileEvidence.fingerprint || null,
+          captured_at: evidence.captured_at || null,
+          source: evidence.source || null,
+          fingerprint: evidence.fingerprint || null,
           requires_openai_auth: profile ? profile.requires_openai_auth : null,
           has_base_url: Boolean(profile && typeof profile.base_url === 'string' && profile.base_url.trim() !== '')
         }
       : {
-          captured_at: providerProfileEvidence ? providerProfileEvidence.captured_at || null : null,
-          source: providerProfileEvidence ? providerProfileEvidence.source || null : null,
+          captured_at: evidence ? evidence.captured_at || null : null,
+          source: evidence ? evidence.source || null : null,
           fingerprint: null,
           requires_openai_auth: null,
           has_base_url: null

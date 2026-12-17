@@ -125,6 +125,11 @@ function normalizeOfficial(official) {
     timezoneStatus: official.timezone_status || 'unknown',
     dateAlignment: official.date_alignment || 'unverified',
     revisionPendingConfirmation: Boolean(official.revision && official.revision.pending_confirmation),
+    // Conservative defaults keep older callers exact; explicit coverage gaps
+    // or a stale snapshot disable exact fusion.
+    historyWindowGuaranteed: official.history_window_guaranteed !== false,
+    missingDaysWithinWindow: Math.max(0, Math.trunc(Number(official.missing_days_within_window) || 0)),
+    stale: official.stale === true,
     daily,
     lifetimeBig,
     windowStart,
@@ -272,9 +277,15 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
 
   const pendingRevision = normalized.revisionPendingConfirmation;
-  const riskyForRange = pendingRevision ? riskySum + boundSum : riskySum;
+  const coverageCaveats = [];
+  if (!normalized.historyWindowGuaranteed) coverageCaveats.push('official_history_window_coverage_not_guaranteed');
+  if (normalized.missingDaysWithinWindow > 0) coverageCaveats.push('official_missing_days_within_window');
+  if (normalized.stale) coverageCaveats.push('official_snapshot_stale');
+  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0;
+  const riskyForRange = nonExactCaveat ? riskySum + boundSum : riskySum;
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
-  const exact = riskyForRange === 0n && !pendingRevision;
+  for (const caveat of coverageCaveats) reasons.push(caveat);
+  const exact = riskyForRange === 0n && !nonExactCaveat;
 
   const lower = officialSum + outsideSum + provenNonOfficialSum;
   const upper = lower + (exact ? 0n : riskyForRange);

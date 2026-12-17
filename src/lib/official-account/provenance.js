@@ -65,7 +65,12 @@ function parseHost(value) {
 
 function isLoopbackHost(host) {
   if (!host) return false;
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]' || host.endsWith('.localhost');
+  const h = String(host).toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '[::1]') return true;
+  if (h === '0.0.0.0' || h === '::' || h === '[::]') return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  return false;
 }
 
 function isOfficialOpenAiHost(host) {
@@ -104,6 +109,11 @@ function resolveEndpointEvidence({ modelProvider, configSnapshot } = {}) {
       return { kind: ENDPOINT_KINDS.LOOPBACK_UNVERIFIED, host, reason: 'base_url_loopback_proxy', config_ref: null };
     }
     if (isOfficialOpenAiHost(host)) {
+      if (profile.requires_openai_auth !== true) {
+        // api.openai.com without ChatGPT OAuth is API-key billing, which the
+        // ChatGPT account usage ledger does not cover.
+        return { kind: ENDPOINT_KINDS.UNKNOWN, host, reason: 'official_host_without_openai_auth_api_key_billing', config_ref: null };
+      }
       return { kind: ENDPOINT_KINDS.OFFICIAL_OPENAI_HOST, host, reason: 'base_url_official_host', config_ref: null };
     }
     return { kind: ENDPOINT_KINDS.THIRD_PARTY_HOST, host, reason: 'base_url_third_party_host', config_ref: null };
