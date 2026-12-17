@@ -75,7 +75,7 @@ function getLocalServerUrl(port) {
   return `http://${LOCAL_BIND_HOST}:${port}`;
 }
 
-async function cmdServe(argv) {
+async function cmdServe(argv, options = {}) {
   markStartupStage("serve-start");
   const opts = parseArgs(argv);
 
@@ -352,7 +352,7 @@ async function cmdServe(argv) {
   // do not wait for thousands of file operations.
   try {
     const { installLocalTrackerApp, repairRuntimeIntegrations } = require("./init");
-    await installLocalTrackerApp({ appDir: path.join(trackerDir, "app") });
+    await (options.installLocalRuntime || installLocalTrackerApp)({ appDir: path.join(trackerDir, "app") });
     const repairResult = await repairRuntimeIntegrations({ trackerDir, binDir, safeMode: true });
     for (const warning of repairResult?.warnings || []) {
       process.stdout.write(
@@ -370,7 +370,10 @@ async function cmdServe(argv) {
     process.stdout.write("First time? Setting up Token Tracker...\n\n");
     try {
       const { cmdInit } = require("./init");
-      await cmdInit(["--yes"]);
+      await cmdInit(["--yes"], {
+        installLocalRuntime: options.installLocalRuntime,
+        firstSyncRunner: options.firstSyncRunner,
+      });
     } catch (e) {
       process.stdout.write(`Init warning: ${e?.message || e}\n`);
     }

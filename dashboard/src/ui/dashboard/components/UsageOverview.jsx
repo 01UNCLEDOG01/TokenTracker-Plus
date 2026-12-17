@@ -1130,6 +1130,17 @@ function KiroEstimateNotice() {
   );
 }
 
+function QuWorkPricingNotice() {
+  return (
+    <p className="mb-3 text-[10px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
+      <span className="font-medium text-oai-gray-500 dark:text-oai-gray-400">
+        {copy("usage.overview.quwork_notice_title")}.
+      </span>{" "}
+      {copy("usage.overview.quwork_notice_body")}
+    </p>
+  );
+}
+
 // TRAE international reports no cache fields for some models (DeepSeek), so
 // its API cost is an all-uncached ceiling. applyTraeEstimatedCosts has already
 // folded those models to the hit rate the owner achieves on the same model at
@@ -1213,6 +1224,7 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
   // notice for it instead of a hard number.
   const isKiro =
     String(provider?.source || provider?.label || "").trim().toLowerCase() === "kiro";
+  const isQuWork = providerSource === "quwork";
   // TRAE cards carry the cache-basis notice inside the section (below the
   // heading, WorkBuddy-banner style — owner ruling 2026-12-13), not floating
   // above the heading.
@@ -1289,6 +1301,7 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
                             a $0 estimate is not evidence of free usage. */}
                         {isDevin && <DevinPricingNotice />}
                         {isKiro && <KiroEstimateNotice />}
+                        {isQuWork && <QuWorkPricingNotice />}
 
                         {/* Context Breakdown drill-down.
                             Claude: category-based (approx /context).

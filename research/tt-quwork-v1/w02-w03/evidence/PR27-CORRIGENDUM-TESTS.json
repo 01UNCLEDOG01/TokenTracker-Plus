@@ -1,0 +1,41 @@
+{
+  "task": "TT-QUWORK-V1 PR #27 独立复审补正令",
+  "branch": "feat/tt-quwork-v1",
+  "pr": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/27",
+  "frozen_reviewed_head_before_correction": "ada5f108a039537d93d28e1e9b6045f7ed7f1ae7",
+  "correction_commit": "80678cc5b07200499f44e9f0e8acca6827c16e20",
+  "freeze_id": "TT-QUWORK-V1-PR27-CORRIGENDUM-20261216T2022Z",
+  "backend_targeted": {
+    "files": 53,
+    "tests": 945,
+    "pass": 938,
+    "fail": 0,
+    "skipped": 7,
+    "skip_reason": "7 existing Windows platform directory-symlink / permission-bit tests; SKIP, not ENV and not counted as PASS",
+    "log": "qw-p201-regression-final.log",
+    "scope": "38-file W02-W03 core targeted list plus all 15 additional session-analytics*.test.js files",
+    "quwork_specific": { "file": "test/quwork.test.js", "tests": 13, "pass": 13, "fail": 0 },
+    "dsh_session_analytics": { "file": "test/session-analytics-dsh.test.js", "tests": 17, "pass": 17, "fail": 0 }
+  },
+  "dashboard_full_vitest": {
+    "files": 176,
+    "tests": 1566,
+    "pass": 1566,
+    "fail": 0,
+    "log": "qw-p201-dashboard-test.log",
+    "duration_seconds": 1190.18
+  },
+  "dashboard_typecheck": "PASS",
+  "dashboard_eslint": "PASS",
+  "dashboard_build": "PASS",
+  "dashboard_fingerprint": "1e358884917256d6",
+  "validators": {
+    "validate:copy": "PASS",
+    "validate:locale": "PASS",
+    "validate:guardrails": "PASS",
+    "validate:ui-hardcode": "PASS",
+    "validate:readme": "PASS",
+    "validate:docs": "PASS",
+    "validate:fast": "FAIL (ENV: validate:about remote GitHub About still says 59 tools; local surfaces 60 and in sync)"
+  }
+}

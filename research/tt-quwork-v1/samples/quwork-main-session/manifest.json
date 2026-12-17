@@ -1,0 +1,27 @@
+{
+  "generatedFrom": "real QuWork session, fully desensitized",
+  "sanitization": [
+    "all message/tool/title/label/argument content replaced",
+    "session id and cwd replaced",
+    "response/job/call ids replaced with deterministic aliases",
+    "token counters, timestamps, seq, event types, model metadata preserved"
+  ],
+  "files": {
+    "session.v4.jsonl": {
+      "bytes": 183379,
+      "sha256": "b80d9b79eb36fd9102cbd0c704a2ac81db5249e3bd72be37ad96a621f0eaa988"
+    },
+    "session.v4.jsonl.zstd": {
+      "bytes": 15370,
+      "sha256": "3cbb6f2b4f5e07b62aa772316bef7f07e8803c3261dfc1b7f6817f071e8c379c"
+    },
+    "usage-events.json": {
+      "bytes": 46291,
+      "sha256": "9fbb154072622b787c1d688b473b91804555002db08a7bb8b03e81cc3712303a"
+    },
+    "usage-aggregate.json": {
+      "bytes": 807,
+      "sha256": "e33deb8acc27365bbbff7718d8ac9b1c144bceec4865662059e3e2b2e5769c8a"
+    }
+  }
+}

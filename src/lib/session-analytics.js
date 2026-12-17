@@ -62,6 +62,7 @@ const {
   readZcodeDbMessages,
   readAgent2ApiGatewayRowsForClient,
   resolveDshSessionFiles,
+  resolveQuWorkSessionFiles,
   resolveDevinDbPath,
   resolveCodeartsDbPath,
   resolveWorkbuddyDefaultModel,
@@ -1407,6 +1408,7 @@ const OPENCODE_PROMPT_SQL = `SELECT p.message_id AS messageId, json_extract(p.da
 
 
 const DSH_SOURCE = "dsh";
+const QUWORK_SOURCE = "quwork";
 
 // Harness keeps one directory per conversation:
 //   <dsh-home>/sessions/<project-key>/<session-id>/session.v4.jsonl[.zstd]
@@ -1425,17 +1427,22 @@ function dshIso(value) {
   return new Date(ms).toISOString();
 }
 
-function dshUsageTotals(usage) {
+function dshUsageTotals(usage, source = DSH_SOURCE) {
   if (!usage || typeof usage !== "object") return null;
+  const reasoning = finite(usage.reasoningTokens);
+  const output = finite(usage.outputTokens);
   const totals = {
     input_tokens: finite(usage.inputTokens),
     cached_input_tokens: finite(usage.cacheReadTokens),
     cache_creation_input_tokens: finite(usage.cacheWriteTokens),
-    output_tokens: finite(usage.outputTokens),
-    reasoning_output_tokens: finite(usage.reasoningTokens),
+    output_tokens: output,
+    // QuWork's provider reports outputTokens as including reasoningTokens, so
+    // reasoning is recorded as an informational subset and not added again.
+    reasoning_output_tokens: source === QUWORK_SOURCE ? Math.min(reasoning, output) : reasoning,
   };
   totals.total_tokens = totals.input_tokens + totals.cached_input_tokens
-    + totals.cache_creation_input_tokens + totals.output_tokens + totals.reasoning_output_tokens;
+    + totals.cache_creation_input_tokens + totals.output_tokens
+    + (source === QUWORK_SOURCE ? 0 : totals.reasoning_output_tokens);
   return totals;
 }
 
@@ -1456,8 +1463,9 @@ function dshToolName(data) {
   return typeof name === "string" ? name.trim().toLowerCase() : "";
 }
 
-function createDshParseState() {
+function createDshParseState(source = DSH_SOURCE) {
   return {
+    source,
     bounds: emptyBounds(),
     modelUsageByModel: new Map(),
     subagentTypes: new Map(),
@@ -1489,7 +1497,7 @@ function closeDshTurn(state) {
   state.currentTurnHadEdit = false;
 }
 
-function consumeDshRecord(state, record) {
+function consumeDshRecord(state, record, source = state?.source || DSH_SOURCE) {
   const type = record?.type;
   const data = record?.data || null;
   const stamp = dshIso(record?.time);
@@ -1534,7 +1542,7 @@ function consumeDshRecord(state, record) {
       if (type === "assistant/attempt" || failedFinish) win.failed = true;
     }
   } else if (type === "assistant/message") {
-    const usage = dshUsageTotals(data?.usage);
+    const usage = dshUsageTotals(data?.usage, source);
     if (!usage || usage.total_tokens <= 0) return;
     addTotals(state.tokens, usage);
     const key = state.currentModel || "unknown";
@@ -1588,7 +1596,7 @@ async function feedDshText(state, pendingText, text) {
     if (trimmed) {
       let record;
       try { record = JSON.parse(trimmed); } catch { /* skip malformed complete lines */ }
-      if (record !== undefined) consumeDshRecord(state, record);
+      if (record !== undefined) consumeDshRecord(state, record, state.source || DSH_SOURCE);
     }
     // Large transcripts used to monopolize the event loop until all lines
     // were parsed. Yield between bounded batches, including malformed lines.
@@ -1602,6 +1610,7 @@ async function feedDshText(state, pendingText, text) {
 }
 
 function finalizeDshState(state, filePath) {
+  const source = state.source || DSH_SOURCE;
   if (!state.sessionId) state.sessionId = path.basename(path.dirname(filePath));
   if (state.tokens.total_tokens <= 0 && state.turns <= 0) return null;
   const startedAt = state.createdAt || state.bounds.started_at;
@@ -1643,15 +1652,15 @@ function finalizeDshState(state, filePath) {
     };
   }
   if (!dshPerf) {
-    dshPerf = lookupTokenMonitorPerformance(DSH_SOURCE, state.sessionId);
+    dshPerf = lookupTokenMonitorPerformance(source, state.sessionId);
   }
   const row = {
     version: SIDECAR_VERSION,
-    session_hash: sessionHash(DSH_SOURCE, state.sessionId),
+    session_hash: sessionHash(source, state.sessionId),
     session_id: state.sessionId,
     parent_session_id: state.parentSessionId,
     title: cleanSessionTitle(state.title),
-    source: DSH_SOURCE,
+    source,
     project_key: projectKey(state.cwd, null),
     project_ref: typeof state.cwd === "string" && state.cwd ? state.cwd : null,
     model: state.modelUsageByModel.size === 1
@@ -1681,27 +1690,25 @@ function finalizeDshState(state, filePath) {
   return { row: finalizeRecord(row), statKey };
 }
 
-async function parseDshSessionText(text, filePath) {
-  const state = createDshParseState();
+async function parseDshSessionText(text, filePath, source = DSH_SOURCE) {
+  const state = createDshParseState(source);
   const pending = await feedDshText(state, "", text);
   const built = finalizeDshState(state, filePath);
   return { state, pending, built };
 }
 
-async function buildDshSessionRow(filePath) {
+async function buildDshSessionRow(filePath, source = DSH_SOURCE) {
   const text = await readDshSessionText(filePath);
   if (!text) return null;
-  const parsed = await parseDshSessionText(text, filePath);
+  const parsed = await parseDshSessionText(text, filePath, source);
   return parsed.built;
 }
 
-const dshRowCache = new Map();
 const dshIncrementalCache = new Map();
 const dshSessionReads = new Map();
 const dshIncrementalStats = { fullReads: 0, incrementalReads: 0 };
 
 function resetDshIncrementalCacheForTests() {
-  dshRowCache.clear();
   dshIncrementalCache.clear();
   dshIncrementalStats.fullReads = 0;
   dshIncrementalStats.incrementalReads = 0;
@@ -1720,11 +1727,15 @@ function dshFileIdentity(filePath) {
   }
 }
 
-async function fullDshSession(filePath) {
+function dshContentDigest(buffer) {
+  return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+async function fullDshSession(filePath, source = DSH_SOURCE) {
   const initialStatKey = sessionFileStatKey(filePath);
   const text = await readDshSessionText(filePath);
   if (!text) return null;
-  const parsed = await parseDshSessionText(text, filePath);
+  const parsed = await parseDshSessionText(text, filePath, source);
   dshIncrementalStats.fullReads += 1;
   // Parsing yields to the event loop; an append/replacement during that time
   // must not advance the byte cursor past content this snapshot never read.
@@ -1732,18 +1743,24 @@ async function fullDshSession(filePath) {
     dshIncrementalCache.delete(path.resolve(filePath));
     return parsed.built ? { ...parsed.built, stale: true } : null;
   }
+  const raw = fs.readFileSync(filePath);
   const stat = fs.statSync(filePath);
+  if (raw.length !== stat.size) {
+    dshIncrementalCache.delete(path.resolve(filePath));
+    return parsed.built ? { ...parsed.built, stale: true } : null;
+  }
   let frames = 0;
   if (filePath.endsWith(".zstd")) {
     try {
-      frames = inspectDshZstdFrames(fs.readFileSync(filePath)).frames;
+      frames = inspectDshZstdFrames(raw).frames;
     } catch {
       frames = 0;
     }
   }
   dshIncrementalCache.set(path.resolve(filePath), {
     identity: dshFileIdentity(filePath),
-    bytesConsumed: stat.size,
+    bytesConsumed: raw.length,
+    consumedDigest: dshContentDigest(raw),
     frames,
     state: parsed.state,
     pending: parsed.pending,
@@ -1753,12 +1770,12 @@ async function fullDshSession(filePath) {
   return parsed.built;
 }
 
-function readDshSessionIncremental(filePath) {
+function readDshSessionIncremental(filePath, source = DSH_SOURCE) {
   const key = path.resolve(filePath);
   // Parsing now yields. Serialize each file so concurrent callers cannot
   // apply the same append twice to its mutable incremental parse state.
   const previous = dshSessionReads.get(key);
-  const run = () => readDshSessionIncrementalInternal(filePath);
+  const run = () => readDshSessionIncrementalInternal(filePath, source);
   const current = previous ? previous.then(run, run) : run();
   dshSessionReads.set(key, current);
   const clear = () => { if (dshSessionReads.get(key) === current) dshSessionReads.delete(key); };
@@ -1766,19 +1783,33 @@ function readDshSessionIncremental(filePath) {
   return current;
 }
 
-async function readDshSessionIncrementalInternal(filePath) {
+async function readDshSessionIncrementalInternal(filePath, source = DSH_SOURCE) {
   const key = path.resolve(filePath);
   const cached = dshIncrementalCache.get(key);
   const identity = dshFileIdentity(filePath);
-  if (!cached || cached.identity !== identity) return fullDshSession(filePath);
-  const stat = fs.statSync(filePath);
-  if (stat.size < cached.bytesConsumed) return fullDshSession(filePath);
+  if (!cached || cached.identity !== identity) return fullDshSession(filePath, source);
+  let data;
+  try {
+    data = fs.readFileSync(filePath);
+  } catch {
+    dshIncrementalCache.delete(key);
+    return null;
+  }
+  // Size alone cannot distinguish an in-place rewrite (JSONL equal-length
+  // rewrite, ZSTD same-frame-count rewrite) from an unchanged or appended log.
+  // Verify the previously consumed byte range before trusting the parse state.
+  if (
+    data.length < cached.bytesConsumed ||
+    typeof cached.consumedDigest !== "string" ||
+    dshContentDigest(data.subarray(0, cached.bytesConsumed)) !== cached.consumedDigest
+  ) {
+    return fullDshSession(filePath, source);
+  }
 
   let newText = "";
   let bytesConsumed = cached.bytesConsumed;
   let frames = cached.frames;
   if (filePath.endsWith(".zstd")) {
-    const data = fs.readFileSync(filePath);
     let info;
     try {
       info = inspectDshZstdFrames(data);
@@ -1789,17 +1820,27 @@ async function readDshSessionIncrementalInternal(filePath) {
         ? { row: JSON.parse(cached.line), statKey: cached.statKey, stale: true }
         : null;
     }
-    if (info.frames < cached.frames) return fullDshSession(filePath);
+    if (info.frames < cached.frames) return fullDshSession(filePath, source);
     if (info.frames === cached.frames) {
-      cached.bytesConsumed = data.length;
-      return cached.line ? { row: JSON.parse(cached.line), statKey: cached.statKey } : null;
+      const hasUnconsumedTrailingBytes = data.length !== cached.bytesConsumed;
+      return cached.line
+        ? {
+            row: JSON.parse(cached.line),
+            statKey: cached.statKey,
+            ...(hasUnconsumedTrailingBytes ? { stale: true } : {}),
+          }
+        : null;
     }
-    const decoded = await decodeDshZstd(data.subarray(info.frameRanges[cached.frames].start));
+    const nextFrameStart = info.frameRanges[cached.frames].start;
+    if (nextFrameStart !== cached.bytesConsumed) return fullDshSession(filePath, source);
+    const decoded = await decodeDshZstd(data.subarray(nextFrameStart));
     newText = decoded.toString("utf8");
     frames = info.frames;
     bytesConsumed = data.length;
   } else {
-    const data = fs.readFileSync(filePath);
+    if (data.length === cached.bytesConsumed) {
+      return cached.line ? { row: JSON.parse(cached.line), statKey: cached.statKey } : null;
+    }
     newText = data.subarray(cached.bytesConsumed).toString("utf8");
     bytesConsumed = data.length;
   }
@@ -1807,6 +1848,7 @@ async function readDshSessionIncrementalInternal(filePath) {
   const pending = await feedDshText(cached.state, cached.pending, newText);
   const built = finalizeDshState(cached.state, filePath);
   cached.bytesConsumed = bytesConsumed;
+  cached.consumedDigest = dshContentDigest(data.subarray(0, bytesConsumed));
   cached.frames = frames;
   cached.pending = pending;
   cached.line = built ? serializeSessionRecord(built.row) : null;
@@ -1820,40 +1862,33 @@ async function readDshSessionIncrementalInternal(filePath) {
 // Parsed transcripts are cached per file stat; when a file grows, only the new
 // bytes/frames are fed into the existing parse state. The row cache still
 // serves completely unchanged files without touching the file contents.
-async function readDshSessions({ home, env = process.env, verifyRead = false } = {}) {
+async function readDshSessions({ home, env = process.env, verifyRead = false, source = DSH_SOURCE } = {}) {
   const dshEnv = { ...env };
   if (home && path.resolve(String(home)) !== path.resolve(os.homedir())) {
-    dshEnv.DSH_HOME = path.join(String(home), ".dsh");
+    if (source === QUWORK_SOURCE) {
+      delete dshEnv.TOKENTRACKER_QUWORK_HOME;
+      dshEnv.QUWORK_DSH_HOME = path.join(String(home), ".qurwork-desktop-dsh", ".dsh");
+    } else {
+      dshEnv.DSH_HOME = path.join(String(home), ".dsh");
+    }
   }
   let files = [];
   try {
-    files = await resolveDshSessionFiles(dshEnv, {});
+    files = source === QUWORK_SOURCE
+      ? await resolveQuWorkSessionFiles(dshEnv, {})
+      : await resolveDshSessionFiles(dshEnv, {});
   } catch {
     return [];
   }
   const out = [];
   for (const filePath of files) {
     try {
-      const fileStatKey = sessionFileStatKey(filePath);
-      const cached = fileStatKey ? dshRowCache.get(path.resolve(filePath)) : null;
-      if (cached && cached.fileStatKey === fileStatKey && (!verifyRead || await fileStillReadable(filePath))) {
-        out.push({ row: JSON.parse(cached.line), statKey: cached.contentStatKey });
-        continue;
-      }
-      const built = await readDshSessionIncremental(filePath);
-      if (built) {
-        if (fileStatKey && !built.stale) {
-          dshRowCache.set(path.resolve(filePath), {
-            fileStatKey,
-            contentStatKey: built.statKey,
-            line: serializeSessionRecord(built.row),
-          });
-        }
-        out.push({ row: built.row, statKey: built.statKey });
-      }
+      if (verifyRead && !await fileStillReadable(filePath)) continue;
+      const built = await readDshSessionIncremental(filePath, source);
+      if (built) out.push({ row: built.row, statKey: built.statKey });
     } catch (error) {
       if (!process.env.NODE_TEST_CONTEXT) {
-        console.warn(`[session-analytics] skipped dsh session file: ${error?.message || error}`);
+        console.warn(`[session-analytics] skipped ${source} session file: ${error?.message || error}`);
       }
     }
   }
@@ -5566,20 +5601,22 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // dsh (DeepSeek Harness) stores one compressed transcript per conversation,
   // so like OpenCode it is read after the file sources and cached by its own
   // stat key rather than a file stat.
-  for (const { row, statKey } of await readDshSessions({ home, verifyRead: force })) {
-    const cacheKey = DSH_SOURCE + "|" + (row.session_id || row.session_hash);
-    if (!force && previousFiles[cacheKey]?.stat_key === statKey) {
-      const cached = previousRowsByFile.get(cacheKey);
-      if (cached) {
-        sessions.push(cached);
-        nextFiles[cacheKey] = previousFiles[cacheKey];
-        continue;
+  for (const sourceName of [DSH_SOURCE, QUWORK_SOURCE]) {
+    for (const { row, statKey } of await readDshSessions({ home, verifyRead: force, source: sourceName })) {
+      const cacheKey = sourceName + "|" + (row.session_id || row.session_hash);
+      if (!force && previousFiles[cacheKey]?.stat_key === statKey) {
+        const cached = previousRowsByFile.get(cacheKey);
+        if (cached) {
+          sessions.push(cached);
+          nextFiles[cacheKey] = previousFiles[cacheKey];
+          continue;
+        }
       }
+      row._cache_key = cacheKey;
+      repriceSessionRecord(row);
+      sessions.push(row);
+      nextFiles[cacheKey] = { stat_key: statKey };
     }
-    row._cache_key = cacheKey;
-    repriceSessionRecord(row);
-    sessions.push(row);
-    nextFiles[cacheKey] = { stat_key: statKey };
   }
 
   // AStudio keeps its conversation inventory in one SQLite db

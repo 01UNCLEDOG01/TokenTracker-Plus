@@ -129,22 +129,22 @@ test("Cline status and init report discovery failures and continue with other pr
             }
             return readDir(dir, ...options);
           };
-          require(${JSON.stringify(commandPath)})[${JSON.stringify(command === "status" ? "cmdStatus" : "cmdInit")}](${JSON.stringify(args)})
+          require(${JSON.stringify(commandPath)})[${JSON.stringify(command === "status" ? "cmdStatus" : "cmdInit")}](${JSON.stringify(args)}, ${command === "init" ? '{ installLocalRuntime: async () => {}, firstSyncRunner: async () => null }' : "{}"})
             .catch((error) => { console.error(error); process.exitCode = 1; });
         `;
         const result = spawnSync(process.execPath, ["-e", script], {
           encoding: "utf8",
           timeout: 30_000,
           env: {
-            PATH: process.env.PATH,
+            ...(process.env.NODE_PATH ? { NODE_PATH: process.env.NODE_PATH } : {}),
+            // Empty PATH keeps OpenClaw resolution at its real ENOENT path.
+            PATH: "",
             SystemRoot: process.env.SystemRoot,
             HOME: home,
             USERPROFILE: home,
             TOKENTRACKER_CLINE_SESSIONS_DIR: sessionsDir,
             TOKENTRACKER_WSL_MODE: "native-only",
-            TOKENTRACKER_SKIP_LOCAL_RUNTIME_COPY: "1",
-            TOKENTRACKER_SKIP_FIRST_SYNC: "1",
-            TOKENTRACKER_SKIP_OPENCLAW_CLI: "1",
+
           },
         });
         assert.equal(result.status, 0, result.stderr);

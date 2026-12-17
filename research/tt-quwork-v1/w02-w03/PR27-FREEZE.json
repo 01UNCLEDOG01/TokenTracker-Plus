@@ -1,0 +1,28 @@
+{
+  "freeze_id": "TT-QUWORK-V1-PR27-CORRIGENDUM-20261216T2022Z",
+  "task": "TT-QUWORK-V1 PR #27 独立复审补正令",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "draft_pr": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/27",
+  "prior_frozen_head": "ada5f108a039537d93d28e1e9b6045f7ed7f1ae7",
+  "correction_commit": "80678cc5b07200499f44e9f0e8acca6827c16e20",
+  "golden_sample_unchanged": {
+    "events": 119,
+    "input": 143267,
+    "output": 54038,
+    "cache_read": 17408768,
+    "total": 17606073,
+    "buckets": 2
+  },
+  "findings_addressed": ["P1-01", "P1-02", "P1-03", "P2-01"],
+  "validation": {
+    "backend_targeted": { "files": 53, "tests": 945, "pass": 938, "fail": 0, "skipped": 7 },
+    "dashboard_full": { "files": 176, "tests": 1566, "pass": 1566, "fail": 0 },
+    "typecheck": "PASS",
+    "eslint": "PASS",
+    "build": "PASS",
+    "validators": "PASS except validate:about (ENV GitHub About remote 59 tools)"
+  },
+  "route_trace_evidence": "evidence/P2-01-model-route-trace.json",
+  "corrigendum_report": "PR27-CORRIGENDUM.md"
+}

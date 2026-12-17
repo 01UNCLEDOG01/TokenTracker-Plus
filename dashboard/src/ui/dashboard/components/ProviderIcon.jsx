@@ -579,6 +579,8 @@ const PROVIDER_LOGO_MAP = {
   DOTS: "/brand-logos/dots.png?v=3",
   "PI-DOTS": "/brand-logos/dots.png?v=3",
   QODER: "/brand-logos/qoder.svg",
+  // QuWork desktop app — official tray icon shipped with D:\QuWork\resources\tray\tray-icon.ico.
+  QUWORK: "/brand-logos/quwork.ico?v=1",
   // Devin (devin.ai) — the three-hexagon "nodes" mark, mono like Qoder.
   DEVIN: "/brand-logos/devin.svg",
   REASONIX: "/brand-logos/reasonix.png?v=3",

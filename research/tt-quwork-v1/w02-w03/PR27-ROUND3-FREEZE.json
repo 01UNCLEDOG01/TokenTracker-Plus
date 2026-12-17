@@ -1,0 +1,57 @@
+{
+  "freeze_id": "TT-QUWORK-V1-PR27-ROUND3-20261216T2253Z",
+  "task": "TT-QUWORK-V1 PR #27 第三轮独立审查补正令",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "draft_pr": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/27",
+  "prior_candidate_head": "2e03ac5e92d01cfdbc712c40f38177fb8be1f5a9",
+  "origin_main": "484650aff0d0a6aa9aa78f5d11310cb937b4c02c",
+  "merge_main_commit": "0c3ec9b8311ecbddb41e925213b1eb0e8a15fb9a",
+  "correction_commit": "da8c4421f228820eab0d293136dd7b8e9447612b",
+  "golden_sample_unchanged": {
+    "events": 119,
+    "input": 143267,
+    "output": 54038,
+    "cache_read": 17408768,
+    "total": 17606073,
+    "buckets": 2
+  },
+  "findings_addressed": ["P1-04", "P2-01-followup-design"],
+  "validation": {
+    "backend_targeted": {
+      "files": 56,
+      "tests": 955,
+      "pass": 952,
+      "fail": 0,
+      "skipped": 3
+    },
+    "quwork_special": {
+      "tests": 16,
+      "pass": 16,
+      "fail": 0
+    },
+    "dashboard_full_run1": {
+      "files": 176,
+      "tests": 1566,
+      "pass": 1563,
+      "fail_timeout": 3,
+      "isolated_rerun_all_pass": true
+    },
+    "dashboard_full_run2": {
+      "files": 176,
+      "tests": 1566,
+      "pass": 1565,
+      "fail_timeout": 1,
+      "isolated_rerun_all_pass": true
+    },
+    "typecheck": "PASS",
+    "eslint": "PASS",
+    "build": "PASS",
+    "validators": "PASS except validate:about (ENV GitHub About remote 59 tools)"
+  },
+  "route_trace_evidence": "evidence/P2-01-model-route-trace.json",
+  "route_followup_design": "P2-01-ROUTED-MODEL-DESIGN.md",
+  "round3_report": "PR27-ROUND3.md",
+  "tests_evidence": "evidence/PR27-ROUND3-TESTS.json",
+  "hash_manifest": "SHA256SUMS.txt"
+}

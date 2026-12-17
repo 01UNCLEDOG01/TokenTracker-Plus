@@ -2475,3 +2475,5 @@ official_account.error.schema_mismatch,dashboard,DashboardPage,OfficialAccountAc
 official_account.error.account_context_changed,dashboard,DashboardPage,OfficialAccountActivityCard,error_account_context_changed,Account identity changed during the read; result discarded,,active
 official_account.error.disabled,dashboard,DashboardPage,OfficialAccountActivityCard,error_disabled,Official account activity is not enabled,,active
 official_account.error.unknown,dashboard,DashboardPage,OfficialAccountActivityCard,error_unknown,Unknown error,,active
+usage.overview.quwork_notice_title,ui,DashboardPage,UsageOverview,quwork_notice_title,QuWork billing is not exposed,,active
+usage.overview.quwork_notice_body,ui,DashboardPage,UsageOverview,quwork_notice_body,"QuWork token counts are measured from its local session logs. Dollar figures are API list-price estimates from model rates and are not QuWork credit charges; the real credit balance and credit spend stay unknown (no official usage API or export was verified).",,active

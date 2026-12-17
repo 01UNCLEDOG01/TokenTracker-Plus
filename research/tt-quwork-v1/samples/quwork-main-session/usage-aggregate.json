@@ -1,0 +1,34 @@
+{
+  "source": "quwork",
+  "sessionAlias": "QW-MAIN-01",
+  "events": 119,
+  "firstEventAt": "2026-12-16T16:47:58.978Z",
+  "lastEventAt": "2026-12-16T17:03:57.006Z",
+  "provider": "qurwork",
+  "model": "deepseek-flash",
+  "responseModel": "deepseek-v4-1-flash-261214",
+  "totals": {
+    "inputTokens": 143267,
+    "outputTokens": 54038,
+    "cacheReadTokens": 17408768,
+    "totalTokens": 17606073
+  },
+  "halfHourUtc": [
+    {
+      "bucket": "2026-12-16T16:30Z",
+      "events": 87,
+      "inputTokens": 127670,
+      "outputTokens": 35354,
+      "cacheReadTokens": 11231488,
+      "totalTokens": 11394512
+    },
+    {
+      "bucket": "2026-12-16T17:00Z",
+      "events": 32,
+      "inputTokens": 15597,
+      "outputTokens": 18684,
+      "cacheReadTokens": 6177280,
+      "totalTokens": 6211561
+    }
+  ]
+}
