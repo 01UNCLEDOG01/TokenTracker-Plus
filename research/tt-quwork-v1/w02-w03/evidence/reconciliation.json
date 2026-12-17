@@ -1,0 +1,84 @@
+{
+  "task": "TT-QUWORK-V1 W02-W03",
+  "source": "quwork",
+  "baseline_sample": {
+    "events": 119,
+    "input_uncached": 143267,
+    "output": 54038,
+    "cache_read": 17408768,
+    "cache_write": 0,
+    "reasoning_reported": 0,
+    "total": 17606073,
+    "max_seq": 841,
+    "buckets": [
+      { "hour_start": "2026-12-16T16:30:00.000Z", "events": 87, "input": 127670, "output": 35354, "cache_read": 11231488, "total": 11394512 },
+      { "hour_start": "2026-12-16T17:00:00.000Z", "events": 32, "input": 15597, "output": 18684, "cache_read": 6177280, "total": 6211561 }
+    ],
+    "source_model": "deepseek-flash",
+    "response_model": "deepseek-v4-1-flash-261214"
+  },
+  "live_quwork_observation": {
+    "read_only": true,
+    "paid_requests_initiated": 0,
+    "process_running": true,
+    "baseline_real_file_bytes": 610909,
+    "baseline_real_file_mtime_utc": "2026-12-16T17:03:57Z",
+    "baseline_real_file_sha256": "15fee0874191754c5cb96baca98178d52db8cdc2e2bfb7351b6c4aa4b6b8ad2b",
+    "live_file_bytes": 1643643,
+    "live_file_mtime_utc": "2026-12-16T19:09:59Z",
+    "live_file_sha256": "2A1CB7EB3B93CEEF72ECDDA0A58F50BF5395EB04BBCFDA825D0890621E69DAE9",
+    "live_events": 281,
+    "live_max_seq": 2038,
+    "live_input_uncached": 287967,
+    "live_output": 187842,
+    "live_cache_read": 74309248,
+    "live_total": 74785057,
+    "delta_from_frozen_base": {
+      "events": 162,
+      "input_uncached": 144700,
+      "output": 133804,
+      "cache_read": 56900480,
+      "total": 57178984
+    },
+    "isolated_first_scan_at_utc": "2026-12-16T19:10:31.060Z",
+    "isolated_first_scan_result": { "recordsProcessed": 3, "eventsAggregated": 281, "bucketsQueued": 5, "deferredMigrations": 0 },
+    "isolated_repeat_scan_at_utc": "2026-12-16T19:11:20.443Z",
+    "isolated_repeat_scan_result": { "recordsProcessed": 3, "eventsAggregated": 0, "bucketsQueued": 0, "deferredMigrations": 0 },
+    "isolated_append_replay": {
+      "note": "Frozen 119-event baseline (session id aligned to live file in an isolated temp copy) then replaced with the live real file of the same session.",
+      "baseline": { "eventsAggregated": 119, "bucketsQueued": 2, "events": 119, "input": 143267, "output": 54038, "cache_read": 17408768, "total": 17606073 },
+      "append": { "eventsAggregated": 162, "bucketsQueued": 3 },
+      "latest_after_append": {
+        "rows": 5,
+        "events": 281,
+        "input": 287967,
+        "output": 187842,
+        "cache_read": 74309248,
+        "total": 74785057,
+        "new_buckets": [
+          { "hour_start": "2026-12-16T18:00:00.000Z", "events": 71, "input": 70322, "output": 54149, "cache_read": 19516416, "total": 19640887 },
+          { "hour_start": "2026-12-16T18:30:00.000Z", "events": 73, "input": 68439, "output": 66664, "cache_read": 29030528, "total": 29165631 },
+          { "hour_start": "2026-12-16T19:00:00.000Z", "events": 18, "input": 5939, "output": 12991, "cache_read": 8353536, "total": 8372466 }
+        ]
+      },
+      "repeat": { "eventsAggregated": 0, "bucketsQueued": 0 }
+    }
+  },
+  "production_readonly": {
+    "queue_lines_final_observation": 16198,
+    "quwork_rows": 0,
+    "production_cursors_quwork_present": false,
+    "production_dsh_files_with_qurwork_path": 0,
+    "modified_by_this_task": false,
+    "note": "Production queue grew from 16,184 to 16,198 rows due to pre-existing background sync from other tools; QuWork rows remained 0."
+  },
+  "isolated_dashboard_ledger": {
+    "quwork_rows": [
+      { "source": "quwork", "model": "deepseek-flash", "hour_start": "2026-12-16T16:30:00.000Z", "input_tokens": 127670, "cached_input_tokens": 11231488, "cache_creation_input_tokens": 0, "output_tokens": 35354, "reasoning_output_tokens": 0, "total_tokens": 11394512, "conversation_count": 87 },
+      { "source": "quwork", "model": "deepseek-flash", "hour_start": "2026-12-16T17:00:00.000Z", "input_tokens": 15597, "cached_input_tokens": 6177280, "cache_creation_input_tokens": 0, "output_tokens": 18684, "reasoning_output_tokens": 0, "total_tokens": 6211561, "conversation_count": 32 }
+    ],
+    "sum": { "input": 143267, "output": 54038, "cache_read": 17408768, "total": 17606073, "events": 119 },
+    "dashboard_displayed": { "tokens": "17.6M", "input": "143.3K", "output": "54K", "cached": "17.4M", "reasoning": "0", "conversations": 119, "models": ["deepseek-flash"], "sessions": 1 },
+    "reference_cost_estimates_only": { "overview_usd": 0.1, "sessions_usd": 0.21, "actual_quwork_credits": "UNKNOWN" }
+  }
+}

@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const zlib = require("node:zlib");
+const { randomUUID } = require("node:crypto");
 
 const { readDshSessions, buildDshSessionRow, resetDshIncrementalCacheForTests, getDshIncrementalStatsForTests } = require("../src/lib/session-analytics");
 
@@ -24,6 +25,12 @@ function sessionHeader(id, { cwd = "C:\\work\\proj", parent = null, createdAt = 
 
 function usage(inputTokens, outputTokens, totalTokens, cacheReadTokens) {
   return { inputTokens, outputTokens, totalTokens, cacheReadTokens };
+}
+
+// Single descriptor-open site for fixture writes; later reads/writes through
+// the returned fd are stat-ed on that same descriptor.
+function openFixtureDescriptor(filePath, flags) {
+  return fs.openSync(filePath, flags);
 }
 
 function transcript(id, opts = {}) {
@@ -353,6 +360,140 @@ test("the per-file row cache serves unchanged transcripts and still sees appends
     assert.equal(after.length, 1);
     assert.equal(after[0].total_tokens, 1430, "1400 plus the appended 10+20");
     assert.equal(getDshIncrementalStatsForTests().incrementalReads, 1, "the append is fed incrementally");
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("session analytics detects equal-length JSONL in-place rewrites, appends, and identity changes", async () => {
+  resetDshIncrementalCacheForTests();
+  const { home, dir } = sandbox();
+  try {
+    const file = path.join(dir, "session.v4.jsonl");
+    const firstText = transcript("abc-123", {
+      title: "原地改写",
+      start: 1791590000000,
+      usages: [usage(1000, 200, 1400, 200)],
+    });
+    const rewrittenText = transcript("abc-123", {
+      title: "原地改写",
+      start: 1791590000000,
+      usages: [usage(3000, 500, 4400, 900)],
+    });
+    assert.equal(
+      Buffer.byteLength(rewrittenText, "utf8"),
+      Buffer.byteLength(firstText, "utf8"),
+      "fixture must keep an identical byte length",
+    );
+    fs.writeFileSync(file, firstText);
+    const first = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(first[0].total_tokens, 1400);
+
+    // Same byte length, same mtime, different content: stat-only caching would
+// return the stale 1400 row. Write through one descriptor and restore mtime on
+// that same descriptor so the fixture itself has no path stat/write race.
+    const rewriteFd = openFixtureDescriptor(file, "r+");
+    try {
+      const rewriteStat = fs.fstatSync(rewriteFd);
+      assert.equal(Buffer.byteLength(rewrittenText, "utf8"), rewriteStat.size);
+      const rewriteBuf = Buffer.from(rewrittenText, "utf8");
+      fs.writeSync(rewriteFd, rewriteBuf, 0, rewriteBuf.length, 0);
+      fs.futimesSync(rewriteFd, rewriteStat.atime, rewriteStat.mtime);
+    } finally {
+      fs.closeSync(rewriteFd);
+    }
+    const rewritten = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(rewritten[0].total_tokens, 4400, "equal-length rewrite must be re-parsed");
+
+    const repeat = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(repeat[0].total_tokens, 4400);
+    const beforeAppendStats = getDshIncrementalStatsForTests();
+    const appendFd = openFixtureDescriptor(file, "a");
+    try {
+      fs.writeSync(appendFd, record("assistant/message", 90, 1791590000090,
+        { turn: 1, step: 2, message: { role: "assistant", content: [] }, usage: usage(10, 20, 30, 0) }) + "\n");
+    } finally {
+      fs.closeSync(appendFd);
+    }
+    const appended = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(appended[0].total_tokens, 4430, "append grows the rewritten parse state, not the old one");
+    assert.equal(
+      getDshIncrementalStatsForTests().incrementalReads,
+      beforeAppendStats.incrementalReads + 1,
+      "append still uses the incremental path",
+    );
+
+    // Replace the file identity with a different total via atomic rename (new inode).
+    const replacementText = transcript("abc-123", {
+      title: "新身份",
+      start: 1791590000000,
+      usages: [usage(500, 50, 550, 0)],
+    });
+    const replacementTmp = `${file}.${randomUUID()}.tmp`;
+    const replacementFd = openFixtureDescriptor(replacementTmp, "wx");
+    try {
+      fs.writeSync(replacementFd, replacementText);
+    } finally {
+      fs.closeSync(replacementFd);
+    }
+    fs.renameSync(replacementTmp, file);
+    const recreated = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(recreated[0].total_tokens, 550);
+    const repeatedAfterRecreate = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(repeatedAfterRecreate[0].total_tokens, 550);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("session analytics detects same-frame-count ZSTD rewrites and size changes", async () => {
+  resetDshIncrementalCacheForTests();
+  const { home, dir } = sandbox();
+  try {
+    const file = path.join(dir, "session.v4.jsonl.zstd");
+    const firstCompressed = zlib.zstdCompressSync(Buffer.from(transcript("abc-123", {
+      title: "同帧改写",
+      start: 1791590000000,
+      usages: [usage(100, 20, 120, 0)],
+    }), "utf8"));
+    let sameLengthCompressed = null;
+    let sameLengthTotalTokens = 0;
+    outer: for (let i = 100; i < 1000; i++) {
+      for (let j = 100; j < 1000; j += 25) {
+        const candidate = zlib.zstdCompressSync(Buffer.from(transcript("abc-123", {
+          title: "同帧改写",
+          start: 1791590000000,
+          usages: [usage(i, j, i + j, 0)],
+        }), "utf8"));
+        if (candidate.length === firstCompressed.length) {
+          sameLengthCompressed = candidate;
+          sameLengthTotalTokens = i + j;
+          break outer;
+        }
+      }
+    }
+    assert.ok(sameLengthCompressed, "fixture must keep same frame count and compressed byte length");
+    fs.writeFileSync(file, firstCompressed);
+    const first = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(first[0].total_tokens, 120);
+    assert.equal(getDshIncrementalStatsForTests().fullReads, 1);
+
+    fs.writeFileSync(file, sameLengthCompressed);
+    const rewritten = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(rewritten[0].total_tokens, sameLengthTotalTokens, "same-frame-count rewrite must not reuse the old row");
+    assert.ok(getDshIncrementalStatsForTests().fullReads >= 2);
+
+    const largerCompressed = zlib.zstdCompressSync(Buffer.from(transcript("abc-123", {
+      title: "同帧改写变更大小",
+      start: 1791590000000,
+      usages: [usage(12345, 6789, 19134, 0)],
+    }), "utf8"));
+    assert.notEqual(largerCompressed.length, sameLengthCompressed.length);
+    fs.writeFileSync(file, largerCompressed);
+    const resized = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(resized[0].total_tokens, 19134, "size change with the same frame count must be re-parsed");
+    const repeat = (await readDshSessions({ home, verifyRead: true })).map((entry) => entry.row);
+    assert.equal(repeat[0].total_tokens, 19134);
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }

@@ -2378,3 +2378,5 @@ achievements.title.shanhe_kaiwu.tag,dashboard,*,AchievementsSection,shanhe_kaiwu
 achievements.title.shanhe_kaiwu.desc,dashboard,*,AchievementsSection,shanhe_kaiwu_desc,"From telecom networks to homegrown AI, use models developed by all three carriers and Huawei.",,active
 achievements.title.shanhe_kaiwu.shortName,dashboard,*,AchievementsSection,shanhe_kaiwu_shortName,Landshaper,,active
 achievements.bond.title.shanhe_kaiwu,dashboard,*,AchievementsSection,bond_title_shanhe_kaiwu,Four Networks Converge,,active
+usage.overview.quwork_notice_title,ui,DashboardPage,UsageOverview,quwork_notice_title,QuWork billing is not exposed,,active
+usage.overview.quwork_notice_body,ui,DashboardPage,UsageOverview,quwork_notice_body,"QuWork token counts are measured from its local session logs. Dollar figures are API list-price estimates from model rates and are not QuWork credit charges; the real credit balance and credit spend stay unknown (no official usage API or export was verified).",,active

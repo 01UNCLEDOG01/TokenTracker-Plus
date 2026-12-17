@@ -74,6 +74,7 @@ const AUTO_SYNC_SOURCES = new Set([
   "prime-agent",
   "qoder",
   "qoder-cn",
+  "quwork",
   "raccoon",
   "reasonix",
   "roocode",

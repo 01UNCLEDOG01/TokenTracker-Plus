@@ -100,6 +100,8 @@ const {
   resolveDroidSessionsDir,
   resolveDshHomes,
   resolveDshSessionFiles,
+  resolveQuWorkHomes,
+  resolveQuWorkSessionFiles,
   resolveCommandCodeHomes,
   resolveCommandCodeSessionFiles,
   resolveTraeStoragePath,
@@ -883,6 +885,10 @@ async function cmdStatus(argv = []) {
   const dshSessionsDir = dshHomes.map((homeDir) => path.join(homeDir, "sessions")).join(", ");
   const dshSessionFiles = await resolveDshSessionFiles(process.env);
   const dshInstalled = dshSessionFiles.length > 0;
+  const quworkHomes = resolveQuWorkHomes(process.env);
+  const quworkSessionsDir = quworkHomes.map((homeDir) => path.join(homeDir, "sessions")).join(", ");
+  const quworkSessionFiles = await resolveQuWorkSessionFiles(process.env);
+  const quworkInstalled = quworkSessionFiles.length > 0;
   let commandCodeProjectsDir = "";
   let commandCodeSessionFiles = [];
   let commandCodeDiscoveryError = null;
@@ -1279,6 +1285,9 @@ async function cmdStatus(argv = []) {
         dsh: dshInstalled
           ? { installed: true, files: dshSessionFiles.length, detail: dshSessionsDir }
           : { installed: false },
+        quwork: quworkInstalled
+          ? { installed: true, files: quworkSessionFiles.length, detail: quworkSessionsDir }
+          : { installed: false },
         "command-code": commandCodeInstalled
           ? {
               installed: true,
@@ -1523,6 +1532,9 @@ async function cmdStatus(argv = []) {
         : null,
       dshInstalled
         ? `- DeepSeek Harness: passive reader (${dshSessionFiles.length} session${dshSessionFiles.length !== 1 ? "s" : ""} in ${dshSessionsDir})`
+        : null,
+      quworkInstalled
+        ? `- QuWork: passive reader (${quworkSessionFiles.length} session${quworkSessionFiles.length !== 1 ? "s" : ""} in ${quworkSessionsDir})`
         : null,
       commandCodeInstalled
         ? `- Command Code: passive reader (${commandCodeSessionFiles.length} session${commandCodeSessionFiles.length !== 1 ? "s" : ""} in ${commandCodeProjectsDir})`

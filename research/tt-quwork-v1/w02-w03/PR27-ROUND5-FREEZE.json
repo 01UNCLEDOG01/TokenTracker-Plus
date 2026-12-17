@@ -1,0 +1,56 @@
+{
+  "freeze_id": "TT-QUWORK-V1-PR27-ROUND5-20261217T0210Z",
+  "task": "TT-QUWORK-V1 PR #27 远端正式准入收口令",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "draft_pr": "https://github.com/01UNCLEDOG01/TokenTracker-Plus/pull/27",
+  "prior_candidate_head": "ecce75a7b362ead02f73d002d758f3bf6e8045df",
+  "fix_commit": "a709e5a30a1185400708ee05d02111421d6394c1",
+  "latest_origin_main_merged": "c5330a5c7818e0c7d4a8b8a9e62ca5f1a7f2ef36",
+  "merge_commit": "46f54cbf58f4db8e0adcda5d9ede9544d0cde80b",
+  "merge_parents": [
+    "a709e5a30a1185400708ee05d02111421d6394c1",
+    "c5330a5c7818e0c7d4a8b8a9e62ca5f1a7f2ef36"
+  ],
+  "candidate_head_note": "Final frozen candidate HEAD is the docs freeze commit containing this file; exact remote check results for that HEAD are recorded in PR #27 body section 5 and D:\\qw-r5-remote-gates.json.",
+  "golden_sample_unchanged": {
+    "events": 119,
+    "input": 143267,
+    "output": 54038,
+    "cache_read": 17408768,
+    "total": 17606073,
+    "buckets": 2
+  },
+  "scope": [
+    "P1-05 QuWork gateway attribution aliases and dedup test",
+    "P1-06 W7 date-independent switched-window fixture and rollback/watermark assertions",
+    "P1-07 CodeQL 7 High fixes (argv regex, fs races) without gate suppression",
+    "P1-07 second-pass CodeQL 3 High residual fixes via single path-open helpers in dsh-core and session-analytics-dsh fixture",
+    "P2-02 product-facts 60-tool consistency and zh-CN getting-started docs",
+    "Merge latest origin/main c5330a5c7 (PR #39, PR #40)"
+  ],
+  "local_validation": {
+    "focused": "3 files / 26 tests / 26 PASS",
+    "targeted": "13 files / 229 tests / 229 PASS",
+    "round5b_targeted": "51/51 PASS; DSH 17/17; WorkBuddy session-analytics 13/13; session-analytics 38/38; project usage 13/13; QuWork/sync/product 46/46",
+    "backend_integrated": "120 files / 1508 tests / 1503 PASS / 0 FAIL / 5 SKIP (exit 0) at pre-5b head; post-5b full local rerun affected by Windows environment timeouts and recorded truthfully in PR body",
+    "dashboard_remote_evidence": "777861988: Build PASS; Vitest 176 files / 1566 tests / 1566 PASS / 0 FAIL; validate:about ENV FAIL (About 59 vs 60)",
+    "validators": "validate:fast local PASS (11 items; About WARN without token); individual validators + generated-tree checks PASS",
+    "p1_06_red_green": {
+      "main_red": "D:\\qw-r5-p106-main-red.log (C02 FAIL original window rows untouched at 51e4019ce)",
+      "main_fixed_fixture_green": "D:\\qw-r5-p106-main-fixed.log",
+      "candidate_green": "D:\\qw-r5-p106-green.log"
+    }
+  },
+  "deferred_items": {
+    "P2-01": "routed-model display follow-up design retained; not implemented in product",
+    "quwork_actual_credits_cny_cost": "UNKNOWN",
+    "github_about": "ENV awaiting total-control/owner authorization; proposed PATCH description only; not modified"
+  },
+  "round5_report": "PR27-ROUND5.md",
+  "gates_evidence": "evidence/PR27-ROUND5-GATES.json",
+  "prior_round4_report": "PR27-ROUND4.md",
+  "hash_manifest": "SHA256SUMS.txt",
+  "research_parent_manifest": "../SHA256SUMS.txt",
+  "research_parent_freeze": "../FREEZE.json"
+}

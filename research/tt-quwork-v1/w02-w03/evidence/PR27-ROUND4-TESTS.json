@@ -1,0 +1,151 @@
+{
+  "schema": "tt-quwork-v1-pr27-round4-tests-v1",
+  "generatedAt": "2026-12-16T23:56:00Z",
+  "branch": "feat/tt-quwork-v1",
+  "worktree": "D:\\TokenTrackerPlus\\worktrees\\tt-quwork-v1",
+  "commits": {
+    "prior_candidate_head": "29689ee5f7569c55ec6debd24dc17312a64ee082",
+    "prior_main_integration_base": "484650aff0d0a6aa9aa78f5d11310cb937b4c02c",
+    "origin_main": "dc960303d7e851ada9fc0db323abdf32a092ac9f",
+    "merge_origin_main": "61c681f6199c5dd00ce98db404932116a67e3ff0",
+    "merge_parents": [
+      "29689ee5f7569c55ec6debd24dc17312a64ee082",
+      "dc960303d7e851ada9fc0db323abdf32a092ac9f"
+    ],
+    "candidate_head_note": "Final frozen candidate HEAD is the docs freeze commit containing this evidence file; see PR #27 head."
+  },
+  "main_integration_review": {
+    "commits_since_484650aff": 32,
+    "files_changed": 20,
+    "insertions": 4120,
+    "deletions": 1499,
+    "conflict": true,
+    "conflict_files": [
+      "src/commands/sync.js"
+    ],
+    "resolution": "Removed duplicate legacy AUTO_SYNC_SOURCE_ALIASES/AUTO_SYNC_SOURCES block from sync.js, kept main E3-C module imports/call structure, and added quwork to AUTO_SYNC_SOURCES in src/lib/sync/helpers.js.",
+    "quwork_anchors": {
+      "sync_import": "src/commands/sync.js:258-259",
+      "sync_collector": "src/commands/sync.js:1972",
+      "sync_total_parsed": "src/commands/sync.js:3983",
+      "sync_total_buckets": "src/commands/sync.js:4043",
+      "auto_sync_sources": "src/lib/sync/helpers.js:77"
+    },
+    "e3c_modules": [
+      "src/lib/sync/helpers.js",
+      "src/lib/sync/auto-retry.js",
+      "src/lib/sync/codex-scan.js",
+      "src/lib/sync/queue-upload.js",
+      "src/lib/sync/repair-planning.js",
+      "src/lib/sync/run-guards.js"
+    ],
+    "security_admission_preserved": true,
+    "summary": "E3-C sync modularization and E4 security admission integrated without dropping any main commit; QuWork import, source-scoped collector, AUTO_SYNC_SOURCES entry and records/buckets totals preserved."
+  },
+  "integration_tests": {
+    "file": "test/sync-quwork-integration.test.js",
+    "tests": 5,
+    "pass": 5,
+    "fail": 0,
+    "skip": 0,
+    "cases": [
+      "specified source=quwork sync persists independent cursors, hourly buckets and project buckets across restart",
+      "auto sync recognizes QuWork and produces the same ledgers as manual source sync",
+      "DSH and QuWork keep same session ids separate without duplicate collection",
+      "background lightweight sync preserves the existing source contract and all-local escalation includes QuWork",
+      "E3-C facade preserves QuWork rows versus the direct parser and recovers deferred rewrites idempotently"
+    ],
+    "contract_notes": [
+      "Non-auto --source does not filter under existing sourceAllowed contract; source-scoped sync uses --auto --from-notify --source=<source>.",
+      "Background lightweight sync excludes DSH and QuWork; --all-local-sources includes both via AUTO_SYNC_SOURCES."
+    ]
+  },
+  "regression": {
+    "quwork_special": {
+      "command": "node --test test/quwork.test.js test/sync-quwork-integration.test.js",
+      "files": 2,
+      "tests": 21,
+      "pass": 21,
+      "fail": 0,
+      "skip": 0,
+      "exit_code": 0,
+      "log": "D:\\qw-r4-quwork-special.log"
+    },
+    "backend_integrated": {
+      "files": 102,
+      "tests": 1251,
+      "pass": 1246,
+      "fail": 0,
+      "skip": 5,
+      "exit_code": 0,
+      "duration_seconds": 263.4,
+      "log": "D:\\qw-r4-backend-regression.log",
+      "scope": "QuWork, DSH, rollout/parity, all session-analytics, WorkBuddy family, project attribution/stats, all sync tests including E3-C and security-admission, status resolvers, pricing/model/usage read models, async queue, local API source scope, dashboard source guards.",
+      "skip_note": "All 5 skips are existing platform/permission-gated tests (directory symlink or permission bits unavailable on Windows), not counted as PASS."
+    },
+    "dashboard_full": {
+      "command": "npx vitest run --maxWorkers=4",
+      "files": 176,
+      "tests": 1566,
+      "pass": 1566,
+      "fail": 0,
+      "exit_code": 0,
+      "duration_seconds": 2043.96,
+      "wall_seconds": 2077,
+      "status": "PASS",
+      "environment_review": "20 logical processors; ~6.18 GB free of 33.46 GB RAM before run; background Chrome/editor processes present; existing 5s default and 15s/30s explicit test timeouts retained; one controlled low-concurrency full run only, no tests deleted/skipped/assertions relaxed.",
+      "log": "D:\\qw-r4-dashboard-full.log"
+    },
+    "typecheck": {
+      "command": "npm --prefix dashboard run typecheck",
+      "status": "PASS",
+      "exit_code": 0,
+      "log": "D:\\qw-r4-tsc.log"
+    },
+    "eslint": {
+      "command": "npm --prefix dashboard run lint",
+      "status": "PASS",
+      "exit_code": 0,
+      "log": "D:\\qw-r4-eslint.log"
+    },
+    "build": {
+      "command": "npm --prefix dashboard run build",
+      "status": "PASS",
+      "exit_code": 0,
+      "fingerprint": "1e358884917256d6",
+      "log": "D:\\qw-r4-build.log"
+    },
+    "validators": {
+      "validate:copy": "PASS",
+      "validate:locale": "PASS",
+      "validate:guardrails": "PASS",
+      "validate:ui-hardcode": "PASS",
+      "validate:readme": "PASS",
+      "validate:docs": "PASS",
+      "validate:about": "ENV",
+      "validate:fast": "FAIL (only validate:about ENV: remote GitHub About 59 tools vs local 60; remote About not modified)",
+      "logs": [
+        "D:\\qw-r4-validate-copy.log",
+        "D:\\qw-r4-validate-locale.log",
+        "D:\\qw-r4-validate-guardrails.log",
+        "D:\\qw-r4-validate-ui-hardcode.log",
+        "D:\\qw-r4-validate-readme.log",
+        "D:\\qw-r4-validate-docs.log",
+        "D:\\qw-r4-validate-about.log",
+        "D:\\qw-r4-validate-fast.log"
+      ]
+    }
+  },
+  "deferred_items": {
+    "P2-01": "Routed-model product display remains separate follow-up; evidence and design preserved; not claimed as implemented.",
+    "quwork_actual_credits_cny_cost": "UNKNOWN",
+    "unverified": [
+      "macOS QuWork paths",
+      "account ownership",
+      "subagent usage structure"
+    ],
+    "authorization_required": [
+      "validate:about GitHub About PATCH"
+    ]
+  }
+}
