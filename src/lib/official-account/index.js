@@ -8,6 +8,8 @@ const { extractIdentity, extractUsage, PROTOCOL_VERSION } = require('./whitelist
 const { ERROR_CATEGORIES, OfficialAccountError } = require('./errors');
 const { parseLosslessJson, canonicalStringify } = require('./lossless-json');
 const { runWithRetry, computeBackoff } = require('./retry');
+const provenance = require('./provenance');
+const fusion = require('./fusion');
 
 module.exports = {
   OfficialAccountAdapter,
@@ -22,5 +24,7 @@ module.exports = {
   parseLosslessJson,
   canonicalStringify,
   runWithRetry,
-  computeBackoff
+  computeBackoff,
+  provenance,
+  fusion
 };
