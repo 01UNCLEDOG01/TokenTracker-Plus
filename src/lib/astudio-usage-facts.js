@@ -262,9 +262,14 @@ async function saveAstudioFactsIfChanged(store) {
   bucket.updated_at = new Date().toISOString();
   const next = JSON.stringify(store.ledger);
   await fs.promises.mkdir(path.dirname(store.file), { recursive: true });
-  const tmp = `${store.file}.${process.pid}.${Date.now()}.tmp`;
-  await fs.promises.writeFile(tmp, `${next}\n`, "utf8");
-  await fs.promises.rename(tmp, store.file);
+  const tmpDir = await fs.promises.mkdtemp(path.join(path.dirname(store.file), ".astudio-facts-"));
+  const tmp = path.join(tmpDir, "ledger.json");
+  try {
+    await fs.promises.writeFile(tmp, `${next}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    await fs.promises.rename(tmp, store.file);
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
   store.serialized = `${next}\n`;
   return true;
 }

@@ -35,7 +35,7 @@ import { DateRangePopover, formatDateShort, getDateFnsLocale } from "./DateRange
 import { useAccountView } from "../../../contexts/AccountViewContext.jsx";
 import { ProviderIcon } from "./ProviderIcon.jsx";
 import { formatUsdCurrency } from "../../../lib/format";
-import { buildAllModels, hasModelTokenSplits } from "../../../lib/model-breakdown";
+import { buildAllModels, hasModelTokenSplits, modelDisplayName } from "../../../lib/model-breakdown";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel.jsx";
 
 const ALL_PROVIDERS_KEY = "__all__";
@@ -979,9 +979,9 @@ function ModelRowHeader({ model, tokensLabel, costLabel, expandable, isExpanded 
     <>
       <span
         className="col-start-1 row-start-1 min-w-0 text-sm text-oai-gray-700 dark:text-oai-gray-300 truncate"
-        title={model.name}
+                  title={modelDisplayName(model, copy)}
       >
-        {model.name}
+                  {modelDisplayName(model, copy)}
       </span>
       <span
         title={formatTokensTooltip(model.usage)}

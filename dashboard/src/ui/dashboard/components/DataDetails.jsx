@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Card, Select } from "../../components";
 import { formatUsdCurrency, toFiniteNumber } from "../../../lib/format";
-import { buildAllModels } from "../../../lib/model-breakdown";
+import { buildAllModels, modelDisplayName } from "../../../lib/model-breakdown";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { ProviderIcon } from "./ProviderIcon";
@@ -432,7 +432,7 @@ export function DataDetails({
                     className="border-b border-oai-gray-100 dark:border-oai-gray-800/60 hover:bg-oai-gray-50 dark:hover:bg-oai-gray-800/40 transition-colors"
                   >
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-black dark:text-oai-white font-mono">
-                      {model.name}
+                      {modelDisplayName(model, copy)}
                     </td>
                     <td
                       className="px-2.5 sm:px-4 py-2 oai-text-body-sm font-medium text-oai-black dark:text-oai-white tabular-nums"

@@ -274,7 +274,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           const modelRequests = Math.max(0, toFiniteNumber(model?.totals?.conversation_count) ?? 0);
           const resolvedName = resolveModelName(model, safeCopy("shared.placeholder.short"));
           const id = resolveModelId(model);
-          const name = id === "unknown" ? safeCopy("usage.overview.unknown_model_history") : resolvedName;
+          const name = resolvedName;
           const explicitModelCost = toFiniteNumber(model?.totals?.total_cost_usd);
           const unpricedWithTokens =
             model?.pricing?.status === "unpriced" && modelTokens > 0 && !(Number(explicitModelCost) > 0);
@@ -960,6 +960,19 @@ export function buildAllModels(fleetData: any) {
       if (b.usage !== a.usage) return b.usage - a.usage;
       return String(a.name).localeCompare(String(b.name));
     });
+}
+
+/**
+ * Human-facing model label. Keep the raw model id untouched in the data
+ * contract (backend/other consumers rely on "unknown"); only the UI turns it
+ * into the explicit "historical usage (model unconfirmed)" wording.
+ */
+export function modelDisplayName(model: any, safeCopy: (key: string) => string) {
+  const id = resolveModelId(model);
+  if (id === "unknown" || String(model?.name || "").trim().toLowerCase() === "unknown") {
+    return safeCopy("usage.overview.unknown_model_history");
+  }
+  return model?.name || id || safeCopy("shared.placeholder.short");
 }
 
 export function buildTopModels(modelBreakdown: any, { limit = 3, copyFn }: AnyRecord = {}) {

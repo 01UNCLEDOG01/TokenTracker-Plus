@@ -7,6 +7,7 @@ import {
   buildTraeCostInterval,
   buildTopModels,
   hasModelTokenSplits,
+  modelDisplayName,
   modelTokenSplitsTotal,
 } from "./model-breakdown";
 
@@ -80,13 +81,14 @@ describe("buildFleetData", () => {
     }, { copyFn });
     expect(fleet[0].costPartial).toBe(true);
     const unknown = fleet[0].models.find((model: any) => model.id === "unknown");
-    expect(unknown.name).toBe("History (model unconfirmed)");
+    expect(unknown.name).toBe("unknown");
+    expect(modelDisplayName(unknown, copyFn)).toBe("History (model unconfirmed)");
     expect(unknown.cost).toBeNull();
     expect(unknown.costPartial).toBe(true);
     const known = fleet[0].models.find((model: any) => model.id === "spark-x2.6");
     expect(known.cost).toBe(0.05);
     const all = buildAllModels(fleet);
-    const allUnknown = all.find((row: any) => row.name === "History (model unconfirmed)");
+    const allUnknown = all.find((row: any) => row.id === "unknown");
     expect(allUnknown?.cost).toBeNull();
     expect(allUnknown?.costPartial).toBe(true);
   });
