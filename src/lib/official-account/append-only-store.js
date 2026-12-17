@@ -148,19 +148,24 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
 function readTextFileNoFollow(filePath) {
   let fd;
   try {
-    // Platforms without O_NOFOLLOW (Windows) still reject symlinks by lstat
-    // before opening; the post-open fstat check rejects non-regular files.
-    try {
-      if (fs.lstatSync(filePath).isSymbolicLink()) return null;
-    } catch (error) {
-      if (error && error.code === 'ENOENT') return null;
-      if (error && (error.code === 'ELOOP' || error.code === 'ENOTDIR')) return null;
-      throw error;
-    }
     const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
     fd = fs.openSync(filePath, flags);
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return null;
+    // Platforms without O_NOFOLLOW (Windows) reject symlinks after opening
+    // and before reading; the opened fd is closed below without returning data.
+    if (!fs.constants.O_NOFOLLOW) {
+      try {
+        fs.readlinkSync(filePath);
+        return null;
+      } catch (error) {
+        if (error && error.code === 'ENOENT') return null;
+        if (!error || error.code !== 'EINVAL') {
+          if (error && (error.code === 'ENOTDIR' || error.code === 'UNKNOWN')) return null;
+          throw error;
+        }
+      }
+    }
     return fs.readFileSync(fd, 'utf8');
   } catch (error) {
     if (error && error.code === 'ENOENT') return null;

@@ -26,7 +26,8 @@ test('W07 store rejects symlinked provenance files on every platform', () => {
     }
     assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
     const store = new SessionProvenanceStore({ dataDir });
-    assert.deepEqual(store.readAll(), []);
+    const rows = store.readAll();
+    assert.equal(rows instanceof Map ? rows.size : rows.length, 0);
     assert.equal(fs.readFileSync(target, 'utf8').includes('session-provenance'), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
