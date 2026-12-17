@@ -17,8 +17,12 @@ async function safeStatSize(p) {
   try {
     const st = await fs.stat(p);
     return st && st.isFile() ? st.size : 0;
-  } catch (_e) {
-    return 0;
+  } catch (err) {
+    // A missing queue path is a legitimate empty backlog. Every other stat
+    // failure is a real read fault: silently converting it to 0 would let a
+    // drain report success with pending rows skipped.
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) return 0;
+    throw err;
   }
 }
 
@@ -78,7 +82,6 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
   let requestSignal = null;
   const resultSoFar = () => ({ inserted, skipped, batches, ...(cloudAccess?.next_allowed_at ? { cloudAccess } : {}) });
 
-  const queueSize = await safeStatSize(queuePath);
   const limit = Math.min(Math.max(1, Math.floor(Number(batchSize || 200))), MAX_INGEST_BUCKETS);
   // TRAE cache-fold evidence rides the FIRST batch of a drain (owner report
   // 2026-11-15: the account view billed TRAE CN at the ceiling because the
@@ -87,8 +90,12 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
   // can never clobber a real pool cloud-side. If the read fails, the drain
   // proceeds without evidence — the next sync retries.
   let evidenceRows = null;
+  let queueSize = 0;
 
   try {
+    // Stat inside the failure boundary so a real stat fault voids the ambiguous
+    // baseline and clears the in-flight marker just like a failed queue read.
+    queueSize = await safeStatSize(queuePath);
     for (let batch = 0; batch < batchBudget; batch++) {
       if (Date.now() >= deadline) break;
       if (offset >= queueSize) break;
