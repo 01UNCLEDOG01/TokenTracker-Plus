@@ -2381,5 +2381,102 @@ achievements.title.shanhe_kaiwu.tag,dashboard,*,AchievementsSection,shanhe_kaiwu
 achievements.title.shanhe_kaiwu.desc,dashboard,*,AchievementsSection,shanhe_kaiwu_desc,"From telecom networks to homegrown AI, use models developed by all three carriers and Huawei.",,active
 achievements.title.shanhe_kaiwu.shortName,dashboard,*,AchievementsSection,shanhe_kaiwu_shortName,Landshaper,,active
 achievements.bond.title.shanhe_kaiwu,dashboard,*,AchievementsSection,bond_title_shanhe_kaiwu,Four Networks Converge,,active
+official_account.card.title,dashboard,DashboardPage,OfficialAccountActivityCard,card_title,OpenAI Official Account Activity,,active
+official_account.card.subtitle,dashboard,DashboardPage,OfficialAccountActivityCard,card_subtitle,Read-only sync via Codex App Server. Isolated ledger; excluded from existing totals.,,active
+official_account.card.badge.independent,dashboard,DashboardPage,OfficialAccountActivityCard,card_badge_independent,Isolated ledger,,active
+official_account.card.loading,dashboard,DashboardPage,OfficialAccountActivityCard,card_loading,Loading official account activity…,,active
+official_account.card.unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,card_unavailable,Official account activity service is unavailable.,,active
+official_account.action.enable,dashboard,DashboardPage,OfficialAccountActivityCard,action_enable,Enable & sync,,active
+official_account.action.refresh,dashboard,DashboardPage,OfficialAccountActivityCard,action_refresh,Sync now,,active
+official_account.action.expand,dashboard,DashboardPage,OfficialAccountActivityCard,action_expand,Show details,,active
+official_account.action.collapse,dashboard,DashboardPage,OfficialAccountActivityCard,action_collapse,Hide details,,active
+official_account.action.disable,dashboard,DashboardPage,OfficialAccountActivityCard,action_disable,Disable collection,,active
+official_account.action.unbind,dashboard,DashboardPage,OfficialAccountActivityCard,action_unbind,Unbind current workspace,,active
+official_account.action.confirm_unbind,dashboard,DashboardPage,OfficialAccountActivityCard,action_confirm_unbind,Confirm unbind,,active
+official_account.action.cancel,dashboard,DashboardPage,OfficialAccountActivityCard,action_cancel,Cancel,,active
+official_account.action.full_integer,dashboard,DashboardPage,OfficialAccountActivityCard,action_full_integer,Full integers,,active
+official_account.action.compact,dashboard,DashboardPage,OfficialAccountActivityCard,action_compact,Compact view,,active
+official_account.action.done,dashboard,DashboardPage,OfficialAccountActivityCard,action_done,Updated,,active
+official_account.disabled.title,dashboard,DashboardPage,OfficialAccountActivityCard,disabled_title,Official account activity is off by default,,active
+official_account.disabled.body,dashboard,DashboardPage,OfficialAccountActivityCard,disabled_body,"When enabled, TokenTracker reads the official daily and lifetime activity of the signed-in Codex account only. It never reads tokens, calls model generation, or changes your Codex login.",,active
+official_account.enabled.no_data.title,dashboard,DashboardPage,OfficialAccountActivityCard,enabled_no_data_title,No official account snapshot yet,,active
+official_account.enabled.no_data.body,dashboard,DashboardPage,OfficialAccountActivityCard,enabled_no_data_body,Select Sync now to read account activity through the local official Codex protocol.,,active
+official_account.identity.account_type,dashboard,DashboardPage,OfficialAccountActivityCard,identity_account_type,Account: {{type}},,active
+official_account.identity.account_type_unknown,dashboard,DashboardPage,OfficialAccountActivityCard,identity_account_type_unknown,Unknown,,active
+official_account.identity.plan_unknown,dashboard,DashboardPage,OfficialAccountActivityCard,identity_plan_unknown,Unknown plan,,active
+official_account.identity.workspace_local,dashboard,DashboardPage,OfficialAccountActivityCard,identity_workspace_local,Local workspace #{{id}},,active
+official_account.identity.workspace_state,dashboard,DashboardPage,OfficialAccountActivityCard,identity_workspace_state,Local isolation only · not merged across devices,,active
+official_account.identity.workspace_unbound,dashboard,DashboardPage,OfficialAccountActivityCard,identity_workspace_unbound,The current workspace is unbound. Historical snapshots are retained.,,active
+official_account.metric.lifetime,dashboard,DashboardPage,OfficialAccountActivityCard,metric_lifetime,Official lifetime tokens,,active
+official_account.metric.latest_day,dashboard,DashboardPage,OfficialAccountActivityCard,metric_latest_day,Latest daily bucket,,active
+official_account.metric.peak_day,dashboard,DashboardPage,OfficialAccountActivityCard,metric_peak_day,Peak daily tokens,,active
+official_account.metric.active_days,dashboard,DashboardPage,OfficialAccountActivityCard,metric_active_days,Active days (official buckets),,active
+official_account.metric.longest_turn,dashboard,DashboardPage,OfficialAccountActivityCard,metric_longest_turn,Longest single turn,,active
+official_account.metric.current_streak,dashboard,DashboardPage,OfficialAccountActivityCard,metric_current_streak,Current active streak,,active
+official_account.metric.longest_streak,dashboard,DashboardPage,OfficialAccountActivityCard,metric_longest_streak,Longest active streak,,active
+official_account.metric.days_value,dashboard,DashboardPage,OfficialAccountActivityCard,metric_days_value,{{days}} days,,active
+official_account.metric.latest_day_value,dashboard,DashboardPage,OfficialAccountActivityCard,metric_latest_day_value,{{date}} · {{tokens}},,active
+official_account.metric.missing,dashboard,DashboardPage,OfficialAccountActivityCard,metric_missing,—,,active
+official_account.metric.no_daily,dashboard,DashboardPage,OfficialAccountActivityCard,metric_no_daily,No daily buckets returned,,active
+official_account.duration.hours_min,dashboard,DashboardPage,OfficialAccountActivityCard,duration_hours_min,{{hours}} h {{minutes}} min,,active
+official_account.duration.min_sec,dashboard,DashboardPage,OfficialAccountActivityCard,duration_min_sec,{{minutes}} min {{seconds}} s,,active
+official_account.duration.sec,dashboard,DashboardPage,OfficialAccountActivityCard,duration_sec,{{seconds}} s,,active
+official_account.trend.title,dashboard,DashboardPage,OfficialAccountActivityCard,trend_title,Official daily token trend,,active
+official_account.trend.note,dashboard,DashboardPage,OfficialAccountActivityCard,trend_note,"Official date labels at daily granularity only; missing dates appear as gaps, not zero usage.",,active
+official_account.trend.missing_title,dashboard,DashboardPage,OfficialAccountActivityCard,trend_missing_title,{{date}} · not provided by OpenAI,,active
+official_account.trend.zero_title,dashboard,DashboardPage,OfficialAccountActivityCard,trend_zero_title,{{date}} · explicitly reported as zero,,active
+official_account.trend.value_title,dashboard,DashboardPage,OfficialAccountActivityCard,trend_value_title,{{date}} · {{tokens}},,active
+official_account.trend.empty,dashboard,DashboardPage,OfficialAccountActivityCard,trend_empty,No official daily bucket data,,active
+official_account.daily.title,dashboard,DashboardPage,OfficialAccountActivityCard,daily_title,Official daily details,,active
+official_account.daily.date,dashboard,DashboardPage,OfficialAccountActivityCard,daily_date,Official date,,active
+official_account.daily.tokens,dashboard,DashboardPage,OfficialAccountActivityCard,daily_tokens,Tokens,,active
+official_account.daily.zero_badge,dashboard,DashboardPage,OfficialAccountActivityCard,daily_zero_badge,explicit 0,,active
+official_account.daily.missing_days,dashboard,DashboardPage,OfficialAccountActivityCard,daily_missing_days,Missing dates in window: {{count}},,active
+official_account.daily.empty,dashboard,DashboardPage,OfficialAccountActivityCard,daily_empty,No official daily buckets to display,,active
+official_account.source.title,dashboard,DashboardPage,OfficialAccountActivityCard,source_title,Data source and boundaries,,active
+official_account.source.official,dashboard,DashboardPage,OfficialAccountActivityCard,source_official,OpenAI official Codex App Server · account/usage/read (read-only),,active
+official_account.source.protocol,dashboard,DashboardPage,OfficialAccountActivityCard,source_protocol,Protocol: {{version}},,active
+official_account.source.client,dashboard,DashboardPage,OfficialAccountActivityCard,source_client,Client: {{kind}} {{version}},,active
+official_account.source.captured,dashboard,DashboardPage,OfficialAccountActivityCard,source_captured,Captured: {{time}},,active
+official_account.source.last_sync,dashboard,DashboardPage,OfficialAccountActivityCard,source_last_sync,Last successful sync: {{time}},,active
+official_account.source.timezone,dashboard,DashboardPage,OfficialAccountActivityCard,source_timezone,Official timezone: {{status}} (official date labels retained; not converted to local time),,active
+official_account.source.timezone_unknown,dashboard,DashboardPage,OfficialAccountActivityCard,source_timezone_unknown,unknown,,active
+official_account.source.identity,dashboard,DashboardPage,OfficialAccountActivityCard,source_identity,Identity stability: unverified; automatic cross-device merging is blocked.,,active
+official_account.source.isolation,dashboard,DashboardPage,OfficialAccountActivityCard,source_isolation,"This card uses an isolated ledger. It does not split hourly, model, device, project, or session data and is excluded from home totals, rankings, achievements, and cost statistics.",,active
+official_account.sync.status.current,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_current,Current,,active
+official_account.sync.status.stale,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_stale,Snapshot expired,,active
+official_account.sync.status.partial,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_partial,Incomplete data,,active
+official_account.sync.status.error,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_error,Last sync failed,,active
+official_account.sync.status.pending,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_pending,Revision pending,,active
+official_account.sync.status.disabled,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_disabled,Not enabled,,active
+official_account.sync.status.idle,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_idle,Waiting for first sync,,active
+official_account.sync.status.in_progress,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_in_progress,Syncing…,,active
+official_account.sync.status.unsupported,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_unsupported,This Codex version does not support the official account activity API. Upgrade Codex manually; TokenTracker never upgrades it automatically.,,active
+official_account.sync.status.not_found,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_not_found,No usable Codex client found,,active
+official_account.sync.status.initialize_failed,dashboard,DashboardPage,OfficialAccountActivityCard,sync_status_initialize_failed,Codex App Server initialization failed,,active
+official_account.sync.last_error,dashboard,DashboardPage,OfficialAccountActivityCard,sync_last_error,Last error: {{category}},,active
+official_account.sync.last_attempt,dashboard,DashboardPage,OfficialAccountActivityCard,sync_last_attempt,Last attempt: {{time}},,active
+official_account.sync.next_auto,dashboard,DashboardPage,OfficialAccountActivityCard,sync_next_auto,Next automatic sync: {{time}},,active
+official_account.sync.auto_interval,dashboard,DashboardPage,OfficialAccountActivityCard,sync_auto_interval,Automatic sync interval: every {{minutes}} min,,active
+official_account.sync.stale_threshold,dashboard,DashboardPage,OfficialAccountActivityCard,sync_stale_threshold,Marked expired after {{hours}} h without a successful sync,,active
+official_account.sync.switch_note,dashboard,DashboardPage,OfficialAccountActivityCard,sync_switch_note,An account or workspace switch was detected. New account data is isolated into its own local workspace.,,active
+official_account.workspace.selector_label,dashboard,DashboardPage,OfficialAccountActivityCard,workspace_selector_label,Isolated workspaces on this device,,active
+official_account.workspace.list_item,dashboard,DashboardPage,OfficialAccountActivityCard,workspace_list_item,Workspace #{{id}} · {{plan}},,active
+official_account.confirm.unbind_note,dashboard,DashboardPage,OfficialAccountActivityCard,confirm_unbind_note,"Historical snapshots are kept, but this workspace will not auto-rebind.",,active
+official_account.error.codex_not_found,dashboard,DashboardPage,OfficialAccountActivityCard,error_codex_not_found,No Codex client found,,active
+official_account.error.method_not_found,dashboard,DashboardPage,OfficialAccountActivityCard,error_method_not_found,This Codex version does not support the official account activity API,,active
+official_account.error.initialize_failed,dashboard,DashboardPage,OfficialAccountActivityCard,error_initialize_failed,Codex App Server initialization failed,,active
+official_account.error.auth_required,dashboard,DashboardPage,OfficialAccountActivityCard,error_auth_required,Codex is not signed in or has no ChatGPT account selected,,active
+official_account.error.api_key_account,dashboard,DashboardPage,OfficialAccountActivityCard,error_api_key_account,"Codex is using API key authentication, which does not support official account activity",,active
+official_account.error.auth_expired,dashboard,DashboardPage,OfficialAccountActivityCard,error_auth_expired,Codex sign-in expired. Please sign in again in Codex.,,active
+official_account.error.forbidden,dashboard,DashboardPage,OfficialAccountActivityCard,error_forbidden,Official API access was denied,,active
+official_account.error.rate_limited,dashboard,DashboardPage,OfficialAccountActivityCard,error_rate_limited,Official API rate limited; retrying with backoff,,active
+official_account.error.timeout,dashboard,DashboardPage,OfficialAccountActivityCard,error_timeout,Read timed out,,active
+official_account.error.process_exit,dashboard,DashboardPage,OfficialAccountActivityCard,error_process_exit,Codex process exited unexpectedly,,active
+official_account.error.invalid_json,dashboard,DashboardPage,OfficialAccountActivityCard,error_invalid_json,Official protocol response format is invalid,,active
+official_account.error.schema_mismatch,dashboard,DashboardPage,OfficialAccountActivityCard,error_schema_mismatch,Official protocol response schema mismatch,,active
+official_account.error.account_context_changed,dashboard,DashboardPage,OfficialAccountActivityCard,error_account_context_changed,Account identity changed during the read; result discarded,,active
+official_account.error.disabled,dashboard,DashboardPage,OfficialAccountActivityCard,error_disabled,Official account activity is not enabled,,active
+official_account.error.unknown,dashboard,DashboardPage,OfficialAccountActivityCard,error_unknown,Unknown error,,active
 usage.overview.quwork_notice_title,ui,DashboardPage,UsageOverview,quwork_notice_title,QuWork billing is not exposed,,active
 usage.overview.quwork_notice_body,ui,DashboardPage,UsageOverview,quwork_notice_body,"QuWork token counts are measured from its local session logs. Dollar figures are API list-price estimates from model rates and are not QuWork credit charges; the real credit balance and credit spend stay unknown (no official usage API or export was verified).",,active

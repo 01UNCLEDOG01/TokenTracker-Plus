@@ -1,0 +1,550 @@
+TAP version 13
+# Subtest: lossless JSON preserves integers beyond Number.MAX_SAFE_INTEGER
+ok 1 - lossless JSON preserves integers beyond Number.MAX_SAFE_INTEGER
+  ---
+  duration_ms: 6.0599
+  type: 'test'
+  ...
+# Subtest: identity extraction keeps only aliases and protocol metadata, never email or raw IDs
+ok 2 - identity extraction keeps only aliases and protocol metadata, never email or raw IDs
+  ---
+  duration_ms: 3.1041
+  type: 'test'
+  ...
+# Subtest: identity extraction rejects null account and API key authentication
+ok 3 - identity extraction rejects null account and API key authentication
+  ---
+  duration_ms: 0.6805
+  type: 'test'
+  ...
+# Subtest: usage extraction preserves null, missing, explicit zero, empty array and null buckets distinctly
+ok 4 - usage extraction preserves null, missing, explicit zero, empty array and null buckets distinctly
+  ---
+  duration_ms: 3.6687
+  type: 'test'
+  ...
+# Subtest: usage extraction handles large synthetic integers without rounding
+ok 5 - usage extraction handles large synthetic integers without rounding
+  ---
+  duration_ms: 0.8122
+  type: 'test'
+  ...
+# Subtest: AppServerClient executes the read-only protocol sequence with exact ids and excludes threadId
+ok 6 - AppServerClient executes the read-only protocol sequence with exact ids and excludes threadId
+  ---
+  duration_ms: 7.884
+  type: 'test'
+  ...
+# Subtest: AppServerClient refuses server-initiated requests and never prints or logs params
+ok 7 - AppServerClient refuses server-initiated requests and never prints or logs params
+  ---
+  duration_ms: 3.6657
+  type: 'test'
+  ...
+# Subtest: AppServerClient maps JSON-RPC errors to stable categories without retaining messages
+ok 8 - AppServerClient maps JSON-RPC errors to stable categories without retaining messages
+  ---
+  duration_ms: 6.8408
+  type: 'test'
+  ...
+# Subtest: AppServerClient handles timeout, process exit, invalid JSON, malformed response and cancellation
+ok 9 - AppServerClient handles timeout, process exit, invalid JSON, malformed response and cancellation
+  ---
+  duration_ms: 69.7689
+  type: 'test'
+  ...
+# Subtest: binary discovery prefers stable npm CLI by default and supports Desktop, override and macOS candidates
+ok 10 - binary discovery prefers stable npm CLI by default and supports Desktop, override and macOS candidates
+  ---
+  duration_ms: 13.9835
+  type: 'test'
+  ...
+# Subtest: adapter reports no Codex executable as codex_not_found without writing a current snapshot
+ok 11 - adapter reports no Codex executable as codex_not_found without writing a current snapshot
+  ---
+  duration_ms: 156.3074
+  type: 'test'
+  ...
+# Subtest: adapter maps null account, API key account and auth expiry to stable categories
+ok 12 - adapter maps null account, API key account and auth expiry to stable categories
+  ---
+  duration_ms: 845.4185
+  type: 'test'
+  ...
+# Subtest: adapter retries transient failures with bounded attempts and then succeeds
+ok 13 - adapter retries transient failures with bounded attempts and then succeeds
+  ---
+  duration_ms: 641.8015
+  type: 'test'
+  ...
+# Subtest: adapter coalesces concurrent reads into one App Server call
+ok 14 - adapter coalesces concurrent reads into one App Server call
+  ---
+  duration_ms: 514.4441
+  type: 'test'
+  ...
+# Subtest: generation guard discards in-flight results after an account switch and isolates workspaces
+ok 15 - generation guard discards in-flight results after an account switch and isolates workspaces
+  ---
+  duration_ms: 695.4761
+  type: 'test'
+  ...
+# Subtest: adapter sync result never contains email, raw account identifiers or credentials
+ok 16 - adapter sync result never contains email, raw account identifiers or credentials
+  ---
+  duration_ms: 480.9884
+  type: 'test'
+  ...
+# Subtest: ledger creates immutable snapshots, deduplicates multi-device repeats and keeps a separate head
+ok 17 - ledger creates immutable snapshots, deduplicates multi-device repeats and keeps a separate head
+  ---
+  duration_ms: 265.191
+  type: 'test'
+  ...
+# Subtest: history upward revision applies immediately while retaining old snapshots and exact integer strings
+ok 18 - history upward revision applies immediately while retaining old snapshots and exact integer strings
+  ---
+  duration_ms: 328.6332
+  type: 'test'
+  ...
+# Subtest: downward revision requires corroboration and never uses MAX to hide the revised value
+ok 19 - downward revision requires corroboration and never uses MAX to hide the revised value
+  ---
+  duration_ms: 685.5723
+  type: 'test'
+  ...
+# Subtest: history window shrink is pending until corroborated, retains removed dates and flags window uncertainty
+ok 20 - history window shrink is pending until corroborated, retains removed dates and flags window uncertainty
+  ---
+  duration_ms: 702.0398
+  type: 'test'
+  ...
+# Subtest: missing days inside an observed window are counted and never converted to zero buckets
+ok 21 - missing days inside an observed window are counted and never converted to zero buckets
+  ---
+  duration_ms: 281.5809
+  type: 'test'
+  ...
+# Subtest: old snapshot replay, client clock skew and same-capture-time conflict never overwrite a newer head
+ok 22 - old snapshot replay, client clock skew and same-capture-time conflict never overwrite a newer head
+  ---
+  duration_ms: 1005.3075
+  type: 'test'
+  ...
+# Subtest: unverified identity is stored unassigned and never auto-merged across devices
+ok 23 - unverified identity is stored unassigned and never auto-merged across devices
+  ---
+  duration_ms: 238.6396
+  type: 'test'
+  ...
+# Subtest: different accounts/workspaces remain isolated and planType or model does not become identity
+ok 24 - different accounts/workspaces remain isolated and planType or model does not become identity
+  ---
+  duration_ms: 738.3034
+  type: 'test'
+  ...
+# Subtest: null fields, empty response and inconsistent payloads are stored but never replace the current head
+ok 25 - null fields, empty response and inconsistent payloads are stored but never replace the current head
+  ---
+  duration_ms: 683.719
+  type: 'test'
+  ...
+# Subtest: cache corruption is quarantined and recovered from immutable snapshots/state without deleting evidence
+ok 26 - cache corruption is quarantined and recovered from immutable snapshots/state without deleting evidence
+  ---
+  duration_ms: 663.392
+  type: 'test'
+  ...
+# Subtest: disable, unbind and rebind control visibility and block silent re-merge
+ok 27 - disable, unbind and rebind control visibility and block silent re-merge
+  ---
+  duration_ms: 1081.8635
+  type: 'test'
+  ...
+# Subtest: offline failure preserves last success, marks error, and recovery clears error/staleness
+ok 28 - offline failure preserves last success, marks error, and recovery clears error/staleness
+  ---
+  duration_ms: 918.1347
+  type: 'test'
+  ...
+# Subtest: long-term cumulative growth with large integers remains exact across many snapshots
+ok 29 - long-term cumulative growth with large integers remains exact across many snapshots
+  ---
+  duration_ms: 5163.2084
+  type: 'test'
+  ...
+# Subtest: R01 identity extraction is conservatively unverified and never claims merge eligibility
+ok 30 - R01 identity extraction is conservatively unverified and never claims merge eligibility
+  ---
+  duration_ms: 5.2205
+  type: 'test'
+  ...
+# Subtest: R01 separate installations never auto-merge the same observed account/workspace identity
+ok 31 - R01 separate installations never auto-merge the same observed account/workspace identity
+  ---
+  duration_ms: 534.668
+  type: 'test'
+  ...
+# Subtest: R02 client performs post-usage account confirmation with read-only params
+ok 32 - R02 client performs post-usage account confirmation with read-only params
+  ---
+  duration_ms: 11.1565
+  type: 'test'
+  ...
+# Subtest: R02 adapter discards response when account/read changes between pre-check and post-confirmation
+ok 33 - R02 adapter discards response when account/read changes between pre-check and post-confirmation
+  ---
+  duration_ms: 200.7363
+  type: 'test'
+  ...
+# Subtest: R02 adapter discards response when account/updated notification arrives during the read sequence
+ok 34 - R02 adapter discards response when account/updated notification arrives during the read sequence
+  ---
+  duration_ms: 220.9823
+  type: 'test'
+  ...
+# Subtest: R02 benign known account/updated metadata matching confirmed identity is accepted with transparency metadata
+ok 35 - R02 benign known account/updated metadata matching confirmed identity is accepted with transparency metadata
+  ---
+  duration_ms: 482.4218
+  type: 'test'
+  ...
+# Subtest: R03 head replacement failure preserves previous head and recovers cleanly on retry
+ok 36 - R03 head replacement failure preserves previous head and recovers cleanly on retry
+  ---
+  duration_ms: 685.8363
+  type: 'test'
+  ...
+# Subtest: R03 process exit during head write leaves old head readable and never corrupts target
+ok 37 - R03 process exit during head write leaves old head readable and never corrupts target
+  ---
+  duration_ms: 1227.9666
+  type: 'test'
+  ...
+# Subtest: R03 missing head is rebuilt from snapshots; unbind tombstone survives head loss
+ok 38 - R03 missing head is rebuilt from snapshots; unbind tombstone survives head loss
+  ---
+  duration_ms: 829.5016
+  type: 'test'
+  ...
+# Subtest: R03 disabled and unbound control state survives state.json corruption
+ok 39 - R03 disabled and unbound control state survives state.json corruption
+  ---
+  duration_ms: 481.9324
+  type: 'test'
+  ...
+# Subtest: R03 multi-process concurrent writers and readers preserve all snapshots and valid head
+ok 40 - R03 multi-process concurrent writers and readers preserve all snapshots and valid head
+  ---
+  duration_ms: 7590.4272
+  type: 'test'
+  ...
+# Subtest: R03 controls mirror preserves enabled state across corruption and repairs a corrupt controls file from state
+ok 41 - R03 controls mirror preserves enabled state across corruption and repairs a corrupt controls file from state
+  ---
+  duration_ms: 416.3985
+  type: 'test'
+  ...
+# Subtest: R04 future client clock beyond small tolerance is rejected as suspect
+ok 42 - R04 future client clock beyond small tolerance is rejected as suspect
+  ---
+  duration_ms: 228.0751
+  type: 'test'
+  ...
+# Subtest: R04 confirmed downward revision uses confirmation time to reject delayed older replay
+ok 43 - R04 confirmed downward revision uses confirmation time to reject delayed older replay
+  ---
+  duration_ms: 484.3233
+  type: 'test'
+  ...
+# Subtest: R04 snapshot/head declare best-effort cross-device ordering guarantee boundary
+ok 44 - R04 snapshot/head declare best-effort cross-device ordering guarantee boundary
+  ---
+  duration_ms: 154.866
+  type: 'test'
+  ...
+# Subtest: security: prototype sources never access auth files, cloud backends, shell execution or production data paths
+ok 45 - security: prototype sources never access auth files, cloud backends, shell execution or production data paths
+  ---
+  duration_ms: 53.3975
+  type: 'test'
+  ...
+# Subtest: security: only read-only account protocol methods and refreshToken:false are sent
+ok 46 - security: only read-only account protocol methods and refreshToken:false are sent
+  ---
+  duration_ms: 5.3578
+  type: 'test'
+  ...
+# Subtest: security: package scripts and existing production paths are not modified by prototype source list
+ok 47 - security: package scripts and existing production paths are not modified by prototype source list
+  ---
+  duration_ms: 7.4248
+  type: 'test'
+  ...
+# Subtest: formatting helpers preserve exact integers and readable durations
+ok 48 - formatting helpers preserve exact integers and readable durations
+  ---
+  duration_ms: 3.1375
+  type: 'test'
+  ...
+# Subtest: view model maps ledger snapshot to required product fields and distinct zero/missing semantics
+ok 49 - view model maps ledger snapshot to required product fields and distinct zero/missing semantics
+  ---
+  duration_ms: 213.9909
+  type: 'test'
+  ...
+# Subtest: view model counts missing dates without inventing zero rows or hourly points
+ok 50 - view model counts missing dates without inventing zero rows or hourly points
+  ---
+  duration_ms: 179.0882
+  type: 'test'
+  ...
+# Subtest: rendered HTML contains required prototype sections, persistence hooks and isolation disclosures
+ok 51 - rendered HTML contains required prototype sections, persistence hooks and isolation disclosures
+  ---
+  duration_ms: 348.0576
+  type: 'test'
+  ...
+# Subtest: HTML escapes untrusted strings and never injects script or raw identity
+ok 52 - HTML escapes untrusted strings and never injects script or raw identity
+  ---
+  duration_ms: 329.7434
+  type: 'test'
+  ...
+# Subtest: empty state never fabricates sample data or Business values
+ok 53 - empty state never fabricates sample data or Business values
+  ---
+  duration_ms: 0.9485
+  type: 'test'
+  ...
+# Subtest: null summary values and null buckets render placeholders instead of zero
+ok 54 - null summary values and null buckets render placeholders instead of zero
+  ---
+  duration_ms: 268.7563
+  type: 'test'
+  ...
+# Subtest: stale, error and pending revision states surface non-destructive banners and reconcile status
+ok 55 - stale, error and pending revision states surface non-destructive banners and reconcile status
+  ---
+  duration_ms: 908.6204
+  type: 'test'
+  ...
+# Subtest: multiple workspaces render isolated sections with selector and no cross-account mixing
+ok 56 - multiple workspaces render isolated sections with selector and no cross-account mixing
+  ---
+  duration_ms: 631.2797
+  type: 'test'
+  ...
+# Subtest: W06-F: official account activity never changes existing usage summary, queue file or home total
+ok 57 - W06-F: official account activity never changes existing usage summary, queue file or home total
+  ---
+  duration_ms: 1077.9236
+  type: 'test'
+  ...
+# Subtest: W06-F: existing production stats files are untouched by the official account module
+ok 58 - W06-F: existing production stats files are untouched by the official account module
+  ---
+  duration_ms: 459.623
+  type: 'test'
+  ...
+# Subtest: P2 redaction: whitelist preserves full structured error codes and drops arbitrary system strings
+ok 59 - P2 redaction: whitelist preserves full structured error codes and drops arbitrary system strings
+  ---
+  duration_ms: 3.2738
+  type: 'test'
+  ...
+# Subtest: P2 full chain: adapter -> sync-service -> local API returns complete redacted INSTALLATION_ANCHOR_PERSIST_FAILED
+ok 60 - P2 full chain: adapter -> sync-service -> local API returns complete redacted INSTALLATION_ANCHOR_PERSIST_FAILED
+  ---
+  duration_ms: 411.9268
+  type: 'test'
+  ...
+# Subtest: P2 full chain: adapter drops arbitrary non-whitelisted detail codes before sync-service and API
+ok 61 - P2 full chain: adapter drops arbitrary non-whitelisted detail codes before sync-service and API
+  ---
+  duration_ms: 276.9071
+  type: 'test'
+  ...
+# Subtest: P1-01: installation anchor persistence failures fail closed and write no snapshot
+ok 62 - P1-01: installation anchor persistence failures fail closed and write no snapshot
+  ---
+  duration_ms: 1149.2011
+  type: 'test'
+  ...
+# Subtest: P1-01: anchor loss with unwritable anchor preserves existing history and identity
+ok 63 - P1-01: anchor loss with unwritable anchor preserves existing history and identity
+  ---
+  duration_ms: 468.9985
+  type: 'test'
+  ...
+# Subtest: P1-01: adapter sync fails closed on anchor persistence failure and preserves history
+ok 64 - P1-01: adapter sync fails closed on anchor persistence failure and preserves history
+  ---
+  duration_ms: 277.0835
+  type: 'test'
+  ...
+# Subtest: P1-02: cross-process disable during in-flight read refuses late snapshot and keeps control state
+ok 65 - P1-02: cross-process disable during in-flight read refuses late snapshot and keeps control state
+  ---
+  duration_ms: 1179.6164
+  type: 'test'
+  ...
+# Subtest: P1-02: cross-process unbind during in-flight read does not alter unbound head or attribution
+ok 66 - P1-02: cross-process unbind during in-flight read does not alter unbound head or attribution
+  ---
+  duration_ms: 1381.6809
+  type: 'test'
+  ...
+# Subtest: B01: a live same-host holder is never stale just because the lock age exceeds the threshold
+ok 67 - B01: a live same-host holder is never stale just because the lock age exceeds the threshold
+  ---
+  duration_ms: 164.0069
+  type: 'test'
+  ...
+# Subtest: B01: an alive holder that pauses past the stale threshold keeps ownership and releases cleanly
+ok 68 - B01: an alive holder that pauses past the stale threshold keeps ownership and releases cleanly
+  ---
+  duration_ms: 873.2151
+  type: 'test'
+  ...
+# Subtest: B01: dead-PID and old-corrupt locks are reclaimed; fresh corrupt lock is not
+ok 69 - B01: dead-PID and old-corrupt locks are reclaimed; fresh corrupt lock is not
+  ---
+  duration_ms: 379.3404
+  type: 'test'
+  ...
+# Subtest: B01: lock is released when the critical section throws
+ok 70 - B01: lock is released when the critical section throws
+  ---
+  duration_ms: 68.767
+  type: 'test'
+  ...
+# Subtest: B01: multi-process contention and stale reclaim never allow double holding
+ok 71 - B01: multi-process contention and stale reclaim never allow double holding
+  ---
+  duration_ms: 2518.07
+  type: 'test'
+  ...
+# Subtest: B02: disable survives a crash/disk failure between controls and state writes
+ok 72 - B02: disable survives a crash/disk failure between controls and state writes
+  ---
+  duration_ms: 217.6473
+  type: 'test'
+  ...
+# Subtest: B02: unbind survives a crash between controls and state/head updates
+ok 73 - B02: unbind survives a crash between controls and state/head updates
+  ---
+  duration_ms: 417.3281
+  type: 'test'
+  ...
+# Subtest: B02: a failed controls write leaves prior state unchanged; state cannot overwrite newer controls
+ok 74 - B02: a failed controls write leaves prior state unchanged; state cannot overwrite newer controls
+  ---
+  duration_ms: 282.7227
+  type: 'test'
+  ...
+# Subtest: B02: installation identity is anchored and survives state/controls corruption
+ok 75 - B02: installation identity is anchored and survives state/controls corruption
+  ---
+  duration_ms: 144.8529
+  type: 'test'
+  ...
+# Subtest: B02: orphan snapshots without head still rebuild head after control state recovery
+ok 76 - B02: orphan snapshots without head still rebuild head after control state recovery
+  ---
+  duration_ms: 329.6154
+  type: 'test'
+  ...
+# Subtest: W06 upgrade/rollback: legacy W05-R1 control/state files migrate forward and preserve identity and snapshots
+ok 77 - W06 upgrade/rollback: legacy W05-R1 control/state files migrate forward and preserve identity and snapshots
+  ---
+  duration_ms: 436.0918
+  type: 'test'
+  ...
+# Subtest: B02: multi-process readers and writers observe monotonic control state without torn reads
+ok 78 - B02: multi-process readers and writers observe monotonic control state without torn reads
+  ---
+  duration_ms: 3712.9833
+  type: 'test'
+  ...
+# Subtest: B02: unbind and rebind reject unsafe workspace scope keys without mutating controls
+ok 79 - B02: unbind and rebind reject unsafe workspace scope keys without mutating controls
+  ---
+  duration_ms: 457.4502
+  type: 'test'
+  ...
+# Subtest: W06 service: default is disabled, no spawn and no timer until explicit authorization
+ok 80 - W06 service: default is disabled, no spawn and no timer until explicit authorization
+  ---
+  duration_ms: 239.2813
+  type: 'test'
+  ...
+# Subtest: W06 service: enable + manual sync reads synthetic official data into an isolated dataDir
+ok 81 - W06 service: enable + manual sync reads synthetic official data into an isolated dataDir
+  ---
+  duration_ms: 606.9349
+  type: 'test'
+  ...
+# Subtest: W06 service: auto sync timer is low-frequency, bounded and backs off on failure
+ok 82 - W06 service: auto sync timer is low-frequency, bounded and backs off on failure
+  ---
+  duration_ms: 350.7524
+  type: 'test'
+  ...
+# Subtest: W06 service: concurrent manual/auto sync is merged into one App Server spawn
+ok 83 - W06 service: concurrent manual/auto sync is merged into one App Server spawn
+  ---
+  duration_ms: 458.2702
+  type: 'test'
+  ...
+# Subtest: W06 service: disable during an in-flight read discards result and marks no sync error
+ok 84 - W06 service: disable during an in-flight read discards result and marks no sync error
+  ---
+  duration_ms: 259.1762
+  type: 'test'
+  ...
+# Subtest: W06 service: account switching isolates workspaces, and unbind prevents re-collection until rebind
+ok 85 - W06 service: account switching isolates workspaces, and unbind prevents re-collection until rebind
+  ---
+  duration_ms: 1250.3836
+  type: 'test'
+  ...
+# Subtest: W06 service: missing Codex and unsupported protocol degrade gracefully with capability states
+ok 86 - W06 service: missing Codex and unsupported protocol degrade gracefully with capability states
+  ---
+  duration_ms: 290.2982
+  type: 'test'
+  ...
+# Subtest: W06 service: timeout and process exit are categorized, bounded and leave no orphan process
+ok 87 - W06 service: timeout and process exit are categorized, bounded and leave no orphan process
+  ---
+  duration_ms: 275.0915
+  type: 'test'
+  ...
+# Subtest: W06 service: discovery cache avoids repeated probes; binary preference invalidates it
+ok 88 - W06 service: discovery cache avoids repeated probes; binary preference invalidates it
+  ---
+  duration_ms: 98.1684
+  type: 'test'
+  ...
+# Subtest: W06 local API: GET status is read-only and POST mutations require local auth token
+ok 89 - W06 local API: GET status is read-only and POST mutations require local auth token
+  ---
+  duration_ms: 409.5124
+  type: 'test'
+  ...
+# Subtest: W06 local API: handler without service returns 501 and no official store is created
+ok 90 - W06 local API: handler without service returns 501 and no official store is created
+  ---
+  duration_ms: 7.9906
+  type: 'test'
+  ...
+1..90
+# tests 90
+# suites 0
+# pass 90
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 15947.5873

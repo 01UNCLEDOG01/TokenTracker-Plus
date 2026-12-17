@@ -1,0 +1,117 @@
+{
+  "schema": "w06-pr35-p2-real-sync-diagnostic/v1",
+  "recorded_at": "2026-12-17",
+  "scope": "PR #35 final pre-release P2 closure: read-only diagnosis of official sync blocker",
+  "safety": {
+    "auth_tokens_read_or_copied": false,
+    "codex_login_state_modified": false,
+    "generation_requests_made": false,
+    "business_account_switched": false,
+    "non_official_protocol_used": false,
+    "production_data_written": false
+  },
+  "binaries": {
+    "npm_cli": {
+      "version": "0.165.0",
+      "discovery_source": "npm-global-vendor",
+      "path_class": "%APPDATA%/npm/.../@openai/codex-win32-x64/.../codex.exe"
+    },
+    "desktop_builtin": {
+      "version": "0.178.0-alpha.5",
+      "desktop_app_version": "26.1212.5555.0",
+      "discovery_source": "desktop-bin-dir",
+      "path_class": "%LOCALAPPDATA%/OpenAI/Codex/bin/<current-build>/codex.exe"
+    }
+  },
+  "login_status_read_only": {
+    "npm_cli": "Logged in using ChatGPT",
+    "desktop_builtin": "Logged in using ChatGPT"
+  },
+  "direct_read_only_app_server_probe": {
+    "method": "Official AppServerClient read-only sequence: initialize -> account/read -> account/usage/read -> account/read confirmation; 45s probe timeouts",
+    "npm_cli": {
+      "repeated_runs": 3,
+      "initialize": "ok",
+      "account_read": {
+        "jsonrpc_error_code": -32603,
+        "non_sensitive_message_class": "workspace_routing_discovery_timeout",
+        "elapsed_seconds_range": "15.6-17.7",
+        "stderr_bytes": 0
+      },
+      "adapter_category_from_direct_probe": "initialize_failed",
+      "operation_succeeded": false
+    },
+    "desktop_builtin": {
+      "repeated_runs": 3,
+      "initialize": "ok",
+      "account_read": {
+        "jsonrpc_error_code": -32603,
+        "non_sensitive_message_class": "workspace_routing_discovery_timeout",
+        "elapsed_seconds_range": "15.9-17.4",
+        "stderr_bytes": 0
+      },
+      "adapter_category_from_direct_probe": "initialize_failed",
+      "operation_succeeded": false
+    }
+  },
+  "timeout_and_retry_observation": {
+    "adapter_default_request_timeout_ms": 10000,
+    "adapter_default_usage_timeout_ms": 15000,
+    "adapter_default_total_timeout_ms": 30000,
+    "adapter_default_retry_max_attempts": 3,
+    "official_client_routing_timeout_observed_ms_range": "15600-17700",
+    "finding": "Formal service default 10s account/read timeout preempts the official ~16-18s workspace-routing error and therefore reports category timeout after bounded retries; a 45s direct probe shows the official binary still fails with JSON-RPC -32603 workspace routing discovery timed out. Raising the timeout only surfaces the underlying official failure; it does not restore sync and was not used as a workaround."
+  },
+  "official_doctor_diagnostics": {
+    "command": "codex doctor --json (official redacted machine-readable report; raw reports kept outside repo)",
+    "npm_cli": {
+      "overall_status": "fail",
+      "auth_credentials": "ok (chatgpt auth configured)",
+      "config_load": "ok",
+      "desktop_app_server_handshake": "ok",
+      "network_env": "ok (managed proxy not configured; respect system proxy disabled)",
+      "network_provider_reachability": "fail (ChatGPT inference URL request timed out, required; desktop assets CDN request timed out, optional)",
+      "network_websocket_reachability": "warning (handshake timed out, 15000 ms connect timeout)"
+    },
+    "desktop_builtin": {
+      "overall_status": "fail",
+      "auth_credentials": "ok (chatgpt auth configured)",
+      "config_load": "ok",
+      "desktop_app_server_handshake": "ok",
+      "network_env": "ok (managed proxy not configured; respect system proxy disabled)",
+      "network_provider_reachability": "fail (ChatGPT inference URL request timed out, required; desktop assets CDN request timed out, optional)",
+      "network_websocket_reachability": "warning (handshake timed out, 15000 ms connect timeout)"
+    },
+    "built_in_openai_provider_override": "Same provider/websocket reachability failures with official -c model_provider=\"openai\" override; rules out the local custom model_provider config as the cause."
+  },
+  "host_network_control_checks": {
+    "system_proxy_enabled": false,
+    "winhttp_proxy": "direct access (no proxy server)",
+    "proxy_env_vars_present_in_process": false,
+    "dns_resolution": "IPv4 resolved for chatgpt.com and persistent.oaistatic.com",
+    "curl_same_session": {
+      "https://chatgpt.com/": "HTTP 200, ~1.23s",
+      "https://chatgpt.com/backend-api/me": "HTTP 401, ~0.29s",
+      "https://chatgpt.com/backend-api/codex/responses": "HTTP 405, ~0.42s",
+      "https://persistent.oaistatic.com/codex-app-prod/": "HTTP 404, ~1.23s",
+      "https://auth.openai.com/": "HTTP 200, ~1.41s"
+    },
+    "interpretation": "Generic HTTPS reachability from the same machine/session works, while both official Codex binaries and the official doctor probe report timeouts in the official client provider/workspace-routing path. This localizes the blocker to the official client/runtime or account-service workspace-routing environment rather than to the W06 adapter read logic."
+  },
+  "judgment": {
+    "primary_cause": "external_env_official_client_or_account_workspace_routing_timeout",
+    "adapter_issue": "not the root cause; adapter timeout budget is shorter than the official client's routing timeout and is a secondary error-surfacing observation",
+    "protocol_version_issue": "not evidenced: both 0.165.0 and 0.178.0-alpha.5 fail identically at account/read before usage read",
+    "fresh_live_sync_status": "blocked",
+    "can_stably_read_latest_official_account_data_now": false,
+    "env_id": "ENV-W06-LIVE-SYNC-WORKSPACE-ROUTING"
+  },
+  "site_owner_checklist": [
+    "Open Codex Desktop and confirm the signed-in ChatGPT account and workspace routing complete normally (do not re-login repeatedly if the app already reports the same routing timeout).",
+    "Run `codex doctor --json` (official command) and confirm network.provider_reachability is not failing and network.websocket_reachability is not timing out.",
+    "Check network/proxy/VPN/DNS/firewall path to chatgpt.com backend and WebSocket endpoints; if the same timeout persists on another trusted network, report to official Codex support/update.",
+    "After official account/read succeeds, notify the W06 owner to rerun the isolated read-only sync acceptance and capture a fresh snapshot.",
+    "Separately provide/confirm Business workspace authorization and macOS real-client access for remaining ENV items when available."
+  ],
+  "release_recommendation": "Keep PR #35 Draft, do not merge or release until the official workspace-routing environment is restored and a fresh live sync succeeds. If a release decision is still requested with this ENV open, ship only with the official-account feature default-disabled and visibly labeled unavailable/stale, and do not claim stable live official-account readback."
+}
