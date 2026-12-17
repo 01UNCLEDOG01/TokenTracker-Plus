@@ -8,7 +8,17 @@
   "embeddedDshVersion": "0.2.3-alpha.4",
   "fileCount": 29,
   "sha256sumsFile": "SHA256SUMS.txt",
-  "sha256sumsSha256": "46cad5fd82824fdc580c7d982f865a225e70dbba1b80185be193b6dd2e4e195c",
+  "sha256sumsSha256": "62a2c230bb5fb29d5300da72c922c45b6686078d80c19231595676ae7c8159a3",
+  "securityAdmissionRevision": {
+    "task": "TT-QUWORK-V1 PR #27 P1-07 CodeQL High remediation",
+    "date": "2026-12-17",
+    "changedFiles": [
+      "tools/asar-grep.cjs",
+      "tools/asar-inspect.cjs",
+      "tools/reconcile.cjs"
+    ],
+    "note": "Only utility scripts changed (argv regex injection and path stat/read race); all sample, report, and evidence hashes remain unchanged. Manifest sha256sumsSha256 updated to match."
+  },
   "keyHashes": {
     "samples/quwork-main-session/session.v4.jsonl.zstd": "3cbb6f2b4f5e07b62aa772316bef7f07e8803c3261dfc1b7f6817f071e8c379c",
     "isolated-reconcile/reconciliation.json": "95a51fa48209248562d8ff258dd24b6f7f7f002d9e14d07814e7fc1c66a1cffe",
