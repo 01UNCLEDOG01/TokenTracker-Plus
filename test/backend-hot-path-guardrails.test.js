@@ -510,7 +510,7 @@ test("leaderboard bans block token issuance and usage ingestion", () => {
   );
   assert.ok(
     ingest.indexOf("if (isLeaderboardBlockedUser(userId))")
-      < ingest.indexOf('cloudRpc(client, "cloud_ingest_usage"'),
+      < ingest.indexOf('cloudRpc(client, "cloud_ingest_usage_v2"'),
     "ingest must reject the account before writing usage",
   );
 

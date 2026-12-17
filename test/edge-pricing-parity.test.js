@@ -467,11 +467,11 @@ test("all cloud cost paths avoid double-billing Acode reasoning tokens", () => {
     const source = readEdge(name);
     assert.match(
       source,
-      /(?:row\.source|src) === "codex" \|\| (?:row\.source|src) === "acode" \|\| (?:row\.source|src) === "every-code"/,
+      /(?:row\.source|src) === "codex" \|\| (?:row\.source|src) === "acode" \|\| (?:row\.source|src) === "astudio" \|\| (?:row\.source|src) === "every-code"/,
       `${name}: Acode reasoning tokens must already be included in output`,
     );
     assert.ok(
-      source.includes('if ((row.source || "").toLowerCase() === "acode") return pricing;'),
+      source.includes('["acode", "astudio"].includes((row.source || "").toLowerCase())'),
       `${name}: AStudio source prices must bypass generic DeepSeek time pricing`,
     );
   }

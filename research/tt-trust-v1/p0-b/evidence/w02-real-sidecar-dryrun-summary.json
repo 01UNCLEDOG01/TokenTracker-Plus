@@ -1,0 +1,32 @@
+{
+  "scope": "sanitized aggregate only; no session titles/content/paths/tokens",
+  "observed_at": "2026-12-17T21:17:02.8500217Z",
+  "local_source": "real local AStudio session sidecar via --home (read-only)",
+  "cloud_snapshot": "empty isolated snapshot {hourly:[],undated:[]}; production cloud export NOT performed (ENV)",
+  "mode": "dry-run; no queue/state/audit files written",
+  "summary": {
+    "desiredDatedRows": 23,
+    "cloudDatedRows": 0,
+    "missing": 23,
+    "changed": 0,
+    "extra": 0,
+    "matched": 0,
+    "undatedChanged": false,
+    "desiredUndatedRows": 0,
+    "cloudUndatedRows": 0,
+    "ignoredOtherSourceRows": 0,
+    "outOfScopeRows": 0,
+    "invalidRows": 0,
+    "queueRecordsPlanned": 23,
+    "otherSourcesTouched": 0
+  },
+  "conservation": {
+    "before_total_tokens": 0,
+    "after_total_tokens": 641706855,
+    "delta_total_tokens": 641706855,
+    "before_conversation_count": 0,
+    "after_conversation_count": 1584,
+    "delta_conversation_count": 1584,
+    "total_cost_usd": "0.000000 (UNKNOWN/not estimated on local AStudio rows)"
+  }
+}

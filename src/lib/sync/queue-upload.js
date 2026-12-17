@@ -33,6 +33,46 @@ const MAX_INGEST_BUCKETS = 500;
 // the single-handle open. Windows has no O_NONBLOCK (0), where the fstat check
 // below still rejects non-regular files immediately after open.
 const QUEUE_OPEN_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK || 0);
+const MAX_ASTUDIO_UNDATED_ROWS = 200;
+const MAX_ASTUDIO_UNDATED_BYTES = 256 * 1024;
+
+function normalizeAstudioUndatedRecord(record) {
+  if (!record || record.kind !== "astudio_undated") return null;
+  if (String(record.source || "").toLowerCase() !== "astudio") return null;
+  if (!Array.isArray(record.snapshot) || record.snapshot.length > MAX_ASTUDIO_UNDATED_ROWS) return null;
+  const rows = [];
+  for (const entry of record.snapshot) {
+    if (!entry || typeof entry !== "object") return null;
+    const model = typeof entry.model === "string" ? entry.model.trim() : "";
+    const dateQuality = typeof entry.date_quality === "string" ? entry.date_quality.trim() : "unknown";
+    if (!model || model.length > 200 || !dateQuality || dateQuality.length > 64) return null;
+    const fields = [
+      "input_tokens",
+      "cached_input_tokens",
+      "cache_creation_input_tokens",
+      "output_tokens",
+      "reasoning_output_tokens",
+      "total_tokens",
+    ];
+    const nums = {};
+    for (const key of fields) {
+      const n = Number(entry[key] ?? 0);
+      if (!Number.isSafeInteger(n) || n < 0) return null;
+      nums[key] = n;
+    }
+    if (nums.total_tokens <= 0) continue;
+    rows.push({
+      model,
+      date_quality: dateQuality,
+      token_split_unknown: entry.token_split_unknown === true,
+      ...nums,
+      conversation_count_unknown: entry.conversation_count_unknown !== false,
+      cost_is_partial: entry.cost_is_partial !== false,
+    });
+  }
+  if (JSON.stringify(rows).length > MAX_ASTUDIO_UNDATED_BYTES) return null;
+  return rows;
+}
 
 async function markUploadInFlight(queueStatePath) {
   try {
@@ -100,10 +140,13 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
       if (Date.now() >= deadline) break;
       if (offset >= queueSize) break;
       const result = await readQueueBatch(queuePath, offset, limit);
-      // A states-only tail (e.g. a retry batch whose bucket rows already
-      // uploaded) is still a meaningful upload: it advances the canonical
-      // session corrections cloud-side.
-      if (result.buckets.length === 0 && result.sessionStates.length === 0) {
+      // A states-only or undated-snapshot tail is still a meaningful upload:
+      // it advances the canonical session/undated corrections cloud-side.
+      if (
+        result.buckets.length === 0 &&
+        result.sessionStates.length === 0 &&
+        (result.astudioUndated ?? null) === null
+      ) {
         // Complete ignored control/malformed rows need no cloud request, but
         // must not leave a permanent pending tail. Incomplete bytes stay put.
         if (result.nextOffset > offset) {
@@ -150,6 +193,12 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
           hourly: result.buckets,
           ...(result.sessionStates.length > 0
             ? { account_session_states: result.sessionStates }
+            : {}),
+          // Presence of the key matters: an empty array is an explicit
+          // "no undated AStudio history" snapshot that clears a stale cloud
+          // snapshot after a local correction/removal.
+          ...((result.astudioUndated ?? null) !== null
+            ? { astudio_undated: result.astudioUndated }
             : {}),
           ...(evidenceRows.length > 0 ? { trae_evidence: evidenceRows } : {}),
         }),
@@ -263,6 +312,7 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
     // MAX_INGEST_BUCKETS=500, so every request stays within the edge limit.
     const sessionStateMap = new Map();
     const sessionStateStamps = new Map();
+    let astudioUndated = null;
     let offset = startOffset;
     let linesRead = 0;
     for await (const record of iterateQueueLines(handle, startOffset, st.size)) {
@@ -316,6 +366,17 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
         }
         continue;
       }
+      if (bucket?.kind === "astudio_undated") {
+        const snapshot = normalizeAstudioUndatedRecord(bucket);
+        if (snapshot !== null) {
+          // The producer appends a full snapshot only when it changes; file
+          // order is chronological, so the last record in this batch wins.
+          astudioUndated = snapshot;
+          linesRead += 1;
+          if (linesRead >= maxBuckets) break;
+        }
+        continue;
+      }
       // Pre-release watermark records from this feature branch's dev queues
       // are obsolete control records: drop them instead of letting them enter
       // the bucket stream (they carry no hour_start and would be skipped
@@ -342,6 +403,7 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
     return {
       buckets: Array.from(bucketMap.values()),
       sessionStates: Array.from(sessionStateMap.values()),
+      ...(astudioUndated !== null ? { astudioUndated } : {}),
       nextOffset: offset,
     };
   } catch (err) {

@@ -488,7 +488,7 @@ test("local queue readers never surface session-state control records as usage r
   // that local-api.js imports and re-exports it.
   assert.match(
     helper,
-    /QUEUE_SKIP_KINDS = new Set\(\["account_session_state", "account_sync_watermark"\]\)/,
+    /QUEUE_SKIP_KINDS = new Set\(\["account_session_state", "account_sync_watermark", "astudio_undated"\]\)/,
     "readQueueData's skip list must cover account_session_state records",
   );
   assert.match(

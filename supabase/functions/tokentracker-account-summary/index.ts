@@ -536,7 +536,7 @@ function getModelPricing(model: string, source = "") {
   }
 
   if (source.toLowerCase() === "workbuddy-ai" && model.trim().toLowerCase() === "auto") return ZERO_PRICING;
-  if (source.toLowerCase() === "acode") {
+  if (source.toLowerCase() === "acode" || source.toLowerCase() === "astudio") {
     const normalized = normalizeIFlytekMaasModel(model);
     // Undisclosed routing must not inherit generic aliases or fuzzy prices.
     if (normalized === "auto" || normalized.endsWith("-auto")) return ZERO_PRICING;
@@ -822,7 +822,7 @@ function getRowPricing(row: { model?: string; source?: string; hour_start?: stri
     const reference = getModelPricing("qwen3.8-flash");
     if (reference && (reference.input || reference.output)) return reference;
   }
-  if ((row.source || "").toLowerCase() === "acode") return pricing;
+  if (["acode", "astudio"].includes((row.source || "").toLowerCase())) return pricing;
   // Trae CN underscore-spells the deepseek ids (deepseek_v4_pro); fold the
   // separator before the family check so those rows reach the time-of-use
   // discount, mirroring isDeepSeekTimePricedModel in src/lib/pricing/index.js.
@@ -963,6 +963,7 @@ function decodeSummaryWire(data: unknown): CompactSummary {
 const COMPACT_TTL_MS = 30_000;
 const COMPACT_STALE_IF_ERROR_MS = 5 * 60_000;
 const compactCache = new Map<string, { fetchedAt: number; value: CompactSummary }>();
+const qualityCache = new Map<string, { fetchedAt: number; value: { dated: QualityDatedRow[]; undated: QualityUndatedRow[] } }>();
 const compactInFlight = new Map<string, Promise<CompactSummary>>();
 
 /**
@@ -978,6 +979,70 @@ const compactInFlight = new Map<string, Promise<CompactSummary>>();
  * (~98% less). Measured p90 also drops from ~7.3s to ~1.1s, because the tail was
  * large-payload transfer jitter rather than query time.
  */
+type QualityDatedRow = {
+  source: string;
+  model: string;
+  conversations: number;
+  conversation_count_unknown: boolean;
+  cost_is_partial: boolean;
+};
+type QualityUndatedRow = {
+  model: string;
+  date_quality: string;
+  token_split_unknown: boolean;
+  input_tokens: number;
+  cached_input_tokens: number;
+  cache_creation_input_tokens: number;
+  output_tokens: number;
+  reasoning_output_tokens: number;
+  total_tokens: number;
+  conversation_count_unknown: boolean;
+  cost_is_partial: boolean;
+};
+
+async function fetchAccountQuality(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  requestedDeviceId: string | null,
+  fromIso: string,
+  toIso: string,
+  rangeFrom: string,
+  rangeTo: string,
+  tz: string | null,
+  tzOffsetMinutes: number | null,
+  allTime: boolean,
+  epoch = "",
+  needed = true,
+): Promise<{ dated: QualityDatedRow[]; undated: QualityUndatedRow[] }> {
+  if (!needed) return { dated: [], undated: [] };
+  const cacheKey = JSON.stringify([Number((globalThis as any)?.__ttAccountDataVersion || 0), epoch, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes, allTime]);
+  const cached = qualityCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < COMPACT_TTL_MS) return cached.value;
+  const { data, error } = await client.database.rpc("account_quality_payload", {
+    p_user_id: userId,
+    p_device_id: requestedDeviceId,
+    p_from: fromIso,
+    p_to: toIso,
+    p_tz: tz,
+    p_offset_min: tzOffsetMinutes,
+    p_range_from: rangeFrom,
+    p_range_to: rangeTo,
+    p_all_time: allTime,
+  });
+  if (error) throw new Error(error.message);
+  const payload = (data || {}) as { dated?: unknown; undated?: unknown };
+  const value = {
+    dated: Array.isArray(payload.dated) ? (payload.dated as QualityDatedRow[]) : [],
+    undated: Array.isArray(payload.undated) ? (payload.undated as QualityUndatedRow[]) : [],
+  };
+  qualityCache.set(cacheKey, { fetchedAt: Date.now(), value });
+  if (qualityCache.size > 64) {
+    const oldest = qualityCache.keys().next().value;
+    if (oldest) qualityCache.delete(oldest);
+  }
+  return value;
+}
+
 async function fetchCompactSummary(
   client: ReturnType<typeof createClient>,
   userId: string,
@@ -1056,7 +1121,7 @@ function computeRowCost(row: GroupedRow): number {
   // Must stay in lockstep with src/lib/pricing/index.js:computeRowCost and
   // tokentracker-leaderboard-refresh.ts (both guard on source).
   const reasoningCost =
-    row.source === "codex" || row.source === "acode" || row.source === "every-code" ||
+    row.source === "codex" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
       row.source === "cline" || row.source === "omo" || row.source === "muse"
       ? 0
       : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0);
@@ -1270,6 +1335,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const tz = url.searchParams.get("tz") || null;
   const tzOffsetRaw = url.searchParams.get("tz_offset_minutes");
   const tzOffsetMinutes = tzOffsetRaw != null && tzOffsetRaw !== "" ? Number(tzOffsetRaw) : null;
+  const allTime = url.searchParams.get("all_time") === "1" || url.searchParams.get("all_time") === "true";
 
   const baseUrl = supabaseEnvGet("INSFORGE_BASE_URL")!;
   const incomingApiKey =
@@ -1419,6 +1485,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     evidence: TraeEvidenceState;
     components: ReturnType<typeof componentsByDim>;
     reported: ReturnType<typeof reportedCostsByKey>;
+    quality: { dated: QualityDatedRow[]; undated: QualityUndatedRow[] };
   };
   try {
     ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
@@ -1435,12 +1502,17 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }), from, to));
       const reported = reportedCostsByKey(
         componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
-      return { compact, evidence, components, reported };
+      const hasAstudio = compact.cost_dims.some((d) => String(d[0] || "").toLowerCase() === "astudio");
+      const quality = await fetchAccountQuality(
+        client, userId, requestedDeviceId, rollingStart, rollingEndNext.toISOString(),
+        from, to, tz, tzOffsetMinutes, allTime, epoch, allTime || hasAstudio,
+      );
+      return { compact, evidence, components, reported, quality };
     }));
   } catch (e) {
     return json({ error: (e as Error).message }, 500);
   }
-  const { compact, evidence, components, reported } = readBundle;
+  const { compact, evidence, components, reported, quality } = readBundle;
   const rt = compact.range_totals;
   const num = (key: string) => Number(rt[key]) || 0;
   const deps = { computeRowCost, getRowPricing };
@@ -1459,17 +1531,51 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         : computeRowCost(row);
   }
 
-  const totals = {
-    total_tokens: num("total_tokens"),
-    billable_total_tokens: num("total_tokens"),
-    total_cost_usd: totalCost,
-    input_tokens: num("input_tokens"),
-    output_tokens: num("output_tokens"),
-    cached_input_tokens: num("cached_input_tokens"),
-    cache_creation_input_tokens: num("cache_creation_input_tokens"),
-    reasoning_output_tokens: num("reasoning_output_tokens"),
-    conversation_count: num("conversation_count"),
+  const datedUnknown = quality.dated.some((r) => r.conversation_count_unknown === true);
+  const datedPartial = quality.dated.some((r) => r.cost_is_partial === true);
+  const undatedRows = allTime ? quality.undated.filter((r) => Number(r.total_tokens) > 0) : [];
+  const undatedTotals = {
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    output_tokens: 0,
+    reasoning_output_tokens: 0,
+    total_tokens: 0,
   };
+  for (const row of undatedRows) {
+    undatedTotals.input_tokens += Number(row.input_tokens) || 0;
+    undatedTotals.cached_input_tokens += Number(row.cached_input_tokens) || 0;
+    undatedTotals.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
+    undatedTotals.output_tokens += Number(row.output_tokens) || 0;
+    undatedTotals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
+    undatedTotals.total_tokens += Number(row.total_tokens) || 0;
+  }
+  const totals: Record<string, any> = {
+    total_tokens: num("total_tokens") + undatedTotals.total_tokens,
+    billable_total_tokens: num("total_tokens") + undatedTotals.total_tokens,
+    total_cost_usd: totalCost,
+    input_tokens: num("input_tokens") + undatedTotals.input_tokens,
+    output_tokens: num("output_tokens") + undatedTotals.output_tokens,
+    cached_input_tokens: num("cached_input_tokens") + undatedTotals.cached_input_tokens,
+    cache_creation_input_tokens: num("cache_creation_input_tokens") + undatedTotals.cache_creation_input_tokens,
+    reasoning_output_tokens: num("reasoning_output_tokens") + undatedTotals.reasoning_output_tokens,
+    conversation_count: num("conversation_count"),
+    ...(datedUnknown || undatedRows.length > 0 ? { conversation_count_unknown: true } : {}),
+    ...(datedPartial || undatedRows.length > 0 ? { cost_is_partial: true } : {}),
+    ...(undatedRows.length > 0 ? { date_unknown_tokens: undatedTotals.total_tokens } : {}),
+  };
+  const undated = undatedRows.length > 0
+    ? {
+        ...undatedTotals,
+        date_quality: undatedRows.every((r) => r.date_quality === undatedRows[0].date_quality)
+          ? undatedRows[0].date_quality
+          : "unknown",
+        token_split_unknown: undatedRows.some((r) => r.token_split_unknown === true),
+        conversation_count_unknown: true,
+        cost_is_partial: true,
+        total_cost_usd: "0.000000",
+      }
+    : null;
 
   const byDay = new Map<string, DayRoll>();
   for (const [day, tokens, conversations] of compact.day_rollup) {
@@ -1513,6 +1619,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     to,
     days: num("active_days"),
     totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
+    ...(undated ? { undated } : {}),
     rolling: {
       last_7d: {
         from: l7from.toISOString().slice(0, 10),
