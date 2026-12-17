@@ -16,7 +16,45 @@
 
 ## 2. 三专项联合回归与门禁
 
-（执行完成后在此记录实际命令、文件数、通过/失败/跳过数与远端 CI/CodeQL/Security Admission 结果。）
+### 2.1 主线集成与冲突解决
+
+- 集成候选：在 PR #35 分支 `feat/tt-oai-v1-integration` 合入最新 `origin/main`（`6863a5729e39725cf3f55a4d59b6e459780f2dd9`，含 PR #24 E3-D、PR #27 TT-QUWORK-V1、PR #37 及 E4 系列），集成提交 `eadfaf0cfc64f563331d4c52c29d014ae1f51d91`。完整继承最新主线新增的 `AGENTS.md` 治理规则与 `test/quwork-w05-cloud-cross-device.test.js`。
+- `dashboard/src/content/copy.csv` 唯一内容冲突：按加性方式同时保留官方账户全部键与 QuWork 新增 `usage.overview.quwork_notice_title` / `usage.overview.quwork_notice_body`，未覆盖任一侧。
+- `src/commands/serve.js` 自动合并：构建、包验证、Dashboard 渲染及隔离安装验收均验证官方账户挂载与主线 QuWork 行为同时生效。
+- 工具真值保持 60 款；`validate:about`、`validate:readme`、`validate:docs`、`validate:fast` 全部通过。
+
+### 2.2 本地定向回归与文档/安全门禁（系统 Node v24.19.0）
+
+- 三专项联合定向测试（官方账户 11 个测试文件、QuWork 3 个测试文件、E3-D 行为等价、DSH 解析）：**14 个文件，tests 145 / pass 145 / fail 0 / skipped 0**（含主线新增 `test/quwork-w05-cloud-cross-device.test.js`）。
+- 文档与版本门禁：
+  - `validate:copy`：`Copy registry ok: 2474 entries, 1950 keys used`（exit 0）；
+  - `validate:versions`：`All managed versions match v1.60.0`；
+  - `validate:fast`：11 项全部通过（含 `validate:about`）；
+  - `validate:docs`：`Doc facts ok: 92 guide rows, 74 badges / 20 titles / 95 perks`；
+  - `validate:readme`：READMEs in sync with code truth；
+  - `validate:about`：`Code truth: 60 tools, 37 limits, 95 perks, 74 badges`，GitHub About 同步 PASSED。
+- Windows .NET（`dotnet test TokenTrackerWin.Tests/TokenTrackerWin.Tests.csproj --configuration Release`）：**共 156，通过 155，跳过 1（SymlinkDoesNotOverwriteItsTarget，平台守卫），失败 0**。
+- 本机完整回归记录（受本机高负载与 Windows `fs.symlinkSync` EBADF 限制，不作为功能红）：`npm run test:all` tests 5655 / pass 5588 / fail 5（均为 symlink EBADF 或本机 15–240 秒硬超时，无产品断言失败）/ skipped 51 / cancelled 11；受影响超时文件单进程系统 Node 复跑 tests 54 / pass 49 / fail 0 / skipped 5；Dashboard 全量 Tests 1572 / pass 1570，2 例仅因本机 5 秒/30 秒超时，单文件复跑通过（PerksPage 例 6034ms，需临时 `--testTimeout=30000`）。最终以 GitHub Ubuntu/Windows CI 结果为准。
+
+### 2.3 联合候选安装包构建与隔离验收（构建自 `eadfaf0cf`）
+
+- 构建链：Dashboard PET 生产构建 → `bundle-node.ps1`（内嵌 Node v22.22.2 + 生产依赖）→ `dotnet publish -c Release -r win-x64 --self-contained true` → 暂存 `EmbeddedServer` → `verify-windows-package.cjs`（`sourceSha=eadfaf0cfc64f563331d4c52c29d014ae1f51d91`、`version=1.60.0`、`matchedInputs=817`、`packageFiles=1442`）→ 便携 zip → Inno Setup 6。
+- `TokenTracker-plus-Setup-v1.60.0.exe`：90,026,753 字节，SHA-256 `52abe380e139d95b099367e59190c7ec7a3766729f0de61d2c2f6d6150518b64`。
+- `TokenTracker-win-x64-v1.60.0.zip`：124,850,952 字节，SHA-256 `738730018d39f9602d72d1dc03da7937b14345477560bd966236d049497f3f6e`。
+- 隔离安装验收 `run-01`（`ACCEPTANCE_OK`，基线为已验收 v1.59.0 安装包 SHA-256 `1795005d…fa798`；合成 fixture；现役生产 exe 哈希前后未变）：
+  1. 隔离目录安装 v1.59.0（ProductVersion `1.59.0+080d2bb44…`），再原位升级 v1.60.0（`1.60.0+eadfaf0cf…`）。
+  2. 升级前后 3 行合成 fixture 的 summary SHA-256 均为 `baeeda935bd43d974a45d3382662d76215fb83334c61b896716107f6cd8c68b4`（总 Token 7500、billable 6600、USD 0.036025）；`queue.jsonl` 与旧官方快照哈希不变。
+  3. 非法目标目录升级注入失败：安装器 exit 4，既有 v1.60.0 exe 哈希与版本不变。
+  4. 真实 Windows 个人 ChatGPT Plus 官方账户全链：W05-R1 旧账本迁移成功（安装身份锚生成、默认停用、旧解绑保留）；启用后迁移完成、读取 plan=`plus` / account=`chatgpt` / data_state=`complete`、32 个日桶；两次手动同步均 `duplicate`（4.9s / 6.4s）；30 分钟自动配置及重启后自动同步触发（19.4s，last_reason=`auto`）；停用重启不丢快照；解绑后 `has_current=false`，重新绑定恢复 `has_current=true`；删除 head 后从快照恢复成功；官方同步前后主账本 summary 完全一致、`queue.jsonl` 未变、官方目录无 `queue` 文件。
+  5. 真实官方快照 Dashboard 像素渲染：标题、指标、最新桶、峰值、来源区、隔离说明、停用按钮均可见，无控制台错误，页面未混入合成主账本总量。
+  6. 候选包内嵌运行时 QuWork 采集：冻结样本 2 个桶、总 Token 17,606,073、119 会话；二次同步幂等；无 DSH/WorkBuddy 污染；包内 local API summary 总计一致；Dashboard 展开 QuWork 卡片后可见「QuWork 实际扣费未公开」与 17.6M，无控制台错误。
+  7. 原位回退 v1.59.0：官方账户接口返回 501（旧版无该能力），历史快照全部保留、合成 summary 与 queue 哈希不变；再次升级 v1.60.0 后账本仍通过校验。
+  8. 新空 profile 启动冒烟：官方账户默认 `enabled=false` / `has_current=false`，`GET /`、`/api/local-auth`、summary、official API 均 200，未读取真实 profile 路径。
+- 全程未停止、覆盖或写入现役生产安装版（`D:\TokenTrackerPlus\app\TokenTracker.exe` SHA-256 `e696f10bcc6e96e90ca11d5e0aa9bc91b3146c6cd3cbb7fd2a09a11bff0c02f1` 前后一致）；未读取或复制 Codex 令牌，未调用付费模型。
+
+### 2.4 远端 CI 与安全门禁
+
+（推送后记录 Ubuntu/Windows CI、CodeQL、Security Admission 结果；最终发布前以合并后的 main 与 Tag 工作流复核。）
 
 ## 3. 发布说明（用户面）
 
