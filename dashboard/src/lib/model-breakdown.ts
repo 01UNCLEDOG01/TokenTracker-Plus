@@ -173,6 +173,7 @@ function mergeSourcesByAlias(sources: any[]) {
       bySource.set(source, merged);
     }
     addTotalsInto(merged.totals, entry?.totals);
+    if (entry?.totals?.conversation_count_unknown) merged.totals.conversation_count_unknown = true;
     merged.totals.cache_observed_input_tokens = mergeObservedSignal(
       merged.totals.cache_observed_input_tokens,
       entry?.totals?.cache_observed_input_tokens,
@@ -186,6 +187,7 @@ function mergeSourcesByAlias(sources: any[]) {
         merged.models.set(id, modelRow);
       }
       addTotalsInto(modelRow.totals, model?.totals);
+      if (model?.totals?.conversation_count_unknown) modelRow.totals.conversation_count_unknown = true;
       modelRow.totals.cache_observed_input_tokens = mergeObservedSignal(
         modelRow.totals.cache_observed_input_tokens,
         model?.totals?.cache_observed_input_tokens,
@@ -346,6 +348,7 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
             share,
             usage: modelTokens,
             requests: modelRequests,
+            ...(model?.totals?.conversation_count_unknown ? { requestsUnknown: true } : {}),
             cost: modelCost,
             credits: modelCredits,
             costCny: modelCny,
@@ -824,6 +827,7 @@ export function buildAllModels(fleetData: any) {
       // Request-only rows (issue 948) carry no usage but do carry a request count.
       // Zero-token credit rows (TRAE CN, 2026-12-13) carry bill money instead.
       const requests = Math.max(0, toFiniteNumber(model?.requests) ?? 0);
+      const requestsUnknown = Boolean(model?.requestsUnknown || model?.totals?.conversation_count_unknown);
       const credits = Math.max(0, toFiniteNumber(model?.credits) ?? 0);
       if ((usage == null || usage <= 0) && requests <= 0 && credits <= 0) continue;
       // usage stays 0 for request-only rows; normalize once so the aggregation
@@ -840,6 +844,7 @@ export function buildAllModels(fleetData: any) {
         name,
         usage: usageValue,
         requests,
+        requestsUnknown,
         credits: Math.max(0, toFiniteNumber(model?.credits) ?? 0),
         costCny: Math.max(0, toFiniteNumber(model?.costCny) ?? 0),
       });
@@ -850,7 +855,7 @@ export function buildAllModels(fleetData: any) {
     modelRows.map((row) => ({ name: row.name, weight: row.usage })),
   );
 
-  for (const { model, name, usage, requests, credits, costCny } of modelRows) {
+  for (const { model, name, usage, requests, requestsUnknown, credits, costCny } of modelRows) {
     const identity = resolveAggregateModelIdentity(name, bareNames);
     if (!identity) continue;
     const { key } = identity;
@@ -859,6 +864,7 @@ export function buildAllModels(fleetData: any) {
       name: identity.name,
       usage: 0,
       requests: 0,
+      requestsUnknown: false,
       cost: 0,
       hasCost: false,
       credits: 0,
@@ -870,6 +876,7 @@ export function buildAllModels(fleetData: any) {
     };
     current.usage += usage;
     current.requests += requests;
+    current.requestsUnknown = current.requestsUnknown || requestsUnknown;
     // TRAE CN bill money sums across the same model in multiple tools the
     // same way cost does (display metric only — never cost).
     current.credits += credits;
@@ -921,6 +928,7 @@ export function buildAllModels(fleetData: any) {
       name: model.name,
       usage: model.usage,
       requests: model.requests,
+      ...(model.requestsUnknown ? { requestsUnknown: true } : {}),
       cost: model.hasCost ? model.cost : null,
       credits: model.credits,
       costCny: model.costCny,

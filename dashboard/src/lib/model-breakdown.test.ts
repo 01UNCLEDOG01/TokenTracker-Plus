@@ -11,6 +11,44 @@ import {
 } from "./model-breakdown";
 
 describe("buildFleetData", () => {
+  it("keeps unknown request coverage and computes cache hit from canonical non-cached input", () => {
+    const response = {
+      sources: [
+        {
+          source: "astudio",
+          totals: {
+            input_tokens: 3_777_719,
+            cached_input_tokens: 488_521_088,
+            cache_creation_input_tokens: 0,
+            conversation_count: 17,
+            conversation_count_unknown: true,
+          },
+          models: [
+            {
+              model_id: "spark-x2.6",
+              name: "spark-x2.6",
+              totals: {
+                input_tokens: 3_777_719,
+                cached_input_tokens: 488_521_088,
+                cache_creation_input_tokens: 0,
+                conversation_count: 17,
+                conversation_count_unknown: true,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const fleet = buildFleetData(response);
+    expect(fleet[0].cacheHitRate).toBe(99);
+    const model = fleet[0].models[0];
+    expect(model.cacheHitRate).toBe(99);
+    expect(model.requests).toBe(17);
+    expect(model.requestsUnknown).toBe(true);
+    const all = buildAllModels(fleet);
+    expect(all.find((row: any) => row.id === "spark-x2.6")?.requestsUnknown).toBe(true);
+  });
+
   it("keeps two decimal places for small provider percentages", () => {
     const fleet = buildFleetData({
       sources: [

@@ -447,7 +447,7 @@ export function DataDetails({
                       {model.cost == null ? "—" : formatUsdCurrency(model.cost, { currency, rate })}
                     </td>
                     <td className="px-2.5 sm:px-4 py-2 oai-text-body-sm text-oai-gray-700 dark:text-oai-gray-200 tabular-nums">
-                      {model.requests}
+                      {model.requestsUnknown ? "—" : model.requests}
                     </td>
                   </tr>
                 ))}

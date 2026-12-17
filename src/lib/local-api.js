@@ -219,11 +219,13 @@ async function readSessionSidecarRows(sidecarPath) {
 // its usage rows at read time so its usage-page card shares one aggregation
 // path with the queue-backed cards (summary, daily, model breakdown, heatmap).
 //
-// Session-level data only: the app reports cumulative per-thread token
-// counters, never per-event timestamps. Attribute the whole session to its
-// LAST active day (ended_at, falling back to started_at) — a thread created
-// weeks ago and used today belongs to today, not to its creation day. This is
-// an attribution, not an exact per-day split: no per-day token data exists.
+// New AStudio sessions carry per-model/per-time usage buckets: gateway
+// settlements supply real model ids and timestamps, while the un-attributed
+// cumulative remainder is an explicit "unknown" bucket. Older/unbucketed
+// sidecar rows are still readable, but their legacy current-model attribution
+// is not trusted: they are emitted as unknown model with canonical tokens
+// (raw input minus cache reads) and unknown request counts. Never claim a
+// session's current model for its whole historical usage.
 async function astudioSidecarUsageRows(sidecarPath) {
   const rows = [];
   const seen = new Set();
@@ -237,24 +239,66 @@ async function astudioSidecarUsageRows(sidecarPath) {
       if (seen.has(identity)) return;
       seen.add(identity);
     }
+    const emit = ({ model, timestampMs, tokens, requestCount, requestCountKnown, costUsd }) => {
+      if (!Number.isFinite(timestampMs)) return;
+      const hour = new Date(timestampMs);
+      hour.setUTCMinutes(0, 0, 0);
+      const input = Number(tokens.input_tokens) || 0;
+      const cached = Number(tokens.cached_input_tokens) || 0;
+      const cacheCreate = Number(tokens.cache_creation_input_tokens) || 0;
+      const output = Number(tokens.output_tokens) || 0;
+      const reasoning = Number(tokens.reasoning_output_tokens) || 0;
+      const total = input + cached + cacheCreate + output;
+      if (!(total > 0)) return;
+      rows.push({
+        source: "astudio",
+        model: String(model || "unknown"),
+        hour_start: hour.toISOString(),
+        total_tokens: total,
+        cost_usd: Number(costUsd) || 0,
+        input_tokens: input,
+        cached_input_tokens: cached,
+        cache_creation_input_tokens: cacheCreate,
+        output_tokens: output,
+        reasoning_output_tokens: reasoning,
+        conversation_count: requestCountKnown ? Math.max(0, Number(requestCount) || 0) : 0,
+        ...(requestCountKnown ? {} : { conversation_count_unknown: true }),
+      });
+    };
+    if (Array.isArray(session?.usage_buckets) && session.usage_buckets.length > 0) {
+      for (const bucket of session.usage_buckets) {
+        const ts = Date.parse(bucket?.timestamp || "");
+        emit({
+          model: bucket?.model || "unknown",
+          timestampMs: ts,
+          tokens: bucket || {},
+          requestCount: bucket?.request_count,
+          requestCountKnown: bucket?.request_count_known === true,
+          costUsd: bucket?.cost_usd,
+        });
+      }
+      return;
+    }
+    // Legacy fallback (pre-bucket sidecar rows): preserve readability and
+    // token totals but stop propagating the untrusted session model.
     const activeMs = Date.parse(session?.ended_at || "") || Date.parse(session?.started_at || "");
     if (!Number.isFinite(activeMs) || !(Number(session?.total_tokens) > 0)) return;
-    const hour = new Date(activeMs);
-    hour.setUTCMinutes(0, 0, 0);
-    rows.push({
-      source: "astudio",
-      model: String(session.model || "unknown"),
-      hour_start: hour.toISOString(),
-      total_tokens: Number(session.total_tokens) || 0,
-      cost_usd: Number(session.cost_usd) || 0,
-      // Session sidecar rows carry the token split under `tokens`, not at the
-      // top level (unlike queue rows) — read from there, not session.input_tokens.
-      input_tokens: Number(session.tokens?.input_tokens) || 0,
-      cached_input_tokens: Number(session.tokens?.cached_input_tokens) || 0,
-      cache_creation_input_tokens: Number(session.tokens?.cache_creation_input_tokens) || 0,
-      output_tokens: Number(session.tokens?.output_tokens) || 0,
-      reasoning_output_tokens: Number(session.tokens?.reasoning_output_tokens) || 0,
-      conversation_count: 1,
+    const rawInput = Number(session.tokens?.input_tokens) || 0;
+    const cached = Number(session.tokens?.cached_input_tokens) || 0;
+    const cacheCreate = Number(session.tokens?.cache_creation_input_tokens) || 0;
+    emit({
+      model: "unknown",
+      timestampMs: activeMs,
+      tokens: {
+        input_tokens: Math.max(0, rawInput - cached),
+        cached_input_tokens: cached,
+        cache_creation_input_tokens: cacheCreate,
+        output_tokens: session.tokens?.output_tokens,
+        reasoning_output_tokens: session.tokens?.reasoning_output_tokens,
+      },
+      requestCount: 0,
+      requestCountKnown: false,
+      costUsd: session.cost_usd,
     });
   });
   return rows;
@@ -459,6 +503,7 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     // tokens) carry their activity solely as conversation_count — thread it
     // through so the dashboard can surface "0 tokens / N requests".
     sa.totals.conversation_count += row.conversation_count || 0;
+    if (row.conversation_count_unknown) sa.totals.conversation_count_unknown = true;
     if (!sa.models.has(mdl))
       sa.models.set(mdl, { model: mdl, model_id: mdl, pricing: getModelPricingInfo(mdl, { source: src }), totals: { total_tokens: 0, billable_total_tokens: 0, input_tokens: 0, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, conversation_count: 0, total_cost_usd: "0", cache_observed_input_tokens: 0 }, speed_tiers: { priority: emptySpeedTierAccumulator(), ultrafast: emptySpeedTierAccumulator() } });
     const ma = sa.models.get(mdl);
@@ -481,6 +526,7 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
     ma.totals.cache_creation_input_tokens += row.cache_creation_input_tokens || 0;
     ma.totals.reasoning_output_tokens += row.reasoning_output_tokens || 0;
     ma.totals.conversation_count += row.conversation_count || 0;
+    if (row.conversation_count_unknown) ma.totals.conversation_count_unknown = true;
     if (Number(row.credits) > 0) {
       ma.totals.credits = Math.round(((ma.totals.credits || 0) + Number(row.credits)) * 1e6) / 1e6;
     }
