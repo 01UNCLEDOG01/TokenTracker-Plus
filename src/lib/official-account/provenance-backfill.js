@@ -37,10 +37,38 @@ const PROVENANCE_TARGET_FILES = [
 const PENDING_OUTBOX = 'provenance-capture-pending.json';
 const BACKFILL_LOCK_FILE = 'provenance-backfill.lock';
 
-function fileSha256(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
+// W10 hardening: hashes are taken from a single opened descriptor instead of a
+// separate "exists?" check followed by a path re-read, so the bytes hashed are
+// always the bytes of the file that was actually inspected (no TOCTOU window).
+function hashFileOrNull(filePath) {
+  let fd;
   try {
-    return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+    fd = fs.openSync(filePath, 'r');
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    return sha256Hex(fs.readFileSync(fd));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  } finally {
+    if (fd !== undefined && fd !== null) closeFdQuietly(fd);
+  }
+}
+
+function hashDirectoryOrNull(dirPath) {
+  try {
+    const entries = fs.readdirSync(dirPath).sort();
+    return sha256Hex(entries.join('\n'));
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+function fileSha256(filePath) {
+  if (!filePath) return null;
+  try {
+    return hashFileOrNull(filePath);
   } catch (_) {
     return null;
   }
@@ -50,19 +78,18 @@ function snapshotFileHashes(filePaths, dataDir = null) {
   const out = {};
   for (const p of filePaths || []) {
     const abs = path.resolve(p);
-    out[abs] = fs.existsSync(abs) ? sha256Hex(fs.readFileSync(abs)) : null;
+    out[abs] = hashFileOrNull(abs);
   }
   if (dataDir) {
     for (const name of ['state.json', 'controls.json', 'installation.json', 'heads', 'snapshots', 'revisions']) {
       const abs = path.join(dataDir, name);
-      if (!fs.existsSync(abs)) continue;
-      const stat = fs.statSync(abs);
-      if (stat.isDirectory()) {
-        const entries = fs.readdirSync(abs).sort();
-        out[`dir:${abs}`] = sha256Hex(entries.join('\n'));
-      } else {
-        out[abs] = sha256Hex(fs.readFileSync(abs));
+      const dirHash = hashDirectoryOrNull(abs);
+      if (dirHash !== null) {
+        out[`dir:${abs}`] = dirHash;
+        continue;
       }
+      const fileHash = hashFileOrNull(abs);
+      if (fileHash !== null) out[abs] = fileHash;
     }
   }
   return out;
