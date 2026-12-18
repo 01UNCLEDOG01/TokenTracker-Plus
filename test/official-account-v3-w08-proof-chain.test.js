@@ -163,6 +163,15 @@ function attachEvidence(evidenceStore, proof, overrides = {}) {
   return proof;
 }
 
+function localEvidenceAdapters(store) {
+  const read = ({ sourceRef }) => store.readRaw(sourceRef);
+  return {
+    provider_billing_record: { read },
+    team_workspace_admin_record: { read },
+    tool_billing_record: { read }
+  };
+}
+
 function thirdPartyProofRecord(t, record, overrides = {}) {
   const base = baseProofRecord({
     t,
@@ -230,6 +239,7 @@ test('W08 e2e: provenance store -> proof resolver -> fusion-input -> fusion prov
       usageStore,
       proofStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       officialAccountAlias: OFFICIAL_ALIAS,
       official: officialContext(t),
       now: t.evalNow
@@ -293,6 +303,7 @@ test('W08 OTHER_TOOLS: unproven tools stay risk; proven source enters lower boun
     const unproven = readLocalLedgerFusionRows(queuePath, {
       proofStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official: officialContext(t),
       now: t.evalNow
     });
@@ -336,6 +347,7 @@ test('W08 OTHER_TOOLS: unproven tools stay risk; proven source enters lower boun
     const proven = readLocalLedgerFusionRows(queuePath, {
       proofStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official: officialContext(t),
       now: t.evalNow
     });
@@ -414,6 +426,7 @@ test('W08 resolver fail-closed: missing provenance evidence, inapplicable offici
       proofStore: store,
       provenanceStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official,
       now: t.evalNow
     });
@@ -452,6 +465,7 @@ test('W08 resolver conflict: conflicting proof ids for the same provenance recor
       proofStore: store,
       provenanceStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official: officialContext(t),
       now: t.evalNow
     });
@@ -536,6 +550,7 @@ test('W08 Team workspace proof requires workspace-bound provenance; unbound prov
       proofStore,
       provenanceStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official: officialContext(t, { planType: 'team' }),
       now: t.evalNow
     });
@@ -548,6 +563,7 @@ test('W08 Team workspace proof requires workspace-bound provenance; unbound prov
       proofStore,
       provenanceStore,
       evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(evidenceStore),
       official: officialContext(t, { planType: 'plus' }),
       now: t.evalNow
     });

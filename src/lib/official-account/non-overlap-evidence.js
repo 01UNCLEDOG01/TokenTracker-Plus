@@ -234,15 +234,12 @@ class EvidenceObjectStore {
   }
 }
 
-function defaultEvidenceAdapters(evidenceStore) {
-  if (!evidenceStore || typeof evidenceStore.readRaw !== 'function') return {};
-  return {
-    [EVIDENCE_SOURCE_KINDS.PROVIDER_BILLING_RECORD]: { read: ({ sourceRef }) => evidenceStore.readRaw(sourceRef) },
-    [EVIDENCE_SOURCE_KINDS.TEAM_WORKSPACE_ADMIN_RECORD]: { read: ({ sourceRef }) => evidenceStore.readRaw(sourceRef) },
-    [EVIDENCE_SOURCE_KINDS.TOOL_BILLING_RECORD]: { read: ({ sourceRef }) => evidenceStore.readRaw(sourceRef) }
-  };
-}
-
+// A local content-addressed JSON object proves byte integrity, not source
+// authenticity. Only explicitly injected source adapters (wired by trusted
+// production code once a real provider/admin/tool source exists) may read
+// evidence. Without one, proof admission fails closed with
+// `evidence_resolver_missing`; wiring EvidenceObjectStore by default would let
+// hand-written local JSON qualify itself as a trusted source.
 function readViaAdapter(adapter, { sourceRef, proof, official, now }) {
   if (!adapter) return { ok: false, reason: 'evidence_resolver_missing' };
   try {
@@ -262,12 +259,12 @@ function readViaAdapter(adapter, { sourceRef, proof, official, now }) {
 }
 
 /**
- * Read evidence content through a store or trusted adapter, recompute SHA-256,
- * parse JSON and validate against the proof and evaluation time.
+ * Read evidence content through an explicitly injected trusted source adapter,
+ * recompute SHA-256, parse JSON and validate against the proof and evaluation
+ * time. A local EvidenceObjectStore is byte storage, not a source adapter.
  */
 function verifyEvidenceForProof({
   proof,
-  evidenceStore = null,
   evidenceAdapters = null,
   official = null,
   now = null
@@ -281,10 +278,8 @@ function verifyEvidenceForProof({
   const evaluationNow = trustedNowDate(now);
   if (!evaluationNow) return { ok: false, reasons: ['evidence_evaluation_time_invalid'], content: null, verification: null };
   const sourceKind = proof.evidence.source_kind;
-  const adapters = evidenceAdapters
-    ? { ...defaultEvidenceAdapters(evidenceStore), ...evidenceAdapters }
-    : defaultEvidenceAdapters(evidenceStore);
-  const adapter = adapters && adapters[sourceKind] ? adapters[sourceKind] : null;
+  const adapters = evidenceAdapters && typeof evidenceAdapters === 'object' ? evidenceAdapters : {};
+  const adapter = adapters[sourceKind] || null;
   if (!adapter) return { ok: false, reasons: ['evidence_resolver_missing'], content: null, verification: null };
   const read = readViaAdapter(adapter, { sourceRef, proof, official, now: evaluationNow });
   if (!read.ok) return { ok: false, reasons: [read.reason || 'evidence_object_missing'], content: null, verification: null };

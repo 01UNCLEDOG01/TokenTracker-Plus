@@ -169,6 +169,16 @@ function storeEvidence(store, proof, overrides = {}) {
   return { proof, content, stored };
 }
 
+
+function localEvidenceAdapters(store) {
+  const read = ({ sourceRef }) => store.readRaw(sourceRef);
+  return {
+    provider_billing_record: { read },
+    team_workspace_admin_record: { read },
+    tool_billing_record: { read }
+  };
+}
+
 function putRawEvidenceObject(store, content) {
   const raw = canonicalJson(content);
   const hash = sha256Hex(raw);
@@ -212,6 +222,7 @@ function readChain(queuePath, stores, t, now, workspaceKey = OFFICIAL_WORKSPACE,
     usageStore: stores.usageStore,
     proofStore: stores.proofStore,
     evidenceStore: stores.evidenceStore,
+    evidenceAdapters: localEvidenceAdapters(stores.evidenceStore),
     officialAccountAlias: OFFICIAL_ALIAS,
     official: officialContext(t, workspaceKey, capturedAt),
     now
@@ -284,6 +295,7 @@ test('W09 P1-01 e2e: same official snapshot, proof crosses valid_until -> lower 
     const invalidRead = () => readLocalLedgerFusionRows(stores.queuePath, {
       proofStore: stores.proofStore,
       evidenceStore: stores.evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(stores.evidenceStore),
       official: officialContext(t, OFFICIAL_WORKSPACE, capturedAt),
       now: 'not-a-trusted-time'
     });
@@ -292,6 +304,7 @@ test('W09 P1-01 e2e: same official snapshot, proof crosses valid_until -> lower 
       proofStore: stores.proofStore,
       provenanceStore: stores.provenanceStore,
       evidenceStore: stores.evidenceStore,
+      evidenceAdapters: localEvidenceAdapters(stores.evidenceStore),
       official: officialContext(t, OFFICIAL_WORKSPACE, capturedAt),
       now: 'not-a-trusted-time'
     });
@@ -308,6 +321,7 @@ test('W09 P1-01/P1-02 production preview: sync-service passes one trusted clock 
     const trackerDir = path.join(root, 'tracker');
     const dataDir = path.join(trackerDir, 'official-account');
     fs.mkdirSync(dataDir, { recursive: true });
+    const serviceEvidenceStore = new EvidenceObjectStore({ dataDir });
     const queuePath = path.join(trackerDir, 'queue.jsonl');
     let clock = new Date();
     let firstSyncCapturedAt = null;
@@ -327,7 +341,8 @@ test('W09 P1-01/P1-02 production preview: sync-service passes one trusted clock 
       now: () => clock,
       localFusionRowsProvider: createLocalLedgerFusionRowsProvider(queuePath, {
         proofDir: dataDir,
-        provenanceDir: dataDir
+        provenanceDir: dataDir,
+        evidenceAdapters: localEvidenceAdapters(serviceEvidenceStore)
       })
     });
     service.enable();
@@ -365,7 +380,7 @@ test('W09 P1-01/P1-02 production preview: sync-service passes one trusted clock 
     const provenanceStore = new SessionProvenanceStore({ dataDir });
     const usageStore = new ProvenanceUsageStore({ dataDir });
     const proofStore = new NonOverlapProofStore({ dataDir });
-    const evidenceStore = new EvidenceObjectStore({ dataDir });
+    const evidenceStore = serviceEvidenceStore;
     assert.equal(provenanceStore.appendIfAbsent(record).stored, true);
     usageStore.appendEvents([{
       event_key: 'evt-w09-service-third-party-1',
@@ -462,6 +477,7 @@ test('W09 P1-02 evidence content fail-closed: missing, tampered, wrong source/su
         proofStore,
         provenanceStore,
         evidenceStore,
+        evidenceAdapters: localEvidenceAdapters(evidenceStore),
         official: officialContext(t, OFFICIAL_WORKSPACE, capturedAt),
         now: t.evalBefore
       });
@@ -484,6 +500,7 @@ test('W09 P1-02 evidence content fail-closed: missing, tampered, wrong source/su
         proofStore: stores.proofStore,
         provenanceStore: stores.provenanceStore,
         evidenceStore: stores.evidenceStore,
+        evidenceAdapters: localEvidenceAdapters(stores.evidenceStore),
         official: officialContext(t, OFFICIAL_WORKSPACE, capturedAt),
         now: t.evalBefore
       });
@@ -497,6 +514,7 @@ test('W09 P1-02 evidence content fail-closed: missing, tampered, wrong source/su
       const directMismatch = verifyEvidenceForProof({
         proof: stores.proof,
         evidenceStore: stores.evidenceStore,
+        evidenceAdapters: localEvidenceAdapters(stores.evidenceStore),
         official: officialContext(t, 'ws-other-official', capturedAt),
         now: t.evalBefore
       });
@@ -534,6 +552,7 @@ test('W09 P1-02 evidence content fail-closed: missing, tampered, wrong source/su
         proofStore,
         provenanceStore,
         evidenceStore,
+        evidenceAdapters: localEvidenceAdapters(evidenceStore),
         official: officialContext(t, OFFICIAL_WORKSPACE, capturedAt),
         now: t.evalBefore
       });
