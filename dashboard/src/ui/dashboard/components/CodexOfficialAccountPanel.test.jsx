@@ -40,7 +40,7 @@ function makeCurrent(overrides = {}) {
 }
 
 const BOUNDED_FUSION = {
-  algorithm_version: "official-account-fusion/v3",
+  algorithm_version: "official-account-fusion/v4",
   status: "bounded",
   official_included: true,
   exact_total_tokens: null,

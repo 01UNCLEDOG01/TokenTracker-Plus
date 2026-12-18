@@ -40,7 +40,7 @@ test('exact fusion replaces covered first-party rows and keeps outside/non-offic
   const official = makeOfficial();
   const rows = [
     { date: '2026-12-10', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: 30 },
-    { date: '2026-12-10', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: 10 },
+    { date: '2026-12-10', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: 10, non_overlap_proof: 'independent_third_party_billing' },
     { date: '2026-12-09', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 5 }
   ];
   const result = computeFusion({ official, localRows: rows });
@@ -65,9 +65,10 @@ test('unverified overlap yields an explicit range instead of a fake exact total'
   const result = computeFusion({ official, localRows: rows });
   assert.equal(result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.exact_total_tokens, null);
-  assert.equal(result.lower_bound_tokens, '115');
+  // W07: unproven third-party (10) joins unknown (7) in the risk band.
+  assert.equal(result.lower_bound_tokens, '105');
   assert.equal(result.upper_bound_tokens, '122');
-  assert.equal(result.unreconciled_tokens, '7');
+  assert.equal(result.unreconciled_tokens, '17');
   assert.ok(result.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
 });
 
@@ -204,9 +205,12 @@ test('multi-workspace results are never summed and unpartitioned local rows are 
       ['scope_b', [{ date: '2026-12-10', component: LOCAL_COMPONENTS.UNKNOWN, tokens: 7 }]]
     ])
   });
-  assert.equal(partitioned.per_workspace[0].result.status, FUSION_STATUS.EXACT);
+  // W07: third-party row without independent billing proof stays at risk.
+  assert.equal(partitioned.per_workspace[0].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(partitioned.per_workspace[0].result.local_total_tokens, '5');
-  assert.equal(partitioned.per_workspace[0].result.exact_total_tokens, '105');
+  assert.equal(partitioned.per_workspace[0].result.exact_total_tokens, null);
+  assert.equal(partitioned.per_workspace[0].result.lower_bound_tokens, '100');
+  assert.equal(partitioned.per_workspace[0].result.upper_bound_tokens, '105');
   assert.equal(partitioned.per_workspace[1].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(partitioned.per_workspace[1].result.local_total_tokens, '7');
   assert.equal(partitioned.per_workspace[1].result.lower_bound_tokens, '20');

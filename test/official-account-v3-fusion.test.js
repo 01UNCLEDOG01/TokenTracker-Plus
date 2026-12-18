@@ -125,12 +125,17 @@ test('V3 W03: unverified timezone + coverage + soft identity => bounded range wi
   assert.equal(result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.official_included, true);
   assert.equal(result.exact_total_tokens, null);
-  // lower = official 600 + outside safe 7 + proven non-official inside 77
-  assert.equal(result.lower_bound_tokens, '684');
-  // risk = risky interior 8 + bound boundary 90 + bound interior 50 + outside bound 10
-  assert.equal(result.breakdown.local_unverified_overlap_at_risk, '158');
+  // W07: only source-family-proven OTHER_TOOLS (inside 5 + outside 7) enters
+  // the lower bound. OTHER_ACCOUNT / THIRD_PARTY / UNKNOWN / PROXY /
+  // FIRST_PARTY_UNBOUND and all identity-bound rows stay in the risk band.
+  // lower = official 600 + proven OTHER_TOOLS 12
+  assert.equal(result.lower_bound_tokens, '612');
+  // risk = every other local row (150 bound + 70 other_account + 2 third_party + 3 unknown + 1 proxy + 4 unbound)
+  assert.equal(result.breakdown.local_unverified_overlap_at_risk, '230');
+  assert.equal(result.breakdown.local_proven_non_official_counted, '12');
+  assert.equal(result.breakdown.local_unproven_non_official_at_risk, '80');
   assert.equal(result.upper_bound_tokens, '842');
-  assert.equal(result.unreconciled_tokens, '158');
+  assert.equal(result.unreconciled_tokens, '230');
   for (const reason of [
     'official_identity_stability_not_verified',
     'official_identity_merge_blocked',

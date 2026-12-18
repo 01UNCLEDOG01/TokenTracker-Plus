@@ -17,7 +17,7 @@
  *     more than one workspace.
  */
 
-const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v3';
+const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v4';
 
 const LOCAL_COMPONENTS = Object.freeze({
   FIRST_PARTY_BOUND: 'local_codex_first_party_bound',
@@ -35,11 +35,18 @@ const RISKY_COMPONENTS = new Set([
   LOCAL_COMPONENTS.UNKNOWN
 ]);
 
+// TT-OAI-V3 W07: only source-family-proven OTHER_TOOLS is unconditionally
+// non-official. OTHER_ACCOUNT / THIRD_PARTY require explicit non-overlap proof
+// on the row; account alias mismatch or a third-party hostname alone is NOT
+// proof of a separate billing subject / workspace.
 const PROVEN_NON_OFFICIAL_COMPONENTS = new Set([
-  LOCAL_COMPONENTS.THIRD_PARTY,
-  LOCAL_COMPONENTS.OTHER_ACCOUNT,
   LOCAL_COMPONENTS.OTHER_TOOLS
 ]);
+
+const NON_OVERLAP_PROOFS = Object.freeze({
+  INDEPENDENT_THIRD_PARTY_BILLING: 'independent_third_party_billing',
+  DISTINCT_TEAM_WORKSPACE: 'distinct_team_workspace'
+});
 
 const FUSION_STATUS = Object.freeze({
   EXACT: 'exact',
@@ -104,10 +111,14 @@ function normalizeLocalRows(localRows) {
     if (!Object.values(LOCAL_COMPONENTS).includes(component)) {
       throw new Error(`localRows[${i}].component is unknown: ${component}`);
     }
+    const proof = typeof row.non_overlap_proof === 'string' && row.non_overlap_proof.trim()
+      ? row.non_overlap_proof.trim()
+      : null;
     out.push({
       date: row.date,
       component,
-      tokensBig: toBigIntTokens(row.tokens, `localRows[${i}].tokens`)
+      tokensBig: toBigIntTokens(row.tokens, `localRows[${i}].tokens`),
+      nonOverlapProof: proof
     });
   }
   return out;
@@ -152,6 +163,9 @@ function normalizeOfficial(official) {
     historyWindowGuaranteed: normalizeCoverageBoolean(official.history_window_guaranteed),
     missingDaysWithinWindow: normalizeMissingDays(official.missing_days_within_window),
     stale: official.stale === true,
+    planType: typeof official.plan_type === 'string' && official.plan_type
+      ? official.plan_type.trim().toLowerCase()
+      : null,
     daily,
     lifetimeBig,
     windowStart,
@@ -250,6 +264,33 @@ function withheldWorkspaceResult(official, status, reasons) {
     breakdown: null,
     reasons
   };
+}
+
+/**
+ * Whether a local row is PROVEN not to overlap the official ledger.
+ *
+ * Evidence dimensions are deliberately separate:
+ *   - account identity (alias mismatch) != workspace membership != billing subject;
+ *   - third-party hostname != billing subject.
+ *
+ * Therefore:
+ *   - OTHER_TOOLS: proven non-Codex source family, outside the Codex account ledger;
+ *   - THIRD_PARTY: only with explicit independent third-party billing proof;
+ *   - OTHER_ACCOUNT: only with explicit proof of a distinct Team workspace AND
+ *     the official ledger being a Team ledger;
+ *   - everything else stays at risk unless/until proof exists.
+ */
+function isProvenNonOfficialRow(row, official) {
+  if (PROVEN_NON_OFFICIAL_COMPONENTS.has(row.component)) return true;
+  if (row.component === LOCAL_COMPONENTS.THIRD_PARTY) {
+    return row.nonOverlapProof === NON_OVERLAP_PROOFS.INDEPENDENT_THIRD_PARTY_BILLING;
+  }
+  if (row.component === LOCAL_COMPONENTS.OTHER_ACCOUNT) {
+    return row.nonOverlapProof === NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE
+      && official
+      && official.planType === 'team';
+  }
+  return false;
 }
 
 /**
@@ -352,12 +393,14 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
 
   const boundInterior = insideInterior.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const riskyInterior = insideInterior.filter((r) => RISKY_COMPONENTS.has(r.component));
-  const provenNonOfficialInside = insideInterior.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
+  const provenNonOfficialInside = insideInterior.filter((r) => isProvenNonOfficialRow(r, normalized));
+  const riskyInterior = insideInterior.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized));
 
   const boundBoundary = boundaryBand.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const riskyBoundary = boundaryBand.filter((r) => RISKY_COMPONENTS.has(r.component));
-  const provenNonOfficialBoundary = boundaryBand.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
+  const provenNonOfficialBoundary = boundaryBand.filter((r) => isProvenNonOfficialRow(r, normalized));
+  const riskyBoundary = boundaryBand.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized));
 
   const boundInteriorSum = sumRows(boundInterior);
   const riskyInteriorSum = sumRows(riskyInterior);
@@ -366,9 +409,13 @@ function computeFusion({ official, localRows, period = null } = {}) {
   const riskyBoundarySum = sumRows(riskyBoundary);
   const provenNonOfficialBoundarySum = sumRows(provenNonOfficialBoundary);
   const outsideBound = outsideCertain.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const outsideNonBound = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const outsideProvenNonOfficial = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && isProvenNonOfficialRow(r, normalized));
+  const outsideUnprovenNonBound = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized));
   const outsideBoundSum = sumRows(outsideBound);
-  const outsideSafeSum = sumRows(outsideNonBound);
+  const outsideProvenNonOfficialSum = sumRows(outsideProvenNonOfficial);
+  const outsideUnprovenNonBoundSum = sumRows(outsideUnprovenNonBound);
 
   // Necessary consistency guard: a verified first-party-covered candidate
   // cannot exceed the official total that is supposed to cover it.
@@ -431,7 +478,15 @@ function computeFusion({ official, localRows, period = null } = {}) {
   // history outside the returned buckets). Keep them in the unknown band.
   const outsideBoundRisk = coveredCandidateAtRisk ? outsideBoundSum : 0n;
   const outsideBoundModelled = outsideBoundSum - outsideBoundRisk;
-  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk + outsideBoundRisk;
+  // Unproven non-official rows outside the observed window are only safe when
+  // the official ledger is known to be complete for its window and no identity
+  // / revision / staleness caveat could let official history extend past it.
+  const outsideUnprovenRisk = coveredCandidateAtRisk ? outsideUnprovenNonBoundSum : 0n;
+  const outsideUnprovenModelled = outsideUnprovenNonBoundSum - outsideUnprovenRisk;
+  const outsideSafeSum = outsideProvenNonOfficialSum + outsideUnprovenModelled;
+  const riskyNonOfficialSum = riskyInteriorSum + riskyBoundarySum + outsideUnprovenRisk;
+  const provenNonOfficialSum = provenNonOfficialInsideSum + provenNonOfficialBoundarySum + outsideProvenNonOfficialSum;
+  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk + outsideBoundRisk + outsideUnprovenRisk;
   const boundDroppedAsCovered = alignmentVerified && !coveredCandidateAtRisk ? boundInteriorSum : 0n;
 
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
@@ -468,7 +523,9 @@ function computeFusion({ official, localRows, period = null } = {}) {
       local_outside_bound_tokens: outsideBoundSum.toString(),
       local_outside_bound_dropped_as_at_risk: outsideBoundRisk.toString(),
       local_outside_non_bound_counted: outsideSafeSum.toString(),
-      unchanged_local_outside_window_tokens: outsideSafeSum.toString()
+      unchanged_local_outside_window_tokens: outsideSafeSum.toString(),
+      local_proven_non_official_counted_tokens: provenNonOfficialSum.toString(),
+      local_unproven_non_official_at_risk_tokens: riskyNonOfficialSum.toString()
     },
     breakdown: {
       official_account_openai: officialSum.toString(),
@@ -479,7 +536,9 @@ function computeFusion({ official, localRows, period = null } = {}) {
       // boundary-band risks (when timezone/date alignment is unverified), and
       // outside-window first-party bound rows when coverage is not guaranteed.
       local_unverified_overlap_at_risk: riskyForRange.toString(),
-      local_outside_window: outsideSafeSum.toString()
+      local_outside_window: outsideSafeSum.toString(),
+      local_proven_non_official_counted: provenNonOfficialSum.toString(),
+      local_unproven_non_official_at_risk: riskyNonOfficialSum.toString()
     },
     local_breakdown: localBreakdown(rowsInPeriod),
     reasons
@@ -572,6 +631,7 @@ module.exports = {
   FUSION_STATUS,
   RISKY_COMPONENTS,
   PROVEN_NON_OFFICIAL_COMPONENTS,
+  NON_OVERLAP_PROOFS,
   isValidDate,
   isTimezoneVerified,
   computeFusion,

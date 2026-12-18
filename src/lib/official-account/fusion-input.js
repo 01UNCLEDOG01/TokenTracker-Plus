@@ -314,6 +314,8 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
   return {
     workspace_scope_key: view.workspace_scope_key || null,
     account_alias: accountAlias || null,
+    plan_type: (view.account && typeof view.account.plan_type === 'string' && view.account.plan_type)
+      || (typeof view.plan_type === 'string' && view.plan_type ? view.plan_type : null),
     identity_stability: (view.identity && typeof view.identity.identity_stability === 'string' && view.identity.identity_stability)
       || (typeof view.identity_stability === 'string' ? view.identity_stability : null),
     merge_blocked_reason: (view.identity && typeof view.identity.merge_blocked_reason === 'string' && view.identity.merge_blocked_reason)

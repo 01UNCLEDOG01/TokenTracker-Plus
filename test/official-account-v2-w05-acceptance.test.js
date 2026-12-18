@@ -80,19 +80,20 @@ test('W05 matrix: low overlap / unknown local in window => bounded, difference e
   });
   assert.equal(r.status, FUSION_STATUS.BOUNDED);
   assert.equal(r.exact_total_tokens, null);
-  assert.equal(r.lower_bound_tokens, '1025');
+  // W07: third-party hostname without billing proof (25) stays in risk band.
+  assert.equal(r.lower_bound_tokens, '1000');
   assert.equal(r.upper_bound_tokens, '1225');
-  assert.equal(r.unreconciled_tokens, '200');
+  assert.equal(r.unreconciled_tokens, '225');
   assert.equal(BigInt(r.upper_bound_tokens) - BigInt(r.lower_bound_tokens), BigInt(r.unreconciled_tokens));
   assert.ok(r.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
 });
 
 test('W05 matrix: fully independent local usage (third party + other account + other tools) is exact and never merged into official', () => {
   const r = computeFusion({
-    official: officialFixture(),
+    official: officialFixture({ plan_type: 'team' }),
     localRows: [
-      { date: '2026-01-01', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: '100000' },
-      { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_ACCOUNT, tokens: '50000' },
+      { date: '2026-01-01', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: '100000', non_overlap_proof: 'independent_third_party_billing' },
+      { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_ACCOUNT, tokens: '50000', non_overlap_proof: 'distinct_team_workspace' },
       { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: '300' }
     ]
   });
@@ -201,9 +202,12 @@ test('W07 multi-account/workspace: partitioned local rows evaluated separately; 
   assert.equal(result.per_workspace[0].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.per_workspace[0].result.local_total_tokens, '400');
   assert.equal(result.per_workspace[0].result.upper_bound_tokens, '1400');
-  assert.equal(result.per_workspace[1].result.status, FUSION_STATUS.EXACT);
+  // W07: unproven third-party row stays in the upper-bound risk band.
+  assert.equal(result.per_workspace[1].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.per_workspace[1].result.local_total_tokens, '600');
-  assert.equal(result.per_workspace[1].result.exact_total_tokens, '5600');
+  assert.equal(result.per_workspace[1].result.exact_total_tokens, null);
+  assert.equal(result.per_workspace[1].result.lower_bound_tokens, '5000');
+  assert.equal(result.per_workspace[1].result.upper_bound_tokens, '5600');
   const serialized = JSON.stringify(result);
   assert.equal(serialized.includes('367f7b71-6a60-4c65-9e1b-ffdfeffcd8c7'), false);
 });
