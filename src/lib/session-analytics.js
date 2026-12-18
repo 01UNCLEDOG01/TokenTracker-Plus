@@ -4430,8 +4430,12 @@ function warnIncompleteDiscovery(incomplete) {
 function filesSignature(files) {
   const hash = crypto.createHash("sha256");
   for (const filePath of files) {
+    if (typeof filePath === "string" && filePath.endsWith("-shm")) continue;
     try {
       const stat = fs.statSync(filePath);
+      // A 0-byte WAL (created by a SQLite read-only open) has no committed
+      // frames and its mtime can churn on every read; treat it as absent.
+      if (typeof filePath === "string" && filePath.endsWith("-wal") && stat.size === 0) continue;
       hash.update(`${filePath}\0${stat.size}\0${stat.mtimeMs}\n`);
     } catch { /* vanished during discovery */ }
   }
@@ -4453,6 +4457,17 @@ function sessionFileStatKey(filePath) {
     return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch {
     return null;
+  }
+}
+
+function sqliteWalStatKey(dbPath) {
+  try {
+    const stat = fs.statSync(`${dbPath}-wal`);
+    // Empty WAL files are SQLite read-side artifacts with no committed frames.
+    if (stat.size === 0) return "missing";
+    return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch (e) {
+    return e && e.code !== "ENOENT" && e.code !== "ENOTDIR" ? "unreadable" : "missing";
   }
 }
 
@@ -4522,11 +4537,14 @@ function analyticsEntryStatKey(source, filePath) {
     const primary = filePaths[0];
     return `${sessionStat}|summary:${sessionFileStatKey(grokSummaryPathFor(primary)) || "missing"}|signals:${sessionFileStatKey(grokSignalsPathFor(primary)) || "missing"}`;
   }
-  if (source === "zcode" || source === "devin" || isOpencodeFamilySource(source)) {
+  if (source === "zcode" || source === "devin" || source === "trae" || source === "trae-cn"
+      || source === "antigravity" || isOpencodeFamilySource(source)) {
     // A WAL-mode db can absorb writes without touching the main file's mtime,
-    // so the sidecar files are part of the db's identity for cache checks.
+    // so non-empty WAL frames are part of the db's identity for cache checks.
+    // -shm read marks and 0-byte WAL timestamps are ignored on purpose: a
+    // read-only SQLite open rewrites them without changing any committed data.
     return `${sessionStat}|sidecars:${filePaths.map((filePath) =>
-      `wal:${sessionFileStatKey(`${filePath}-wal`) || "missing"}|shm:${sessionFileStatKey(`${filePath}-shm`) || "missing"}`).join("|")}`;
+      `wal:${sqliteWalStatKey(filePath)}`).join("|")}`;
   }
   return sessionStat;
 }
@@ -5381,13 +5399,23 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...(discovered.workbuddy || []).flat(),
     ...discovered.grok.map(grokSummaryPathFor),
     ...discovered.grok.map(grokSignalsPathFor),
-    // db + its WAL sidecars: the trio is one logical file for change detection.
-    ...[...(discovered.zcode || []), ...(discovered.opencode || []), ...(discovered.loomy || []), ...(discovered.teleagent || [])].flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
+    // db + WAL: non-empty WAL frames are part of the logical file; -shm and
+    // 0-byte WAL sidecars are filtered inside filesSignature so read-only
+    // SQLite scans cannot invalidate the whole-build signature by themselves.
+    ...[
+      ...(discovered.zcode || []),
+      ...(discovered.opencode || []),
+      ...(discovered.loomy || []),
+      ...(discovered.teleagent || []),
+      ...(discovered.codearts || []),
+      ...discoverT3Databases({ home, env: process.env }),
+      ...(discovered.devin || []),
+      ...(discovered.trae || []),
+      ...(discovered.traeCn || []),
+      ...(discovered.antigravity || []),
+    ].flatMap((dbPath) => [dbPath, `${dbPath}-wal`]),
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
-    ...(discovered.codearts || []).flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
-    ...discoverT3Databases({ home, env: process.env })
-      .flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
   ]);
   if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`);
