@@ -249,11 +249,34 @@ function resolveQoderCnProjectsDir({ home = os.homedir(), env = process.env, pla
   return path.join(home, ".qoder-cn", "projects");
 }
 
-async function listQoderNewSessionFiles(projectsDir) {
+async function listQoderNewSessionFiles(projectsDir, unreadable = null) {
   const out = [];
-  if (!projectsDir || !fssync.existsSync(projectsDir)) return out;
+  if (!projectsDir) return out;
+  // existsSync() is also false when the directory exists but cannot be
+  // accessed, so probe with stat to tell "absent" from "unreadable".
+  try {
+    await fs.stat(projectsDir);
+  } catch (e) {
+    if (e?.code !== "ENOENT" && e?.code !== "ENOTDIR" && Array.isArray(unreadable)) {
+      unreadable.push({ path: projectsDir, code: e?.code || null });
+    }
+    return out;
+  }
   async function walk(dir) {
-    const entries = await safeReadDir(dir);
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (e) {
+      // A directory that vanished between checks is simply gone; any other
+      // failure (EPERM/EACCES/EACCES from privacy controls, EIO) means the
+      // listing is partial, so callers must not treat it as a full snapshot.
+      const dirGone = (e?.code === "ENOENT" || e?.code === "ENOTDIR")
+        && (typeof e?.path !== "string" || path.resolve(e.path) === path.resolve(dir));
+      if (!dirGone && Array.isArray(unreadable)) {
+        unreadable.push({ path: dir, code: e?.code || null });
+      }
+      return;
+    }
     for (const e of entries) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) {
@@ -565,6 +588,7 @@ function createQoderAdapter({
     sourceKey = "qoder",
     cursorKey = "qoderNew",
     publicRepoResolver,
+    listingUnreadable = null,
   } = {}) {
     await ensureDir(path.dirname(queuePath));
     const files = Array.isArray(sessionFiles) ? sessionFiles : [];
@@ -595,6 +619,7 @@ function createQoderAdapter({
         cursors["qoderCnNew"] = { messages: migrated, updatedAt: legacy.updatedAt || new Date().toISOString() };
       }
     }
+    const hadCursorNamespace = Boolean(cursors?.[cursorKey] && typeof cursors[cursorKey] === "object");
     const hourlyState = normalizeHourlyState(cursors?.hourly);
     const qoderState = normalizeQoderState(cursors?.[cursorKey]);
     const projectEnabled = typeof projectQueuePath === "string" && projectQueuePath.length > 0;
@@ -604,6 +629,16 @@ function createQoderAdapter({
     const publicRepoCache = projectEnabled ? new Map() : null;
     const touchedBuckets = new Set();
     const cb = typeof onProgress === "function" ? onProgress : null;
+    // Files/directories that exist but could not be read or parsed (EPERM/
+    // EACCES/EIO/EISDIR/torn JSON, etc.). When non-empty the scan is partial:
+    // previously recorded messages missing from it were not deleted, so they
+    // must be kept as-is.
+    const unreadableFiles = Array.isArray(listingUnreadable) ? [...listingUnreadable] : [];
+    const markUnreadable = (filePath, code) => {
+      if (!unreadableFiles.some((entry) => entry && entry.path === filePath)) {
+        unreadableFiles.push({ path: filePath, code: code || null });
+      }
+    };
 
     // Build current snapshot from all JSONL files
     const currentByKey = new Map();
@@ -613,7 +648,8 @@ function createQoderAdapter({
       let raw;
       try {
         raw = await fs.readFile(filePath, "utf8");
-      } catch (_e) {
+      } catch (e) {
+        if (e?.code !== "ENOENT") markUnreadable(filePath, e?.code);
         continue;
       }
       const lines = raw.split("\n");
@@ -626,7 +662,8 @@ function createQoderAdapter({
         let cfg;
         try {
           cfg = JSON.parse(line);
-        } catch (_e) {
+        } catch (e) {
+          markUnreadable(filePath, "EJSONPARSE");
           continue;
         }
         if (cfg?.type !== "runtime-config") continue;
@@ -644,7 +681,8 @@ function createQoderAdapter({
         let record;
         try {
           record = JSON.parse(line);
-        } catch (_e) {
+        } catch (e) {
+          markUnreadable(filePath, "EJSONPARSE");
           continue;
         }
         if (record?.type !== "assistant") continue;
@@ -739,9 +777,16 @@ function createQoderAdapter({
     let messagesProcessed = currentByKey.size;
     let eventsAggregated = 0;
 
+    // A partial scan cannot tell "deleted" from "unreadable"/"unparsed", and a
+    // missing runtime-config in an unreadable file could re-attribute "auto"
+    // rows, so keep every previously recorded message untouched and do not
+    // admit new keys either.
+    const snapshotIncomplete = unreadableFiles.length > 0;
+
     // Subtract contributions that disappeared or changed
     for (const [key, prev] of Object.entries(qoderState.messages)) {
       if (!key.startsWith("jsonl:")) continue;
+      if (snapshotIncomplete) continue;
       const cur = currentByKey.get(key);
       const unchanged = cur
         && totalsKey(prev.totals) === totalsKey(cur.totals)
@@ -788,9 +833,12 @@ function createQoderAdapter({
       }
     }
 
-    // Add brand-new keys
+    // Add brand-new keys. Not during a partial scan: a record without ids is
+    // keyed by file path + line number, so admitting new keys from an
+    // incomplete snapshot could double-count a shifted line.
     for (const [key, cur] of currentByKey.entries()) {
       if (qoderState.messages[key]) continue;
+      if (snapshotIncomplete) break;
       const bucket = getHourlyBucket(hourlyState, sourceKey, cur.model, cur.bucketStart);
       addTotals(bucket.totals, cur.totals);
       if (cur.totals.usage_precision) bucket.usage_precision = cur.totals.usage_precision;
@@ -821,12 +869,24 @@ function createQoderAdapter({
     hourlyState.updatedAt = updatedAt;
     qoderState.updatedAt = updatedAt;
     cursors.hourly = hourlyState;
-    cursors[cursorKey] = qoderState;
-    if (projectState) {
+    // A partial scan that recorded nothing must not create an empty cursor
+    // namespace, which would strand legacy JSONL keys in an install namespace.
+    const skipEmptyNamespace = snapshotIncomplete
+      && !hadCursorNamespace
+      && Object.keys(qoderState.messages).length === 0;
+    if (!skipEmptyNamespace) cursors[cursorKey] = qoderState;
+    if (projectState && !snapshotIncomplete) {
       projectState.updatedAt = updatedAt;
       cursors.projectHourly = projectState;
     }
-    return { messagesProcessed, eventsAggregated, bucketsQueued, projectBucketsQueued };
+    return {
+      messagesProcessed,
+      eventsAggregated,
+      bucketsQueued,
+      projectBucketsQueued,
+      unreadableFiles: new Set(unreadableFiles.map((entry) => entry.path)).size,
+      unreadableCode: unreadableFiles[0]?.code || null,
+    };
   }
 
   return { parseQoderDbIncremental, parseQoderNewIncremental };
