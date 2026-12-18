@@ -1156,7 +1156,7 @@
   "official_account.codex.breakdown.unbound": "首方未绑定",
   "official_account.codex.local_total_value": "本地累计：{{total}}",
   "official_account.codex.no_provenance": "本地溯源记录缺失，本地 Codex 用量暂按未知归属计入区间上界。",
-  "official_account.codex.third_party_sources": "其他来源明细",
+  "official_account.codex.third_party_subtotal": "第三方端点与代理小计：{{total}}",
   "official_account.codex.unreconciled_value": "未确认重叠：{{tokens}}",
   "official_account.codex.data_quality": "数据质量说明",
   "official_account.codex.last_sync": "官方最近同步：{{time}}",

@@ -2532,7 +2532,7 @@ official_account.codex.breakdown.unknown,dashboard,DashboardPage,CodexOfficialAc
 official_account.codex.breakdown.unbound,dashboard,DashboardPage,CodexOfficialAccountPanel,unbound,First-party unbound,,active
 official_account.codex.local_total_value,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total_value,Local total: {{total}},,active
 official_account.codex.no_provenance,dashboard,DashboardPage,CodexOfficialAccountPanel,no_provenance,Local provenance records are missing; local Codex usage is kept in the upper bound as unknown ownership.,,active
-official_account.codex.third_party_sources,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party_sources,Other source details,,active
+official_account.codex.third_party_subtotal,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party_subtotal,Third-party endpoints and proxy subtotal: {{total}},,active
 official_account.codex.unreconciled_value,dashboard,DashboardPage,CodexOfficialAccountPanel,unreconciled_value,Unconfirmed overlap: {{tokens}},,active
 official_account.codex.data_quality,dashboard,DashboardPage,CodexOfficialAccountPanel,data_quality,Data quality notes,,active
 official_account.codex.last_sync,dashboard,DashboardPage,CodexOfficialAccountPanel,last_sync,Official last sync: {{time}},,active

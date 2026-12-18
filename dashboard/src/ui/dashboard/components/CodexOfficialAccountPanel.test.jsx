@@ -390,7 +390,9 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   });
 
   it("keeps every existing detail behind the expand toggle", async () => {
-    fetchOfficialAccountStatus.mockResolvedValue(makePayload());
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload({
+      fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
+    }));
     renderPanel();
     await screen.findByText(copy("official_account.fusion.status.bounded"));
 
@@ -401,7 +403,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(screen.getAllByText(copy("official_account.codex.local_ledger")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(copy("official_account.codex.breakdown.bound")).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(copy("official_account.codex.breakdown.other_tools")).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(copy("official_account.codex.third_party_sources"))).toBeTruthy();
+    expect(screen.getByText(copy("official_account.codex.third_party_subtotal", { total: "222" }))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.data_quality"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.fusion.reason.missing_days"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.fusion.reason.identity_unverified"))).toBeTruthy();
@@ -438,7 +440,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(screen.getByTestId("codex-composition").className).not.toContain("w-[");
     const legend = screen.getAllByTestId("codex-composition-legend");
     expect(legend[0].parentElement.className).toContain("grid-cols-2");
-    expect(legend[0].parentElement.className).toContain("lg:grid-cols-3");
+    expect(legend[0].parentElement.className).toContain("sm:grid-cols-2");
     // Quality chips wrap instead of pushing the row wider than the card.
     expect(screen.getByTestId("codex-quality").querySelector(".flex-wrap")).toBeTruthy();
     // No inline pixel widths on the bars either.

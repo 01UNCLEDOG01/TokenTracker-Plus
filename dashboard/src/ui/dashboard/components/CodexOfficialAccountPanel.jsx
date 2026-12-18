@@ -48,13 +48,6 @@ const CODEX_BREAKDOWN_KEYS = [
 ];
 const OTHER_TOOLS_KEY = "local_other_tools";
 const THIRD_PARTY_KEYS = ["local_codex_third_party", "local_codex_proxy_unverified"];
-const OTHER_SOURCE_DEFS = [
-  { key: "local_codex_third_party", label: () => copy("official_account.codex.breakdown.third_party") },
-  { key: "local_codex_proxy_unverified", label: () => copy("official_account.codex.breakdown.proxy") },
-  { key: "local_codex_other_account", label: () => copy("official_account.codex.breakdown.other_account") },
-  { key: OTHER_TOOLS_KEY, label: () => copy("official_account.codex.breakdown.other_tools") },
-  { key: "local_codex_unknown", label: () => copy("official_account.codex.breakdown.unknown") },
-];
 
 // Trust gradient: verified first-party (deep brand green) → identified but not
 // official (amber) → unverified/unknown (neutral gray). The legend carries the
@@ -711,7 +704,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                     );
                   })}
                 </div>
-                <ul className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] lg:grid-cols-3">
+                <ul className="mt-1.5 grid grid-cols-1 gap-x-4 gap-y-1 text-[10px] sm:grid-cols-2">
                   {composition.rows.map((row) => {
                     const bp = shareBasisPoints(row.amount, composition.total);
                     return (
@@ -902,7 +895,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                   {copy("official_account.codex.local_ledger")}
                 </div>
                 {localBreakdown ? (
-                  <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums lg:grid-cols-3">
+                  <ul className="grid grid-cols-1 gap-x-6 gap-y-0.5 tabular-nums sm:grid-cols-2">
                     {BREAKDOWN_DEFS.map((def) => (
                       <li key={def.key} className="flex min-w-0 items-baseline gap-2">
                         <span className="truncate text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
@@ -924,23 +917,13 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                     {copy("official_account.codex.no_provenance")}
                   </p>
                 ) : null}
-              </div>
-
-              {/* Other sources: each category stays a separate figure. */}
-              <div>
-                <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
-                  {copy("official_account.codex.third_party_sources")}
-                </div>
-                <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums lg:grid-cols-3">
-                  {OTHER_SOURCE_DEFS.map((def) => (
-                    <li key={def.key} className="flex min-w-0 items-baseline gap-2">
-                      <span className="truncate text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
-                      <span className="shrink-0 font-medium tabular-nums text-oai-gray-700 dark:text-oai-gray-200">
-                        {fmt(localBreakdown?.[def.key] ?? null)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                {/* The auxiliary figure at the top is the sum of two rows above, so the
+                    detail view states the subtotal instead of listing them again. */}
+                {thirdPartyTotal != null ? (
+                  <p className="mt-1 tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
+                    {copy("official_account.codex.third_party_subtotal", { total: fmt(thirdPartyTotal) })}
+                  </p>
+                ) : null}
               </div>
 
               {/* Fusion result */}
