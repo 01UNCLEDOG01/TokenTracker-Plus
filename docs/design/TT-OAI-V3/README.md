@@ -1,6 +1,6 @@
 # TT-OAI-V3｜OpenAI 官方账户与 Codex 本地账本统一融合
 
-> 状态：W00–W09 已完成；W09 在 fusion v5 基础上完成统一可信时间/过期失效、证据内容真实性验证、缓存失效与回补并发安全增强。精确融合继续按守卫 HOLD；72 项既有失败已委派独立基线维护 Agent，发布前仍需清零。
+> 状态：W00–W09 已完成（含 W09 集成阶段）；W09 在 fusion v5 基础上完成统一可信时间/过期失效、证据内容真实性验证、缓存失效与回补并发安全增强；基线整改已集成并完成完整门禁。精确融合继续按守卫 HOLD；历史失败总数经 W09 补登修订为 73 项（原表 72 项遗漏 `serve first-run forwards the installer DI into cmdInit`），现已全部整改并通过全量 `npm test`（5805 tests / 5780 pass / 0 fail / 25 skipped）。
 > 正式基线：`v1.61.0`｜冻结提交：`673555c50de35cf8c533910b1410292f6e72cec3`｜仓库：`01UNCLEDOG01/TokenTracker-Plus`
 > 分支：`feat/tt-oai-v3`
 
@@ -23,9 +23,9 @@
 | W04 | [W04-CODEX卡片统一交互.md](./W04-CODEX卡片统一交互.md) | Dashboard `UsageOverview.jsx`、`CodexOfficialAccountPanel.jsx`、`DashboardPage.jsx`、`DashboardView.jsx`、i18n 与 vitest |
 | W05 | [W05-Windows兼容性验证.md](./W05-Windows兼容性验证.md) | Windows 实机/数据验证记录 |
 | W06 | [W06-双端统一验收与CLEAN-GOV.md](./W06-双端统一验收与CLEAN-GOV.md) | 定向回归 + 最终全量门禁一次 + 清理回执 |
-| W07 | [W07-独立审查与修正报告.md](./W07-独立审查与修正报告.md)、[W07-全量测试基线逐项对照表.md](./W07-全量测试基线逐项对照表.md) | fusion v4、反例测试、72 项基线对照 |
+| W07 | [W07-独立审查与修正报告.md](./W07-独立审查与修正报告.md)、[W07-全量测试基线逐项对照表.md](./W07-全量测试基线逐项对照表.md) | fusion v4、反例测试、原 72 项基线对照（W09 修订补登为 73 项） |
 | W08 | [W08-可信证明链与覆盖边界审查报告.md](./W08-可信证明链与覆盖边界审查报告.md) | `non-overlap-proof.js`、`provenance-backfill.js`、fusion v5、proof 链与回填测试 |
-| W09 | [W09-proof生命周期与证据真实性验证报告.md](./W09-proof生命周期与证据真实性验证报告.md) | `non-overlap-evidence.js`、可信时间/缓存失效、证据内容验证、回补事务测试 |
+| W09 | [W09-proof生命周期与证据真实性验证报告.md](./W09-proof生命周期与证据真实性验证报告.md)、[W09-基线整改集成与serve独立审查报告.md](./W09-基线整改集成与serve独立审查报告.md) | `non-overlap-evidence.js`、可信时间/缓存失效、证据内容验证、回补事务测试；基线 73 项整改集成、serve 审查与完整门禁 |
 
 ## 3. 全程纪律
 
@@ -47,4 +47,5 @@
 - **统一交互（W04）**：原首页独立「OpenAI 官方账户活动」模块默认隐藏，并入 CODEX 卡片展开区；五段明细（官方/本地/第三方与其他/融合结果/数据质量）与状态徽标完成，定向组件测试 6/6。
 - **守卫与口径（W06）**：官方账本只进入独立融合区间，未加入首页总量、模型、设备、日期筛选、排行榜、成就或费用统计；所有统计面 basis 由 `official-account-fusion-contract/v1` 统一声明。双端生产账本只读，未回补历史；CLEAN-GOV 临时资产已入废纸篓/回收站。
 - **W09 修正（最新口径）**：统一可信当前时间贯穿 `sync-service → fusion-input → resolver → fusion`，proof 跨 `valid_until` 立即失效；新增内容寻址证据存储与适配器验证，缺失/篡改/伪造/过期/归属错误全部 fail-closed；缓存签名纳入时间与证据内容；回补 helper 增加锁、文件身份、追加事务和回滚。具体见 `W09-proof生命周期与证据真实性验证报告.md`。
-- **门禁**：W09 定向 official-account 测试 Mac 190/190、Windows 190/190，CODEX 面板组件 6/6；`validate:fast` 11/11，copy registry / locale / UI hardcode / dashboard build / dist assets 全过；全量基线沿用 W07 同环境 72 项既有失败对照，已委派独立基线维护 Agent，发布前按 W08/W09 方案整改，不将失败门禁标为通过。
+- **W09 首轮门禁（历史记录）**：W09 定向 official-account 测试 Mac 190/190、Windows 190/190，CODEX 面板组件 6/6；`validate:fast` 11/11，copy registry / locale / UI hardcode / dashboard build / dist assets 全过；当时全量基线沿用 W07 同环境 72 项既有失败对照（后修订补登为 73 项）。
+- **W09 集成阶段门禁（最新）**：基线整改 `8956d969` 经独立审查引入 `feat/tt-oai-v3`（`d1555d38`），serve.js 独立加固 `0009b86f`；完整 `npm test` **5805 tests / 5780 pass / 0 fail / 25 skipped**；`validate:fast` **11/11**；Dashboard 构建通过、全量组件测试 **178 files / 1589 pass**（CODEX 面板 6/6）、dist 校验通过；official-account **190/190**；安全/兼容定向 **113/113**。详见 `W09-基线整改集成与serve独立审查报告.md`。
