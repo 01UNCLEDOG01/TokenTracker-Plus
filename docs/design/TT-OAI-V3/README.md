@@ -1,6 +1,6 @@
 # TT-OAI-V3｜OpenAI 官方账户与 Codex 本地账本统一融合
 
-> 状态：W00–W07 已完成；W07 采纳独立审查修正为 fusion v4（非官方用量需不重叠证明方可进入下界）。精确融合继续按守卫 HOLD；全量测试同环境基线对照确认 72 项既有失败与 V3 无关，发布前仍需基线维护清零。
+> 状态：W00–W08 已完成；W08 采纳独立审查升级为 fusion v5（所有非官方组件含 OTHER_TOOLS 均须有可追溯的结构化 non-overlap proof 才能进入下界）。精确融合继续按守卫 HOLD；72 项既有失败发布前仍需按 W08 方案整改清零。
 > 正式基线：`v1.61.0`｜冻结提交：`673555c50de35cf8c533910b1410292f6e72cec3`｜仓库：`01UNCLEDOG01/TokenTracker-Plus`
 > 分支：`feat/tt-oai-v3`
 
@@ -23,6 +23,8 @@
 | W04 | [W04-CODEX卡片统一交互.md](./W04-CODEX卡片统一交互.md) | Dashboard `UsageOverview.jsx`、`CodexOfficialAccountPanel.jsx`、`DashboardPage.jsx`、`DashboardView.jsx`、i18n 与 vitest |
 | W05 | [W05-Windows兼容性验证.md](./W05-Windows兼容性验证.md) | Windows 实机/数据验证记录 |
 | W06 | [W06-双端统一验收与CLEAN-GOV.md](./W06-双端统一验收与CLEAN-GOV.md) | 定向回归 + 最终全量门禁一次 + 清理回执 |
+| W07 | [W07-独立审查与修正报告.md](./W07-独立审查与修正报告.md)、[W07-全量测试基线逐项对照表.md](./W07-全量测试基线逐项对照表.md) | fusion v4、反例测试、72 项基线对照 |
+| W08 | [W08-可信证明链与覆盖边界审查报告.md](./W08-可信证明链与覆盖边界审查报告.md) | `non-overlap-proof.js`、`provenance-backfill.js`、fusion v5、proof 链与回填测试 |
 
 ## 3. 全程纪律
 
@@ -36,10 +38,11 @@
 
 ## 4. 关键结论速览
 
-- **W07 修正（v4，最新口径）**：`OTHER_ACCOUNT` / `THIRD_PARTY` 不再默认视为已证明非官方；仅显式 `independent_third_party_billing` 或（官方为 Team 且）`distinct_team_workspace` 证明可进下界，其余进入风险带；身份 soft block 下 exact 仍恒为 `null`。真实双端 v4 下界/上界：Mac 20,113,085,430 / 23,240,629,691（A）或 23,237,818,789（C）；Windows 115,188,120,453 / 139,112,090,569。详见 `W07-独立审查与修正报告.md`。
+- **W08 修正（v5，最新口径）**：`PROVEN_NON_OFFICIAL_COMPONENTS` 清空；`local_codex_third_party`、`local_codex_other_account`、`local_other_tools` 均须持有独立 proof store 中可追溯到真实 provenance/store 记录的结构化 proof，经 resolver 校验官方账户/工作空间/plan/有效期/证据来源后才可进入下界；queue 行自声明 proof、hostname-only、alias-only 证明一律拒收，缺失/冲突/过期/不适用进入风险带。真实 Mac v5：lower 4,751,845,315 / upper 23,240,629,691（A），风险带 18,488,784,376；Windows 按 W05 组件换算 v5：lower 9,577,219,960 / upper 139,112,090,569，风险带 129,534,870,609。详见 `W08-可信证明链与覆盖边界审查报告.md`。
+- **W07 修正（v4，前序口径）**：`OTHER_ACCOUNT` / `THIRD_PARTY` 不再默认视为已证明非官方；仅显式 `independent_third_party_billing` 或（官方为 Team 且）`distinct_team_workspace` 证明可进下界。详见 `W07-独立审查与修正报告.md`。
 
 - **Mac 真实样本（W01–W03）**：官方 alias `9d86de5adc41`（Team）、lifetime 4,751,845,315、窗口 12-04～12-17 缺 4 天、身份 `unverified`、时区 `unknown`；本地 100 个 rollout 中 A（官方 alias）1,232,302,309、B 1,891,969,490。V3 融合：无 provenance `bounded` lower 21,432,073,137 / upper 23,240,629,691；隔离重放 provenance 后 lower 21,854,748,490 / upper 23,237,818,789；`exact_total_tokens` 恒为 `null`。
 - **Windows 复杂样本（W05）**：官方 alias `b44e81ce3333`（Plus）、lifetime 9,577,219,960、窗口 11-05～12-17 缺 11 天；353 个 rollout 全部 `custom`，多账户（另一账号 `9d86de5adc41` 的 716,090,129 归 `other_account`）、回环代理 16,247,528,522、第三方主机 3,418,315,474、缺失身份 3,248,639,954 全部分类保留；融合 `bounded` 区间 127,929,525,100～139,112,090,569（无 provenance）/ 131,061,465,972～139,112,090,569（隔离重放后）。
 - **统一交互（W04）**：原首页独立「OpenAI 官方账户活动」模块默认隐藏，并入 CODEX 卡片展开区；五段明细（官方/本地/第三方与其他/融合结果/数据质量）与状态徽标完成，定向组件测试 6/6。
 - **守卫与口径（W06）**：官方账本只进入独立融合区间，未加入首页总量、模型、设备、日期筛选、排行榜、成就或费用统计；所有统计面 basis 由 `official-account-fusion-contract/v1` 统一声明。双端生产账本只读，未回补历史；CLEAN-GOV 临时资产已入废纸篓/回收站。
-- **门禁**：V3 定向测试（Mac 166/166、Windows 76/76）、dashboard 校验/构建全过；全量 `npm test` 5780 项中 73 项既有基线测试失败（与本专项 diff 无交集），发布前需基线维护清零。
+- **门禁**：W08 定向 official-account 测试 Mac 180/180、Windows 180/180，CODEX 面板组件 6/6；`validate:fast` 11/11，copy registry / locale / UI hardcode / dashboard build / dist assets 全过；全量基线沿用 W07 同环境 72 项既有失败对照，发布前按 W08 第 5 节方案整改，不将失败门禁标为通过。
