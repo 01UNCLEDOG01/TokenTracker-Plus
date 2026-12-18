@@ -176,6 +176,47 @@ describeAggregatePrecision(buckets, options)
 3. `unknown` 只表示**精度来源未知**，不表示 Token 数缺失；
 4. 估算/覆盖缺失一律不得描述为严格下界。
 
+## 9.2.1 收口修正（P06-B 收紧）：三轴分列，禁止"有记录即完整"
+
+总控最终收口裁定：**账本存在某日数据只证明该日有记录，不能证明时间窗口内无漏采**；`dimensions_verified:false` 时不得对所有 Token 维度作出完整覆盖声明。故 9.2 中"`requestedFrom >= observedFrom` 才算完整"与"`is_complete` 可因 range 完整而为 true"两处收紧如下（向后兼容：字段只增不减，旧读者忽略新增字段）。
+
+```
+describeRangeCoverage(range)  // complete 三值，永不返回 true
+  bounded=false                    -> boundary_covered=null, complete=null
+  bounded 且无任何观测              -> boundary_covered=false, complete=false
+  requestedFrom < observedFrom     -> boundary_covered=false, complete=false
+  requestedFrom >= observedFrom    -> boundary_covered=true,  complete=null
+                                      （起点在观测跨度内 ≠ 窗口无漏采）
+
+describeAggregatePrecision(buckets, options)
+  options = { incompleteRows, range,
+              collectionComplete: true|false|null,   // 采集器对整窗无漏采的显式担保
+              dimensionsVerified: boolean }          // 逐维度存在性的显式担保
+  coverage = {
+    // 轴一 精度
+    precision_complete, precision_claim: verified|partial|unavailable,
+    incomplete_tokens, incomplete_rows,
+    // 轴二 采集覆盖
+    time_range_complete: true|false|null, time_range_boundary_covered: true|false|null,
+    observed_from, observed_to,
+    collection_complete: true|false|null,
+    collection_claim: complete|partial|unverified,
+    // 轴三 组件维度
+    dimensions_verified: boolean, dimensions_claim: verified|unverified }
+
+  is_complete = precision_complete && incompleteRows===0
+                && collectionComplete===true && dimensionsVerified===true
+  coverage_claim = measured===0 ? unavailable : is_complete ? complete : partial
+  is_strict_lower_bound = false
+```
+
+要点：
+
+1. 默认参数下 `collectionComplete=null`、`dimensionsVerified=false`，因此**任何真实调用链都不会产出 `is_complete:true` / `coverage_claim:"complete"`**；`complete` 仅为显式担保预留（前向兼容），不是当前能力声明。
+2. 无法验证的轴一律返回 `null` / `false`，不虚构 `true`；`reported_incomplete` 即使三轴全部被担保也不完整（`incomplete_tokens>0` 使 `precision_complete=false`）。
+3. 前端只在可展开区新增三轴短句（`usage.precision.axis.*`），精度轴为 `verified` 时不再重复——一行提示已承载该结论；`collection_complete` 缺省读作"采集覆盖：未校核"，旧负载（无 `coverage`）同样降级为"未校核"。
+4. 未经担保的"精度可信 / 采集覆盖完整 / 组件维度完整"三者互不代偿，UI 也不得合并成单一结论。
+
 ## 9.3 成本精度：独立轴，禁止从 Token 精度继承
 
 ```

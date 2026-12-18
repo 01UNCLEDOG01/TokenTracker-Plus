@@ -254,11 +254,25 @@ function deriveAggregatePrecision(buckets) {
  * Coverage view of an aggregation: the label plus the flags the UI needs to
  * avoid claiming false precision.
  *
- * `options` carries signals the bucket totals cannot express on their own:
- *   - `incompleteRows`: rows the collector already flagged as incomplete
- *     (`usage_is_incomplete`).
- *   - `range`: { requestedFrom, requestedTo, observedFrom, observedTo } so the
- *     report can say whether the requested window is actually covered.
+ * Three axes are reported separately and never collapsed into one flag:
+ *   1. precision  — is every counted token backed by verified provenance?
+ *   2. collection — was the requested window actually collected without gaps?
+ *   3. dimensions — are input/output/cache/reasoning each verified present?
+ *
+ * Only (1) is knowable today. (2) cannot be derived from the ledger's date
+ * span: a record on a date proves a record exists on that date, not that the
+ * window was collected without gaps. (3) cannot be derived at all, because
+ * queue rows zero-fill every token column, so "absent" and "zero" look alike.
+ * Both therefore default to `null` / `false` and only become affirmative when
+ * a caller explicitly attests them.
+ *
+ * `options`:
+ *   - `incompleteRows`: rows the collector already flagged (`usage_is_incomplete`).
+ *   - `range`: { requestedFrom, requestedTo, observedFrom, observedTo }.
+ *   - `collectionComplete`: true | false | null — collector attestation that the
+ *     window has no collection gaps. Absent or null means unverifiable.
+ *   - `dimensionsVerified`: boolean attestation that every token dimension was
+ *     verified present for the counted rows. Defaults to false.
  */
 function describeAggregatePrecision(buckets, options = {}) {
   const source = buckets && typeof buckets === "object" ? buckets : {};
@@ -273,24 +287,38 @@ function describeAggregatePrecision(buckets, options = {}) {
   const incompleteRows = Number(opts.incompleteRows) || 0;
   const range = describeRangeCoverage(opts.range);
   // Every measured token must carry verified provenance, no client-reported
-  // gap, and no collector-reported gap for the total to read as complete.
+  // gap, and no collector-reported gap for the *precision* axis to read clean.
   const precisionComplete = measured > 0 && unknown === 0 && estimated === 0 && incomplete === 0;
-  const isComplete = precisionComplete && incompleteRows === 0 && range.complete !== false;
+  const dimensionsVerified = opts.dimensionsVerified === true;
+  const collectionComplete =
+    opts.collectionComplete === true ? true : opts.collectionComplete === false ? false : null;
+  // A complete coverage claim needs all three axes attested. Two of them are
+  // unverifiable from this code path, so the claim stays partial until a caller
+  // supplies real evidence.
+  const isComplete =
+    precisionComplete && incompleteRows === 0 && collectionComplete === true && dimensionsVerified;
 
   const coverage = {
-    // Is every counted token backed by verified precision?
+    // Axis 1 — provenance of the counted tokens.
     precision_complete: precisionComplete,
+    precision_claim: measured === 0 ? "unavailable" : precisionComplete ? "verified" : "partial",
     // Client-reported rows that admitted a known gap.
     incomplete_tokens: incomplete,
     incomplete_rows: incompleteRows,
-    // Coverage over the requested time window.
+    // Axis 2 — collection over the requested window. `null` = unverifiable;
+    // `false` = provably not covered (window starts before the ledger does).
     time_range_complete: range.complete,
+    time_range_boundary_covered: range.boundary_covered,
     observed_from: range.observed_from,
     observed_to: range.observed_to,
-    // A per-dimension presence claim is NOT made: queue rows zero-fill every
-    // token column, so "absent output" is indistinguishable from "zero output".
-    // Only the collector's own `usage_is_incomplete` flag is honoured above.
-    dimensions_verified: false,
+    collection_complete: collectionComplete,
+    collection_claim:
+      collectionComplete === true ? "complete" : collectionComplete === false ? "partial" : "unverified",
+    // Axis 3 — per-dimension presence. Never claimed without evidence: queue
+    // rows zero-fill every token column, so "absent output" is indistinguishable
+    // from "zero output" and only `usage_is_incomplete` is a hard signal.
+    dimensions_verified: dimensionsVerified,
+    dimensions_claim: dimensionsVerified ? "verified" : "unverified",
   };
 
   return {
@@ -306,7 +334,8 @@ function describeAggregatePrecision(buckets, options = {}) {
     contains_incomplete: incomplete > 0,
     is_complete: isComplete,
     is_partial: measured > 0 && !isComplete,
-    // Partial coverage is neither a strict lower bound nor a complete total.
+    // Partial coverage is neither a strict lower bound nor a complete total;
+    // "complete" is only reachable with explicit attestation of all three axes.
     coverage_claim: measured === 0 ? "unavailable" : isComplete ? "complete" : "partial",
     is_strict_lower_bound: false,
     coverage,
@@ -319,9 +348,19 @@ function normalizeDayKey(value) {
 }
 
 /**
- * Range coverage. A window is only "complete" when both ends were requested and
- * the ledger's own observed span covers them; an unbounded request can never be
- * verified because nothing states where the history starts.
+ * Range coverage over the requested window.
+ *
+ * `complete` is deliberately three-valued and can never be `true`:
+ *   - `false` — provably not covered: the window is bounded but starts before
+ *     anything was ever observed, so the early days are undecidable.
+ *   - `null`  — unverifiable: either the request is unbounded (nothing states
+ *     where history starts) or the window's start does fall inside the observed
+ *     span. Ledger rows on the window's first and last day only prove that a
+ *     record exists on those days; they do not prove the window was collected
+ *     without gaps, so "gap-free" is not a claim this function may make.
+ *
+ * `boundary_covered` reports the one narrow fact that *is* knowable: whether the
+ * requested start lies inside the observed span.
  */
 function describeRangeCoverage(range) {
   const source = range && typeof range === "object" ? range : {};
@@ -330,18 +369,25 @@ function describeRangeCoverage(range) {
   const observedFrom = normalizeDayKey(source.observedFrom);
   const observedTo = normalizeDayKey(source.observedTo);
   const bounded = Boolean(requestedFrom && requestedTo);
+  let boundaryCovered = null;
   let complete = null;
   if (bounded) {
     if (!observedFrom) {
       // Nothing observed at all: there is no ledger span to verify the window
       // against.
+      boundaryCovered = false;
+      complete = false;
+    } else if (requestedFrom < observedFrom) {
+      // Asking for a window that begins before the ledger does means the earlier
+      // days are unverifiable (missing history or genuinely zero usage —
+      // undecidable), so coverage is provably incomplete.
+      boundaryCovered = false;
       complete = false;
     } else {
-      // Only the *start* is checked. Asking for a window that begins before the
-      // ledger does means the earlier days are unverifiable (missing history or
-      // genuinely zero usage — undecidable), while a window that ends after the
-      // last recorded day is just "no usage yet" and stays complete.
-      complete = requestedFrom >= observedFrom;
+      // The start is inside the observed span, but presence of records is not
+      // evidence of gap-free collection.
+      boundaryCovered = true;
+      complete = null;
     }
   }
   return {
@@ -349,6 +395,8 @@ function describeRangeCoverage(range) {
     requested_to: requestedTo,
     observed_from: observedFrom,
     observed_to: observedTo,
+    bounded,
+    boundary_covered: boundaryCovered,
     complete,
   };
 }

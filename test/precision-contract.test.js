@@ -89,7 +89,13 @@ test("input-only rows still describe themselves; absent output is not invented",
   const view = describeAggregatePrecision(buckets);
   assert.equal(view.precision, PRECISION.REPORTED);
   assert.equal(view.reported_tokens, 1000);
-  assert.equal(view.is_complete, true);
+  // P06-B2: the *precision* of what was counted is verified…
+  assert.equal(view.coverage.precision_complete, true);
+  assert.equal(view.coverage.precision_claim, "verified");
+  // …but collection coverage and per-dimension presence are not, and an absent
+  // output column is not evidence of a complete row.
+  assert.equal(view.is_complete, false);
+  assert.equal(view.coverage.dimensions_verified, false);
 });
 
 test("an estimated total is never a strict lower bound", () => {
@@ -272,12 +278,19 @@ test("P06-B: collector-flagged gap rows disqualify completeness on their own", (
   const buckets = emptyPrecisionBuckets();
   addPrecisionTokens(buckets, "reported", 1000);
   const clean = describeAggregatePrecision(buckets);
-  assert.equal(clean.is_complete, true);
+  // P06-B2: no path may hand out a complete claim, clean or flagged.
+  assert.equal(clean.is_complete, false);
+  assert.equal(clean.coverage.precision_claim, "verified");
   const flagged = describeAggregatePrecision(buckets, { incompleteRows: 1 });
   assert.equal(flagged.is_complete, false);
   assert.equal(flagged.coverage.incomplete_rows, 1);
   // Dimensions are never claimed verified: queue rows zero-fill every column.
   assert.equal(flagged.coverage.dimensions_verified, false);
+  assert.equal(flagged.coverage.dimensions_claim, "unverified");
+  // The precision of the counted tokens is clean, but a collector-flagged gap
+  // still disqualifies the aggregate from any complete claim.
+  assert.equal(flagged.coverage.precision_complete, true);
+  assert.equal(flagged.coverage_claim, "partial");
 });
 
 test("P06-B: a window that starts before the ledger is not complete coverage", () => {
@@ -287,7 +300,10 @@ test("P06-B: a window that starts before the ledger is not complete coverage", (
     observedFrom: "2026-03-01",
     observedTo: "2026-04-29",
   });
-  assert.equal(inner.complete, true);
+  // P06-B2: the window start is inside the observed span, but that only proves
+  // records exist — gap-free collection stays unverified.
+  assert.equal(inner.boundary_covered, true);
+  assert.equal(inner.complete, null);
   const tooEarly = describeRangeCoverage({
     requestedFrom: "2026-01-01",
     requestedTo: "2026-04-30",
@@ -298,6 +314,108 @@ test("P06-B: a window that starts before the ledger is not complete coverage", (
   // Unbounded requests cannot be verified, but they are not an assertion of
   // incompleteness either.
   assert.equal(describeRangeCoverage({}).complete, null);
+});
+
+// ---------------------------------------------------------------------------
+// P06-B2 (收口) — a record on a date proves a record exists, not that the
+// window was collected without gaps; dimensions stay unverified by default.
+// ---------------------------------------------------------------------------
+
+test("P06-B2: rows exist on both window edges, still no complete coverage claim", () => {
+  const buckets = emptyPrecisionBuckets();
+  addPrecisionTokens(buckets, "exact", 1200);
+  const view = describeAggregatePrecision(buckets, {
+    range: {
+      requestedFrom: "2026-05-01",
+      requestedTo: "2026-05-31",
+      observedFrom: "2026-05-01",
+      observedTo: "2026-05-31",
+    },
+  });
+  // Precision of the counted tokens is verified…
+  assert.equal(view.coverage.precision_complete, true);
+  assert.equal(view.coverage.precision_claim, "verified");
+  // …but collection coverage over the window cannot be verified from presence,
+  // so it must not read as true.
+  assert.equal(view.coverage.time_range_complete, null);
+  assert.equal(view.coverage.time_range_boundary_covered, true);
+  // Dimensions were never verified, so no complete coverage claim is allowed.
+  assert.equal(view.coverage.dimensions_verified, false);
+  assert.equal(view.coverage.dimensions_claim, "unverified");
+  assert.equal(view.coverage_claim, "partial");
+  assert.equal(view.is_complete, false);
+  assert.equal(view.is_partial, true);
+});
+
+test("P06-B2: describeRangeCoverage never claims a gap-free window from presence", () => {
+  const inner = describeRangeCoverage({
+    requestedFrom: "2026-04-01",
+    requestedTo: "2026-04-30",
+    observedFrom: "2026-03-01",
+    observedTo: "2026-04-29",
+  });
+  assert.equal(inner.boundary_covered, true);
+  assert.equal(inner.complete, null);
+  // Provably not covered: the window starts before anything was observed.
+  const tooEarly = describeRangeCoverage({
+    requestedFrom: "2026-01-01",
+    requestedTo: "2026-04-30",
+    observedFrom: "2026-03-01",
+    observedTo: "2026-04-29",
+  });
+  assert.equal(tooEarly.complete, false);
+  // Unbounded: unverifiable, not an assertion of incompleteness.
+  assert.equal(describeRangeCoverage({}).complete, null);
+  assert.equal(describeRangeCoverage({}).boundary_covered, null);
+  // Nothing observed at all in a bounded window is not verifiable either.
+  assert.equal(
+    describeRangeCoverage({ requestedFrom: "2026-04-01", requestedTo: "2026-04-30" }).complete,
+    false,
+  );
+});
+
+test("P06-B2: three axes are reported separately, never collapsed into one flag", () => {
+  const buckets = emptyPrecisionBuckets();
+  addPrecisionTokens(buckets, "exact", 500);
+  const view = describeAggregatePrecision(buckets);
+  assert.equal(typeof view.coverage.precision_complete, "boolean");
+  // Collection completeness is unknown by default: no caller can attest it.
+  assert.equal(view.coverage.collection_complete, null);
+  assert.equal(view.coverage.collection_claim, "unverified");
+  assert.equal(view.coverage.dimensions_claim, "unverified");
+  // Only explicit attestation may produce a complete claim (forward compatible).
+  const attested = describeAggregatePrecision(buckets, {
+    collectionComplete: true,
+    dimensionsVerified: true,
+  });
+  assert.equal(attested.coverage.collection_complete, true);
+  assert.equal(attested.coverage.dimensions_verified, true);
+  assert.equal(attested.is_complete, true);
+  assert.equal(attested.coverage_claim, "complete");
+});
+
+test("P06-B2: an admitted gap survives even when every axis is attested", () => {
+  const buckets = emptyPrecisionBuckets();
+  addPrecisionTokens(buckets, "reported_incomplete", 400);
+  const view = describeAggregatePrecision(buckets, {
+    collectionComplete: true,
+    dimensionsVerified: true,
+  });
+  assert.equal(view.coverage.incomplete_tokens, 400);
+  assert.equal(view.is_complete, false);
+  assert.equal(view.coverage_claim, "partial");
+});
+
+test("P06-B2: an unverifiable coverage axis reports null, never a boolean", () => {
+  const buckets = emptyPrecisionBuckets();
+  const view = describeAggregatePrecision(buckets, {
+    range: { requestedFrom: "2026-05-01", requestedTo: "2026-05-31" },
+  });
+  assert.equal(view.measured_tokens, 0);
+  assert.equal(view.coverage_claim, "unavailable");
+  assert.equal(view.is_complete, false);
+  assert.equal(view.coverage.time_range_complete, false);
+  assert.equal(view.coverage.precision_claim, "unavailable");
 });
 
 // ---------------------------------------------------------------------------

@@ -224,7 +224,12 @@ test("P06-B: totals state whether the requested window is covered", async () => 
     handler,
     "/functions/tokentracker-usage-precision?from=2026-04-20&to=2026-04-21&tz=UTC",
   )).json();
-  assert.equal(inside.totals.coverage.time_range_complete, true);
+  // P06-B2: rows on the window's edges prove records exist, not that the window
+  // was collected without gaps — so the axis reports unverifiable, not true.
+  assert.equal(inside.totals.coverage.time_range_complete, null);
+  assert.equal(inside.totals.coverage.time_range_boundary_covered, true);
+  assert.equal(inside.totals.coverage.dimensions_verified, false);
+  assert.equal(inside.totals.is_complete, false);
   assert.equal(inside.totals.coverage.observed_from, "2026-04-20");
 
   const tooEarly = (await call(

@@ -764,6 +764,13 @@ usage.precision.level.mixed,ui,DashboardPage,UsageOverview,precision_level_mixed
 usage.precision.level.unknown,ui,DashboardPage,UsageOverview,precision_level_unknown,"unknown",Precision level word: provenance unknown,active
 usage.precision.level.unavailable,ui,DashboardPage,UsageOverview,precision_level_unavailable,"unavailable",Precision level word: no usable measurement,active
 usage.precision.level.reported_incomplete,ui,DashboardPage,UsageOverview,precision_level_reported_incomplete,"reported, incomplete",Precision level word: client-reported with a known gap,active
+usage.precision.axis.precision_partial,ui,DashboardPage,UsageOverview,precision_axis_precision_partial,"Precision: partly unverified",Coverage axis line: some counted tokens lack provenance,active
+usage.precision.axis.precision_unavailable,ui,DashboardPage,UsageOverview,precision_axis_precision_unavailable,"Precision: not verified",Coverage axis line: no verified tokens were counted,active
+usage.precision.axis.collection_unverified,ui,DashboardPage,UsageOverview,precision_axis_collection_unverified,"Collection coverage: not verified",Coverage axis line: the window's gaps cannot be verified from ledger presence,active
+usage.precision.axis.collection_partial,ui,DashboardPage,UsageOverview,precision_axis_collection_partial,"Collection coverage: incomplete",Coverage axis line: the window starts before anything was ever observed,active
+usage.precision.axis.collection_complete,ui,DashboardPage,UsageOverview,precision_axis_collection_complete,"Collection coverage: verified",Coverage axis line: a collector attested a gap-free window,active
+usage.precision.axis.dimensions_unverified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_unverified,"Input/output dimensions: not verified",Coverage axis line: per-dimension presence was not verified (queue rows zero-fill),active
+usage.precision.axis.dimensions_verified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_verified,"Input/output dimensions: verified",Coverage axis line: every token dimension was verified present,active
 sessions.badge.estimated_partial,ui,SessionsPage,SessionsPage,badge_estimated_partial,"Mixed precision tokens",Session row mixes estimated and measured turns,active
 usage.overview.antigravity_notice_body,ui,DashboardPage,UsageOverview,antigravity_notice_body,Exact token usage and prompt-cache hits are parsed from Antigravity session metadata when available. Fallback transcripts without metadata are estimated from text length (~4 chars/token).,,active
 usage.overview.devin_notice_title,ui,DashboardPage,UsageOverview,devin_notice_title,Cost not estimated,,active

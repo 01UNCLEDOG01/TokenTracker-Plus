@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   componentPrecisionLines,
+  coveragePrecisionLines,
   describePrecisionNotice,
   isEstimatedPrecision,
   isPrecisionConsistentWithTotal,
@@ -153,5 +154,77 @@ describe("sessionPrecisionBadgeKey", () => {
       "sessions.badge.estimated",
     );
     expect(isEstimatedPrecision("mixed")).toBe(true);
+  });
+});
+describe("coveragePrecisionLines (P06-B2)", () => {
+  const payload = (coverage) => ({
+    precision: "exact",
+    exact_tokens: 100,
+    measured_tokens: 100,
+    coverage,
+  });
+
+  it("states collection and dimension axes separately, never as complete by default", () => {
+    const lines = coveragePrecisionLines(
+      payload({
+        precision_complete: true,
+        precision_claim: "verified",
+        collection_complete: null,
+        dimensions_verified: false,
+      }),
+    );
+    // A verified precision axis is already on the one-line notice: no repeat.
+    expect(lines).toEqual([
+      {
+        axis: "collection",
+        status: "unverified",
+        labelKey: "usage.precision.axis.collection_unverified",
+      },
+      {
+        axis: "dimensions",
+        status: "unverified",
+        labelKey: "usage.precision.axis.dimensions_unverified",
+      },
+    ]);
+  });
+
+  it("reads an old payload without coverage as unverified, not as verified", () => {
+    const lines = coveragePrecisionLines({ precision: "exact", measured_tokens: 100 });
+    expect(lines.map((line) => line.status)).toEqual(["unverified", "unverified"]);
+  });
+
+  it("only shows a complete claim when the axes were explicitly attested", () => {
+    const lines = coveragePrecisionLines(
+      payload({ precision_claim: "verified", collection_complete: true, dimensions_verified: true }),
+    );
+    expect(lines.map((line) => line.labelKey)).toEqual([
+      "usage.precision.axis.collection_complete",
+      "usage.precision.axis.dimensions_verified",
+    ]);
+  });
+
+  it("states a limited precision axis and provably incomplete collection", () => {
+    const lines = coveragePrecisionLines(
+      payload({
+        precision_claim: "partial",
+        collection_complete: false,
+        dimensions_verified: false,
+      }),
+    );
+    expect(lines[0]).toEqual({
+      axis: "precision",
+      status: "partial",
+      labelKey: "usage.precision.axis.precision_partial",
+    });
+    expect(lines[1].labelKey).toBe("usage.precision.axis.collection_partial");
+  });
+
+  it("says unavailable when nothing verified was counted, and never throws", () => {
+    const lines = coveragePrecisionLines(
+      payload({ precision_claim: "unavailable", collection_complete: null, dimensions_verified: false }),
+    );
+    expect(lines[0].labelKey).toBe("usage.precision.axis.precision_unavailable");
+    expect(coveragePrecisionLines(null)).toEqual([]);
+    expect(coveragePrecisionLines("nope")).toEqual([]);
   });
 });

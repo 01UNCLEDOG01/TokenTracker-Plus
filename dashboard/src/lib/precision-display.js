@@ -200,6 +200,70 @@ export function componentPrecisionLines(components, { rowPrecision = null } = {}
   return lines;
 }
 
+export const PRECISION_AXES = Object.freeze({
+  PRECISION: "precision",
+  COLLECTION: "collection",
+  DIMENSIONS: "dimensions",
+});
+
+/**
+ * P06-B2 — the three coverage axes, stated separately (expanded panel only).
+ *
+ * "These tokens are measured exactly", "the whole window was collected" and
+ * "every input/output/cache dimension is present" are three different facts and
+ * must never collapse into one flag:
+ *   - precision  — from `coverage.precision_claim`; `verified` is already stated
+ *     by the one-line notice, so only the limited states get a line here.
+ *   - collection — `coverage.collection_complete`. `null` / absent (the only
+ *     values this server produces unless a collector attests otherwise) reads as
+ *     `unverified`, never as complete.
+ *   - dimensions — `coverage.dimensions_verified`. Default false; an older
+ *     payload without `coverage` reports `unverified` rather than assuming the
+ *     best case.
+ *
+ * Each line carries a fully-resolved copy key: no interpolation, so the panel
+ * stays one short sentence per axis and needs no badge.
+ */
+export function coveragePrecisionLines(precision) {
+  if (!precision || typeof precision !== "object") return [];
+  const coverage =
+    precision.coverage && typeof precision.coverage === "object" ? precision.coverage : {};
+  const lines = [];
+  const precisionClaim =
+    typeof coverage.precision_claim === "string" ? coverage.precision_claim : "unverified";
+  if (precisionClaim === "partial") {
+    lines.push({
+      axis: PRECISION_AXES.PRECISION,
+      status: "partial",
+      labelKey: "usage.precision.axis.precision_partial",
+    });
+  } else if (precisionClaim === "unavailable") {
+    lines.push({
+      axis: PRECISION_AXES.PRECISION,
+      status: "unavailable",
+      labelKey: "usage.precision.axis.precision_unavailable",
+    });
+  }
+  const collection =
+    coverage.collection_complete === true
+      ? "complete"
+      : coverage.collection_complete === false
+        ? "partial"
+        : "unverified";
+  lines.push({
+    axis: PRECISION_AXES.COLLECTION,
+    status: collection,
+    labelKey: `usage.precision.axis.collection_${collection}`,
+  });
+  const dimensions = coverage.dimensions_verified === true ? "verified" : "unverified";
+  lines.push({
+    axis: PRECISION_AXES.DIMENSIONS,
+    status: dimensions,
+    labelKey: `usage.precision.axis.dimensions_${dimensions}`,
+  });
+  return lines;
+}
+
 /** Session-row badge: only estimated/mixed earn a badge; unknown stays quiet. */
 export function sessionPrecisionBadgeKey(session, { creditEstimate = false } = {}) {
   if (creditEstimate) return "sessions.badge.estimated";

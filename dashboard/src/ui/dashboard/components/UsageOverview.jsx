@@ -28,7 +28,11 @@ import { useTheme } from "../../../hooks/useTheme.js";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { copy, getCopyLocale } from "../../../lib/copy";
-import { describePrecisionNotice, componentPrecisionLines } from "../../../lib/precision-display";
+import {
+  describePrecisionNotice,
+  componentPrecisionLines,
+  coveragePrecisionLines,
+} from "../../../lib/precision-display";
 import { QoderCnOfficialSpend, QoderIntlCreditsNote, VyceAiSpend, WorkbuddyCreditSpend } from "./LedgerNotices.jsx";
 import { CURRENCY_USD, getCurrencySymbol } from "../../../lib/currency";
 import { formatProviderDisplayName } from "../../../lib/provider-display";
@@ -418,6 +422,12 @@ export function UsageOverview({
       }),
     [summaryPrecision],
   );
+  // P06-B2: precision, collection coverage and per-dimension coverage are three
+  // different facts; the expanded panel states them one short line each.
+  const precisionCoverageLines = useMemo(
+    () => coveragePrecisionLines(summaryPrecision),
+    [summaryPrecision],
+  );
   const isDark = resolvedTheme === "dark";
   const gradientFrom = isDark ? "rgba(10,10,10,0.98)" : "rgba(255,255,255,0.96)";
   const gradientTo = isDark ? "rgba(10,10,10,0)" : "rgba(255,255,255,0)";
@@ -692,13 +702,20 @@ export function UsageOverview({
                 {copy(precisionNotice.labelKey)}
               </span>
             </summary>
-            {precisionBreakdown || Boolean(precisionComponentLines.length) ? (
+            {precisionBreakdown ||
+            Boolean(precisionComponentLines.length) ||
+            Boolean(precisionCoverageLines.length) ? (
               <div className="mt-1 flex flex-col items-center gap-0.5 text-oai-gray-400 dark:text-oai-gray-500">
                 {precisionBreakdown ? (
                   <span className="tabular-nums" data-precision-breakdown>
                     {precisionBreakdown}
                   </span>
                 ) : null}
+                {precisionCoverageLines.map((line) => (
+                  <span key={line.axis} data-precision-axis={line.axis} data-precision-axis-status={line.status}>
+                    {copy(line.labelKey)}
+                  </span>
+                ))}
                 {precisionComponentLines.map((line) => (
                   <span key={line.component} className="tabular-nums" data-precision-component={line.component}>
                     {copy("usage.precision.component", {
