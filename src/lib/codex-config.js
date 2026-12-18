@@ -411,6 +411,8 @@ function readTomlArrayLiteral(lines, startIndex, rhs) {
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
       if (!inString) {
+        // A comment runs to the end of the line; its quotes and brackets are not array syntax.
+        if (ch === "#") return -1;
         if (ch === '"' || ch === "'") {
           inString = true;
           quote = ch;
@@ -479,6 +481,8 @@ function findTomlArrayBlockEnd(lines, startIndex, rhs) {
     for (let i = 0; i < chunk.length; i++) {
       const ch = chunk[i];
       if (!inString) {
+        // A comment runs to the end of the line; its quotes and brackets are not array syntax.
+        if (ch === "#") return false;
         if (ch === '"' || ch === "'") {
           inString = true;
           quote = ch;
