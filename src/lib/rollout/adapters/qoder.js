@@ -879,14 +879,15 @@ function createQoderAdapter({
       projectState.updatedAt = updatedAt;
       cursors.projectHourly = projectState;
     }
-    return {
-      messagesProcessed,
-      eventsAggregated,
-      bucketsQueued,
-      projectBucketsQueued,
-      unreadableFiles: new Set(unreadableFiles.map((entry) => entry.path)).size,
-      unreadableCode: unreadableFiles[0]?.code || null,
-    };
+    const summary = { messagesProcessed, eventsAggregated, bucketsQueued, projectBucketsQueued };
+    // Preserve the historic return shape for complete scans (frozen parity and
+    // existing callers compare exact keys); expose diagnostics only when the
+    // snapshot is actually partial.
+    if (snapshotIncomplete) {
+      summary.unreadableFiles = new Set(unreadableFiles.map((entry) => entry.path)).size;
+      summary.unreadableCode = unreadableFiles[0]?.code || null;
+    }
+    return summary;
   }
 
   return { parseQoderDbIncremental, parseQoderNewIncremental };

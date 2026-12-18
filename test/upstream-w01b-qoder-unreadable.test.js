@@ -94,7 +94,9 @@ test("W01-B: unreadable file keeps recorded usage, recovery reconciles once, rea
   // Recovery: B readable again and gains a new record.
   writeJsonl(fileB, [record(ts, "b1", 200, 50), record(ts, "b2", 100, 0)]);
   const recovered = await parseQoderNewIncremental({ sessionFiles: [fileA, fileB], cursors, queuePath });
-  assert.equal(recovered.unreadableFiles, 0);
+  // Complete scans keep the historic return shape (no diagnostics keys).
+  assert.equal(recovered.unreadableFiles ?? 0, 0);
+  assert.equal(recovered.unreadableCode, undefined);
   assert.ok(recovered.eventsAggregated >= 1);
   assert.equal(queuedTotal(queuePath), 500, "recovery books B's new row exactly once");
   const afterRecovery = JSON.stringify(cursors.qoderNew.messages);
