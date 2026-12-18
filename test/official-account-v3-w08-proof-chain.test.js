@@ -29,6 +29,11 @@ const {
   resolveNonOverlapProofs,
   sha256EvidenceRef
 } = require('../src/lib/official-account/non-overlap-proof');
+const {
+  EvidenceObjectStore,
+  NON_OVERLAP_EVIDENCE_SCHEMA_VERSION,
+  EVIDENCE_SOURCE_SYSTEMS
+} = require('../src/lib/official-account/non-overlap-evidence');
 const { makeTempDir, rmTempDir } = require('./helpers/official-account-fixtures');
 
 const OFFICIAL_ALIAS = '9d86de5adc41';
@@ -138,6 +143,26 @@ function baseProofRecord({ t, proofId, proofType, appliesTo, billingSubject, evi
   };
 }
 
+function attachEvidence(evidenceStore, proof, overrides = {}) {
+  const sourceKind = proof.evidence.source_kind;
+  const content = {
+    schema_version: NON_OVERLAP_EVIDENCE_SCHEMA_VERSION,
+    evidence_kind: sourceKind,
+    source_system: EVIDENCE_SOURCE_SYSTEMS[sourceKind],
+    source_record_id: overrides.source_record_id || `rec-${proof.proof_id}`,
+    observed_at: proof.evidence.observed_at,
+    valid_until: overrides.valid_until || proof.valid_until,
+    collector: proof.evidence.collector,
+    billing_subject: { ...proof.billing_subject },
+    applies_to: { ...proof.applies_to },
+    provenance_record_ids: [...proof.evidence.provenance_record_ids]
+  };
+  const stored = evidenceStore.putEvidence(content);
+  assert.equal(stored.stored, true, JSON.stringify(stored.reasons));
+  proof.evidence.source_ref = stored.source_ref;
+  return proof;
+}
+
 function thirdPartyProofRecord(t, record, overrides = {}) {
   const base = baseProofRecord({
     t,
@@ -175,6 +200,7 @@ test('W08 e2e: provenance store -> proof resolver -> fusion-input -> fusion prov
     const provenanceStore = new SessionProvenanceStore({ dataDir: dir });
     const usageStore = new ProvenanceUsageStore({ dataDir: dir });
     const proofStore = new NonOverlapProofStore({ dataDir: dir });
+    const evidenceStore = new EvidenceObjectStore({ dataDir: dir });
     const record = thirdPartyRecord(t);
     provenanceStore.appendIfAbsent(record);
     usageStore.appendEvents([{
@@ -185,7 +211,8 @@ test('W08 e2e: provenance store -> proof resolver -> fusion-input -> fusion prov
       model: 'gpt-6',
       timestamp: t.evalNowIso
     }]);
-    const appended = proofStore.appendProof(thirdPartyProofRecord(t, record));
+    const proofRecord = attachEvidence(evidenceStore, thirdPartyProofRecord(t, record));
+    const appended = proofStore.appendProof(proofRecord);
     assert.equal(appended.stored, true, JSON.stringify(appended.reasons));
 
     const queuePath = path.join(dir, 'queue.jsonl');
@@ -202,6 +229,7 @@ test('W08 e2e: provenance store -> proof resolver -> fusion-input -> fusion prov
       provenanceStore,
       usageStore,
       proofStore,
+      evidenceStore,
       officialAccountAlias: OFFICIAL_ALIAS,
       official: officialContext(t),
       now: t.evalNow
@@ -245,6 +273,7 @@ test('W08 OTHER_TOOLS: unproven tools stay risk; proven source enters lower boun
   try {
     const t = timeBundle();
     const proofStore = new NonOverlapProofStore({ dataDir: dir });
+    const evidenceStore = new EvidenceObjectStore({ dataDir: dir });
     const queuePath = path.join(dir, 'queue.jsonl');
     fs.writeFileSync(queuePath, [
       {
@@ -263,6 +292,7 @@ test('W08 OTHER_TOOLS: unproven tools stay risk; proven source enters lower boun
 
     const unproven = readLocalLedgerFusionRows(queuePath, {
       proofStore,
+      evidenceStore,
       official: officialContext(t),
       now: t.evalNow
     });
@@ -300,10 +330,12 @@ test('W08 OTHER_TOOLS: unproven tools stay risk; proven source enters lower boun
         provenance_record_ids: []
       }
     });
+    attachEvidence(evidenceStore, toolProof);
     const app = proofStore.appendProof(toolProof);
     assert.equal(app.stored, true, JSON.stringify(app.reasons));
     const proven = readLocalLedgerFusionRows(queuePath, {
       proofStore,
+      evidenceStore,
       official: officialContext(t),
       now: t.evalNow
     });
@@ -330,6 +362,7 @@ test('W08 resolver fail-closed: missing provenance evidence, inapplicable offici
     const t = timeBundle();
     const provenanceStore = new SessionProvenanceStore({ dataDir: dir });
     const store = new NonOverlapProofStore({ dataDir: dir });
+    const evidenceStore = new EvidenceObjectStore({ dataDir: dir });
     const record = thirdPartyRecord(t);
     provenanceStore.appendIfAbsent(record);
     const official = officialContext(t);
@@ -365,6 +398,10 @@ test('W08 resolver fail-closed: missing provenance evidence, inapplicable offici
       proof_id: 'proof-hostname-hash',
       evidence: { source_kind: 'hostname_only', source_ref: `sha256:${'b'.repeat(64)}` }
     });
+    attachEvidence(evidenceStore, missing);
+    attachEvidence(evidenceStore, wrongAccount);
+    attachEvidence(evidenceStore, wrongWorkspace);
+    attachEvidence(evidenceStore, expired);
     assert.equal(store.appendProof(missing).stored, true);
     assert.equal(store.appendProof(wrongAccount).stored, true);
     assert.equal(store.appendProof(wrongWorkspace).stored, true);
@@ -376,6 +413,7 @@ test('W08 resolver fail-closed: missing provenance evidence, inapplicable offici
     const resolved = resolveNonOverlapProofs({
       proofStore: store,
       provenanceStore,
+      evidenceStore,
       official,
       now: t.evalNow
     });
@@ -403,15 +441,17 @@ test('W08 resolver conflict: conflicting proof ids for the same provenance recor
     const t = timeBundle();
     const provenanceStore = new SessionProvenanceStore({ dataDir: dir });
     const store = new NonOverlapProofStore({ dataDir: dir });
+    const evidenceStore = new EvidenceObjectStore({ dataDir: dir });
     const record = thirdPartyRecord(t);
     provenanceStore.appendIfAbsent(record);
-    const p1 = thirdPartyProofRecord(t, record, { proof_id: 'proof-conflict-a' });
-    const p2 = thirdPartyProofRecord(t, record, { proof_id: 'proof-conflict-b' });
+    const p1 = attachEvidence(evidenceStore, thirdPartyProofRecord(t, record, { proof_id: 'proof-conflict-a' }));
+    const p2 = attachEvidence(evidenceStore, thirdPartyProofRecord(t, record, { proof_id: 'proof-conflict-b' }));
     assert.equal(store.appendProof(p1).stored, true);
     assert.equal(store.appendProof(p2).stored, true);
     const resolved = resolveNonOverlapProofs({
       proofStore: store,
       provenanceStore,
+      evidenceStore,
       official: officialContext(t),
       now: t.evalNow
     });
@@ -434,6 +474,7 @@ test('W08 Team workspace proof requires workspace-bound provenance; unbound prov
     const t = timeBundle();
     const provenanceStore = new SessionProvenanceStore({ dataDir: dir });
     const proofStore = new NonOverlapProofStore({ dataDir: dir });
+    const evidenceStore = new EvidenceObjectStore({ dataDir: dir });
     const record = otherAccountRecord(t, 'sess-other-unbound');
     assert.equal(record.provenance_class, 'other_chatgpt_account');
     assert.equal(record.workspace_identity, 'unbound');
@@ -489,10 +530,12 @@ test('W08 Team workspace proof requires workspace-bound provenance; unbound prov
         provenance_record_ids: [provenanceKeyOf(boundRecord)]
       }
     });
+    attachEvidence(evidenceStore, boundProof);
     assert.equal(proofStore.appendProof(boundProof).stored, true);
     const resolved = resolveNonOverlapProofs({
       proofStore,
       provenanceStore,
+      evidenceStore,
       official: officialContext(t, { planType: 'team' }),
       now: t.evalNow
     });
@@ -504,6 +547,7 @@ test('W08 Team workspace proof requires workspace-bound provenance; unbound prov
     const plusResolved = resolveNonOverlapProofs({
       proofStore,
       provenanceStore,
+      evidenceStore,
       official: officialContext(t, { planType: 'plus' }),
       now: t.evalNow
     });

@@ -11,6 +11,7 @@ const { writeJsonAtomicSync } = require('../atomic-json');
 const { computeFusionPreview, buildOfficialFusionInput } = require('./fusion-input');
 const { FUSION_ALGORITHM_VERSION, computeFusionSet } = require('./fusion');
 const { buildFusionDataContract } = require('./data-contract');
+const { trustedNowDate } = require('./non-overlap-evidence');
 
 const DASHBOARD_SCHEMA_VERSION = 'official-account-dashboard/v1';
 const DEFAULT_AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000;
@@ -546,8 +547,27 @@ class OfficialAccountSyncService {
     };
   }
 
-  _buildFusionPreview(current, rawView, rawViews = null) {
+  _buildFusionPreview(current, rawView, rawViews = null, evaluatedAtInput = null) {
     if (!current) return null;
+    const evaluatedAt = trustedNowDate(evaluatedAtInput === null
+      ? (typeof this.now === 'function' ? this.now() : new Date())
+      : evaluatedAtInput);
+    if (!evaluatedAt) {
+      return {
+        algorithm_version: FUSION_ALGORITHM_VERSION,
+        status: 'independent_only',
+        official_included: false,
+        exact_total_tokens: null,
+        lower_bound_tokens: null,
+        upper_bound_tokens: null,
+        local_total_tokens: null,
+        unreconciled_tokens: null,
+        reasons: ['trusted_evaluation_time_invalid'],
+        mode: 'preview_read_only',
+        local_source: 'error',
+        contract: buildFusionDataContract(null)
+      };
+    }
     const accountAlias = rawView && rawView.snapshot && rawView.snapshot.identity
       ? rawView.snapshot.identity.account_alias || null
       : null;
@@ -564,14 +584,16 @@ class OfficialAccountSyncService {
         const provided = this.localFusionRowsProvider({
           officialAccountAlias: accountAlias,
           official: officialContext,
-          workspaceCount: rawList.length
+          workspaceCount: rawList.length,
+          now: evaluatedAt
         });
         if (provided && (Array.isArray(provided.rows) || provided.rowsByWorkspace)) {
           const signature = provided.signature != null ? String(provided.signature) : null;
           const cacheHit = signature
             && this._fusionCache
             && this._fusionCache.key === signature
-            && this._fusionCache.provider === this.localFusionRowsProvider;
+            && this._fusionCache.provider === this.localFusionRowsProvider
+            && this._fusionCache.evaluated_at === evaluatedAt.toISOString();
           if (cacheHit) {
             local = this._fusionCache.local;
           } else {
@@ -581,7 +603,12 @@ class OfficialAccountSyncService {
               source: provided.source || 'local_ledger'
             };
             if (signature) {
-              this._fusionCache = { key: signature, provider: this.localFusionRowsProvider, local };
+              this._fusionCache = {
+                key: signature,
+                provider: this.localFusionRowsProvider,
+                evaluated_at: evaluatedAt.toISOString(),
+                local
+              };
             }
           }
         }
@@ -631,14 +658,15 @@ class OfficialAccountSyncService {
         const set = computeFusionSet({
           officials,
           localRows: local.rows,
-          localRowsByWorkspace: partitioned
+          localRowsByWorkspace: partitioned,
+          now: evaluatedAt
         });
         const picked = set.per_workspace.find((entry) => entry.workspace_scope_key === current.workspace_scope_key)
           || set.per_workspace[0];
         result = picked ? picked.result : null;
         if (!partitioned) localSource = 'withheld_unpartitioned_workspaces';
       } else {
-        result = computeFusionPreview({ currentView: current, accountAlias, localRows: local.rows });
+        result = computeFusionPreview({ currentView: current, accountAlias, localRows: local.rows, now: evaluatedAt });
       }
       return {
         ...result,
@@ -661,12 +689,14 @@ class OfficialAccountSyncService {
   }
 
   getDashboardPayload({ probeDiscovery = false } = {}) {
+    const evaluatedAt = trustedNowDate(this.now());
+    if (!evaluatedAt) throw new OfficialAccountError(ERROR_CATEGORIES.UNKNOWN, 'trusted_evaluation_time_invalid');
     const state = this.ledger.loadState();
     if (probeDiscovery && !this._discoveryCache) this._getDiscovery({ force: false });
     const heads = this.ledger.listWorkspaces({ includeUnbound: false });
     const rawViews = heads
       .map((head) => this.ledger.getCurrentView(head.workspace_scope_key, {
-        now: this.now(),
+        now: evaluatedAt,
         staleThresholdMs: this.staleThresholdMs
       }))
       .filter(Boolean);
@@ -678,12 +708,12 @@ class OfficialAccountSyncService {
     const currentRaw = current
       ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
       : null;
-    const fusion = this._buildFusionPreview(current, currentRaw, rawViews);
+    const fusion = this._buildFusionPreview(current, currentRaw, rawViews, evaluatedAt);
     const prefs = this._loadPreferences();
 
     return {
       schema_version: DASHBOARD_SCHEMA_VERSION,
-      generated_at: this.now().toISOString(),
+      generated_at: evaluatedAt.toISOString(),
       service: {
         enabled: Boolean(state.enabled),
         started: Boolean(this._started),

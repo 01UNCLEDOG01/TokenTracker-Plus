@@ -26,6 +26,7 @@ const {
 const { PROVENANCE_CLASSES } = require('./provenance');
 const { aggregateTrustedProvenanceUsage } = require('./provenance-usage');
 const { NonOverlapProofStore, resolveNonOverlapProofs } = require('./non-overlap-proof');
+const { EvidenceObjectStore, trustedNowDate } = require('./non-overlap-evidence');
 const { readTextFileNoFollow } = require('./append-only-store');
 
 const PROVENANCE_TO_COMPONENT = Object.freeze({
@@ -283,6 +284,12 @@ function readLocalLedgerFusionRows(filePath, options = {}) {
   if (!proofStore && (options.proofDir || options.provenanceDir)) {
     proofStore = new NonOverlapProofStore({ dataDir: options.proofDir || options.provenanceDir });
   }
+  let evidenceStore = options.evidenceStore || null;
+  if (!evidenceStore && proofStore && (options.evidenceDir || options.proofDir || options.provenanceDir)) {
+    evidenceStore = new EvidenceObjectStore({ dataDir: options.evidenceDir || options.proofDir || options.provenanceDir });
+  }
+  const evaluatedNow = trustedNowDate(options.now);
+  if (!evaluatedNow) throw new Error('trusted_now_invalid');
   let attributedRows = [];
   let attributionStats = null;
   let proofResolution = null;
@@ -293,7 +300,9 @@ function readLocalLedgerFusionRows(filePath, options = {}) {
       proofStore,
       provenanceStore,
       official: options.official || null,
-      now: options.now || null
+      now: evaluatedNow,
+      evidenceStore,
+      evidenceAdapters: options.evidenceAdapters || null
     });
     resolvedByProvenanceId = proofResolution.byProvenanceId;
     resolvedOtherToolProofs = proofResolution.byOtherToolSource;
@@ -320,13 +329,26 @@ function readLocalLedgerFusionRows(filePath, options = {}) {
   const officialContextPart = options.official
     ? crypto.createHash('sha256').update(canonicalJsonForSignature(options.official), 'utf8').digest('hex').slice(0, 16)
     : 'none';
-  const signature = `queue:${stat.size}:${queueHash}|prov:${provenanceSignature}|alias:${aliasPart}|official:${officialContextPart}`;
+  // W09: proof applicability depends on the trusted evaluation time, not only
+  // on file contents. When proof material exists, bind the cache signature to
+  // the exact trusted instant so crossing valid_until (or collected_at) forces
+  // a fresh resolver pass even if every store file is unchanged.
+  const proofText = proofStore && typeof proofStore.filePath === 'string'
+    ? readTextFileNoFollow(proofStore.filePath)
+    : null;
+  const hasProofMaterial = Boolean(proofText && proofText.trim());
+  const evidenceSignature = hasProofMaterial && evidenceStore && typeof evidenceStore.signature === 'function'
+    ? evidenceStore.signature()
+    : 'none';
+  const timePart = hasProofMaterial ? `|now:${evaluatedNow.toISOString()}` : '';
+  const signature = `queue:${stat.size}:${queueHash}|prov:${provenanceSignature}|alias:${aliasPart}|official:${officialContextPart}|evidence:${evidenceSignature}${timePart}`;
   return {
     rows: fusionRows,
     source: 'local_queue',
     signature,
     attribution: attributionStats,
     attribution_observations: observations,
+    evaluated_at: evaluatedNow.toISOString(),
     proof_resolution: proofResolution ? {
       stats: proofResolution.stats,
       rejections: proofResolution.rejections

@@ -27,6 +27,13 @@ const {
   sha256Hex,
   withExclusiveLockSync
 } = require('./append-only-store');
+const {
+  EVIDENCE_DIR_NAME,
+  trustedNowDate,
+  EvidenceObjectStore,
+  verifyEvidenceForProof,
+  isEvidenceVerificationApplicable
+} = require('./non-overlap-evidence');
 
 const NON_OVERLAP_PROOF_SCHEMA_VERSION = 'official-account-non-overlap-proof/v1';
 const NON_OVERLAP_PROOF_RESOLVER_VERSION = 'official-account-non-overlap-proof-resolver/v1';
@@ -165,7 +172,7 @@ function normalizeNonOverlapProofRecord(raw) {
  * Semantic validation of a proof record. When `now` is supplied, expiry and
  * future-dating are checked as well. Returns { valid, reasons, normalized }.
  */
-function validateNonOverlapProofRecord(raw, { now = null } = {}) {
+function validateNonOverlapProofRecord(raw, { now = null, checkTime = true } = {}) {
   const normalized = normalizeNonOverlapProofRecord(raw);
   if (!normalized) return { valid: false, reasons: ['proof_schema_invalid'], normalized: null };
   const reasons = [];
@@ -195,10 +202,15 @@ function validateNonOverlapProofRecord(raw, { now = null } = {}) {
     if (validUntilMs <= collectedMs) reasons.push('proof_validity_window_invalid');
     if (observedMs > collectedMs) reasons.push('proof_observed_after_collection');
   }
-  if (now !== null && now !== undefined) {
-    const ms = nowMsOf(now);
-    if (collectedMs !== null && ms < collectedMs) reasons.push('proof_collected_in_future');
-    if (validUntilMs !== null && ms >= validUntilMs) reasons.push('proof_expired');
+  if (checkTime) {
+    const evaluationNow = trustedNowDate(now);
+    if (!evaluationNow) {
+      reasons.push('proof_evaluation_time_invalid');
+    } else {
+      const ms = evaluationNow.getTime();
+      if (collectedMs !== null && ms < collectedMs) reasons.push('proof_collected_in_future');
+      if (validUntilMs !== null && ms >= validUntilMs) reasons.push('proof_expired');
+    }
   }
 
   const expectedKind = expectedProviderKind(normalized.proof_type);
@@ -279,7 +291,9 @@ class NonOverlapProofStore {
   }
 
   appendProof(record) {
-    const validation = validateNonOverlapProofRecord(record);
+    // Storage is immutable audit; expiry is evaluated at resolution time so
+    // historical proof records remain inspectable and fail closed later.
+    const validation = validateNonOverlapProofRecord(record, { checkTime: false });
     if (!validation.valid) {
       return {
         stored: false,
@@ -343,10 +357,13 @@ function expectedTypeForComponent(component) {
 function isResolvedProofApplicable({ proof, official, component = null, expectedType = null, now = null, source = null } = {}) {
   if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return false;
   if (proof.resolved_by !== NON_OVERLAP_PROOF_RESOLVER_VERSION) return false;
+  const evaluationNow = trustedNowDate(now);
+  if (!evaluationNow) return false;
+  if (!isEvidenceVerificationApplicable(proof, { now: evaluationNow })) return false;
   const wantedType = expectedType || (component ? expectedTypeForComponent(component) : null);
   if (wantedType && proof.proof_type !== wantedType) return false;
   if (component && COMPONENT_PROOF_TYPE[component] !== proof.proof_type) return false;
-  const validation = validateNonOverlapProofRecord(proof, { now });
+  const validation = validateNonOverlapProofRecord(proof, { now: evaluationNow });
   if (!validation.valid) return false;
   const p = validation.normalized;
   const ctx = officialContextFrom(official);
@@ -401,7 +418,15 @@ function provenanceRecordMatchesProof(record, proof, proofType) {
  *   - proofs: valid resolved proofs
  *   - rejections: [{ proof_id, reasons }]
  */
-function resolveNonOverlapProofs({ proofStore, provenanceStore = null, official = null, now = null } = {}) {
+function resolveNonOverlapProofs({
+  proofStore,
+  provenanceStore = null,
+  official = null,
+  now = null,
+  evidenceStore = null,
+  evidenceDir = null,
+  evidenceAdapters = null
+} = {}) {
   const empty = {
     resolver_version: NON_OVERLAP_PROOF_RESOLVER_VERSION,
     proofs: [],
@@ -411,7 +436,20 @@ function resolveNonOverlapProofs({ proofStore, provenanceStore = null, official 
     stats: { total: 0, valid: 0, rejected: 0, conflicts: 0 }
   };
   if (!proofStore || typeof proofStore.readWithDiagnostics !== 'function') return empty;
+  const evaluationNow = trustedNowDate(now);
   const diagnostics = proofStore.readWithDiagnostics();
+  if (!evaluationNow) {
+    for (const raw of diagnostics.records || []) {
+      empty.rejections.push({ proof_id: raw && raw.proof_id || null, reasons: ['proof_evaluation_time_invalid'] });
+    }
+    empty.stats.total = (diagnostics.records || []).length + (diagnostics.invalid || []).length + (diagnostics.conflicts || []).length;
+    empty.stats.rejected = empty.rejections.length;
+    return empty;
+  }
+  let resolvedEvidenceStore = evidenceStore;
+  if (!resolvedEvidenceStore && evidenceDir) {
+    resolvedEvidenceStore = new EvidenceObjectStore({ dataDir: evidenceDir, dirName: EVIDENCE_DIR_NAME });
+  }
   const officialCtx = officialContextFrom(official);
   const provenanceMap = provenanceStore && typeof provenanceStore.readAll === 'function'
     ? provenanceStore.readAll()
@@ -431,7 +469,7 @@ function resolveNonOverlapProofs({ proofStore, provenanceStore = null, official 
   for (const raw of diagnostics.records || []) {
     const baseId = raw && typeof raw.proof_id === 'string' ? raw.proof_id : null;
     if (baseId && conflicts.has(baseId)) continue;
-    const validation = validateNonOverlapProofRecord(raw, { now });
+    const validation = validateNonOverlapProofRecord(raw, { now: evaluationNow });
     if (!validation.valid) {
       rejections.push({ proof_id: baseId, reasons: validation.reasons });
       continue;
@@ -461,6 +499,20 @@ function resolveNonOverlapProofs({ proofStore, provenanceStore = null, official 
         }
         const mismatch = provenanceRecordMatchesProof(record, proof, proof.proof_type);
         if (mismatch) reasons.push(mismatch);
+      }
+    }
+    if (reasons.length === 0) {
+      const evidenceResult = verifyEvidenceForProof({
+        proof,
+        evidenceStore: resolvedEvidenceStore,
+        evidenceAdapters,
+        official,
+        now: evaluationNow
+      });
+      if (!evidenceResult.ok) {
+        reasons.push(...evidenceResult.reasons);
+      } else {
+        proof.evidence_verification = evidenceResult.verification;
       }
     }
     if (reasons.length > 0) {
@@ -534,6 +586,7 @@ module.exports = {
   NonOverlapProofStore,
   normalizeNonOverlapProofRecord,
   validateNonOverlapProofRecord,
+  trustedNowDate,
   officialContextFrom,
   isResolvedProofApplicable,
   resolveNonOverlapProofs,

@@ -45,6 +45,7 @@ function makeResolvedProof(overrides = {}) {
   const collectedAt = overrides.collected_at || '2026-01-01T00:00:00.000Z';
   const validUntil = overrides.valid_until || '2027-01-01T00:00:00.000Z';
   const observedAt = overrides.observed_at || '2025-12-31T23:00:00.000Z';
+  const sourceRef = overrides.source_ref || `sha256:${'a'.repeat(64)}`;
   const base = {
     schema_version: NON_OVERLAP_PROOF_SCHEMA_VERSION,
     resolved_by: NON_OVERLAP_PROOF_RESOLVER_VERSION,
@@ -66,10 +67,22 @@ function makeResolvedProof(overrides = {}) {
     },
     evidence: {
       source_kind: overrides.source_kind || PROOF_SOURCE_KINDS[proofType],
-      source_ref: overrides.source_ref || `sha256:${'a'.repeat(64)}`,
+      source_ref: sourceRef,
       observed_at: observedAt,
       collector: overrides.collector || 'test-billing-collector',
       provenance_record_ids: overrides.provenance_record_ids || (proofType === NON_OVERLAP_PROOF_TYPES.INDEPENDENT_OTHER_TOOL_BILLING ? [] : ['prov-1'])
+    },
+    // Synthetic verification marker for pure fusion unit tests only. Real
+    // end-to-end tests must obtain this marker from resolveNonOverlapProofs
+    // after EvidenceObjectStore content verification.
+    evidence_verification: {
+      verified_by: 'official-account-non-overlap-evidence-verifier/v1',
+      source_ref: sourceRef,
+      content_sha256: sourceRef.startsWith('sha256:') ? sourceRef.slice(7) : 'a'.repeat(64),
+      evidence_kind: overrides.source_kind || PROOF_SOURCE_KINDS[proofType],
+      evidence_valid_until: overrides.evidence_valid_until || validUntil,
+      source_record_id: overrides.source_record_id || 'synthetic-record-1',
+      verified_at: overrides.verified_at || '2026-12-10T12:00:00.000Z'
     }
   };
   if (overrides.patch) {
