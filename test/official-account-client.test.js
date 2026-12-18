@@ -340,6 +340,25 @@ test('binary discovery prefers stable npm CLI by default and supports Desktop, o
   const mac = discoverCodexBinary({ platform: 'darwin', env: { PATH: '/usr/local/bin:/opt/homebrew/bin' }, homedir: '/Users/test', fsImpl: macFs, spawnSyncImpl: macSpawn, preference: 'desktop' });
   assert.equal(mac.found, true);
   assert.equal(mac.selected.path, macDesktop);
+
+  // Official Codex shipped inside ChatGPT.app (codex-cli/CodexCLI.app) must
+  // also be discovered as a desktop candidate.
+  const macChatGpt = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
+  const macChatGptFs = {
+    constants: { X_OK: 1 },
+    statSync(p) { if (p === macChatGpt) return { isFile: () => true }; throw new Error('ENOENT'); },
+    accessSync(p) { if (p !== macChatGpt) throw new Error('EACCES'); },
+    readdirSync() { throw new Error('ENOENT'); }
+  };
+  const macChatGptSpawn = (exe) => {
+    if (exe === macChatGpt) return { status: 0, stdout: 'codex-cli 0.178.0-alpha.5\n' };
+    return { status: 1, stdout: '' };
+  };
+  const macChatGptFound = discoverCodexBinary({ platform: 'darwin', env: { PATH: '/usr/local/bin:/opt/homebrew/bin' }, homedir: '/Users/test', fsImpl: macChatGptFs, spawnSyncImpl: macChatGptSpawn, preference: 'desktop' });
+  assert.equal(macChatGptFound.found, true);
+  assert.equal(macChatGptFound.selected.path, macChatGpt);
+  assert.equal(macChatGptFound.selected.kind, 'desktop-builtin');
+  assert.equal(macChatGptFound.selected.version, '0.178.0-alpha.5');
 });
 
 test('adapter reports no Codex executable as codex_not_found without writing a current snapshot', async () => {

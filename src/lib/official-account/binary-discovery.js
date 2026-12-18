@@ -121,7 +121,12 @@ function buildCandidates({ platform, env, homedir, fsImpl }) {
       '/Applications/Codex.app/Contents/MacOS/codex',
       '/Applications/Codex.app/Contents/Resources/app.asar.unpacked/codex',
       p.join(homedir, 'Applications', 'Codex.app', 'Contents', 'Resources', 'codex'),
-      p.join(homedir, 'Applications', 'Codex.app', 'Contents', 'MacOS', 'codex')
+      p.join(homedir, 'Applications', 'Codex.app', 'Contents', 'MacOS', 'codex'),
+      // Official Codex desktop distribution also ships bundled inside ChatGPT.app
+      // (codex-cli/CodexCLI.app). Keep it as a desktop candidate so "desktop"
+      // preference and auto version ranking treat it like the standalone bundle.
+      '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+      p.join(homedir, 'Applications', 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'CodexCLI.app', 'Contents', 'MacOS', 'codex')
     ];
     for (const p of desktopPaths) push('desktop-builtin', p, 'desktop-app-bundle');
     for (const dir of pathDirs) push('path', p.join(dir, 'codex'), 'PATH');
