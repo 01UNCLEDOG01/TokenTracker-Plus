@@ -221,3 +221,110 @@
 ### 6.5 结论
 
 候选门禁与 CI 结论为通过（含 CI Admission）；本地唯一未完成项与本机红点已逐条归因到开发树环境并在冻结 Head 上复现，未发现 P06 引入的失败。PR #54 保持 Draft。
+
+---
+
+# P06 最终收口（P06-B 收紧 + 最新三 PR 集成复验）
+
+- 依据：《P06 最终收口与三 PR 最新集成复验令》
+- 起点：`3a1db9471511b107952b37fd7be42784d0532a3e`（总控复核认可 P06-A/C/D/E）
+- 本次代码 Head：`a6430bfc99887b8ed1bdfd76f6e59f4830c48836`（文档提交紧随其后，最终 Head 见 PR 正文与交付评论）
+- 范围：只收紧完整性语义 + 重做最新三 PR 集成复验 + 更新交付，不重做 P01–P06 已验收工作
+
+## 1. 完整性声明修正（P06-B 收紧）
+
+### 1.1 修正的语义（前 → 后）
+
+| 项 | 修正前（`3a1db9471`） | 修正后（`a6430bfc9`） |
+| --- | --- | --- |
+| `describeRangeCoverage().complete` | 有界窗口且 `requestedFrom >= observedFrom` → `true` | 永不 `true`；该情形为 `null`，仅"窗口起点早于一切观测"或"完全无观测"为 `false` |
+| 新增 | — | `boundary_covered`（起点是否落在观测跨度内，唯一可知事实） |
+| `describeAggregatePrecision().is_complete` | `precisionComplete && incompleteRows===0 && range.complete!==false` | `precisionComplete && incompleteRows===0 && collectionComplete===true && dimensionsVerified===true` |
+| `coverage_claim` | 可为 `complete` | 默认只会是 `unavailable` / `partial`；`complete` 仅当三轴被显式担保 |
+| `coverage` 结构 | 精度/时间范围/维度混在一组 | 三轴分列：`precision_complete/precision_claim`、`time_range_complete/time_range_boundary_covered/collection_complete/collection_claim`、`dimensions_verified/dimensions_claim` |
+| `dimensions_verified` | 恒 `false`（但 `is_complete` 仍可 true） | 恒 `false`（默认），且它参与 `is_complete` 的必要条件 |
+| 前端 | 不读 `coverage` | 可展开区新增三轴短句（`usage.precision.axis.*`），旧负载/缺省字段降级为"未校核" |
+
+三轴语义（互不代偿）：
+
+1. **精度可信**：`precision_claim = verified | partial | unavailable`，由分桶本身决定；
+2. **采集覆盖完整**：`collection_complete: true|false|null`，默认 `null` = 不可验证；`time_range_complete` 只表达"窗口起点是否早于一切观测"，不等于无漏采；
+3. **组件维度完整**：`dimensions_verified: false`（`writeback.js` 零填充使"缺失"与"0"行级不可区分），故不得声明维度完整。
+
+### 1.2 失败反例先行（真红 → 真绿）
+
+新增 `test/precision-contract.test.js` P06-B2 反例 5 项，先在 `3a1db9471` 代码上执行，4 项失败：
+
+```
+not ok 22 - P06-B2: rows exist on both window edges, still no complete coverage claim
+not ok 23 - P06-B2: describeRangeCoverage never claims a gap-free window from presence
+not ok 24 - P06-B2: three axes are reported separately, never collapsed into one flag
+not ok 26 - P06-B2: an unverifiable coverage axis reports null, never a boolean
+# tests 33 / pass 29 / fail 4
+```
+
+修复后同一文件：`# tests 33 / pass 33 / fail 0`。
+
+同批修正 3 条旧断言（它们固化了被否定的旧语义，非"改测试迁就代码"）：
+
+- `input-only rows …` 与 `collector-flagged gap rows …`：`is_complete` 由 `true` 改为 `false`，改断言 `coverage.precision_claim === "verified"`；
+- `a window that starts before the ledger …`：`inner.complete` 由 `true` 改为 `null`，改断言 `boundary_covered === true`；
+- `test/local-api-usage-precision.test.js` 的 `P06-B: totals state whether the requested window is covered`：`time_range_complete` 由 `true` 改为 `null`。
+
+### 1.3 定向测试结果（本次改动后，本机）
+
+| 套件 | 结果 |
+| --- | --- |
+| `test/precision-contract.test.js` | 33/33 pass（含 5 项新反例） |
+| `test/local-api-usage-precision.test.js` | 11/11 pass |
+| `test/local-api-e3d-behavioral-parity.test.js` | 14/14 pass（`d5c4c83b` 冻结负载逐字节不变） |
+| `dashboard/src/lib/precision-display.test.js` | 24/24 pass（含 5 项三轴新例） |
+| `dashboard/.../__tests__/UsageOverview.test.jsx` | 39/39 pass |
+| `validate:copy-registry` | 2529 entries / 1979 keys used |
+| `validate:locale-coverage` | zh 2529/2529、zh-TW 2529/2529（100%） |
+| `validate:ui-hardcode` | colors=511, rawText=174（与基线一致） |
+| `tsc --noEmit` / `eslint`（改动文件） | 无报错 |
+
+### 1.4 数值未变证明
+
+本次只改覆盖声明与文案：`git diff --stat 3a1db9471..a6430bfc9` 涉及 10 文件、+416/−29，全部位于 `precision-contract.js`（覆盖分支）、`precision-display.js`/`UsageOverview.jsx`（展示）、`copy.csv`+zh/zh-TW（文案）、三份测试与一份文档；未触碰 `computeRowCost`、`foldTraeRowCost`、Token 分桶累加、去重与时间桶。E3-D 逐字节基线 14/14 通过即为 Token/费用/会话数值未变的硬证据。
+
+## 2. 最新三 PR 隔离集成复验（P06-F 重做）
+
+- 集成树：`D:\TokenTrackerPlus\.temp\p06b-integration`，分支 `p06b-integration-check`，基线 `origin/main@673555c50`
+- 按序合并（`--no-ff`，三次合并**零冲突**）：
+
+| 顺序 | 来源 | Head | 合并提交 |
+| --- | --- | --- | --- |
+| 1 | PR #52 `codex/tt-upstream-v1` | `6ae6a5887ec55de8813bbfcc0623fd9dda3aa413` | `a5dbe8dad79c1a1901d26b555f273dac81dbe780` |
+| 2 | PR #53 `feat/tt-oai-v3` | `5ceac99275f33fb7605bea3976070dde330a9d9f` | `b2f829cd3d6085355aaf47a601ca8a765bd3dcc5` |
+| 3 | PR #54 `feat/tt-precision-v1` | `a6430bfc99887b8ed1bdfd76f6e59f4830c48836` | `0c1db6e94d63750c9611ed530b96b5fe2664ed37` |
+
+- 文件重叠（相对 `673555c50`）：#52 48 文件、#53 56 文件、#54 28 文件；`52∩54` 4 个（`sessions-api.ts`、`SessionsPage.jsx`、`local-api.js`、`session-analytics.js`），`53∩54` 6 个（`copy.csv`、zh、zh-TW、`DashboardPage.jsx`、`UsageOverview.jsx`、`DashboardView.jsx`），`52∩53` 0 个。
+- 共存核对（#53 最新 CODEX 官方账户面板 × #54 精度提示）：
+  - `CodexOfficialAccountPanel.jsx` 存在且在 `UsageOverview.jsx` L45 import、L1449 `isCodex` 分支渲染；
+  - `coveragePrecisionLines` 在 L34 import、L429 计算、L694 `details[data-precision-details]`、L716 `data-precision-axis` 渲染；
+  - 文案注册表两侧共存：`usage.precision.axis.collection_unverified`（L769）与 `official_account.error.codex_not_found`（L2507）同表；zh/zh-TW 100%（2593/2593）。
+- 集成树定向回归：
+
+| 项 | 结果 |
+| --- | --- |
+| `precision-contract` + `local-api-usage-precision` + E3-D | 58/58 pass |
+| #53 官方账户 `v3-fusion` / `v3-w10-final-admission` + #52 `upstream-w02-pricing` | 11/11 pass |
+| vitest：`UsageOverview` + `CodexOfficialAccountPanel` + `precision-display` | 80/80 pass（39 / 17 / 24） |
+| `tsc --noEmit`、`eslint "src/**/*.{js,jsx,ts,tsx}"` | 无报错 |
+| `vite build` + precompress(78 assets) + fingerprint `6e78a9f0…` | 通过 |
+| `validate:dist` / `validate:copy-registry` / `validate:locale-coverage` / `validate:ui-hardcode` | 全部通过 |
+
+结论：三个专项在最新 Head 下**功能互不覆盖**；#53 的官方账户面板与 #54 的精度三轴提示、文案注册表、zh/zh-TW 翻译、首页布局与账户模式同时正常。
+
+## 3. 遗留限制（真实，不美化）
+
+1. `dimensions_verified` 仍无真实生产者：36 个 adapter 未打标、`writeback.js` 零填充，故任何真实调用链都不会出现 `is_complete:true`；这是**有意的保守**，不是遗漏。
+2. `collectionComplete` 无采集器担保接口，恒 `null`；如需转为 `true`，必须另立采集侧缺口检测能力（超出本专项授权）。
+3. `trae-read-guard` 启动超时、`W07 store-lock` 锁超时两类 Windows flaky 未治理，仅保留历史失败证据；`serve-port-hint` 属 `origin/main@673555c50` 既有失败，独立记录，不在本专项扩大整改。
+4. 组件级真实标签补齐、云端精度协议版本化、`trae.js` 的 `reported→null` 取舍，仍为总控/站主未决项。
+
+## 4. 准入建议
+
+`READY FOR FINAL ADMISSION`（仅指本专项研发与集成复验完成、Draft 可提交总控合并裁定）。PR #54 保持 **Draft / HOLD MERGE**，未部署、未发布、未执行生产迁移或历史回补、未改现役安装树。

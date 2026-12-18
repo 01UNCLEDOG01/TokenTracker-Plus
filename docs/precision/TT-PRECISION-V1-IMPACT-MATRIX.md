@@ -197,3 +197,27 @@ location: test/serve-port-hint.test.js:632 (waitForLocalAuth)
 2. **精度分桶守恒**：同一探针场景，冻结 Head 为 `exact 400 + reported 350 + unknown 1120 = 1870`；P06 为 `reported 750（含 incomplete 400 子集）+ unknown 1120 = 1870`。总和不变，仅把"不完整"从精确桶移出并单列。
 3. **费用数值不变**：成本只改标签（`reported_incomplete` → `estimated` + `pricing_status`），金额仍来自 `computeRowCost` / `foldTraeRowCost`，未改定价表。
 4. **会话数量不变**：未触碰 `conversation_count`、时间桶与去重逻辑；`session-archive` 用例继续断言快照 Token 前后一致。
+
+---
+
+# P06 收口增补：最新三 PR 集成矩阵（2026-12-18 复验）
+
+基线 `origin/main@673555c50de35cf8c533910b1410292f6e72cec3`，集成树 `D:\TokenTrackerPlus\.temp\p06b-integration`（分支 `p06b-integration-check`）。§8 记录的旧集成（#53 `4eab95951`）已作废，以本节为准。
+
+| 顺序 | PR | 分支 | Head（本次 fetch 实测） | 合并提交 | 冲突 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | #52 | `codex/tt-upstream-v1` | `6ae6a5887ec55de8813bbfcc0623fd9dda3aa413` | `a5dbe8dad79c1a1901d26b555f273dac81dbe780` | 0 |
+| 2 | #53 | `feat/tt-oai-v3` | `5ceac99275f33fb7605bea3976070dde330a9d9f` | `b2f829cd3d6085355aaf47a601ca8a765bd3dcc5` | 0 |
+| 3 | #54 | `feat/tt-precision-v1` | `a6430bfc99887b8ed1bdfd76f6e59f4830c48836` | `0c1db6e94d63750c9611ed530b96b5fe2664ed37` | 0 |
+
+文件重叠（相对 `673555c50`；#52 48 文件 / #53 56 文件 / #54 28 文件）：
+
+| 交集 | 文件 | 结论 |
+| --- | --- | --- |
+| `52∩54` | `dashboard/src/lib/sessions-api.ts`、`dashboard/src/pages/SessionsPage.jsx`、`src/lib/local-api.js`、`src/lib/session-analytics.js` | #54 的精度字段均为**新增键**，#52 的 Sessions SWR 逻辑保留；`local-api.js` 的 `/usage-summary`、`/usage-daily`、hourly、model-breakdown 负载逐字节未变（E3-D 14/14） |
+| `53∩54` | `dashboard/src/content/copy.csv`、`i18n/zh/dashboard.json`、`i18n/zh-TW/dashboard.json`、`pages/DashboardPage.jsx`、`ui/dashboard/components/UsageOverview.jsx`、`ui/dashboard/views/DashboardView.jsx` | 文案键两侧并存（2593 entries，zh/zh-TW 100%）；`UsageOverview.jsx` 同时保留 #53 的 `CodexOfficialAccountPanel`（L45 import / L1449 渲染）与 #54 的 `details[data-precision-details]`（L694）+ 三轴行（L716） |
+| `52∩53` | 无 | — |
+
+集成树定向回归：Node 58/58（precision 契约 33 + local-api 精度 11 + E3-D 14）、#52/#53 相关 11/11、vitest 80/80（UsageOverview 39 / CodexOfficialAccountPanel 17 / precision-display 24）、`tsc`/`eslint`/`vite build`/`validate:dist`/`validate:copy-registry`/`validate:locale-coverage`/`validate:ui-hardcode` 全部通过。
+
+责任边界：#52/#53 分支未被修改；集成仅发生在隔离工作树 `p06b-integration-check`，未推送、未合并入任何 PR。本轮无跨专项缺陷需要上报。
