@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../../foundation/LocaleProvider.jsx";
 import { CodexOfficialAccountPanel } from "./CodexOfficialAccountPanel.jsx";
@@ -107,11 +107,15 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W04)", () => {
     renderPanel();
     await screen.findByText(copy("official_account.fusion.status.bounded"));
 
-    // Compact summary row: official total, local total, fusion range, third-party sum (1200 + 300 = 1500).
+    // Compact summary row: official total, Codex-only local total, fusion range, third-party endpoints + proxy (1200 + 300 = 1500).
     expect(screen.getByText(copy("official_account.codex.official_total"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.local_total"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.fusion_result"))).toBeTruthy();
-    expect(screen.getByText("1.5K")).toBeTruthy();
+    expect(screen.getByText(copy("official_account.codex.third_party"))).toBeTruthy();
+    expect(within(screen.getByText(copy("official_account.codex.local_total")).parentElement).getByText("1.5K")).toBeTruthy();
+    expect(within(screen.getByText(copy("official_account.codex.third_party")).parentElement).getByText("1.5K")).toBeTruthy();
+    // Never show fusion.local_total_tokens (all local rows) as the Codex total.
+    expect(screen.queryByText("18.5B")).toBeNull();
 
     // Details are collapsed until the user expands.
     expect(screen.queryByText(copy("official_account.codex.official_ledger"))).toBeNull();
@@ -121,7 +125,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W04)", () => {
     expect(screen.getAllByText(copy("official_account.codex.local_ledger")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(copy("official_account.codex.data_quality"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.breakdown.bound"))).toBeTruthy();
-    expect(screen.getByText(copy("official_account.codex.breakdown.other_tools"))).toBeTruthy();
+    expect(screen.getAllByText(copy("official_account.codex.breakdown.other_tools")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(copy("official_account.fusion.reason.missing_days"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.fusion.reason.identity_unverified"))).toBeTruthy();
     expect(screen.queryByText(copy("official_account.codex.no_provenance"))).toBeNull();
@@ -136,6 +140,62 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W04)", () => {
     await screen.findByText(copy("official_account.fusion.status.bounded"));
     fireEvent.click(screen.getByRole("button", { name: copy("official_account.codex.expand") }));
     expect(screen.getByText(copy("official_account.codex.no_provenance"))).toBeTruthy();
+  });
+
+  it("keeps Codex-only local usage separate from OTHER_TOOLS and preserves fusion bounds", async () => {
+    const fusion = {
+      ...BOUNDED_FUSION,
+      local_total_tokens: "1110", // Codex 666 + other tools 444; must not be shown as Codex total.
+      local_breakdown: {
+        local_codex_first_party_bound: "111",
+        local_codex_first_party_unbound: "0",
+        local_codex_third_party: "222",
+        local_codex_proxy_unverified: "0",
+        local_codex_other_account: "0",
+        local_codex_unknown: "333",
+        local_other_tools: "444",
+      },
+    };
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload({ fusion }));
+    renderPanel({ provider: { source: "codex", usage: 999999 } });
+    await screen.findByText(copy("official_account.fusion.status.bounded"));
+
+    // Local Codex total = bound 111 + third-party Codex 222 + UNKNOWN Codex 333 = 666.
+    const localCard = screen.getByText(copy("official_account.codex.local_total")).parentElement;
+    expect(within(localCard).getByText("666")).toBeTruthy();
+    expect(within(localCard).queryByText("1.1K")).toBeNull();
+    // Top third-party metric stays third-party endpoint + proxy = 222 only.
+    const thirdPartyCard = screen.getByText(copy("official_account.codex.third_party")).parentElement;
+    expect(within(thirdPartyCard).getByText("222")).toBeTruthy();
+    // Fusion lower/upper bounds are passed through unchanged.
+    const fusionCard = screen.getByText(copy("official_account.codex.fusion_result")).parentElement;
+    expect(within(fusionCard).getByText(/21\.4B/)).toBeTruthy();
+    expect(within(fusionCard).getByText(/23\.2B/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: copy("official_account.codex.expand") }));
+    // Other tools remain visible as their own category, both in the full
+    // breakdown and in the explicit source-details section.
+    expect(screen.getAllByText(copy("official_account.codex.breakdown.other_tools")).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("444").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(copy("official_account.codex.breakdown.third_party")).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(copy("official_account.codex.breakdown.unknown")).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(copy("official_account.codex.third_party_sources"))).toBeTruthy();
+  });
+
+  it("falls back to CODEX provider usage when breakdown is missing, and shows UNKNOWN without either", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload({
+      fusion: { ...BOUNDED_FUSION, local_breakdown: null },
+    }));
+    const { unmount } = renderPanel();
+    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    const fallbackCard = screen.getByText(copy("official_account.codex.local_total")).parentElement;
+    expect(within(fallbackCard).getByText("3.1B")).toBeTruthy();
+    expect(within(fallbackCard).queryByText("18.5B")).toBeNull();
+    unmount();
+
+    renderPanel({ provider: null });
+    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    expect(screen.getByText(copy("official_account.codex.local_total_unknown"))).toBeTruthy();
   });
 
   it("renders an exact fused total with a success badge", async () => {
