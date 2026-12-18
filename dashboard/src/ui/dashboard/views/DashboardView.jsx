@@ -162,6 +162,8 @@ export function DashboardView(props) {
     onToggleSummaryFormat,
     summaryTotalTokensRaw,
     summaryCostValue,
+    summaryPrecision,
+    summaryPrecisionAccountView,
     summaryConversationsValue,
     rollingUsage,
     costInfoEnabled,
@@ -340,6 +342,8 @@ export function DashboardView(props) {
               providersLoading={providersLoading}
               onToggleSummaryFormat={hasSummary ? onToggleSummaryFormat : null}
               summaryCostValue={summaryCostValue}
+              summaryPrecision={summaryPrecision}
+              summaryPrecisionAccountView={summaryPrecisionAccountView}
               onCostInfo={costInfoEnabled ? openCostModal : null}
               fleetData={fleetData}
               accountDataFallback={accountDataFallback}

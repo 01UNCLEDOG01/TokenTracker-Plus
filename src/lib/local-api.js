@@ -18,6 +18,14 @@ const {
 const { accountSlugFor, fetchAccountUsage, fetchAccountFunction, mintAccessToken, waitForAccountAuth, seedAccessTokenCache, decodeJwtExpMs, invalidateCloudAccountPayloadCache, getCloudAccountSessionGeneration, accountViewUpstreamTimeoutMs } = require("./cloud-account");
 const { resetCloudDeviceUsage, readCloudUsageReset } = require("./cloud-usage-reset");
 const { isTerminalSource } = require("./terminal-sources");
+// TT-PRECISION-V1 P03: precision is aggregated next to the token totals, never
+// folded into them.
+const {
+  emptyPrecisionBuckets,
+  addPrecisionTokens,
+  describeAggregatePrecision,
+  deriveCostPrecision,
+} = require("./precision-contract");
 const { isLoopbackHostname } = require("./loopback-host");
 const { instanceFetch } = require("./instance-ca");
 const { getOrCreateMachineId, computeStableMachineId } = require("./machine-id");
@@ -2484,7 +2492,97 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
     const model = row.model || "unknown";
     bucket.models[model] = (bucket.models[model] || 0) + (row.total_tokens || 0);
   }
-  return Array.from(byHour.values()).sort((a, b) => a.hour.localeCompare(b.hour));
+  const hours = Array.from(byHour.values()).sort((a, b) => a.hour.localeCompare(b.hour));
+  return hours;
+}
+
+// TT-PRECISION-V1 P03 — precision coverage report, served from its own
+// endpoint.
+//
+// Why a separate endpoint instead of extra fields on /usage-summary and
+// /usage-daily: those responses are pinned byte-for-byte by the frozen E3-D
+// behavioral-parity baseline (test/local-api-e3d-behavioral-parity.test.js).
+// Adding keys there would break a real gate rather than document a change, so
+// the precision split travels on its own route and the existing payloads stay
+// exactly as they were.
+function computeUsagePrecisionReport(rows, { from, to, timeZoneContext } = {}) {
+  const totals = emptyPrecisionBuckets();
+  const byDay = new Map();
+  const bySource = new Map();
+  const byModel = new Map();
+  let pricedTokens = 0;
+  let unpricedTokens = 0;
+  let costTotal = 0;
+  let costPartial = false;
+
+  const bucketFor = (map, key, seed) => {
+    if (!map.has(key)) map.set(key, { ...seed, precision: emptyPrecisionBuckets() });
+    return map.get(key);
+  };
+
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row || !row.hour_start) continue;
+    const day = rowDayKey(row, timeZoneContext);
+    if (!day) continue;
+    if (from && day < from) continue;
+    if (to && day > to) continue;
+    const tokens = Number(row.total_tokens) || 0;
+    const source = row.source || "unknown";
+    const model = row.model || "unknown";
+
+    addPrecisionTokens(totals, row.usage_precision, tokens);
+    addPrecisionTokens(bucketFor(byDay, day, { day }).precision, row.usage_precision, tokens);
+    addPrecisionTokens(
+      bucketFor(bySource, source, { source, source_scope: getSourceScope(source) }).precision,
+      row.usage_precision,
+      tokens,
+    );
+    addPrecisionTokens(
+      bucketFor(byModel, `${source}\0${model}`, { source, model }).precision,
+      row.usage_precision,
+      tokens,
+    );
+
+    if (tokens > 0) {
+      const cost = Number(foldTraeRowCost(row, computeRowCost(row))) || 0;
+      costTotal += cost;
+      if (cost > 0) pricedTokens += tokens;
+      else unpricedTokens += tokens;
+    }
+    if (row.cost_is_partial) costPartial = true;
+  }
+
+  const describe = (buckets) => describeAggregatePrecision(buckets);
+  const totalView = describe(totals);
+  totalView.scope = "local";
+  totalView.cost_is_partial = costPartial;
+  totalView.cost_precision = deriveCostPrecision({
+    costIsPartial: costPartial,
+    pricedTokens,
+    unpricedTokens,
+    totalUsd: costTotal,
+  });
+
+  return {
+    totals: totalView,
+    by_day: Array.from(byDay.values())
+      .map((entry) => ({ day: entry.day, ...describe(entry.precision) }))
+      .sort((a, b) => a.day.localeCompare(b.day)),
+    by_source: Array.from(bySource.values())
+      .map((entry) => ({
+        source: entry.source,
+        source_scope: entry.source_scope,
+        ...describe(entry.precision),
+      }))
+      .sort((a, b) => b.measured_tokens - a.measured_tokens),
+    by_model: Array.from(byModel.values())
+      .map((entry) => ({
+        source: entry.source,
+        model: entry.model,
+        ...describe(entry.precision),
+      }))
+      .sort((a, b) => b.measured_tokens - a.measured_tokens),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -3629,6 +3727,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // account aggregate — the right scope for an account view — so it is
       // served with an explicit marker instead of silently dropping the panel
       // to this machine's own data.
+      // TT-PRECISION-V1 P04: the cloud aggregate is built from uploaded rows and
+      // carries no precision metadata (no cloud module references
+      // usage_precision). A cross-device total must therefore never be served
+      // as if this device had measured it — the precision endpoint reports that
+      // scope explicitly instead of annotating the shared payloads.
       const stale = Boolean(out.stale);
       const payload = stale && out.data && typeof out.data === "object" && !Array.isArray(out.data)
         ? { ...out.data, account_view_stale: out.staleReason || "transient-upstream" }
@@ -5015,6 +5118,49 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     // --- usage-daily ---
     if (p === "/functions/tokentracker-usage-daily") {
       return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay });
+    }
+
+    // --- usage-precision (TT-PRECISION-V1 P03, local only) ---
+    // Separate route on purpose: /usage-summary, /usage-daily and the model
+    // breakdown are pinned by the frozen E3-D behavioral-parity baseline, so the
+    // precision split must not be welded onto those payloads. The numbers here
+    // come from the same scoped rows as the summary, so the two always agree on
+    // totals; this endpoint only classifies those tokens.
+    if (p === "/functions/tokentracker-usage-precision") {
+      const from = url.searchParams.get("from") || "";
+      const to = url.searchParams.get("to") || "";
+      res.setHeader("Cache-Control", "no-store");
+      if (url.searchParams.get("account") === "1") {
+        // Cloud aggregate: no precision metadata exists upstream (verified), so
+        // report the scope instead of inventing a split.
+        json(res, {
+          available: false,
+          from,
+          to,
+          scope: "cloud",
+          cloud_verified: false,
+          reason: "cloud_precision_unavailable",
+          totals: describeAggregatePrecision({}),
+        });
+        return true;
+      }
+      try {
+        const timeZoneContext = getTimeZoneContext(url);
+        const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
+        const report = computeUsagePrecisionReport(rows, { from, to, timeZoneContext });
+        json(res, {
+          available: true,
+          from,
+          to,
+          scope,
+          excluded_sources: excludedSources,
+          ...report,
+        });
+      } catch (error) {
+        console.warn("[local-api] usage precision failed:", error?.message || error);
+        json(res, { available: false, error: "Precision report failed" }, 500);
+      }
+      return true;
     }
 
     // --- outcomes (opt-in quality-per-dollar / Effective Tokens; sidecar) ---

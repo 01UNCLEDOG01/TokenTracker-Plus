@@ -34,6 +34,7 @@ import { startLocalUsageAutoRefresh } from "../lib/local-usage-auto-refresh";
 import { startLocalQueueRevisionWatch } from "../lib/local-queue-revision";
 import { buildDailyBreakdownRange, selectDailyBreakdownRows } from "../lib/daily-breakdown";
 import { formatSummaryCost } from "../lib/summary-cost";
+import { getUsagePrecision } from "../lib/precision-api";
 import { applyTraeEstimatedCosts, buildFleetData, buildTopModels, resolveDisplayTokens } from "../lib/model-breakdown";
 import { safeWriteClipboard } from "../lib/safe-browser";
 import { isScreenshotModeEnabled } from "../lib/screenshot-mode";
@@ -1524,6 +1525,38 @@ export function DashboardPage({
   const summaryCostValue = summaryCost.kind === "unpriced_label"
     ? copy("dashboard.cost_breakdown.unpriced_label")
     : formatUsdCurrency(summaryCost.value, { currency, rate });
+
+  // TT-PRECISION-V1 P03: precision split travels on its own endpoint so the
+  // summary/daily/model payloads stay byte-identical to the frozen E3-D
+  // baseline. A 404 (older server) leaves this null → no disclosure.
+  const [usagePrecision, setUsagePrecision] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const report = await getUsagePrecision({
+          from,
+          to,
+          timeZone,
+          tzOffsetMinutes,
+          accountView: Boolean(accountView),
+        });
+        if (!cancelled) setUsagePrecision(report);
+      } catch {
+        if (!cancelled) setUsagePrecision(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [from, to, timeZone, tzOffsetMinutes, accountView]);
+  const summaryPrecision = useMemo(() => {
+    if (!usagePrecision) return null;
+    if (usagePrecision.available === false) {
+      return usagePrecision.scope === "cloud" ? { scope: "cloud" } : null;
+    }
+    return usagePrecision.totals || null;
+  }, [usagePrecision]);
   const summaryConversationsValue = useMemo(
     () => summary?.conversation_count ?? null,
     [summary?.conversation_count],
@@ -1705,6 +1738,8 @@ export function DashboardPage({
       onToggleSummaryFormat={toggleSummaryFormat}
       summaryTotalTokensRaw={toFiniteNumber(summaryTotalTokens) || 0}
       summaryCostValue={summaryCostValue}
+      summaryPrecision={summaryPrecision}
+      summaryPrecisionAccountView={Boolean(accountView)}
       summaryConversationsValue={summaryConversationsValue}
       rollingUsage={rolling}
       costInfoEnabled={costInfoEnabled}

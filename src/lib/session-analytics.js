@@ -28,6 +28,11 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
+// TT-PRECISION-V1 P01 contract: precision merge/read rules live in one module.
+const {
+  mergeUsagePrecision,
+  mergeComponentPrecision,
+} = require("./precision-contract");
 const {
   resolveAutoClawSessionFiles,
   resolveColaSessionFiles,
@@ -6164,7 +6169,15 @@ function mergeSessionFragments(rows, { includeCost = true } = {}) {
     cur.context_usage_percent = Math.max(finite(cur.context_usage_percent), finite(row.context_usage_percent));
     cur.usage_is_incomplete = Boolean(cur.usage_is_incomplete) || Boolean(row.usage_is_incomplete);
     cur.cost_is_partial = Boolean(cur.cost_is_partial) || Boolean(row.cost_is_partial);
-    if (cur.usage_precision !== row.usage_precision) cur.usage_precision = "mixed";
+    // TT-PRECISION-V1 P02: merge through the frozen contract so a legacy `null`
+    // sibling can neither be promoted to `exact` nor misread as `reported`.
+    const mergedPrecision = mergeUsagePrecision(cur.usage_precision, row.usage_precision);
+    if (mergedPrecision) cur.usage_precision = mergedPrecision;
+    const mergedComponents = mergeComponentPrecision(
+      cur.usage_precision_by_component,
+      row.usage_precision_by_component,
+    );
+    if (mergedComponents) cur.usage_precision_by_component = mergedComponents;
     if (cur.cost_source !== row.cost_source) cur.cost_source = "mixed";
     cur.productive = Boolean(cur.productive) || Boolean(row.productive);
     cur.active_ms = finite(cur.active_ms) + finite(row.active_ms);

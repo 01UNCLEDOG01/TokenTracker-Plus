@@ -743,6 +743,14 @@ usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_histo
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
 usage.overview.cache_hit_rate_detail,ui,DashboardPage,UsageOverview,cache_hit_rate_detail,{{reused}} reused / {{input}} input,,active
 usage.overview.antigravity_notice_title,ui,DashboardPage,UsageOverview,antigravity_notice_title,Token details,,active
+usage.precision.notice.estimated,ui,DashboardPage,UsageOverview,precision_notice,"Total includes estimated usage",Shown under the hero token total when estimated_tokens > 0,active
+usage.precision.notice.mixed,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured and estimated usage",Hero total mixes exact/reported rows with estimated rows,active
+usage.precision.notice.partial_data,ui,DashboardPage,UsageOverview,precision_notice,"Part of this total has unknown precision",Some rows carry no precision information (legacy untagged),active
+usage.precision.notice.mixed_partial,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured, estimated and unknown data",Three-way coverage gap,active
+usage.precision.notice.reported,ui,DashboardPage,UsageOverview,precision_notice,"Usage reported by the client",Provider-reported counters,active
+usage.precision.notice.cloud,ui,DashboardPage,UsageOverview,precision_notice,"Cloud aggregate — precision not verified",Account view payloads carry no precision metadata,active
+usage.precision.breakdown,ui,DashboardPage,UsageOverview,precision_breakdown,"exact {{exact}} · reported {{reported}} · estimated {{estimated}} · unknown {{unknown}}",Expandable breakdown under the hero total,active
+sessions.badge.estimated_partial,ui,SessionsPage,SessionsPage,badge_estimated_partial,"Mixed precision tokens",Session row mixes estimated and measured turns,active
 usage.overview.antigravity_notice_body,ui,DashboardPage,UsageOverview,antigravity_notice_body,Exact token usage and prompt-cache hits are parsed from Antigravity session metadata when available. Fallback transcripts without metadata are estimated from text length (~4 chars/token).,,active
 usage.overview.devin_notice_title,ui,DashboardPage,UsageOverview,devin_notice_title,Cost not estimated,,active
 usage.overview.devin_notice_body,ui,DashboardPage,UsageOverview,devin_notice_body,"Devin reports real local token counts, but swe-2, swe-2-high and compactor have no pricing data in this build, so they are excluded from dollar estimates. A $0 figure does not mean the usage was free.",,active

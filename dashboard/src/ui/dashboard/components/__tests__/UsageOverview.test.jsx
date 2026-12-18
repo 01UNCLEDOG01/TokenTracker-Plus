@@ -518,6 +518,39 @@ describe("UsageOverview", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
+  it("labels a hero total that contains estimated usage (TT-PRECISION-V1)", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "estimated", estimated_tokens: 1200 }}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.getByText(copy("usage.precision.notice.estimated"))).toBeTruthy();
+  });
+
+  it("stays silent when the hero total is fully measured", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "exact", exact_tokens: 1200 }}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.queryByText(copy("usage.precision.notice.estimated"))).toBeNull();
+    expect(screen.queryByText(copy("usage.precision.notice.partial_data"))).toBeNull();
+  });
+
   it("renders the hero total as plain text when no toggle handler is provided", () => {
     render(
       <UsageOverview

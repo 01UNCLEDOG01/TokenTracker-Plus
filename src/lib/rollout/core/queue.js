@@ -13,11 +13,13 @@ const {
   normalizeModelInput,
   totalsKey,
 } = require("./shared");
+const { mergeUsagePrecision } = require("../../precision-contract");
 
+// TT-PRECISION-V1 P01: single merge rule for every source. Kept under the old
+// name because grok-build/trae call it directly. Legacy `null` stays `null`
+// when both sides are untagged and is read as `unknown` downstream.
 function mergeGrokUsagePrecision(current, next) {
-  if (!current) return next;
-  if (!next || current === next) return current;
-  return "mixed";
+  return mergeUsagePrecision(current, next);
 }
 
 function clearSourceHourlyBuckets(hourlyState, source) {

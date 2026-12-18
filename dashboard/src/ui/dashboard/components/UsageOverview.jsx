@@ -28,6 +28,7 @@ import { useTheme } from "../../../hooks/useTheme.js";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { copy, getCopyLocale } from "../../../lib/copy";
+import { describePrecisionNotice } from "../../../lib/precision-display";
 import { QoderCnOfficialSpend, QoderIntlCreditsNote, VyceAiSpend, WorkbuddyCreditSpend } from "./LedgerNotices.jsx";
 import { CURRENCY_USD, getCurrencySymbol } from "../../../lib/currency";
 import { formatProviderDisplayName } from "../../../lib/provider-display";
@@ -296,6 +297,11 @@ export function UsageOverview({
   onToggleSummaryFormat,
   summaryLabel,
   summaryCostValue,
+  // TT-PRECISION-V1 P03: precision disclosure for the hero total. Never a
+  // decoration — it is the only thing that keeps an estimated/partial total
+  // from reading as a measured one.
+  summaryPrecision = null,
+  summaryPrecisionAccountView = false,
   onCostInfo,
   fleetData = [],
   accountDataFallback = false,
@@ -378,6 +384,22 @@ export function UsageOverview({
   const { resolvedTheme } = useTheme();
   const { currency, rate } = useCurrency();
   const { formatTokens } = useTokenFormat();
+  // One-line disclosure for the hero total (TT-PRECISION-V1 P03). Null when the
+  // total is fully measured, so a clean install looks exactly as before.
+  const precisionNotice = useMemo(
+    () => describePrecisionNotice(summaryPrecision, { accountView: summaryPrecisionAccountView }),
+    [summaryPrecision, summaryPrecisionAccountView],
+  );
+  const precisionBreakdown = useMemo(() => {
+    const detail = precisionNotice?.detail;
+    if (!detail) return null;
+    return copy("usage.precision.breakdown", {
+      exact: formatTokens(detail.exact_tokens),
+      reported: formatTokens(detail.reported_tokens),
+      estimated: formatTokens(detail.estimated_tokens),
+      unknown: formatTokens(detail.unknown_tokens),
+    });
+  }, [precisionNotice, formatTokens]);
   const isDark = resolvedTheme === "dark";
   const gradientFrom = isDark ? "rgba(10,10,10,0.98)" : "rgba(255,255,255,0.96)";
   const gradientTo = isDark ? "rgba(10,10,10,0)" : "rgba(255,255,255,0)";
@@ -631,6 +653,25 @@ export function UsageOverview({
             </div>
           ) : null}
         </div>
+
+        {/* TT-PRECISION-V1 P03 — one line, no badge soup: the hero total keeps
+            its value, and this states whether it contains estimated or
+            unknown data. The per-class split stays one hover/expansion away. */}
+        {precisionNotice ? (
+          <div className="-mt-4 mb-6 flex flex-col items-center gap-1 text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400">
+            <span
+              data-precision-kind={precisionNotice.kind}
+              className="inline-flex items-center gap-1 rounded-full border border-oai-gray-200/70 bg-oai-gray-50/70 px-2 py-0.5 font-medium dark:border-oai-gray-800/70 dark:bg-oai-gray-900/40"
+              title={precisionBreakdown || undefined}
+            >
+              <Info size={11} strokeWidth={2} className="opacity-70" />
+              {copy(precisionNotice.labelKey)}
+            </span>
+            {precisionBreakdown ? (
+              <span className="tabular-nums text-oai-gray-400 dark:text-oai-gray-500">{precisionBreakdown}</span>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Provider Distribution */}
         <div className={showProviderSkeleton ? undefined : "hidden"}>
