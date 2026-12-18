@@ -600,9 +600,21 @@ function parseServeScriptPath(command) {
   const value = String(command || "").replaceAll("\0", " ").trim();
   if (!value) return null;
 
-  const executable = /^\S+(?=\s)/.exec(value);
-  if (!executable || !NODE_EXECUTABLE_RE.test(executable[0])) return null;
-  const rest = value.slice(executable[0].length);
+  // `ps -o command=` joins argv with spaces and drops quoting. The executable
+  // (argv[0]) may itself live under a path containing spaces — e.g.
+  // `C:\Program Files\nodejs\node.exe` on Windows, or a sandboxed runtime base
+  // dir — so we cannot split on the first whitespace token. Walk the leading
+  // tokens until one resolves to a node executable; the rest is the argv trail.
+  const tokens = value.split(/\s+/);
+  let execEnd = -1;
+  for (let i = 0; i < tokens.length; i++) {
+    if (NODE_EXECUTABLE_RE.test(tokens[i])) {
+      execEnd = i;
+      break;
+    }
+  }
+  if (execEnd === -1) return null;
+  const rest = tokens.slice(execEnd + 1).join(" ");
 
   SERVE_BOUNDARY_RE.lastIndex = 0;
   for (let match = SERVE_BOUNDARY_RE.exec(rest); match; match = SERVE_BOUNDARY_RE.exec(rest)) {
