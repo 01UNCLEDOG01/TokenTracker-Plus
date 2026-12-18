@@ -1,0 +1,63 @@
+{
+  "study": "TT-DOUBAO-V2",
+  "workPackage": "V2-W04",
+  "title": "Global usage-precision contract inventory (TokenTracker-Plus main @ 673555c5)",
+  "generatedAt": "2026-12-18T18:25:00+08:00",
+  "base": {
+    "branch": "origin/main",
+    "commit": "673555c50de35cf8c533910b1410292f6e72cec3",
+    "packageVersion": "1.61.0",
+    "adapterCount": 40
+  },
+  "enumInUse": {
+    "values": ["exact", "reported", "estimated", "reported_incomplete", "mixed", "unavailable", "null"],
+    "nullSemantics": "dual: (a) legacy 'provider reported, no explicit tag' (trae converts reported→null, qoder sets null for ordinary token rows); (b) unknown/unspecified. Cannot be distinguished downstream.",
+    "declaredTypes": {
+      "dashboard/src/lib/sessions-api.ts": ["reported", "reported_incomplete", "mixed", "unavailable", "null"],
+      "drift": "backend also emits exact and estimated; the TS union omits both"
+    }
+  },
+  "producers": [
+    { "file": "src/lib/rollout/adapters/antigravity.js", "values": ["exact", "estimated", "mixed", "reported_incomplete", "unavailable"], "rule": "antigravityPrecision(coverage): no planner responses→unavailable; estimated responses→estimated (mixed if also measured); incomplete/unmatched→reported_incomplete; else exact" },
+    { "file": "src/lib/rollout/adapters/trae.js", "values": ["estimated", "reported→null", "mixed"], "rule": "per-turn estimate flag, merged via mergeGrokUsagePrecision; reported is written back as null" },
+    { "file": "src/lib/rollout/adapters/grok-build.js", "values": ["merged"], "rule": "mergeGrokUsagePrecision(current, next)" },
+    { "file": "src/lib/rollout/adapters/qoder.js", "values": ["null"], "rule": "ordinary token rows are null; credit-derived qoder estimate is tagged estimated in session-analytics" },
+    { "file": "src/lib/antigravity-tokscale.js", "values": ["exact"] },
+    { "file": "src/lib/astudio-sessions.js", "values": ["reported"], "extra": "usage_is_incomplete when !complete || !requestCountKnown" },
+    { "file": "src/lib/joycode-usage.js", "values": ["reported"] },
+    { "file": "src/lib/raccoon-office-usage.js", "values": ["reported"] },
+    { "file": "src/lib/raccoon-sessions.js", "values": ["reported"] },
+    { "file": "src/lib/trae-usage.js", "values": ["estimated"] },
+    { "file": "src/lib/session-analytics.js", "values": ["exact", "estimated", "reported", "reported_incomplete", "unavailable", "mixed"], "note": "multiple session builders + row merge; line 6167 merges differing precisions into mixed" }
+  ],
+  "coverage": {
+    "adaptersTaggingPrecision": ["antigravity.js", "grok-build.js", "qoder.js", "trae.js"],
+    "adaptersTotal": 40,
+    "adaptersWithoutPrecision": 36,
+    "implication": "36/40 adapters leave precision unset (null). Any global precision-aware total would be mostly 'unknown', not 'exact'."
+  },
+  "consumers": {
+    "queue": { "file": "src/lib/rollout/core/queue.js", "rule": "mergeGrokUsagePrecision: falsy→next; equal→current; different→mixed (no component detail)" },
+    "writeback": { "file": "src/lib/rollout/core/writeback.js", "rule": "passthrough bucket.usage_precision / usage_is_incomplete into queue rows" },
+    "heroAggregation": { "file": "src/lib/local-api.js", "rule": "aggregates tokens and cost per source/model; reads cost_is_partial only; usage_precision is never read" },
+    "heroCostPresentation": { "file": "dashboard/src/lib/summary-cost.js", "rule": "plain amount unless all-unpriced and total==0 → 'unpriced_label'; the ≥ lower-bound glyph lives only in CostAnalysisModal" },
+    "sessionUi": {
+      "files": ["dashboard/src/pages/SessionsPage.jsx", "dashboard/src/ui/dashboard/components/SessionDetailModal.jsx"],
+      "rule": "estimated badge only for qoder credit estimates; partial badge from usage_is_incomplete; usage_precision itself only surfaces in the Grok runtime line"
+    },
+    "sourceNotices": { "file": "dashboard/src/content/copy.csv", "rule": "per-source hardcoded disclosure text (Antigravity / Kiro / Trae / Qoder) instead of derived precision state" },
+    "cloud": { "rule": "no module under src/lib/cloud-*.js / upload-throttle.js references usage_precision; cross-device aggregate cannot carry precision" }
+  },
+  "gaps": [
+    "enum drift: backend emits exact/estimated, TS union omits them",
+    "null conflates 'reported' and 'unknown'",
+    "36/40 adapters have no precision",
+    "no component-level precision (input vs output vs cache vs reasoning vs cost)",
+    "hero aggregation discards precision; totals read as exact even when estimated/unpriced",
+    "cost_is_partial only flags unpriced, never estimated usage",
+    "cloud/multi-device path has no precision field",
+    "merge to 'mixed' loses which component is estimated, so 'mixed' cannot be rendered as a lower bound or a split",
+    "legacy rows without precision have no documented default and are silently treated as exact-like by aggregation"
+  ],
+  "noCodeChanges": "This work package is source study + contract design only; no file in the product tree was modified."
+}

@@ -1,0 +1,93 @@
+{
+  "scannedAt": "2026-12-18T10:15:44.893Z",
+  "profile": "C:\\Users\\Administrator\\AppData\\Local\\DoubaoWork\\User Data\\Default",
+  "marker": "context_window_usage",
+  "filesScanned": 15417,
+  "bytesScanned": 1899431208,
+  "filesSkippedTooLarge": 0,
+  "filesWithMarker": 16,
+  "totalMarkerOccurrences": 145,
+  "hits": [
+    {
+      "relativePath": ".doubaowork\\agent_mode\\workspace\\.sessions\\38413228676226085\\agents\\m_0cLywB869Pm\\system\\trajectory.jsonl",
+      "count": 99,
+      "bytes": 4909795
+    },
+    {
+      "relativePath": "IndexedDB\\chrome_doubaowork-launcher_0.indexeddb.leveldb\\000058.ldb",
+      "count": 16,
+      "bytes": 3563751
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\dff1fec3-e92c-4509-815d-064cf5ac5963\\output.log",
+      "count": 5,
+      "bytes": 17101
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\e2e89969-ca79-4fad-ac27-b75e88cf4ac5\\output.log",
+      "count": 5,
+      "bytes": 2650
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\a970aacb-54e9-4e12-a77d-2cd11f7e2159\\output.log",
+      "count": 4,
+      "bytes": 10119
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\39802266-8504-410b-91e4-09d2596b0613\\output.log",
+      "count": 2,
+      "bytes": 5036
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\69f2a246-2d1d-423a-82a9-5bd132b2d75a\\output.log",
+      "count": 2,
+      "bytes": 3655
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\9678cdc0-1fe1-4f4e-a31b-1c5f8f709a0b\\output.log",
+      "count": 2,
+      "bytes": 1119
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\c960d78c-bd8b-44b9-84c4-9fdeec563dc7\\output.log",
+      "count": 2,
+      "bytes": 4594
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\ce5e317b-71dc-424e-9839-0ed61874e4d4\\output.log",
+      "count": 2,
+      "bytes": 5062
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_103a3ed2d4be14e5\\task_outputs\\54159304-9fd5-4aee-b491-84c2fe3d4953\\output.log",
+      "count": 1,
+      "bytes": 2790
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\non_interactive_command_aba72ed1-20a7-443c-8aae-c8c8b2f9ca7d.ps1",
+      "count": 1,
+      "bytes": 25280
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\22d57e04-887c-44e3-a9fd-3a51cf388801\\output.log",
+      "count": 1,
+      "bytes": 72
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\745cc1e3-96e5-4e4c-aef1-0b54710574b9\\output.log",
+      "count": 1,
+      "bytes": 1997
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\bd22f3df-8ef9-402a-ad26-2bbde3702bb1\\output.log",
+      "count": 1,
+      "bytes": 1577
+    },
+    {
+      "relativePath": "agent_infra\\to\\lr_f8eb9864df4876ed\\task_outputs\\e68fd3c1-056e-4520-b7b5-0318613a772b\\output.log",
+      "count": 1,
+      "bytes": 2726
+    }
+  ],
+  "note": "counts only; no record content is decoded or emitted"
+}

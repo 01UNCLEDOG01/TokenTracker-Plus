@@ -1,0 +1,74 @@
+{
+  "study": "TT-DOUBAO-V2",
+  "workPackage": "V2-W03",
+  "title": "Cross-platform availability: macOS real-machine check",
+  "capturedAt": "2026-12-18T18:05:00+08:00",
+  "machine": "UNCLEDOG的Mac Mini M6 (macOS)",
+  "products": [
+    {
+      "name": "豆包 (Doubao.app)",
+      "version": "2.41.12",
+      "appPath": "/Applications/Doubao.app",
+      "installNote": "macOS 仅安装 Doubao.app；/Applications 下无独立 DoubaoWork 桌面端",
+      "profiles": ["Default", "Profile 2"],
+      "dataRoot": "~/Library/Application Support/Doubao",
+      "indexedDbRoot": "<profile>/IndexedDB",
+      "workspaceRoot": "<profile>/.doubao/agent_mode/workspace",
+      "indexedDbStores": [
+        "chrome_doubao-launcher_0.indexeddb.leveldb",
+        "chrome_doubao-chat_0.indexeddb.leveldb",
+        "chrome_doubao-chat_0.indexeddb.blob",
+        "chrome_doubao-background_0.indexeddb.leveldb",
+        "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb"
+      ],
+      "storeNamingNote": "macOS 新版本仍使用经典 chrome_doubao-* 命名；Windows 豆包工作使用 chrome_doubaowork-*，两平台命名不一致"
+    }
+  ],
+  "measurements": [
+    {
+      "profile": "Default",
+      "store": "chrome_doubao-launcher_0.indexeddb.leveldb",
+      "rawEvents": 17,
+      "dedupedCalls": 3,
+      "inputTokens": { "total": 144307, "min": 28470, "max": 59236 },
+      "timeRangeUtc": ["2026-11-29T18:50:55.120Z", "2026-11-29T19:13:53.123Z"],
+      "missingTimestamps": 0,
+      "modelIds": ["38"],
+      "agentNames": ["Agent-GeneralTask"],
+      "distinctConversations": 1,
+      "rounds": [3, 10],
+      "filesLatestWrite": "2026-12-06T16:28 (log), 2026-12-02T23:31 (sstable)"
+    },
+    { "profile": "Default", "store": "chrome_doubao-chat_0.indexeddb.leveldb", "rawEvents": 0 },
+    { "profile": "Default", "store": "chrome_doubao-background_0.indexeddb.leveldb", "rawEvents": 0 },
+    { "profile": "Default", "store": "chrome_ai-views_0.indexeddb.leveldb", "rawEvents": 0 },
+    { "profile": "Default", "store": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb", "rawEvents": 0 },
+    { "profile": "Profile 2 (当前活跃)", "store": "chrome_doubao-chat_0.indexeddb.leveldb", "decodedValues": 26, "distinctKeyPaths": 2236, "hasMainTaskDataMap": false, "usageLikeKeys": [], "topKeys": ["uid", "schema", "data", "data.conversations..."] },
+    { "profile": "Profile 2 (当前活跃)", "store": "chrome_doubao-launcher_0.indexeddb.leveldb", "decodedValues": 9, "distinctKeyPaths": 730, "hasMainTaskDataMap": false, "usageLikeKeys": [], "topKeys": ["data", "data.skills..."] },
+    { "profile": "Profile 2 (当前活跃)", "store": "all other stores", "rawEvents": 0 }
+  ],
+  "workspace": {
+    "profile": "Profile 2",
+    "sessionDirs": 4,
+    "trajectoryFiles": 4,
+    "trajectories": [
+      { "sizeBytes": 199576, "mtime": "2026-12-18T12:11:44" },
+      { "sizeBytes": 11856332, "mtime": "2026-12-17T01:56:42" },
+      { "sizeBytes": 4530388, "mtime": "2026-12-18T18:10:38" },
+      { "sizeBytes": 234804, "mtime": "2026-12-18T15:28:53", "agentPrefix": "o_" }
+    ],
+    "note": "轨迹与 Windows 相同结构（role/content/tool_calls），无 usage 键"
+  },
+  "conclusions": [
+    "macOS 侧同样不存在主聊天结构化用量：Default 与 Profile 2 的 chat_0 均为会话列表缓存，无 mainTaskDataMap，无 usage 类键。",
+    "macOS 侧存在更晚的历史精确样本：Default profile launcher store 在 2026-11-29 记录了 3 个调用、144,307 输入 token，说明该字段在 11 月底仍在产品内产生，并非已彻底下线的旧版本产物。",
+    "两个平台一致的事实是：结构化输入只落在入口面 store（launcher / text-picker），主聊天与 agent 工作区不落盘。",
+    "平台差异：Windows 独立豆包工作端使用 chrome_doubaowork-* + .doubaowork；macOS 单包 Doubao.app 2.41.12 使用 chrome_doubao-* + .doubao。任何实现必须同时支持两套根路径、两套 store 前缀和多 profile。",
+    "macOS 未安装独立“豆包工作桌面端”，因此 macOS 的 DoubaoWork 专用验收无法进行，只完成 Doubao.app 实机核验；不得以 Windows 结果代替 macOS 实机。"
+  ],
+  "limitations": [
+    "macOS 侧只做了历史 store 解码，未做“使用前后”增量对照（该机本次会话不是通过豆包 app 交互产生的用量）。",
+    "未验证 macOS 应用重启、文件锁与权限（ephemeral 只读访问正常）。",
+    "未确认 macOS 是否存在 text-picker store（该 profile 下不存在）。"
+  ]
+}

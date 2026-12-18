@@ -1,0 +1,105 @@
+{
+  "study": "TT-DOUBAO-V2",
+  "workPackage": "V2-W01",
+  "title": "Current-version real-sample validation on Windows (DoubaoWork 2.41.19)",
+  "capturedAt": "2026-12-18T18:17:29+08:00",
+  "timezone": "Asia/Shanghai",
+  "machine": "Windows PC-20231215YOKN",
+  "product": {
+    "name": "豆包工作桌面版 (DoubaoWork)",
+    "process": "DoubaoWork",
+    "version": "2.41.19",
+    "installDir": "D:\\DoubaoWork",
+    "manifestCommitId": "251c786383ed0ae22dae532551e4a763efcf464e",
+    "larkVersion": "8.12.0",
+    "dataProfile": "%LOCALAPPDATA%\\DoubaoWork\\User Data\\Default",
+    "workspaceRoot": "%LOCALAPPDATA%\\DoubaoWork\\User Data\\Default\\.doubaowork\\agent_mode\\workspace"
+  },
+  "method": "read-only metadata snapshots before/after real usage in the same session; decompressed-value marker counting; decoded schema key inventory; profile-wide raw marker scan; trajectory JSON schema scan. No message text, prompts, IDs, or credentials were read into evidence.",
+  "observations": {
+    "baselineT0": {
+      "at": "2026-12-18T18:14:39+08:00",
+      "stores": [
+        { "store": "chrome_doubaowork-chat_0.indexeddb.leveldb", "bytes": 2814760, "latestWrite": "2026-12-18T18:14:35+08:00", "usageEvents": 0 },
+        { "store": "chrome_doubaowork-background_0.indexeddb.leveldb", "bytes": 11436, "latestWrite": "2026-12-18T15:31:34+08:00", "usageEvents": 0 },
+        { "store": "chrome_doubaowork-launcher_0.indexeddb.leveldb", "bytes": 3906994, "latestWrite": "2026-10-20T06:22:24+08:00", "usageEvents": 117, "dedupedUsageEvents": 16 },
+        { "store": "chrome_doubaowork-text-picker_0.indexeddb.leveldb", "bytes": 8272698, "latestWrite": "2026-10-08T08:35:08+08:00", "usageEvents": 322, "dedupedUsageEvents": 5 },
+        { "store": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb", "bytes": 1856, "latestWrite": "2026-08-30T09:21:52+08:00", "usageEvents": 0 }
+      ],
+      "workspace": { "sessionDirs": 30, "trajectoryFiles": 44, "trajectoryBytes": 78244037, "newestTrajectory": "2026-12-18T18:14:32+08:00" }
+    },
+    "afterT1": {
+      "at": "2026-12-18T18:17:29+08:00",
+      "stores": [
+        { "store": "chrome_doubaowork-chat_0.indexeddb.leveldb", "bytes": 3116953, "latestWrite": "2026-12-18T18:17:24+08:00", "usageEvents": 0 },
+        { "store": "chrome_doubaowork-background_0.indexeddb.leveldb", "bytes": 11436, "latestWrite": "2026-12-18T15:31:34+08:00", "usageEvents": 0 },
+        { "store": "chrome_doubaowork-launcher_0.indexeddb.leveldb", "bytes": 3906994, "latestWrite": "2026-10-20T06:22:24+08:00", "usageEvents": 117, "dedupedUsageEvents": 16 },
+        { "store": "chrome_doubaowork-text-picker_0.indexeddb.leveldb", "bytes": 8272698, "latestWrite": "2026-10-08T08:35:08+08:00", "usageEvents": 322, "dedupedUsageEvents": 5 },
+        { "store": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb", "bytes": 1856, "latestWrite": "2026-08-30T09:21:52+08:00", "usageEvents": 0 }
+      ],
+      "workspace": { "sessionDirs": 30, "trajectoryFiles": 44, "trajectoryBytes": 78325492, "newestTrajectory": "2026-12-18T18:17:21+08:00" }
+    },
+    "delta": {
+      "windowMinutes": 3,
+      "chatStoreBytesDelta": 302193,
+      "chatStoreRewritten": true,
+      "trajectoryBytesDelta": 81455,
+      "usageEventsDelta": 0,
+      "interpretation": "Real, locally persisted product usage occurred inside the window (active chat store rewritten, agent trajectory grown) while structured usage events stayed at 0."
+    }
+  },
+  "decompressedValueMarkerResults": [
+    { "store": "chrome_doubaowork-chat_0.indexeddb.leveldb", "decompressedValuesScanned": 12808, "valuesContainingContextWindowUsage": 0 },
+    { "store": "chrome_doubaowork-background_0.indexeddb.leveldb", "decompressedValuesScanned": 126, "valuesContainingContextWindowUsage": 0 },
+    { "store": "chrome_doubaowork-launcher_0.indexeddb.leveldb", "decompressedValuesScanned": 2854, "valuesContainingContextWindowUsage": 33 },
+    { "store": "chrome_doubaowork-text-picker_0.indexeddb.leveldb", "decompressedValuesScanned": 950, "valuesContainingContextWindowUsage": 0, "note": "events are inside an inner SDK-journal payload that only decodes after imSdkJournalValue(); a raw/decompressed byte scan cannot see them" }
+  ],
+  "profileWideMarkerScan": {
+    "filesScanned": 15417,
+    "bytesScanned": 1899431208,
+    "filesWithMarker": 16,
+    "totalOccurrences": 145,
+    "breakdown": {
+      "ownAgentTrajectory": 99,
+      "launcherSstable000058.ldb": 16,
+      "agentInfraOutputLogsAndScripts": 30
+    },
+    "note": "The 99 trajectory hits and 30 agent_infra hits are self-contamination: this study's own probe scripts and command output were recorded by the host agent. Only the 16 hits in the launcher SSTable are product-generated usage data."
+  },
+  "decodedSchema": {
+    "chatStore": { "decodedValues": 78, "distinctKeyPaths": 655, "hasMainTaskDataMap": false, "usageLikeKeys": ["data.projects[].ccmToken (auth field, not usage)"] },
+    "backgroundStore": { "decodedValues": 2, "distinctKeyPaths": 138, "usageLikeKeys": [] },
+    "note": "chat_0 is the conversation/project list cache written on every app action; it holds no message-level records and no usage fields."
+  },
+  "trajectorySchema": {
+    "filesScanned": 6,
+    "linesParsed": 12532,
+    "roles": { "tool": 7069, "assistant": 5407, "user": 56 },
+    "linesCarryingUsageKeywordAtTopLevel": 0,
+    "keywordKeyPaths": [],
+    "observedKeys": ["role", "content", "tool_calls", "tool_call_id", "image_link_list"],
+    "note": "Agent-mode trajectories carry no timestamp, no usage/token keys, no model id; the same schema on Windows and macOS."
+  },
+  "taskModeMatrix": [
+    { "mode": "普通对话（主聊天）", "evidence": "chat_0 holds 46 conversations, actively rewritten during the window", "structuredInputTokens": "absent", "verdict": "本地不落盘" },
+    { "mode": "多轮对话", "evidence": "chat_0 stores only conversation metadata; no per-message records", "structuredInputTokens": "absent", "verdict": "本地不落盘" },
+    { "mode": "工具调用任务（agent）", "evidence": "44 trajectories, 7069 tool records in 6 scanned files", "structuredInputTokens": "absent", "verdict": "本地不落盘" },
+    { "mode": "多代理协作任务", "evidence": "o_-prefixed sub-agent transcripts present in the same sessions", "structuredInputTokens": "absent", "verdict": "本地不落盘" },
+    { "mode": "长上下文任务", "evidence": "trajectories up to 9.6 MB (Windows) / 11.8 MB (macOS), no usage keys", "structuredInputTokens": "absent", "verdict": "本地不落盘" },
+    { "mode": "应用正常退出与重启", "evidence": "not executed: closing the host app would terminate the live agent session", "structuredInputTokens": "n/a", "verdict": "未验证" },
+    { "mode": "启动器/选区快捷入口（历史）", "evidence": "launcher store last written 2026-10-20 with 16 deduped calls; text-picker 2026-10-08 with 5 calls", "structuredInputTokens": "present (historical)", "verdict": "有数据但已停更" }
+  ],
+  "conclusions": [
+    "当前 2.41.19 主聊天与 agent 工作区在真实使用后仍不产生任何结构化 usage 字段：chat_0 的 12,808 个解压值中 0 个包含 context_window_usage，agent 轨迹 12,532 行中 0 个 usage/token 键。",
+    "结构化精确输入只出现在 surface 级 store（launcher / text-picker），且 Windows 最后写入停在 2026-10-20；这与 macOS 侧 2026-11-29 仍有 3 个调用的证据一起，说明数据是按入口/任务面记录，而不是主聊天记录。",
+    "因此“当前活跃会话可精确统计”在本机不成立；能统计的范围仅限入口面任务，且本机当前已无新增。",
+    "无法区分原因（产品停止写入 / 入口未被使用 / 版本差异）——本阶段证据不足，按要求记录为未确定。",
+    "退出重启场景未验证，且不得以推测替代。"
+  ],
+  "privacyAndWriteGuards": [
+    "只读；未修改豆包应用、IndexedDB、登录状态、配置或现役安装树。",
+    "未提取、归档或上传消息正文、系统提示词、登录凭据或会话令牌。",
+    "证据只包含文件字节数、修改时间、标记计数、字段名与聚合数值。",
+    "未拦截网络、未绕过应用保护、未使用调试接口。"
+  ]
+}

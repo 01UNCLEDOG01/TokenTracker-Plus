@@ -1,0 +1,92 @@
+{
+  "snapshotAt": "2026-12-18T10:14:39.625Z",
+  "profile": "C:\\Users\\Administrator\\AppData\\Local\\DoubaoWork\\User Data\\Default",
+  "storesTotalBytes": 15007744,
+  "stores": [
+    {
+      "store": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb",
+      "dataFiles": 1,
+      "bytes": 1856,
+      "latestWriteIso": "2026-08-30T01:21:52.820Z",
+      "markers": {
+        "context_window_usage": 0,
+        "mainTaskDataMap": 0,
+        "chatTaskDataMap": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "usageEvents": 0,
+      "dedupedUsageEvents": 0
+    },
+    {
+      "store": "chrome_doubaowork-background_0.indexeddb.leveldb",
+      "dataFiles": 2,
+      "bytes": 11436,
+      "latestWriteIso": "2026-12-18T07:31:34.891Z",
+      "markers": {
+        "context_window_usage": 0,
+        "mainTaskDataMap": 0,
+        "chatTaskDataMap": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "usageEvents": 0,
+      "dedupedUsageEvents": 0
+    },
+    {
+      "store": "chrome_doubaowork-chat_0.indexeddb.leveldb",
+      "dataFiles": 2,
+      "bytes": 2814760,
+      "latestWriteIso": "2026-12-18T10:14:35.891Z",
+      "markers": {
+        "context_window_usage": 0,
+        "mainTaskDataMap": 0,
+        "chatTaskDataMap": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "usageEvents": 0,
+      "dedupedUsageEvents": 0
+    },
+    {
+      "store": "chrome_doubaowork-launcher_0.indexeddb.leveldb",
+      "dataFiles": 4,
+      "bytes": 3906994,
+      "latestWriteIso": "2026-10-19T22:22:24.687Z",
+      "markers": {
+        "context_window_usage": 16,
+        "mainTaskDataMap": 118,
+        "chatTaskDataMap": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "usageEvents": 117,
+      "dedupedUsageEvents": 16
+    },
+    {
+      "store": "chrome_doubaowork-text-picker_0.indexeddb.leveldb",
+      "dataFiles": 2,
+      "bytes": 8272698,
+      "latestWriteIso": "2026-10-07T16:35:08.083Z",
+      "markers": {
+        "context_window_usage": 0,
+        "mainTaskDataMap": 171,
+        "chatTaskDataMap": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "usageEvents": 322,
+      "dedupedUsageEvents": 5
+    }
+  ],
+  "workspaces": [
+    {
+      "workspace": ".doubaowork/workspace",
+      "sessionDirs": 30,
+      "trajectoryFiles": 44,
+      "trajectoryBytes": 78244037,
+      "newestTrajectoryIso": "2026-12-18T10:14:32.028Z"
+    }
+  ],
+  "note": "metadata only: file sizes, mtimes, marker counts, decoded event counts"
+}
