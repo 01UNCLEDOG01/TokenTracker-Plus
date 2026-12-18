@@ -26,6 +26,7 @@
 | W07 | [W07-独立审查与修正报告.md](./W07-独立审查与修正报告.md)、[W07-全量测试基线逐项对照表.md](./W07-全量测试基线逐项对照表.md) | fusion v4、反例测试、原 72 项基线对照（W09 修订补登为 73 项） |
 | W08 | [W08-可信证明链与覆盖边界审查报告.md](./W08-可信证明链与覆盖边界审查报告.md) | `non-overlap-proof.js`、`provenance-backfill.js`、fusion v5、proof 链与回填测试 |
 | W09 | [W09-proof生命周期与证据真实性验证报告.md](./W09-proof生命周期与证据真实性验证报告.md)、[W09-基线整改集成与serve独立审查报告.md](./W09-基线整改集成与serve独立审查报告.md) | `non-overlap-evidence.js`、可信时间/缓存失效、证据内容验证、回补事务测试；基线 73 项整改集成、serve 审查与完整门禁 |
+| W10 | [W10-最终发布收口报告.md](./W10-最终发布收口报告.md) | 生产默认无适配器 fail-closed 修复、W10 准入测试、双端真实浏览器实机验收与截图、最终门禁、正式 PR 材料 |
 
 ## 3. 全程纪律
 
@@ -49,3 +50,5 @@
 - **W09 修正（最新口径）**：统一可信当前时间贯穿 `sync-service → fusion-input → resolver → fusion`，proof 跨 `valid_until` 立即失效；新增内容寻址证据存储与适配器验证，缺失/篡改/伪造/过期/归属错误全部 fail-closed；缓存签名纳入时间与证据内容；回补 helper 增加锁、文件身份、追加事务和回滚。具体见 `W09-proof生命周期与证据真实性验证报告.md`。
 - **W09 首轮门禁（历史记录）**：W09 定向 official-account 测试 Mac 190/190、Windows 190/190，CODEX 面板组件 6/6；`validate:fast` 11/11，copy registry / locale / UI hardcode / dashboard build / dist assets 全过；当时全量基线沿用 W07 同环境 72 项既有失败对照（后修订补登为 73 项）。
 - **W09 集成阶段门禁（最新）**：基线整改 `8956d969` 经独立审查引入 `feat/tt-oai-v3`（`d1555d38`），serve.js 独立加固 `0009b86f`；完整 `npm test` **5805 tests / 5780 pass / 0 fail / 25 skipped**；`validate:fast` **11/11**；Dashboard 构建通过、全量组件测试 **178 files / 1589 pass**（CODEX 面板 6/6）、dist 校验通过；official-account **190/190**；安全/兼容定向 **113/113**。详见 `W09-基线整改集成与serve独立审查报告.md`。
+
+- **W10 最终收口（最新口径）**：生产默认链路移除本地 `EvidenceObjectStore` 隐式适配器，无显式可信来源适配器时 `evidence_resolver_missing` fail-closed；`exact` 守卫保持；双端真实浏览器验收与截图完成；Mac 完整 `npm test` **5808 tests / 5783 pass / 0 fail / 25 skipped**，Dashboard **178 files / 1589 pass**，official-account **193/193**，`validate:fast` **11/11**，`validate:dist` ok；Windows 兼容回归构建/Dashboard/official-account/validate/安全兼容通过。正式 PR 提交总控最终独立审查；不合并 main、不发布 Tag/Release、不执行历史补采。详见 `W10-最终发布收口报告.md`。
