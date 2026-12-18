@@ -20,9 +20,10 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+
+const { makeTempDir, canonicalPath } = require("./helpers/temp-dir");
 
 const liveCoding = require("../src/lib/ark-coding-plan-limits");
 const liveAgent = require("../src/lib/ark-agent-plan-limits");
@@ -66,7 +67,7 @@ function loadIsolatedBaseline({ sha = BASELINE_SHA, requireBaseline = REQUIRE_BA
   }
 
   if (baselineAvailable) {
-    const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3b-snap-"));
+    const snapDir = makeTempDir("tt-e3b-snap-");
     process.once("exit", () => {
       try { fs.rmSync(snapDir, { recursive: true, force: true }); } catch {}
     });
@@ -95,15 +96,18 @@ function loadIsolatedBaseline({ sha = BASELINE_SHA, requireBaseline = REQUIRE_BA
     };
 
     // Guarantee zero accidental fallback to live workspace src/ files.
-    const liveSrcPrefix = path.join(REPO_ROOT, "src") + path.sep;
-    const snapSrcPrefix = path.join(snapDir, "src") + path.sep;
-    const snapCacheEntries = Object.keys(require.cache).filter((k) => k.startsWith(snapSrcPrefix));
+    // Compare through canonicalPath so the macOS `/var` vs `/private/var`
+    // realpath split and Windows case/separator differences do not mislead
+    // the prefix match.
+    const liveSrcPrefix = canonicalPath(path.join(REPO_ROOT, "src"));
+    const snapSrcPrefix = canonicalPath(path.join(snapDir, "src"));
+    const snapCacheEntries = Object.keys(require.cache).filter((k) => canonicalPath(k).startsWith(snapSrcPrefix));
     assert.ok(snapCacheEntries.length >= 3, "expected isolated snapshot modules in require.cache");
     for (const snapKey of snapCacheEntries) {
       const m = require.cache[snapKey];
       for (const child of m?.children || []) {
         assert.equal(
-          child.filename.startsWith(liveSrcPrefix),
+          canonicalPath(child.filename).startsWith(liveSrcPrefix),
           false,
           `isolated baseline ${snapKey} polluted by live workspace dependency ${child.filename}`,
         );
@@ -311,7 +315,7 @@ function makeMockRunner({
 
 async function runParityScenario(t, scenario) {
   const baseline = getIsolatedBaseline();
-  const curHome = fs.mkdtempSync(path.join(os.tmpdir(), "ark-e3b-cur-"));
+  const curHome = makeTempDir("ark-e3b-cur-");
   t.after(() => fs.rmSync(curHome, { recursive: true, force: true }));
   const curOut = await scenario({
     coding: liveCoding,
@@ -321,7 +325,7 @@ async function runParityScenario(t, scenario) {
   });
 
   if (baseline.module) {
-    const baseHome = fs.mkdtempSync(path.join(os.tmpdir(), "ark-e3b-base-"));
+    const baseHome = makeTempDir("ark-e3b-base-");
     t.after(() => fs.rmSync(baseHome, { recursive: true, force: true }));
     const baseOut = await scenario({
       coding: baseline.module.coding,

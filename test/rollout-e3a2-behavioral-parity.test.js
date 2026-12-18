@@ -26,6 +26,8 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const test = require("node:test");
 
+const { makeTempDir, canonicalPath } = require("./helpers/temp-dir");
+
 const refactoredRollout = require("../src/lib/rollout");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -53,7 +55,7 @@ function loadIsolatedBaseline({ sha = E3A1_BASELINE_SHA, requireBaseline = REQUI
     return { module: null, mode };
   }
 
-  const snapDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-snap-"));
+  const snapDir = makeTempDir("tt-e3a2-snap-");
   process.once("exit", () => { try { fs.rmSync(snapDir, { recursive: true, force: true }); } catch {} });
   const archive = execFileSync("git", ["archive", "--format=tar", sha, "src", "package.json"], {
     cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024,
@@ -66,14 +68,14 @@ function loadIsolatedBaseline({ sha = E3A1_BASELINE_SHA, requireBaseline = REQUI
   }
   const snapRolloutPath = path.join(snapDir, "src", "lib", "rollout.js");
   const baselineMod = require(snapRolloutPath);
-  const liveSrcPrefix = path.join(REPO_ROOT, "src") + path.sep;
-  const snapSrcPrefix = path.join(snapDir, "src") + path.sep;
-  const snapCacheEntries = Object.keys(require.cache).filter((k) => k.startsWith(snapSrcPrefix));
+  const liveSrcPrefix = canonicalPath(path.join(REPO_ROOT, "src"));
+  const snapSrcPrefix = canonicalPath(path.join(snapDir, "src"));
+  const snapCacheEntries = Object.keys(require.cache).filter((k) => canonicalPath(k).startsWith(snapSrcPrefix));
   assert.ok(snapCacheEntries.length >= 1, "expected isolated snapshot modules in require.cache");
   for (const snapKey of snapCacheEntries) {
     const m = require.cache[snapKey];
     for (const child of m?.children || []) {
-      assert.equal(child.filename.startsWith(liveSrcPrefix), false,
+      assert.equal(canonicalPath(child.filename).startsWith(liveSrcPrefix), false,
         `isolated baseline ${snapKey} polluted by live workspace dependency ${child.filename}`);
     }
   }
@@ -169,12 +171,12 @@ function scrubNonDeterministicFields(value) {
   return clone;
 }
 async function runBeforeAfter(t, scenarioFn) {
-  const refDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-r-"));
+  const refDir = makeTempDir("tt-e3a2-r-");
   t.after(() => fs.rmSync(refDir, { recursive: true, force: true }));
   const refOut = await scenarioFn(refactoredRollout, refDir);
   const baselineState = getIsolatedBaseline();
   if (baselineState.module) {
-    const baseDir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "tt-e3a2-b-"));
+    const baseDir = makeTempDir("tt-e3a2-b-");
     t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
     const baseOut = await scenarioFn(baselineState.module, baseDir);
     assert.deepStrictEqual(

@@ -7,10 +7,11 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { Readable } = require("node:stream");
 const test = require("node:test");
+
+const { makeTempDir, canonicalPath } = require("./helpers/temp-dir");
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const BASELINE_SHA = "d5c4c83b57bcb03dee2bb3d6adb6239ebebe9b2e";
@@ -28,18 +29,18 @@ function loadBaseline() {
     cachedBaseline = { mod: null, mode: "contract-only (shallow git clone)" };
     return cachedBaseline;
   }
-  const snap = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-snap-"));
+  const snap = makeTempDir("tt-e3d-snap-");
   process.once("exit", () => { try { fs.rmSync(snap, { recursive: true, force: true }); } catch {} });
   const archive = execFileSync("git", ["archive", "--format=tar", BASELINE_SHA, "src", "package.json"], { cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024 });
   execFileSync("tar", ["-xf", "-", "-C", snap.replace(/\\/g, "/")], { input: archive, maxBuffer: 32 * 1024 * 1024 });
   const nm = path.join(snap, "node_modules");
   if (!fs.existsSync(nm)) fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), nm, process.platform === "win32" ? "junction" : "dir");
   const mod = require(path.join(snap, "src/lib/local-api.js"));
-  const snapPrefix = path.join(snap, "src") + path.sep;
-  const livePrefix = path.join(REPO_ROOT, "src") + path.sep;
-  for (const key of Object.keys(require.cache).filter((k) => k.startsWith(snapPrefix))) {
+  const snapPrefix = canonicalPath(path.join(snap, "src"));
+  const livePrefix = canonicalPath(path.join(REPO_ROOT, "src"));
+  for (const key of Object.keys(require.cache).filter((k) => canonicalPath(k).startsWith(snapPrefix))) {
     for (const child of require.cache[key]?.children || []) {
-      assert.equal(child.filename.startsWith(livePrefix), false, `baseline polluted by live module: ${child.filename}`);
+      assert.equal(canonicalPath(child.filename).startsWith(livePrefix), false, `baseline polluted by live module: ${child.filename}`);
     }
   }
   cachedBaseline = { mod, mode: "dual-run-isolated-frozen-snapshot", snapDir: snap };
@@ -80,7 +81,7 @@ async function call(handler, method, route, { body = null, token = null, crossSi
   return { status: res.statusCode, body: raw ? JSON.parse(raw) : null };
 }
 
-async function run(mod, scenario, home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-")), root = REPO_ROOT) {
+async function run(mod, scenario, home = makeTempDir("tt-e3d-"), root = REPO_ROOT) {
   const trackerDir = path.join(home, ".tokentracker", "tracker");
   fs.mkdirSync(trackerDir, { recursive: true });
   fs.writeFileSync(path.join(trackerDir, "config.json"), JSON.stringify({ machineId: "fixed-machine-id", installedAt: "2026-01-01T00:00:00.000Z" }));
@@ -102,9 +103,10 @@ async function run(mod, scenario, home = fs.mkdtempSync(path.join(os.tmpdir(), "
 }
 
 function freshModule(root) {
-  const srcPrefix = path.join(root, "src") + path.sep;
+  const srcPrefix = canonicalPath(path.join(root, "src"));
   for (const key of Object.keys(require.cache)) {
-    if (key.startsWith(srcPrefix) && (key.includes(`${path.sep}local-api`) || key.endsWith(`${path.sep}provider-status.js`) || key.endsWith(`${path.sep}deepseek-status.js`))) {
+    const keyPath = canonicalPath(key);
+    if (keyPath.startsWith(srcPrefix) && (keyPath.includes("/local-api") || keyPath.endsWith("/provider-status.js") || keyPath.endsWith("/deepseek-status.js"))) {
       delete require.cache[key];
     }
   }
@@ -114,7 +116,7 @@ function freshModule(root) {
 async function parityFresh(t, name, scenario) {
   const currentMod = freshModule(REPO_ROOT);
   // Recreate an empty fixture at the identical path for absolute skill target comparisons.
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3d-"));
+  const home = makeTempDir("tt-e3d-");
   const currentOut = await run(currentMod, scenario, home);
   const baseline = loadBaseline();
   if (baseline.mod) {
