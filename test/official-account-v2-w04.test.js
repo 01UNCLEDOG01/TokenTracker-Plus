@@ -215,7 +215,8 @@ test('W04 service payload: fusion preview is read-only, reported separately, and
     assert.equal(payload.fusion.status, 'bounded');
     assert.equal(payload.fusion.exact_total_tokens, null);
     assert.equal(payload.fusion.official_total_tokens, '3500');
-    assert.equal(payload.fusion.lower_bound_tokens, '4000');
+    // W08: cursor (other tools) has no trusted proof and stays in the risk band.
+    assert.equal(payload.fusion.lower_bound_tokens, '3500');
     assert.equal(payload.fusion.upper_bound_tokens, '1004000');
     assert.equal(payload.fusion.local_total_tokens, '1000500');
     assert.ok(payload.fusion.reasons.includes('official_identity_stability_not_verified'));

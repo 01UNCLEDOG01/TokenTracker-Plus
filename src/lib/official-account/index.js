@@ -12,6 +12,8 @@ const provenance = require('./provenance');
 const fusion = require('./fusion');
 const provenanceStore = require('./provenance-store');
 const provenanceUsage = require('./provenance-usage');
+const nonOverlapProof = require('./non-overlap-proof');
+const provenanceBackfill = require('./provenance-backfill');
 const fusionInput = require('./fusion-input');
 const dataContract = require('./data-contract');
 
@@ -33,6 +35,8 @@ module.exports = {
   fusion,
   provenanceStore,
   provenanceUsage,
+  nonOverlapProof,
+  provenanceBackfill,
   fusionInput,
   dataContract
 };

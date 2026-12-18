@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { computeFusion, computeFusionSet, FUSION_STATUS, LOCAL_COMPONENTS } = require('../src/lib/official-account/fusion');
+const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
 const { aggregateQueueRowsToFusionRows, buildOfficialFusionInput, computeFusionPreview, createLocalLedgerFusionRowsProvider } = require('../src/lib/official-account/fusion-input');
 const { buildFusionDataContract, FUSION_CONTRACT_SCHEMA_VERSION } = require('../src/lib/official-account/data-contract');
 const {
@@ -34,6 +35,7 @@ function officialFixture(overrides = {}) {
   return {
     workspace_scope_key: 'ws-1',
     account_alias: ALIAS_A,
+    captured_at: '2026-01-02T12:00:00.000Z',
     identity_stability: 'verified',
     merge_blocked_reason: null,
     trust_state: 'verified_official',
@@ -59,14 +61,17 @@ test('W05 matrix: exact fusion - full overlap, official >= local bound, other to
     { date: '2025-12-20', component: LOCAL_COMPONENTS.UNKNOWN, tokens: '200' }
   ];
   const r = computeFusion({ official: officialFixture(), localRows: rows });
-  assert.equal(r.status, FUSION_STATUS.EXACT);
-  // official 1000 + other tools 70 + outside-window local 200; bound 800 overlaps official and is dropped.
-  assert.equal(r.exact_total_tokens, '1270');
-  assert.equal(r.lower_bound_tokens, '1270');
+  // W08: unproven other tools (70) and outside-window unknown (200) stay in
+  // the risk band; only the official ledger enters the lower bound.
+  assert.equal(r.status, FUSION_STATUS.BOUNDED);
+  assert.equal(r.exact_total_tokens, null);
+  assert.equal(r.lower_bound_tokens, '1000');
   assert.equal(r.upper_bound_tokens, '1270');
   assert.equal(r.coverage.official_net_new_tokens, '200');
   assert.equal(r.breakdown.local_first_party_bound_dropped_as_covered, '800');
-  assert.equal(r.coverage.unchanged_local_outside_window_tokens, '200');
+  assert.equal(r.breakdown.local_unproven_non_official_at_risk, '270');
+  assert.equal(r.breakdown.local_unverified_overlap_at_risk, '270');
+  assert.equal(r.coverage.unchanged_local_outside_window_tokens, '0');
 });
 
 test('W05 matrix: low overlap / unknown local in window => bounded, difference equals unreconciled tokens', () => {
@@ -88,14 +93,25 @@ test('W05 matrix: low overlap / unknown local in window => bounded, difference e
   assert.ok(r.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
 });
 
-test('W05 matrix: fully independent local usage (third party + other account + other tools) is exact and never merged into official', () => {
+test('W05 matrix: proven independent local usage is exact only when every non-official component has a resolved proof', () => {
+  const official = officialFixture({ plan_type: 'team' });
+  const rows = [
+    { date: '2026-01-01', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: '100000', non_overlap_proof: makeResolvedProof({ official, proof_type: 'independent_third_party_billing', provider_alias: 'proxy-host' }) },
+    { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_ACCOUNT, tokens: '50000', non_overlap_proof: makeResolvedProof({ official, proof_type: 'distinct_team_workspace', local_account_alias: 'bbbbbbbbbbbb', local_workspace_identity: 'ws-other-team', provider_alias: 'openai' }) },
+    { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: '300' }
+  ];
+  const bounded = computeFusion({ official, localRows: rows });
+  assert.equal(bounded.status, FUSION_STATUS.BOUNDED);
+  assert.equal(bounded.exact_total_tokens, null);
+  assert.equal(bounded.lower_bound_tokens, '151000');
+  assert.equal(bounded.upper_bound_tokens, '151300');
+  assert.equal(bounded.breakdown.local_proven_non_official_counted, '150000');
+  assert.equal(bounded.breakdown.local_unproven_non_official_at_risk, '300');
+
+  const otherToolsProof = makeResolvedProof({ official, proof_type: 'independent_other_tool_billing', provider_alias: 'cursor' });
   const r = computeFusion({
-    official: officialFixture({ plan_type: 'team' }),
-    localRows: [
-      { date: '2026-01-01', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: '100000', non_overlap_proof: 'independent_third_party_billing' },
-      { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_ACCOUNT, tokens: '50000', non_overlap_proof: 'distinct_team_workspace' },
-      { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: '300' }
-    ]
+    official,
+    localRows: rows.map((row, i) => (i === 2 ? { ...row, source: 'cursor', non_overlap_proof: otherToolsProof } : row))
   });
   assert.equal(r.status, FUSION_STATUS.EXACT);
   assert.equal(r.exact_total_tokens, '151300');
@@ -423,7 +439,7 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     assert.equal(payload1.fusion.status, 'bounded');
     assert.equal(payload1.fusion.official_included, true);
     assert.equal(payload1.fusion.exact_total_tokens, null);
-    assert.equal(payload1.fusion.lower_bound_tokens, '4000');
+    assert.equal(payload1.fusion.lower_bound_tokens, '3500');
     assert.equal(payload1.fusion.upper_bound_tokens, '5000');
     assert.ok(payload1.fusion.reasons.includes('official_identity_stability_not_verified'));
     assert.equal(payload1.fusion.contract.views.today.basis, 'local_ledger_with_separate_fusion_range');
@@ -449,7 +465,7 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     // official ledger enters the conservative range, and exact is withheld.
     assert.equal(payload3.fusion.status, 'bounded');
     assert.equal(payload3.fusion.exact_total_tokens, null);
-    assert.equal(payload3.fusion.lower_bound_tokens, '4000');
+    assert.equal(payload3.fusion.lower_bound_tokens, '3500');
     assert.equal(payload3.fusion.upper_bound_tokens, '5000');
     assert.ok(payload3.fusion.reasons.includes('official_identity_stability_not_verified'));
     assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_separate_fusion_range');

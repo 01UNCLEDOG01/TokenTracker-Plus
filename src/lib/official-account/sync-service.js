@@ -551,6 +551,10 @@ class OfficialAccountSyncService {
     const accountAlias = rawView && rawView.snapshot && rawView.snapshot.identity
       ? rawView.snapshot.identity.account_alias || null
       : null;
+    const workspaceAlias = rawView && rawView.snapshot && rawView.snapshot.identity
+      ? rawView.snapshot.identity.workspace_alias || null
+      : null;
+    const officialContext = buildOfficialFusionInput(current, { accountAlias, workspaceAlias });
     const rawList = Array.isArray(rawViews) && rawViews.length > 0
       ? rawViews
       : (rawView ? [rawView] : []);
@@ -559,6 +563,7 @@ class OfficialAccountSyncService {
       if (this.localFusionRowsProvider) {
         const provided = this.localFusionRowsProvider({
           officialAccountAlias: accountAlias,
+          official: officialContext,
           workspaceCount: rawList.length
         });
         if (provided && (Array.isArray(provided.rows) || provided.rowsByWorkspace)) {
@@ -615,6 +620,9 @@ class OfficialAccountSyncService {
         const officials = rawList.map((view) => buildOfficialFusionInput(this._buildView(view), {
           accountAlias: view && view.snapshot && view.snapshot.identity
             ? view.snapshot.identity.account_alias || null
+            : null,
+          workspaceAlias: view && view.snapshot && view.snapshot.identity
+            ? view.snapshot.identity.workspace_alias || null
             : null
         }));
         const partitioned = local.rowsByWorkspace && typeof local.rowsByWorkspace === 'object'

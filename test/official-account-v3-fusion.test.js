@@ -125,17 +125,17 @@ test('V3 W03: unverified timezone + coverage + soft identity => bounded range wi
   assert.equal(result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.official_included, true);
   assert.equal(result.exact_total_tokens, null);
-  // W07: only source-family-proven OTHER_TOOLS (inside 5 + outside 7) enters
-  // the lower bound. OTHER_ACCOUNT / THIRD_PARTY / UNKNOWN / PROXY /
-  // FIRST_PARTY_UNBOUND and all identity-bound rows stay in the risk band.
-  // lower = official 600 + proven OTHER_TOOLS 12
-  assert.equal(result.lower_bound_tokens, '612');
-  // risk = every other local row (150 bound + 70 other_account + 2 third_party + 3 unknown + 1 proxy + 4 unbound)
-  assert.equal(result.breakdown.local_unverified_overlap_at_risk, '230');
-  assert.equal(result.breakdown.local_proven_non_official_counted, '12');
-  assert.equal(result.breakdown.local_unproven_non_official_at_risk, '80');
+  // W08: no non-official component is unconditionally proven. OTHER_TOOLS
+  // (inside 5 + outside 7) joins OTHER_ACCOUNT / THIRD_PARTY / UNKNOWN / PROXY
+  // / FIRST_PARTY_UNBOUND and all identity-bound rows in the risk band.
+  // lower = official 600 only
+  assert.equal(result.lower_bound_tokens, '600');
+  // risk = every local row (150 bound + 70 other_account + 2 third_party + 3 unknown + 1 proxy + 4 unbound + 12 other_tools)
+  assert.equal(result.breakdown.local_unverified_overlap_at_risk, '242');
+  assert.equal(result.breakdown.local_proven_non_official_counted, '0');
+  assert.equal(result.breakdown.local_unproven_non_official_at_risk, '92');
   assert.equal(result.upper_bound_tokens, '842');
-  assert.equal(result.unreconciled_tokens, '230');
+  assert.equal(result.unreconciled_tokens, '242');
   for (const reason of [
     'official_identity_stability_not_verified',
     'official_identity_merge_blocked',

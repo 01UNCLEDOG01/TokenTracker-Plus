@@ -25,6 +25,7 @@ const {
 } = require('./fusion');
 const { PROVENANCE_CLASSES } = require('./provenance');
 const { aggregateTrustedProvenanceUsage } = require('./provenance-usage');
+const { NonOverlapProofStore, resolveNonOverlapProofs } = require('./non-overlap-proof');
 const { readTextFileNoFollow } = require('./append-only-store');
 
 const PROVENANCE_TO_COMPONENT = Object.freeze({
@@ -99,9 +100,16 @@ function normalizeAttributedRows(attributedRows) {
     if (!date || !component) continue;
     const tokens = parseTokenAmount(row.tokens);
     if (tokens <= 0n) continue;
+    const proof = row.non_overlap_proof && typeof row.non_overlap_proof === 'object' && !Array.isArray(row.non_overlap_proof)
+      ? row.non_overlap_proof
+      : null;
+    const proofKey = proof && typeof proof.proof_id === 'string' ? proof.proof_id : '';
     if (!byDate.has(date)) byDate.set(date, new Map());
     const components = byDate.get(date);
-    components.set(component, (components.get(component) || 0n) + tokens);
+    const key = `${component}\u0000${proofKey}`;
+    if (!components.has(key)) components.set(key, { component, tokens: 0n, proof });
+    const entry = components.get(key);
+    entry.tokens += tokens;
   }
   return byDate;
 }
@@ -113,7 +121,7 @@ function normalizeAttributedRows(attributedRows) {
  * ignored for a date when it exceeds the recorded codex usage (safe residual
  * stays unknown instead of inventing attributed tokens).
  */
-function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observations = null } = {}) {
+function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observations = null, otherToolProofs = null } = {}) {
   const folded = foldLocalLedgerRows(rows);
   const nonCodexByDate = new Map();
   const codexByDate = new Map();
@@ -124,25 +132,44 @@ function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observation
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
     const tokens = parseTokenAmount(row.total_tokens);
     if (tokens <= 0n) continue;
-    if (String(row.source || '') === 'codex') {
+    const source = String(row.source || '');
+    if (source === 'codex') {
       codexByDate.set(date, (codexByDate.get(date) || 0n) + tokens);
     } else {
-      nonCodexByDate.set(date, (nonCodexByDate.get(date) || 0n) + tokens);
+      if (!nonCodexByDate.has(date)) nonCodexByDate.set(date, { total: 0n, bySource: new Map() });
+      const group = nonCodexByDate.get(date);
+      group.total += tokens;
+      group.bySource.set(source, (group.bySource.get(source) || 0n) + tokens);
     }
+    // Any non_overlap_proof field on a queue row is deliberately ignored.
   }
 
   const attributedByDate = normalizeAttributedRows(attributedRows);
   const bucket = new Map();
-  const add = (date, component, tokens) => {
+  const add = (date, component, tokens, extra = null) => {
     if (tokens <= 0n || !ALLOWED_COMPONENTS.has(component)) return;
-    const key = `${date}\u0000${component}`;
-    bucket.set(key, (bucket.get(key) || 0n) + tokens);
+    const proof = extra && extra.non_overlap_proof ? extra.non_overlap_proof : null;
+    const source = extra && typeof extra.source === 'string' ? extra.source : '';
+    const key = `${date}\u0000${component}\u0000${proof ? proof.proof_id : ''}\u0000${source}`;
+    if (!bucket.has(key)) bucket.set(key, { tokens: 0n, proof, source });
+    bucket.get(key).tokens += tokens;
   };
   let attributionExceeded = 0;
   let attributedAppliedTokens = 0n;
 
-  for (const [date, tokens] of nonCodexByDate.entries()) {
-    add(date, LOCAL_COMPONENTS.OTHER_TOOLS, tokens);
+  const hasOtherToolProofs = otherToolProofs && otherToolProofs.size > 0;
+  for (const [date, group] of nonCodexByDate.entries()) {
+    if (!hasOtherToolProofs) {
+      add(date, LOCAL_COMPONENTS.OTHER_TOOLS, group.total);
+      continue;
+    }
+    let unprovenTotal = 0n;
+    for (const [source, tokens] of group.bySource.entries()) {
+      const proof = otherToolProofs.get(source) || null;
+      if (proof) add(date, LOCAL_COMPONENTS.OTHER_TOOLS, tokens, { source, non_overlap_proof: proof });
+      else unprovenTotal += tokens;
+    }
+    if (unprovenTotal > 0n) add(date, LOCAL_COMPONENTS.OTHER_TOOLS, unprovenTotal);
   }
   for (const [date, queueCodexTokens] of codexByDate.entries()) {
     const components = attributedByDate.get(date);
@@ -151,16 +178,17 @@ function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observation
       continue;
     }
     let attributedTotal = 0n;
-    for (const tokens of components.values()) attributedTotal += tokens;
+    for (const entry of components.values()) attributedTotal += entry.tokens;
     if (attributedTotal > queueCodexTokens) {
       attributionExceeded += 1;
       // Never credit more attributed tokens than the local ledger actually has.
       add(date, LOCAL_COMPONENTS.UNKNOWN, queueCodexTokens);
       continue;
     }
-    for (const [component, tokens] of components.entries()) {
-      add(date, component, tokens);
-      attributedAppliedTokens += tokens;
+    for (const entry of components.values()) {
+      const extra = entry.proof ? { non_overlap_proof: entry.proof } : null;
+      add(date, entry.component, entry.tokens, extra);
+      attributedAppliedTokens += entry.tokens;
     }
     add(date, LOCAL_COMPONENTS.UNKNOWN, queueCodexTokens - attributedTotal);
   }
@@ -172,12 +200,26 @@ function aggregateQueueRowsToFusionRows(rows, { attributedRows = [], observation
   }
 
   const out = [];
-  for (const [key, tokens] of bucket.entries()) {
+  for (const [key, entry] of bucket.entries()) {
     const [date, component] = key.split('\u0000');
-    out.push({ date, component, tokens: tokens.toString() });
+    const row = { date, component, tokens: entry.tokens.toString() };
+    if (entry.proof) row.non_overlap_proof = entry.proof;
+    if (entry.source) row.source = entry.source;
+    out.push(row);
   }
-  out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.component < b.component ? -1 : 1));
+  out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1
+    : a.component < b.component ? -1 : a.component > b.component ? 1
+      : String(a.source || '') < String(b.source || '') ? -1 : String(a.source || '') > String(b.source || '') ? 1
+        : String(a.non_overlap_proof && a.non_overlap_proof.proof_id || '') < String(b.non_overlap_proof && b.non_overlap_proof.proof_id || '') ? -1
+          : String(a.non_overlap_proof && a.non_overlap_proof.proof_id || '') > String(b.non_overlap_proof && b.non_overlap_proof.proof_id || '') ? 1 : 0));
   return out;
+}
+
+function canonicalJsonForSignature(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJsonForSignature).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  return `{${keys.filter((k) => value[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonicalJsonForSignature(value[k])}`).join(',')}}`;
 }
 
 function storeFileSignature(stores) {
@@ -237,29 +279,58 @@ function readLocalLedgerFusionRows(filePath, options = {}) {
     if (!provenanceStore) provenanceStore = new SessionProvenanceStore({ dataDir: options.provenanceDir });
     if (!usageStore) usageStore = new ProvenanceUsageStore({ dataDir: options.provenanceDir });
   }
+  let proofStore = options.proofStore || null;
+  if (!proofStore && (options.proofDir || options.provenanceDir)) {
+    proofStore = new NonOverlapProofStore({ dataDir: options.proofDir || options.provenanceDir });
+  }
   let attributedRows = [];
   let attributionStats = null;
+  let proofResolution = null;
+  let resolvedByProvenanceId = null;
+  let resolvedOtherToolProofs = null;
+  if (proofStore) {
+    proofResolution = resolveNonOverlapProofs({
+      proofStore,
+      provenanceStore,
+      official: options.official || null,
+      now: options.now || null
+    });
+    resolvedByProvenanceId = proofResolution.byProvenanceId;
+    resolvedOtherToolProofs = proofResolution.byOtherToolSource;
+  }
   if (provenanceStore && usageStore) {
     const aggregated = aggregateTrustedProvenanceUsage({
       provenanceStore,
       usageStore,
-      officialAccountAlias: options.officialAccountAlias || null
+      officialAccountAlias: options.officialAccountAlias || null,
+      proofsByProvenanceId: resolvedByProvenanceId
     });
     attributedRows = aggregated.rows;
     attributionStats = aggregated.stats;
   }
   const observations = {};
-  const fusionRows = aggregateQueueRowsToFusionRows(rows, { attributedRows, observations });
+  const fusionRows = aggregateQueueRowsToFusionRows(rows, {
+    attributedRows,
+    observations,
+    otherToolProofs: resolvedOtherToolProofs
+  });
   const queueHash = crypto.createHash('sha256').update(text, 'utf8').digest('hex');
-  const provenanceSignature = storeFileSignature([provenanceStore, usageStore]);
+  const provenanceSignature = storeFileSignature([provenanceStore, usageStore, proofStore]);
   const aliasPart = options.officialAccountAlias ? String(options.officialAccountAlias) : '';
-  const signature = `queue:${stat.size}:${queueHash}|prov:${provenanceSignature}|alias:${aliasPart}`;
+  const officialContextPart = options.official
+    ? crypto.createHash('sha256').update(canonicalJsonForSignature(options.official), 'utf8').digest('hex').slice(0, 16)
+    : 'none';
+  const signature = `queue:${stat.size}:${queueHash}|prov:${provenanceSignature}|alias:${aliasPart}|official:${officialContextPart}`;
   return {
     rows: fusionRows,
     source: 'local_queue',
     signature,
     attribution: attributionStats,
-    attribution_observations: observations
+    attribution_observations: observations,
+    proof_resolution: proofResolution ? {
+      stats: proofResolution.stats,
+      rejections: proofResolution.rejections
+    } : null
   };
 }
 
@@ -276,7 +347,9 @@ function createLocalLedgerFusionRowsProvider(filePath, baseOptions = {}) {
         ...rest,
         officialAccountAlias: callOptions && callOptions.officialAccountAlias
           ? callOptions.officialAccountAlias
-          : baseOptions.officialAccountAlias
+          : baseOptions.officialAccountAlias,
+        official: (callOptions && callOptions.official) || baseOptions.official || null,
+        now: (callOptions && callOptions.now) || baseOptions.now || null
       });
     } catch (_) {
       return { rows: [], source: 'error', signature: null };
@@ -301,7 +374,7 @@ function normalizeCoverageMissingDays(value) {
  * `official` input. `account_alias` must come from the ledger snapshot's
  * hashed identity, never from a GUI-supplied label.
  */
-function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
+function buildOfficialFusionInput(view, { accountAlias = null, workspaceAlias = null, capturedAt = null } = {}) {
   if (!view || typeof view !== 'object') return null;
   const daily = Array.isArray(view.daily)
     ? view.daily
@@ -313,6 +386,10 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
   const missingDays = coverage.missingDaysWithinWindow;
   return {
     workspace_scope_key: view.workspace_scope_key || null,
+    workspace_alias: workspaceAlias
+      || (view.workspace_alias || (view.identity && view.identity.workspace_alias) || null),
+    observed_scope_hash: (view.observed_scope_hash || (view.identity && view.identity.observed_scope_hash) || null),
+    captured_at: capturedAt || view.captured_at || view.recorded_at || null,
     account_alias: accountAlias || null,
     plan_type: (view.account && typeof view.account.plan_type === 'string' && view.account.plan_type)
       || (typeof view.plan_type === 'string' && view.plan_type ? view.plan_type : null),
@@ -342,18 +419,19 @@ function buildOfficialFusionInput(view, { accountAlias = null } = {}) {
   };
 }
 
-function computeFusionPreview({ currentView, accountAlias = null, localRows = [], period = null } = {}) {
-  const official = buildOfficialFusionInput(currentView, { accountAlias });
-  return computeFusion({ official, localRows, period });
+function computeFusionPreview({ currentView, accountAlias = null, localRows = [], period = null, now = null, workspaceAlias = null, capturedAt = null } = {}) {
+  const official = buildOfficialFusionInput(currentView, { accountAlias, workspaceAlias, capturedAt });
+  return computeFusion({ official, localRows, period, now });
 }
 
-function computeFusionSetPreview({ currentViews = [], accountAlias = null, localRows = [], localRowsByWorkspace = null, period = null } = {}) {
-  const officials = (Array.isArray(currentViews) ? currentViews : []).map((view) => buildOfficialFusionInput(view, { accountAlias }));
-  return computeFusionSet({ officials, localRows, localRowsByWorkspace, period });
+function computeFusionSetPreview({ currentViews = [], accountAlias = null, localRows = [], localRowsByWorkspace = null, period = null, now = null, workspaceAlias = null, capturedAt = null } = {}) {
+  const officials = (Array.isArray(currentViews) ? currentViews : []).map((view) => buildOfficialFusionInput(view, { accountAlias, workspaceAlias, capturedAt }));
+  return computeFusionSet({ officials, localRows, localRowsByWorkspace, period, now });
 }
 
 module.exports = {
   PROVENANCE_TO_COMPONENT,
+  canonicalJsonForSignature,
   componentForQueueRow,
   foldLocalLedgerRows,
   aggregateQueueRowsToFusionRows,

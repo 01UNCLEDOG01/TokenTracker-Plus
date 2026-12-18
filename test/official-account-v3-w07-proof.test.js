@@ -18,6 +18,7 @@ const {
   computeFusion
 } = require('../src/lib/official-account/fusion');
 const { computeFusionPreview } = require('../src/lib/official-account/fusion-input');
+const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
 
 const C = LOCAL_COMPONENTS;
 
@@ -25,6 +26,7 @@ function cleanOfficial(overrides = {}) {
   return {
     workspace_scope_key: 'ws-team-1',
     account_alias: '9d86de5adc41',
+    captured_at: '2026-01-01T12:00:00.000Z',
     plan_type: 'team',
     identity_stability: 'verified',
     merge_blocked_reason: null,
@@ -43,10 +45,11 @@ function cleanOfficial(overrides = {}) {
   };
 }
 
-test('W07 proof: OTHER_ACCOUNT and THIRD_PARTY are not unconditionally proven non-official', () => {
+test('W07 proof: no component is unconditionally proven non-official (W08 closes OTHER_TOOLS)', () => {
+  assert.equal(PROVEN_NON_OFFICIAL_COMPONENTS.size, 0);
   assert.equal(PROVEN_NON_OFFICIAL_COMPONENTS.has(C.OTHER_ACCOUNT), false);
   assert.equal(PROVEN_NON_OFFICIAL_COMPONENTS.has(C.THIRD_PARTY), false);
-  assert.equal(PROVEN_NON_OFFICIAL_COMPONENTS.has(C.OTHER_TOOLS), true);
+  assert.equal(PROVEN_NON_OFFICIAL_COMPONENTS.has(C.OTHER_TOOLS), false);
 });
 
 test('W07 counterexample: same Team workspace with a second account stays in risk band', () => {
@@ -71,13 +74,20 @@ test('W07 counterexample: different Team workspace accounts only count with expl
   assert.equal(unproven.lower_bound_tokens, '1000');
   assert.equal(unproven.upper_bound_tokens, '1500');
 
+  const teamProof = makeResolvedProof({
+    official: cleanOfficial({ plan_type: 'team' }),
+    proof_type: NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE,
+    local_account_alias: 'bbbbbbbbbbbb',
+    local_workspace_identity: 'ws-other-team',
+    provider_alias: 'openai'
+  });
   const proven = computeFusion({
     official: cleanOfficial({ plan_type: 'team' }),
     localRows: [{
       date: '2026-01-01',
       component: C.OTHER_ACCOUNT,
       tokens: '500',
-      non_overlap_proof: NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE
+      non_overlap_proof: teamProof
     }]
   });
   assert.equal(proven.status, FUSION_STATUS.EXACT);
@@ -93,7 +103,7 @@ test('W07 counterexample: different Team workspace accounts only count with expl
       date: '2026-01-01',
       component: C.OTHER_ACCOUNT,
       tokens: '500',
-      non_overlap_proof: NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE
+      non_overlap_proof: teamProof
     }]
   });
   assert.equal(rejectedOnPlus.status, FUSION_STATUS.BOUNDED);
@@ -131,11 +141,16 @@ test('W07 counterexample: third-party hostname with unknown billing stays in ris
 });
 
 test('W07 counterexample: third-party provider with independent billing evidence counts in lower bound without relaxing exact guard', () => {
+  const thirdPartyProof = makeResolvedProof({
+    official: cleanOfficial({ plan_type: 'plus' }),
+    proof_type: NON_OVERLAP_PROOFS.INDEPENDENT_THIRD_PARTY_BILLING,
+    provider_alias: 'proxy-host-alias'
+  });
   const proofRow = {
     date: '2026-01-01',
     component: C.THIRD_PARTY,
     tokens: '700',
-    non_overlap_proof: NON_OVERLAP_PROOFS.INDEPENDENT_THIRD_PARTY_BILLING
+    non_overlap_proof: thirdPartyProof
   };
   const exact = computeFusion({
     official: cleanOfficial({ plan_type: 'plus' }),
@@ -164,10 +179,23 @@ test('W07 counterexample: third-party provider with independent billing evidence
 });
 
 test('W07 proof adapter: official plan_type passes through buildOfficialFusionInput', () => {
+  const official = {
+    account_alias: '9d86de5adc41',
+    workspace_scope_key: 'ws-team-1',
+    captured_at: '2026-01-01T12:00:00.000Z'
+  };
+  const teamProof = makeResolvedProof({
+    official,
+    proof_type: NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE,
+    local_account_alias: 'bbbbbbbbbbbb',
+    local_workspace_identity: 'ws-other-team',
+    provider_alias: 'openai'
+  });
   const result = computeFusionPreview({
     accountAlias: '9d86de5adc41',
     currentView: {
       workspace_scope_key: 'ws-team-1',
+      captured_at: '2026-01-01T12:00:00.000Z',
       trust_state: 'verified_official',
       official_timezone_status: 'verified',
       stale: false,
@@ -182,7 +210,7 @@ test('W07 proof adapter: official plan_type passes through buildOfficialFusionIn
       date: '2026-01-01',
       component: C.OTHER_ACCOUNT,
       tokens: '500',
-      non_overlap_proof: NON_OVERLAP_PROOFS.DISTINCT_TEAM_WORKSPACE
+      non_overlap_proof: teamProof
     }]
   });
   assert.equal(result.status, FUSION_STATUS.EXACT);
