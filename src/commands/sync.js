@@ -1643,13 +1643,15 @@ async function cmdSync(argv, context = {}) {
     if (sourceAllowed("qoder")) {
       try {
         const projectsDir = resolveQoderProjectsDir({ home, env: process.env });
-        const sessionFiles = await listQoderNewSessionFiles(projectsDir);
-        if (sessionFiles.length > 0) {
+        const qoderListingUnreadable = [];
+        const sessionFiles = await listQoderNewSessionFiles(projectsDir, qoderListingUnreadable);
+        if (sessionFiles.length > 0 || qoderListingUnreadable.length > 0) {
           if (progress?.enabled) {
             progress.start(`Parsing Qoder (new) ${renderBar(0)} | buckets 0`);
           }
           const parsed = await parseQoderNewIncremental({
             sessionFiles,
+            listingUnreadable: qoderListingUnreadable,
             cursors,
             queuePath,
             projectQueuePath,
@@ -1733,13 +1735,15 @@ async function cmdSync(argv, context = {}) {
           return process.platform === "win32" ? normalized.toLowerCase() : normalized;
         };
         if (projectsDirKey(cnProjectsDir) !== projectsDirKey(intlProjectsDir)) {
-          const sessionFiles = await listQoderNewSessionFiles(cnProjectsDir);
-          if (sessionFiles.length > 0) {
+          const qoderCnListingUnreadable = [];
+          const sessionFiles = await listQoderNewSessionFiles(cnProjectsDir, qoderCnListingUnreadable);
+          if (sessionFiles.length > 0 || qoderCnListingUnreadable.length > 0) {
             if (progress?.enabled) {
               progress.start(`Parsing Qoder CN (new) ${renderBar(0)} | buckets 0`);
             }
             const parsed = await parseQoderNewIncremental({
               sessionFiles,
+              listingUnreadable: qoderCnListingUnreadable,
               cursors,
               queuePath,
               projectQueuePath,
