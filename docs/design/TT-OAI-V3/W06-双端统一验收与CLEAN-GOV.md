@@ -1,3 +1,5 @@
+> **W07 更新（重要）**：W07 已将融合算法升级为 `official-account-fusion/v4`，收紧非官方用量证明；`other_account` / `third_party` 默认不再进入下界。区间数值以 `W07-独立审查与修正报告.md` 为准。
+
 # TT-OAI-V3 W06｜双端统一验收与 CLEAN-GOV
 
 > 分支：`feat/tt-oai-v3`｜基线：`673555c50de35cf8c533910b1410292f6e72cec3`（v1.61.0，未修改 Tag/Release）
