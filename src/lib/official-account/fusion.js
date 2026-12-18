@@ -17,7 +17,7 @@
  *     more than one workspace.
  */
 
-const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v2';
+const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v5';
 
 const LOCAL_COMPONENTS = Object.freeze({
   FIRST_PARTY_BOUND: 'local_codex_first_party_bound',
@@ -35,11 +35,21 @@ const RISKY_COMPONENTS = new Set([
   LOCAL_COMPONENTS.UNKNOWN
 ]);
 
-const PROVEN_NON_OFFICIAL_COMPONENTS = new Set([
-  LOCAL_COMPONENTS.THIRD_PARTY,
-  LOCAL_COMPONENTS.OTHER_ACCOUNT,
-  LOCAL_COMPONENTS.OTHER_TOOLS
-]);
+// TT-OAI-V3 W08: NO component is unconditionally proven non-official. Even
+// OTHER_TOOLS can include activity billed to the same ChatGPT/OpenAI account
+// (ChatGPT Work/Codex shared allowance, Excel/Sheets add-ins, dots, OpenAI API
+// or OpenAI-compatible adapters). Every non-official component requires a
+// resolved, applicable, unexpired proof object whose evidence traces to a
+// trusted source; strings / queue self-declarations are ignored.
+const PROVEN_NON_OFFICIAL_COMPONENTS = new Set();
+
+const { NON_OVERLAP_PROOF_TYPES, isResolvedProofApplicable } = require('./non-overlap-proof');
+
+const NON_OVERLAP_PROOFS = Object.freeze({
+  INDEPENDENT_THIRD_PARTY_BILLING: NON_OVERLAP_PROOF_TYPES.INDEPENDENT_THIRD_PARTY_BILLING,
+  DISTINCT_TEAM_WORKSPACE: NON_OVERLAP_PROOF_TYPES.DISTINCT_TEAM_WORKSPACE,
+  INDEPENDENT_OTHER_TOOL_BILLING: NON_OVERLAP_PROOF_TYPES.INDEPENDENT_OTHER_TOOL_BILLING
+});
 
 const FUSION_STATUS = Object.freeze({
   EXACT: 'exact',
@@ -104,10 +114,18 @@ function normalizeLocalRows(localRows) {
     if (!Object.values(LOCAL_COMPONENTS).includes(component)) {
       throw new Error(`localRows[${i}].component is unknown: ${component}`);
     }
+    // W08: only a structured resolved proof object is considered. A bare
+    // string (or any queue-row self-declared label) is discarded and the row
+    // stays in the risk band.
+    const proof = row.non_overlap_proof && typeof row.non_overlap_proof === 'object' && !Array.isArray(row.non_overlap_proof)
+      ? row.non_overlap_proof
+      : null;
     out.push({
       date: row.date,
       component,
-      tokensBig: toBigIntTokens(row.tokens, `localRows[${i}].tokens`)
+      tokensBig: toBigIntTokens(row.tokens, `localRows[${i}].tokens`),
+      source: typeof row.source === 'string' ? row.source : null,
+      nonOverlapProof: proof
     });
   }
   return out;
@@ -152,6 +170,18 @@ function normalizeOfficial(official) {
     historyWindowGuaranteed: normalizeCoverageBoolean(official.history_window_guaranteed),
     missingDaysWithinWindow: normalizeMissingDays(official.missing_days_within_window),
     stale: official.stale === true,
+    planType: typeof official.plan_type === 'string' && official.plan_type
+      ? official.plan_type.trim().toLowerCase()
+      : null,
+    capturedAt: typeof official.captured_at === 'string' && official.captured_at.trim()
+      ? official.captured_at.trim()
+      : null,
+    workspaceAlias: typeof official.workspace_alias === 'string' && official.workspace_alias.trim()
+      ? official.workspace_alias.trim()
+      : null,
+    observedScopeHash: typeof official.observed_scope_hash === 'string' && official.observed_scope_hash.trim()
+      ? official.observed_scope_hash.trim()
+      : null,
     daily,
     lifetimeBig,
     windowStart,
@@ -159,27 +189,52 @@ function normalizeOfficial(official) {
   };
 }
 
+// TT-OAI-V3 W03: eligibility problems are split into two classes.
+//   - HARD problems make even a bounded comparison meaningless (the official
+//     ledger itself is untrusted/incomplete as a ledger of record): the result
+//     stays `independent_only`.
+//   - SOFT problems only block *exact merge* (the official identity is bound
+//     to a rotating workspace scope / member set, so per-token replacement
+//     cannot be proven). Under soft-only blocks the engine still emits a
+//     conservative range: the official total enters the lower bound, every
+//     identity-bound local row stays in the upper-bound risk band, and
+//     `exact` can never be produced.
 function officialEligibilityProblems(official) {
-  const problems = [];
-  if (official.trustState !== 'verified_official') problems.push('official_trust_state_not_verified_official');
-  if (!official.accountAlias) problems.push('official_account_alias_missing');
-  if (!official.workspaceScopeKey) problems.push('official_workspace_identity_missing');
+  const hard = [];
+  const soft = [];
+  if (official.trustState !== 'verified_official') hard.push('official_trust_state_not_verified_official');
+  if (!official.accountAlias) hard.push('official_account_alias_missing');
+  if (!official.workspaceScopeKey) hard.push('official_workspace_identity_missing');
   // workspace_scope_key is a rotating scope, not a permanent workspace identity.
   // Require explicit proof that identity is stable and merging was not blocked.
-  if (official.identityStability !== 'verified') problems.push('official_identity_stability_not_verified');
-  if (official.mergeBlockedReason) problems.push('official_identity_merge_blocked');
-  if (!official.windowStart || !official.windowEnd) problems.push('official_window_missing');
-  if (official.daily.length === 0) problems.push('official_daily_buckets_missing');
+  if (official.identityStability !== 'verified') soft.push('official_identity_stability_not_verified');
+  if (official.mergeBlockedReason) soft.push('official_identity_merge_blocked');
+  if (!official.windowStart || !official.windowEnd) hard.push('official_window_missing');
+  if (official.daily.length === 0) hard.push('official_daily_buckets_missing');
   if (official.lifetimeBig === null) {
-    problems.push('official_lifetime_tokens_missing');
+    hard.push('official_lifetime_tokens_missing');
   } else if (official.daily.length > 0) {
     const sum = sumRows(official.daily);
-    if (sum !== official.lifetimeBig) problems.push('official_lifetime_mismatch_daily_sum');
+    if (sum !== official.lifetimeBig) hard.push('official_lifetime_mismatch_daily_sum');
   }
   // Missing coverage metadata makes even a bounded comparison incomparable.
-  if (official.historyWindowGuaranteed === null) problems.push('official_history_window_guarantee_metadata_missing');
-  if (official.missingDaysWithinWindow === null) problems.push('official_missing_days_metadata_missing');
-  return problems;
+  if (official.historyWindowGuaranteed === null) hard.push('official_history_window_guarantee_metadata_missing');
+  if (official.missingDaysWithinWindow === null) hard.push('official_missing_days_metadata_missing');
+  return {
+    hard,
+    soft,
+    all: [...hard, ...soft]
+  };
+}
+
+/** Per-component local totals (decimal strings) for audit / UI breakdown. */
+function localBreakdown(normalizedLocal) {
+  const totals = {};
+  for (const component of Object.values(LOCAL_COMPONENTS)) totals[component] = 0n;
+  for (const row of normalizedLocal) totals[row.component] += row.tokensBig;
+  const out = {};
+  for (const [component, value] of Object.entries(totals)) out[component] = value.toString();
+  return out;
 }
 
 function isTimezoneVerified(timezoneStatus) {
@@ -206,6 +261,7 @@ function independentResult(normalizedLocal, official, status, reasons) {
       local_unverified_overlap_at_risk: '0',
       local_outside_window: '0'
     },
+    local_breakdown: localBreakdown(normalizedLocal),
     reasons
   };
 }
@@ -227,6 +283,35 @@ function withheldWorkspaceResult(official, status, reasons) {
 }
 
 /**
+ * Whether a local row is PROVEN not to overlap the official ledger.
+ *
+ * Evidence dimensions are deliberately separate:
+ *   - account identity (alias mismatch) != workspace membership != billing subject;
+ *   - third-party hostname != billing subject.
+ *
+ * Therefore:
+ *   - OTHER_TOOLS: proven non-Codex source family, outside the Codex account ledger;
+ *   - THIRD_PARTY: only with explicit independent third-party billing proof;
+ *   - OTHER_ACCOUNT: only with explicit proof of a distinct Team workspace AND
+ *     the official ledger being a Team ledger;
+ *   - everything else stays at risk unless/until proof exists.
+ */
+function isProvenNonOfficialRow(row, official, now = null) {
+  if (PROVEN_NON_OFFICIAL_COMPONENTS.has(row.component)) return true;
+  if (!row.nonOverlapProof || !official) return false;
+  if (row.component !== LOCAL_COMPONENTS.THIRD_PARTY
+    && row.component !== LOCAL_COMPONENTS.OTHER_ACCOUNT
+    && row.component !== LOCAL_COMPONENTS.OTHER_TOOLS) return false;
+  return isResolvedProofApplicable({
+    proof: row.nonOverlapProof,
+    official,
+    component: row.component,
+    now,
+    source: row.source || null
+  });
+}
+
+/**
  * Compute the fused trusted-total view for one official workspace scope.
  *
  * @param {object} input
@@ -234,7 +319,7 @@ function withheldWorkspaceResult(official, status, reasons) {
  * @param {Array} input.localRows       [{ date, component, tokens }]
  * @param {{from:string,to:string}|null} [input.period]  inclusive local-date period; null = all-time
  */
-function computeFusion({ official, localRows, period = null } = {}) {
+function computeFusion({ official, localRows, period = null, now = null } = {}) {
   const rows = normalizeLocalRows(localRows);
   if (period) {
     if (!period || !isValidDate(period.from) || !isValidDate(period.to) || period.from > period.to) {
@@ -250,9 +335,13 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
   const normalized = normalizeOfficial(official);
   const problems = officialEligibilityProblems(normalized);
-  if (problems.length > 0) {
-    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.INDEPENDENT_ONLY, problems);
+  if (problems.hard.length > 0) {
+    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.INDEPENDENT_ONLY, problems.all);
   }
+  // Soft-only block (identity stability / merge eligibility): keep the
+  // official ledger in the range as a conservative lower bound, but never
+  // allow `exact` and never treat identity-bound local rows as covered.
+  const identitySoftBlocked = problems.soft.length > 0;
 
   const { windowStart, windowEnd } = normalized;
   const alignmentVerified = normalized.dateAlignment === 'verified' && isTimezoneVerified(normalized.timezoneStatus);
@@ -322,12 +411,14 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
 
   const boundInterior = insideInterior.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const riskyInterior = insideInterior.filter((r) => RISKY_COMPONENTS.has(r.component));
-  const provenNonOfficialInside = insideInterior.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
+  const provenNonOfficialInside = insideInterior.filter((r) => isProvenNonOfficialRow(r, normalized, now));
+  const riskyInterior = insideInterior.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized, now));
 
   const boundBoundary = boundaryBand.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const riskyBoundary = boundaryBand.filter((r) => RISKY_COMPONENTS.has(r.component));
-  const provenNonOfficialBoundary = boundaryBand.filter((r) => PROVEN_NON_OFFICIAL_COMPONENTS.has(r.component));
+  const provenNonOfficialBoundary = boundaryBand.filter((r) => isProvenNonOfficialRow(r, normalized, now));
+  const riskyBoundary = boundaryBand.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized, now));
 
   const boundInteriorSum = sumRows(boundInterior);
   const riskyInteriorSum = sumRows(riskyInterior);
@@ -336,9 +427,13 @@ function computeFusion({ official, localRows, period = null } = {}) {
   const riskyBoundarySum = sumRows(riskyBoundary);
   const provenNonOfficialBoundarySum = sumRows(provenNonOfficialBoundary);
   const outsideBound = outsideCertain.filter((r) => r.component === LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
-  const outsideNonBound = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND);
+  const outsideProvenNonOfficial = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && isProvenNonOfficialRow(r, normalized, now));
+  const outsideUnprovenNonBound = outsideCertain.filter((r) => r.component !== LOCAL_COMPONENTS.FIRST_PARTY_BOUND
+    && !isProvenNonOfficialRow(r, normalized, now));
   const outsideBoundSum = sumRows(outsideBound);
-  const outsideSafeSum = sumRows(outsideNonBound);
+  const outsideProvenNonOfficialSum = sumRows(outsideProvenNonOfficial);
+  const outsideUnprovenNonBoundSum = sumRows(outsideUnprovenNonBound);
 
   // Necessary consistency guard: a verified first-party-covered candidate
   // cannot exceed the official total that is supposed to cover it.
@@ -376,12 +471,16 @@ function computeFusion({ official, localRows, period = null } = {}) {
   if (!isTimezoneVerified(normalized.timezoneStatus)) coverageCaveats.push('official_timezone_unverified_exact_withheld');
   if (normalized.dateAlignment !== 'verified') coverageCaveats.push('official_date_alignment_unverified_exact_withheld');
 
-  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0 || !alignmentVerified;
+  const softReasons = identitySoftBlocked ? problems.soft : [];
+  // Under a soft identity block, identity-bound rows can never be treated as
+  // proven-covered: keep them in the at-risk band so the range stays honest.
+  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0 || !alignmentVerified || identitySoftBlocked;
 
   // If coverage is not guaranteed, a verified-covered candidate might be
   // absent from the official total; keep it in the unknown band instead of
   // subtracting it from the lower bound.
-  const coveredCandidateAtRisk = normalized.historyWindowGuaranteed !== true
+  const coveredCandidateAtRisk = identitySoftBlocked
+    || normalized.historyWindowGuaranteed !== true
     || normalized.missingDaysWithinWindow > 0
     || pendingRevision
     || normalized.stale;
@@ -397,11 +496,20 @@ function computeFusion({ official, localRows, period = null } = {}) {
   // history outside the returned buckets). Keep them in the unknown band.
   const outsideBoundRisk = coveredCandidateAtRisk ? outsideBoundSum : 0n;
   const outsideBoundModelled = outsideBoundSum - outsideBoundRisk;
-  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk + outsideBoundRisk;
+  // W08: an unproven non-official row is never added to the lower bound, even
+  // if it falls outside the observed official window. Only a resolved proof
+  // traceable to trusted evidence can establish non-overlap.
+  const outsideUnprovenRisk = outsideUnprovenNonBoundSum;
+  const outsideUnprovenModelled = 0n;
+  const outsideSafeSum = outsideProvenNonOfficialSum + outsideUnprovenModelled;
+  const riskyNonOfficialSum = riskyInteriorSum + riskyBoundarySum + outsideUnprovenRisk;
+  const provenNonOfficialSum = provenNonOfficialInsideSum + provenNonOfficialBoundarySum + outsideProvenNonOfficialSum;
+  const riskyForRange = riskyInteriorSum + riskyBoundarySum + boundBoundarySum + boundRisk + outsideBoundRisk + outsideUnprovenRisk;
   const boundDroppedAsCovered = alignmentVerified && !coveredCandidateAtRisk ? boundInteriorSum : 0n;
 
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
   for (const caveat of coverageCaveats) reasons.push(caveat);
+  for (const softReason of softReasons) reasons.push(softReason);
   const exact = !nonExactCaveat && riskyForRange === 0n;
 
   const lower = officialSum + outsideSafeSum + outsideBoundModelled + provenNonOfficialInsideSum + provenNonOfficialBoundarySum;
@@ -433,7 +541,9 @@ function computeFusion({ official, localRows, period = null } = {}) {
       local_outside_bound_tokens: outsideBoundSum.toString(),
       local_outside_bound_dropped_as_at_risk: outsideBoundRisk.toString(),
       local_outside_non_bound_counted: outsideSafeSum.toString(),
-      unchanged_local_outside_window_tokens: outsideSafeSum.toString()
+      unchanged_local_outside_window_tokens: outsideSafeSum.toString(),
+      local_proven_non_official_counted_tokens: provenNonOfficialSum.toString(),
+      local_unproven_non_official_at_risk_tokens: riskyNonOfficialSum.toString()
     },
     breakdown: {
       official_account_openai: officialSum.toString(),
@@ -444,8 +554,11 @@ function computeFusion({ official, localRows, period = null } = {}) {
       // boundary-band risks (when timezone/date alignment is unverified), and
       // outside-window first-party bound rows when coverage is not guaranteed.
       local_unverified_overlap_at_risk: riskyForRange.toString(),
-      local_outside_window: outsideSafeSum.toString()
+      local_outside_window: outsideSafeSum.toString(),
+      local_proven_non_official_counted: provenNonOfficialSum.toString(),
+      local_unproven_non_official_at_risk: riskyNonOfficialSum.toString()
     },
+    local_breakdown: localBreakdown(rowsInPeriod),
     reasons
   };
 }
@@ -462,7 +575,7 @@ function workspaceKeyOf(official) {
  * summed together by default. An unpartitioned localRows array is never
  * reused for multiple official workspaces.
  */
-function computeFusionSet({ officials = [], localRows = [], localRowsByWorkspace = null, period = null } = {}) {
+function computeFusionSet({ officials = [], localRows = [], localRowsByWorkspace = null, period = null, now = null } = {}) {
   const list = Array.isArray(officials) ? officials : [];
   const hasPartition = localRowsByWorkspace instanceof Map || (localRowsByWorkspace && typeof localRowsByWorkspace === 'object');
   if (list.length > 1 && !hasPartition) {
@@ -513,7 +626,7 @@ function computeFusionSet({ officials = [], localRows = [], localRowsByWorkspace
         result: withheldWorkspaceResult(official ? normalizeOfficial(official) : null, FUSION_STATUS.HOLD_WORKSPACE_UNPARTITIONED, extraReasons)
       };
     }
-    const result = computeFusion({ official, localRows: rowsForWorkspace, period });
+    const result = computeFusion({ official, localRows: rowsForWorkspace, period, now });
     if (extraReasons.length > 0) {
       result.reasons = [...new Set([...(result.reasons || []), ...extraReasons])];
     }
@@ -536,6 +649,7 @@ module.exports = {
   FUSION_STATUS,
   RISKY_COMPONENTS,
   PROVEN_NON_OFFICIAL_COMPONENTS,
+  NON_OVERLAP_PROOFS,
   isValidDate,
   isTimezoneVerified,
   computeFusion,

@@ -588,6 +588,50 @@ const NODE_EXECUTABLE_RE = /(?:^|[\\/])node(?:\.exe)?$/i;
 // Every `serve` token that could be the subcommand rather than part of a path.
 const SERVE_BOUNDARY_RE = /\s+serve(?=\s|$)/g;
 
+function isAbsoluteCommandPath(value) {
+  return /^(?:[\\/]|[A-Za-z]:[\\/])/.test(value);
+}
+
+// `ps -o command=` joins argv with spaces and drops quoting, so a node
+// executable under a directory containing spaces cannot be found by taking the
+// first whitespace token. A leading prefix is a plausible node executable when:
+// - it is a single token ending in `node` / `node.exe` (the original shape), or
+// - it is an absolute path ending in `/node` or `/node.exe` and either resolves
+//   to a real file or begins with a directory-looking token. The latter rejects
+//   wrappers such as `/usr/bin/env node`, `/bin/bash -c ... node`, or
+//   `cmd.exe /c ... node.exe` while still allowing `C:\Program Files\...`.
+function isPlausibleNodeExecutable(executable) {
+  if (!/\s/.test(executable)) return NODE_EXECUTABLE_RE.test(executable);
+  if (!isAbsoluteCommandPath(executable)) return false;
+  if (!NODE_EXECUTABLE_RE.test(executable)) return false;
+
+  try {
+    if (fssync.statSync(executable).isFile()) return true;
+  } catch (_e) {}
+
+  const firstToken = executable.split(/\s+/, 1)[0];
+  if (/(?:\.exe|\.cmd|\.bat|\.com)$/i.test(firstToken)) return false;
+  try {
+    if (!fssync.statSync(firstToken).isDirectory()) return false;
+  } catch (_e) {}
+  return true;
+}
+
+function findTrackerScriptInTail(tail, requireAbsolute) {
+  SERVE_BOUNDARY_RE.lastIndex = 0;
+  for (let match = SERVE_BOUNDARY_RE.exec(tail); match; match = SERVE_BOUNDARY_RE.exec(tail)) {
+    const candidate = tail
+      .slice(0, match.index)
+      .trim()
+      .replace(/^["']/, "")
+      .replace(/["']$/, "");
+    if ((!requireAbsolute || isAbsoluteCommandPath(candidate)) && TRACKER_ENTRY_RE.test(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 // The tracker entry path a `node ... serve` command would run, or null.
 //
 // `ps -o command=` joins argv with spaces and drops all quoting, so the script
@@ -596,24 +640,30 @@ const SERVE_BOUNDARY_RE = /\s+serve(?=\s|$)/g;
 // occur inside the install path too, so every boundary is tried and the one
 // whose prefix is actually a tracker entry wins; taking the first would parse
 // `~/my serve dir/bin/tracker.js` as `~/my`.
+//
+// Both argv[0] and the script path can contain spaces. For a spaced executable
+// the script path must be absolute and the executable boundary is chosen as the
+// longest valid node prefix, so a directory named `node` inside the runtime path
+// cannot cause the script path to retain a fragment of the executable path.
 function parseServeScriptPath(command) {
   const value = String(command || "").replaceAll("\0", " ").trim();
   if (!value) return null;
 
-  const executable = /^\S+(?=\s)/.exec(value);
-  if (!executable || !NODE_EXECUTABLE_RE.test(executable[0])) return null;
-  const rest = value.slice(executable[0].length);
+  let best = null;
+  for (let i = 0; i < value.length;) {
+    while (i < value.length && /\s/.test(value[i])) i += 1;
+    if (i >= value.length) break;
+    while (i < value.length && !/\s/.test(value[i])) i += 1;
 
-  SERVE_BOUNDARY_RE.lastIndex = 0;
-  for (let match = SERVE_BOUNDARY_RE.exec(rest); match; match = SERVE_BOUNDARY_RE.exec(rest)) {
-    const candidate = rest
-      .slice(0, match.index)
-      .trim()
-      .replace(/^["']/, "")
-      .replace(/["']$/, "");
-    if (TRACKER_ENTRY_RE.test(candidate)) return candidate;
+    const executable = value.slice(0, i);
+    if (!isPlausibleNodeExecutable(executable)) continue;
+    const candidate = findTrackerScriptInTail(value.slice(i), /\s/.test(executable));
+    if (!candidate) continue;
+    if (!best || executable.length > best.executableLength) {
+      best = { executableLength: executable.length, candidate };
+    }
   }
-  return null;
+  return best ? best.candidate : null;
 }
 
 // How far above the entry script a package.json may sit. `bin/tracker.js` puts

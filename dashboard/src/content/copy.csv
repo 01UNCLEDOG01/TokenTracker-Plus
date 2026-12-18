@@ -2503,3 +2503,67 @@ official_account.fusion.reason.identity_unverified,dashboard,DashboardPage,Offic
 official_account.fusion.reason.local_ledger_unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_local_ledger_unavailable,"The local ledger is unavailable, so overlap with the official ledger cannot be checked and no fused total is reported.",,active
 official_account.fusion.reason.outside_official_window,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_outside_official_window,"The selected period lies outside the official ledger window, so official data does not apply and only the independent ledgers are shown.",,active
 official_account.fusion.reason.invalid_period,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_invalid_period,"The selected statistics period is invalid, so fusion cannot be computed.",,active
+official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official account × local Codex,,active
+official_account.codex.status.disabled,dashboard,DashboardPage,CodexOfficialAccountPanel,disabled,Official ledger not enabled,,active
+official_account.codex.status.no_data,dashboard,DashboardPage,CodexOfficialAccountPanel,no_data,No official snapshot yet,,active
+official_account.codex.status.independent,dashboard,DashboardPage,CodexOfficialAccountPanel,independent,Independent ledgers,,active
+official_account.codex.expand,dashboard,DashboardPage,CodexOfficialAccountPanel,expand,Show details,,active
+official_account.codex.collapse,dashboard,DashboardPage,CodexOfficialAccountPanel,collapse,Hide details,,active
+official_account.codex.unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,unavailable,Official account activity is unavailable on this host.,,active
+official_account.codex.not_enabled_body,dashboard,DashboardPage,CodexOfficialAccountPanel,not_enabled_body,Enable it to read the OpenAI official account's read-only usage ledger and show it next to local Codex usage.,,active
+official_account.codex.enable,dashboard,DashboardPage,CodexOfficialAccountPanel,enable,Enable official account activity,,active
+official_account.codex.official_total,dashboard,DashboardPage,CodexOfficialAccountPanel,official_total,Official total,,active
+official_account.codex.local_total,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total,Local Codex ledger,,active
+official_account.codex.local_total_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total_unknown,UNKNOWN (breakdown unavailable),,active
+official_account.codex.fusion_result,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_result,Fusion result,,active
+official_account.codex.fusion_basis,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_basis,Fusion rationale,,active
+official_account.codex.range_compact,dashboard,DashboardPage,CodexOfficialAccountPanel,range_compact,trusted range {{lower}} – {{upper}},,active
+official_account.codex.third_party,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party,Third-party endpoints & proxy,,active
+official_account.codex.official_ledger,dashboard,DashboardPage,CodexOfficialAccountPanel,official_ledger,Official account ledger,,active
+official_account.codex.official_summary,dashboard,DashboardPage,CodexOfficialAccountPanel,official_summary,Lifetime {{total}} · window {{start}} – {{end}} · {{active}} active days · {{missing}} missing days,,active
+official_account.codex.official_meta,dashboard,DashboardPage,CodexOfficialAccountPanel,official_meta,Plan: {{plan}} · client: {{client}},,active
+official_account.codex.local_ledger,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger,Local Codex ledger,,active
+official_account.codex.breakdown.bound,dashboard,DashboardPage,CodexOfficialAccountPanel,bound,First-party bound,,active
+official_account.codex.breakdown.other_account,dashboard,DashboardPage,CodexOfficialAccountPanel,other_account,Other account,,active
+official_account.codex.breakdown.third_party,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party,Third-party endpoint,,active
+official_account.codex.breakdown.proxy,dashboard,DashboardPage,CodexOfficialAccountPanel,proxy,Unverified proxy,,active
+official_account.codex.breakdown.other_tools,dashboard,DashboardPage,CodexOfficialAccountPanel,other_tools,Other tools,,active
+official_account.codex.breakdown.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,Unknown ownership,,active
+official_account.codex.breakdown.unbound,dashboard,DashboardPage,CodexOfficialAccountPanel,unbound,First-party unbound,,active
+official_account.codex.local_total_value,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total_value,Local total: {{total}},,active
+official_account.codex.no_provenance,dashboard,DashboardPage,CodexOfficialAccountPanel,no_provenance,Local provenance records are missing; local Codex usage is kept in the upper bound as unknown ownership.,,active
+official_account.codex.third_party_subtotal,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party_subtotal,Third-party endpoints and proxy subtotal: {{total}},,active
+official_account.codex.unreconciled_value,dashboard,DashboardPage,CodexOfficialAccountPanel,unreconciled_value,Unconfirmed overlap: {{tokens}},,active
+official_account.codex.data_quality,dashboard,DashboardPage,CodexOfficialAccountPanel,data_quality,Data quality notes,,active
+official_account.codex.last_sync,dashboard,DashboardPage,CodexOfficialAccountPanel,last_sync,Official last sync: {{time}},,active
+official_account.codex.local_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,local_hint,Local Codex only; other tools excluded,,active
+official_account.codex.official_window,dashboard,DashboardPage,CodexOfficialAccountPanel,official_window,Window {{start}} – {{end}},,active
+official_account.codex.fusion_exact_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_exact_label,Fusion result · exact,,active
+official_account.codex.fusion_bounded_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_bounded_label,Fusion result · trusted range,,active
+official_account.codex.range_axis,dashboard,DashboardPage,CodexOfficialAccountPanel,range_axis,trusted lower bound → possible upper bound,,active
+official_account.codex.independent_title,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_title,"Separate ledgers; fusion conditions not met yet",,active
+official_account.codex.independent_body,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_body,Official usage is not counted into the local total.,,active
+official_account.codex.exact_note,dashboard,DashboardPage,CodexOfficialAccountPanel,exact_note,Fusion criteria met; the exact total is shown.,,active
+official_account.codex.interval_confirmed,dashboard,DashboardPage,CodexOfficialAccountPanel,interval_confirmed,Confirmed,,active
+official_account.codex.interval_unconfirmed,dashboard,DashboardPage,CodexOfficialAccountPanel,interval_unconfirmed,Unconfirmed overlap,,active
+official_account.codex.composition_title,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_title,Local Codex source mix,,active
+official_account.codex.composition_total,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_total,Total {{total}},,active
+official_account.codex.composition_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_missing,Source breakdown unavailable; no share chart is drawn.,,active
+official_account.codex.composition_other_tools,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_other_tools,Other tools (not Codex),,active
+official_account.codex.coverage_title,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_title,Official daily bucket coverage,,active
+official_account.codex.coverage_summary,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_summary,Window {{start}} – {{end}} · {{active}} active days · {{missing}} missing,,active
+official_account.codex.coverage_active,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_active,Observed,,active
+official_account.codex.coverage_zero,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_zero,Reported zero,,active
+official_account.codex.coverage_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_missing,Missing,,active
+official_account.codex.coverage_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_unavailable,Coverage window or daily buckets unavailable; no day grid is drawn.,,active
+official_account.codex.quality_summary_title,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_summary_title,Data quality at a glance,,active
+official_account.codex.quality.identity,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_identity,Account,,active
+official_account.codex.quality.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_workspace,Workspace,,active
+official_account.codex.quality.timezone,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_timezone,Timezone,,active
+official_account.codex.quality.coverage,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage,History coverage,,active
+official_account.codex.quality.last_sync,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_last_sync,Last sync,,active
+official_account.codex.quality.state_verified,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_verified,Verified,,active
+official_account.codex.quality.state_unverified,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unverified,Unverified,,active
+official_account.codex.quality.state_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unknown,Unclear,,active
+official_account.codex.quality.coverage_value,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage_value,{{active}} of {{total}} days,,active
+official_account.codex.hold_title,dashboard,DashboardPage,CodexOfficialAccountPanel,hold_title,Kept separate for now,,active

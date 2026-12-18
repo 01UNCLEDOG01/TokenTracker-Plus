@@ -37,6 +37,7 @@ import { ProviderIcon } from "./ProviderIcon.jsx";
 import { formatUsdCurrency } from "../../../lib/format";
 import { buildAllModels, hasModelTokenSplits, modelDisplayName } from "../../../lib/model-breakdown";
 import { ContextBreakdownPanel } from "./ContextBreakdownPanel.jsx";
+import { CodexOfficialAccountPanel } from "./CodexOfficialAccountPanel.jsx";
 
 const ALL_PROVIDERS_KEY = "__all__";
 const FULL_SHARE_LABEL = `${(100).toFixed(2)}%`;
@@ -1253,6 +1254,9 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
   // above the heading.
   const isTraeIntl = providerSource === "trae";
   const isTraeCn = providerSource === "trae-cn";
+  // TT-OAI-V3 W04: the OpenAI official account ledger lives inside the CODEX
+  // card's expanded region (official / local / third-party / fusion / quality).
+  const isCodex = providerSource === "codex";
 
   return (
                       <div>
@@ -1343,6 +1347,8 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
 
                         {/* Model rows — text line + thin muted bar as visual rhythm */}
                         <ModelUsageRows models={sortedModels} color={color} />
+
+                        {isCodex ? <CodexOfficialAccountPanel provider={provider} /> : null}
                       </div>
   );
 }

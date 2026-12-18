@@ -11,9 +11,10 @@ const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
+
+const { makeTempDir } = require("./helpers/temp-dir");
 
 const ROOT = path.resolve(__dirname, "..");
 const INIT_NAME = "20261209000000_tokentracker_init.sql";
@@ -22,7 +23,12 @@ const LEADERBOARD_NAME = "20261209000700_tokentracker_leaderboard_refresh_rpcs.s
 const STEP39_SOURCE = "20261213180000_leaderboard-canonical-usage.sql";
 
 function makeFixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e4b-gen-"));
+  // realpath the fixture dir: build-migrations.cjs compares the target path
+  // against its own DEFAULT_OUT (built from __dirname, which Node resolves
+  // through realpath). On macOS the raw mkdtemp path is `/var/...` while the
+  // module's __dirname is `/private/var/...`; a non-canonical target would
+  // take the fresh-file branch and bypass the atomic stage/commit under test.
+  const dir = makeTempDir("tt-e4b-gen-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   for (const rel of ["scripts", "migrations", "dashboard/edge-patches", "supabase"]) {
     const dst = path.join(dir, rel);
