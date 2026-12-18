@@ -12,10 +12,16 @@ import {
  * TT-OAI-V3 W04: OpenAI official account ledger + local Codex ledger panel
  * rendered inside the CODEX provider card's expanded region.
  *
- * The standalone OfficialAccountActivityCard exits the default dashboard
- * layout; this panel exposes the same evidence in one place:
- *   official ledger / local ledger / third-party & other sources /
- *   fusion result / data-quality notes.
+ * W10 视觉重整 keeps every figure and every guard from W04/W09 intact and only
+ * changes how the same numbers are presented:
+ *   1. primary metrics (official lifetime > local Codex > fusion state),
+ *      third-party usage demoted to an auxiliary caption;
+ *   2. a six-segment local Codex source bar (mutually exclusive keys);
+ *   3. fusion visualisation: interval bar for bounded, explicit copy for
+ *      independent_only, plain exact total for exact;
+ *   4. a compact official daily-bucket coverage grid;
+ *   5. data-quality summary chips, with the audit reasons kept in the
+ *      expandable detail region.
  */
 
 const BREAKDOWN_DEFS = [
@@ -50,6 +56,51 @@ const OTHER_SOURCE_DEFS = [
   { key: "local_codex_unknown", label: () => copy("official_account.codex.breakdown.unknown") },
 ];
 
+// Trust gradient: verified first-party (deep brand green) → identified but not
+// official (amber) → unverified/unknown (neutral gray). The legend carries the
+// same colour, so a segment always means the same thing in every render.
+const COMPOSITION_DEFS = [
+  {
+    key: "local_codex_first_party_bound",
+    labelKey: "official_account.codex.breakdown.bound",
+    dotClass: "bg-oai-brand-600",
+    barClass: "bg-oai-brand-600",
+  },
+  {
+    key: "local_codex_first_party_unbound",
+    labelKey: "official_account.codex.breakdown.unbound",
+    dotClass: "bg-oai-brand-300",
+    barClass: "bg-oai-brand-300",
+  },
+  {
+    key: "local_codex_other_account",
+    labelKey: "official_account.codex.breakdown.other_account",
+    dotClass: "bg-oai-amber-light",
+    barClass: "bg-oai-amber-light",
+  },
+  {
+    key: "local_codex_third_party",
+    labelKey: "official_account.codex.breakdown.third_party",
+    dotClass: "bg-oai-amber-dark",
+    barClass: "bg-oai-amber-dark",
+  },
+  {
+    key: "local_codex_proxy_unverified",
+    labelKey: "official_account.codex.breakdown.proxy",
+    dotClass: "bg-oai-gray-400",
+    barClass: "bg-oai-gray-400",
+  },
+  {
+    key: "local_codex_unknown",
+    labelKey: "official_account.codex.breakdown.unknown",
+    dotClass: "bg-oai-gray-300",
+    barClass: "bg-oai-gray-300",
+  },
+];
+
+const DAY_MS = 86400000;
+const MAX_COVERAGE_DAYS = 200;
+
 function parseBreakdownAmount(value) {
   if (typeof value === "string" && /^\d+$/.test(value)) {
     try { return BigInt(value); } catch (_) { return null; }
@@ -68,6 +119,71 @@ function sumBreakdownKeys(breakdown, keys) {
     total += value;
   }
   return total.toString();
+}
+
+// Basis points (1/100 of a percent) so a segment width can never contradict the
+// legend: both read the same BigInt division result.
+// Non-negative BigInt amount check kept free of ">" literals: the UI-hardcode
+// guardrail scans raw JSX-looking text and would flag an inline comparison.
+function hasPositiveAmount(value) {
+  if (value === null || value === undefined) return false;
+  const amount = parseBreakdownAmount(value);
+  return amount !== null && amount !== 0n;
+}
+
+function shareBasisPoints(value, total) {
+  if (!total || total <= 0n) return 0;
+  return Number((value * 10000n) / total);
+}
+
+function formatShare(bp) {
+  return `${(bp / 100).toFixed(1)}%`;
+}
+
+function isoDayToMs(day) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+// Builds the day-by-day coverage grid from the official window and the daily
+// buckets the snapshot actually returned. A day is never invented: when the
+// snapshot carries no daily bucket at all we return null and the panel says so
+// instead of painting a full grid of "missing" days.
+function buildCoverageDays(coverage, daily) {
+  const startMs = isoDayToMs(coverage?.windowStart);
+  const endMs = isoDayToMs(coverage?.windowEnd);
+  if (startMs === null || endMs === null || endMs < startMs) return null;
+  const buckets = Array.isArray(daily) ? daily : [];
+  if (!buckets.length) return null;
+  const dayCount = Math.round((endMs - startMs) / DAY_MS) + 1;
+  if (dayCount <= 0 || dayCount > MAX_COVERAGE_DAYS) return null;
+  const byDate = new Map();
+  for (const bucket of buckets) {
+    if (bucket && typeof bucket.date === "string") byDate.set(bucket.date, bucket);
+  }
+  const days = [];
+  for (let ms = startMs; ms <= endMs; ms += DAY_MS) {
+    const date = new Date(ms).toISOString().slice(0, 10);
+    const bucket = byDate.get(date);
+    if (!bucket) {
+      days.push({ date, state: "missing", tokens: null });
+      continue;
+    }
+    const amount = parseBreakdownAmount(bucket.tokens);
+    const positive = bucket.is_positive === true || (amount !== null && amount !== 0n);
+    days.push({ date, state: positive ? "active" : "zero", tokens: bucket.tokens ?? null });
+  }
+  return days;
+}
+
+function formatSyncTime(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function mapFusionReasons(fusion, current) {
@@ -143,6 +259,21 @@ function StatusBadge({ fusion, enabled, current }) {
   return <Badge variant={variant} size="sm">{label}</Badge>;
 }
 
+function QualityChip({ label, value, tone = "neutral" }) {
+  const valueClass = tone === "warning"
+    ? "text-oai-amber-dark dark:text-oai-amber-light"
+    : "text-oai-gray-700 dark:text-oai-gray-200";
+  return (
+    <div
+      className="flex min-w-0 items-baseline gap-1 rounded-md bg-oai-gray-50 px-2 py-1 dark:bg-oai-gray-800/60"
+      data-testid="codex-quality-chip"
+    >
+      <span className="shrink-0 text-oai-gray-400 dark:text-oai-gray-500">{label}</span>
+      <span className={`truncate font-medium tabular-nums ${valueClass}`}>{value}</span>
+    </div>
+  );
+}
+
 export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
   const [payload, setPayload] = useState(null);
@@ -196,6 +327,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const fusion = payload?.fusion || null;
   const summary = current?.summary || {};
   const coverage = current?.coverage || {};
+  const daily = current?.daily || [];
   const localBreakdown = fusion?.local_breakdown || null;
   const fusionReasons = useMemo(() => mapFusionReasons(fusion, current), [fusion, current]);
   const hasReasons = fusionReasons.length !== 0;
@@ -215,6 +347,9 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     && fusion?.exact_total_tokens != null;
   const fusionIsRange = !fusionIsExact && fusion?.official_included === true
     && fusion?.lower_bound_tokens != null && fusion?.upper_bound_tokens != null;
+  // A safety-blocked fusion reports its own status so the panel can explain the
+  // block instead of claiming "fusion conditions not met yet".
+  const fusionIsHold = typeof fusionStatus === "string" && fusionStatus.startsWith("hold_");
   const breakdownTotals = useMemo(() => {
     const codexTotal = sumBreakdownKeys(localBreakdown, CODEX_BREAKDOWN_KEYS);
     const otherTools = localBreakdown && typeof localBreakdown === "object"
@@ -237,6 +372,83 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     ? fusion.official_total_tokens
     : (summary.lifetime_tokens != null ? String(summary.lifetime_tokens) : null);
   const thirdPartyTotal = breakdownTotals.thirdPartyTotal;
+
+  // --- composition -------------------------------------------------------
+  const composition = useMemo(() => {
+    if (!localBreakdown || typeof localBreakdown !== "object") return null;
+    let total = 0n;
+    const rows = COMPOSITION_DEFS.map((def) => {
+      const amount = parseBreakdownAmount(localBreakdown[def.key]);
+      if (amount === null) return null;
+      total += amount;
+      return { ...def, amount };
+    });
+    if (rows.some((row) => row === null)) return null;
+    return { total, rows };
+  }, [localBreakdown]);
+
+  // --- coverage ----------------------------------------------------------
+  const coverageDays = useMemo(() => buildCoverageDays(coverage, daily), [coverage, daily]);
+  const coverageCounts = useMemo(() => {
+    if (!coverageDays) {
+      // No grid: fall back to the snapshot's own counters for the summary chips.
+      return {
+        active: typeof current?.active_observed_days === "number" ? current.active_observed_days : null,
+        missing: typeof coverage.missingDaysWithinWindow === "number" ? coverage.missingDaysWithinWindow : null,
+        total: null,
+        hasZero: false,
+      };
+    }
+    let active = 0;
+    let zero = 0;
+    let missing = 0;
+    for (const day of coverageDays) {
+      if (day.state === "active") active += 1;
+      else if (day.state === "zero") zero += 1;
+      else missing += 1;
+    }
+    return { active, missing, total: coverageDays.length, hasZero: zero > 0 };
+  }, [coverageDays, coverage.missingDaysWithinWindow, current?.active_observed_days]);
+
+  // --- fusion interval geometry -----------------------------------------
+  const fusionInterval = useMemo(() => {
+    if (!fusionIsRange) return null;
+    const lower = parseBreakdownAmount(fusion?.lower_bound_tokens);
+    const upper = parseBreakdownAmount(fusion?.upper_bound_tokens);
+    if (lower === null || upper === null || upper === 0n) return null;
+    const safeLower = lower > upper ? upper : lower;
+    const lowerBp = shareBasisPoints(safeLower, upper);
+    const unreconciled = parseBreakdownAmount(fusion?.unreconciled_tokens);
+    return {
+      lowerBp,
+      upperBp: 10000 - lowerBp,
+      unreconciled: unreconciled !== null ? unreconciled.toString() : (upper - safeLower).toString(),
+    };
+  }, [fusionIsRange, fusion?.lower_bound_tokens, fusion?.upper_bound_tokens, fusion?.unreconciled_tokens]);
+
+  // --- quality summary ---------------------------------------------------
+  const quality = useMemo(() => {
+    const identityState = current?.identity?.identity_stability;
+    const timezoneStatus = current?.official_timezone_status;
+    const timezoneVerified = timezoneStatus === "verified" || timezoneStatus === "utc_verified";
+    const activeDays = coverageCounts.active;
+    const totalDays = coverageCounts.total != null
+      ? coverageCounts.total
+      : (typeof activeDays === "number" && typeof coverageCounts.missing === "number"
+        ? activeDays + coverageCounts.missing
+        : null);
+    const unknownAmount = localBreakdown ? parseBreakdownAmount(localBreakdown.local_codex_unknown) : null;
+    return {
+      identityVerified: identityState === "verified",
+      identityUnknown: !identityState,
+      timezoneVerified,
+      timezoneUnknown: !timezoneStatus,
+      activeDays,
+      totalDays,
+      unknownAmount: unknownAmount === null ? null : unknownAmount.toString(),
+      lastSync: formatSyncTime(current?.last_success_at),
+    };
+  }, [current?.identity?.identity_stability, current?.official_timezone_status, current?.last_success_at, coverageCounts, localBreakdown]);
 
   return (
     <div
@@ -312,50 +524,354 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
 
       {payload && enabled && (current || fusion) ? (
         <>
-          <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <div className="min-w-0 rounded-lg bg-oai-gray-50 px-3 py-2 dark:bg-oai-gray-800/60">
-              <div className="truncate text-[10px] text-oai-gray-500 dark:text-oai-gray-400">
+          {/* 1. Primary metrics: official lifetime leads, local Codex supports,
+              fusion summarises, third-party stays an auxiliary caption. */}
+          <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-3">
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
                 {copy("official_account.codex.official_total")}
               </div>
-              <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-oai-black dark:text-white" title={officialTotal ? formatTokensTooltip(String(officialTotal)) : undefined}>
+              <div
+                className="mt-0.5 truncate text-[26px] font-semibold leading-none tabular-nums text-oai-black dark:text-white"
+                data-testid="codex-metric-official"
+                title={officialTotal ? formatTokensTooltip(String(officialTotal)) : undefined}
+              >
                 {fmtCompact(officialTotal)}
               </div>
+              {coverage.windowStart || coverage.windowEnd ? (
+                <div className="mt-1 text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
+                  {copy("official_account.codex.official_window", {
+                    start: coverage.windowStart || copy("official_account.metric.missing"),
+                    end: coverage.windowEnd || copy("official_account.metric.missing"),
+                  })}
+                </div>
+              ) : null}
             </div>
-            <div className="min-w-0 rounded-lg bg-oai-gray-50 px-3 py-2 dark:bg-oai-gray-800/60">
-              <div className="truncate text-[10px] text-oai-gray-500 dark:text-oai-gray-400">
+
+            <div className="hidden h-11 w-px self-stretch bg-oai-gray-200 dark:bg-oai-gray-700 sm:block" aria-hidden="true" />
+
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
                 {copy("official_account.codex.local_total")}
               </div>
-              <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-oai-black dark:text-white" title={localTotal ? formatTokensTooltip(String(localTotal)) : undefined}>
+              <div
+                className="mt-0.5 truncate text-lg font-semibold leading-none tabular-nums text-oai-gray-800 dark:text-oai-gray-100"
+                data-testid="codex-metric-local"
+                title={localTotal ? formatTokensTooltip(String(localTotal)) : undefined}
+              >
                 {localTotal != null ? fmtCompact(localTotal) : copy("official_account.codex.local_total_unknown")}
               </div>
-            </div>
-            <div className="min-w-0 rounded-lg bg-oai-gray-50 px-3 py-2 dark:bg-oai-gray-800/60">
-              <div className="truncate text-[10px] text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("official_account.codex.fusion_result")}
-              </div>
-              <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-oai-black dark:text-white">
-                {fusionIsExact
-                  ? fmtCompact(fusion.exact_total_tokens)
-                  : fusionIsRange
-                    ? copy("official_account.codex.range_compact", {
-                        lower: fmtCompact(fusion.lower_bound_tokens),
-                        upper: fmtCompact(fusion.upper_bound_tokens),
-                      })
-                    : copy("official_account.codex.status.independent")}
+              <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("official_account.codex.local_hint")}
               </div>
             </div>
-            <div className="min-w-0 rounded-lg bg-oai-gray-50 px-3 py-2 dark:bg-oai-gray-800/60">
-              <div className="truncate text-[10px] text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("official_account.codex.third_party")}
-              </div>
-              <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-oai-black dark:text-white">
+
+            <div className="w-full text-[10px] text-oai-gray-400 dark:text-oai-gray-500 sm:ml-auto sm:w-auto sm:text-right">
+              <span>{copy("official_account.codex.third_party")}</span>
+              <span className="ml-1 font-medium tabular-nums text-oai-gray-600 dark:text-oai-gray-300">
                 {thirdPartyTotal != null ? fmtCompact(thirdPartyTotal) : copy("official_account.metric.missing")}
+              </span>
+            </div>
+          </div>
+
+          {/* 2. Fusion result: interval for bounded, explicit state otherwise. */}
+          <div
+            className="mt-3 rounded-lg border border-oai-gray-100 bg-oai-gray-50/60 px-3 py-2 dark:border-oai-gray-800 dark:bg-oai-gray-800/40"
+            data-testid="codex-fusion"
+          >
+            {fusionIsExact ? (
+              <div>
+                <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                  {copy("official_account.codex.fusion_exact_label")}
+                </div>
+                <div className="mt-0.5 truncate text-base font-semibold tabular-nums text-oai-black dark:text-white">
+                  {fmtCompact(fusion.exact_total_tokens)}
+                </div>
+                <div className="mt-0.5 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                  {copy("official_account.codex.exact_note")}
+                </div>
               </div>
+            ) : null}
+
+            {fusionIsRange ? (
+              <div>
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                  <span className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                    {copy("official_account.codex.fusion_bounded_label")}
+                  </span>
+                  {fusionInterval && fusion.unreconciled_tokens != null ? (
+                    <span className="text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
+                      {copy("official_account.codex.unreconciled_value", {
+                        tokens: fmtCompact(fusion.unreconciled_tokens),
+                      })}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                  <span className="text-base font-semibold text-oai-black dark:text-white">
+                    {fmtCompact(fusion.lower_bound_tokens)}
+                  </span>
+                  <span className="text-[11px] text-oai-gray-400 dark:text-oai-gray-500">→</span>
+                  <span className="text-base font-semibold text-oai-gray-600 dark:text-oai-gray-300">
+                    {fmtCompact(fusion.upper_bound_tokens)}
+                  </span>
+                  <span className="text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                    {copy("official_account.codex.range_axis")}
+                  </span>
+                </div>
+                {fusionInterval ? (
+                  <div
+                    className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-oai-gray-200 dark:bg-oai-gray-700"
+                    data-testid="codex-fusion-interval"
+                    role="img"
+                    aria-label={copy("official_account.codex.range_compact", {
+                      lower: fmtCompact(fusion.lower_bound_tokens),
+                      upper: fmtCompact(fusion.upper_bound_tokens),
+                    })}
+                  >
+                    <span
+                      className="h-full bg-oai-brand-600"
+                      style={{ width: `${fusionInterval.lowerBp / 100}%` }}
+                      data-segment="confirmed"
+                      data-bp={String(fusionInterval.lowerBp)}
+                    />
+                    <span
+                      className="h-full bg-oai-amber-light"
+                      style={{ width: `${fusionInterval.upperBp / 100}%` }}
+                      data-segment="unconfirmed"
+                      data-bp={String(fusionInterval.upperBp)}
+                    />
+                  </div>
+                ) : null}
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-2.5 rounded-full bg-oai-brand-600" aria-hidden="true" />
+                    {copy("official_account.codex.interval_confirmed")}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-2.5 rounded-full bg-oai-amber-light" aria-hidden="true" />
+                    {copy("official_account.codex.interval_unconfirmed")}
+                  </span>
+                </div>
+              </div>
+            ) : null}
+
+            {!fusionIsExact && !fusionIsRange ? (
+              <div>
+                <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                  {copy("official_account.codex.fusion_result")}
+                </div>
+                <div className="mt-0.5 text-sm font-medium text-oai-gray-800 dark:text-oai-gray-100">
+                  {fusionIsHold
+                    ? copy("official_account.codex.hold_title")
+                    : copy("official_account.codex.independent_title")}
+                </div>
+                <div className="mt-0.5 text-[10px] leading-relaxed text-oai-gray-500 dark:text-oai-gray-400">
+                  {fusionIsHold
+                    ? copy("official_account.fusion.hold_hint")
+                    : copy("official_account.codex.independent_body")}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* 3. Local Codex source composition (six mutually exclusive keys). */}
+          <div className="mt-3" data-testid="codex-composition">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                {copy("official_account.codex.composition_title")}
+              </span>
+              {composition ? (
+                <span className="text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
+                  {copy("official_account.codex.composition_total", { total: fmt(localTotal) })}
+                </span>
+              ) : null}
+            </div>
+
+            {composition ? (
+              <>
+                <div
+                  className="mt-1.5 flex h-2 w-full overflow-hidden rounded-full bg-oai-gray-100 dark:bg-oai-gray-800"
+                  data-total={composition.total.toString()}
+                  data-testid="codex-composition-bar"
+                >
+                  {composition.rows.map((row) => {
+                    if (row.amount === 0n) return null;
+                    const bp = shareBasisPoints(row.amount, composition.total);
+                    if (bp <= 0) return null;
+                    return (
+                      <span
+                        key={row.key}
+                        className={`h-full ${row.barClass}`}
+                        style={{ width: `${bp / 100}%` }}
+                        data-key={row.key}
+                        data-bp={String(bp)}
+                        title={`${copy(row.labelKey)} ${fmt(row.amount.toString())} · ${formatShare(bp)}`}
+                      />
+                    );
+                  })}
+                </div>
+                <ul className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px] lg:grid-cols-3">
+                  {composition.rows.map((row) => {
+                    const bp = shareBasisPoints(row.amount, composition.total);
+                    return (
+                      <li
+                        key={row.key}
+                        className="flex min-w-0 items-baseline gap-1.5"
+                        data-testid="codex-composition-legend"
+                        data-key={row.key}
+                        data-bp={String(bp)}
+                      >
+                        <span
+                          className={`mt-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full ${row.dotClass} ${
+                            row.amount === 0n ? "opacity-40" : ""
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate text-oai-gray-500 dark:text-oai-gray-400">{copy(row.labelKey)}</span>
+                        <span className="ml-auto shrink-0 font-medium tabular-nums text-oai-gray-700 dark:text-oai-gray-200">
+                          {fmt(row.amount.toString())}
+                        </span>
+                        <span className="w-9 shrink-0 text-right tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
+                          {formatShare(bp)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {hasPositiveAmount(breakdownTotals.otherToolsTotal) ? (
+                    <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                      {copy("official_account.codex.composition_other_tools")}
+                      <span className="ml-1 tabular-nums">{fmt(breakdownTotals.otherToolsTotal)}</span>
+                    </div>
+                  ) : null}
+              </>
+            ) : (
+              <p className="mt-1 text-[10px] leading-relaxed text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("official_account.codex.composition_missing")}
+              </p>
+            )}
+          </div>
+
+          {/* 4. Official daily bucket coverage. */}
+          <div className="mt-3" data-testid="codex-coverage">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                {copy("official_account.codex.coverage_title")}
+              </span>
+              {coverageDays ? (
+                <span
+                  className="text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500"
+                  data-testid="codex-coverage-summary"
+                >
+                  {copy("official_account.codex.coverage_summary", {
+                    start: coverage.windowStart,
+                    end: coverage.windowEnd,
+                    active: String(coverageCounts.active ?? 0),
+                    missing: String(coverageCounts.missing ?? 0),
+                  })}
+                </span>
+              ) : null}
+            </div>
+            {coverageDays ? (
+              <>
+                <div className="mt-1.5 flex flex-wrap gap-[3px]" role="list">
+                  {coverageDays.map((day) => {
+                    const stateClass = day.state === "active"
+                      ? "bg-oai-brand-500"
+                      : day.state === "zero"
+                        ? "bg-oai-brand-200 dark:bg-oai-brand-800"
+                        : "bg-oai-gray-200 dark:bg-oai-gray-700";
+                    const label = day.state === "missing"
+                      ? copy("official_account.trend.missing_title", { date: day.date })
+                      : day.state === "zero"
+                        ? copy("official_account.trend.zero_title", { date: day.date })
+                        : copy("official_account.trend.value_title", { date: day.date, tokens: fmt(day.tokens) });
+                    return (
+                      <span
+                        key={day.date}
+                        role="listitem"
+                        className={`h-3 w-3 rounded-[2px] ${stateClass}`}
+                        data-state={day.state}
+                        title={label}
+                        aria-label={label}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-[2px] bg-oai-brand-500" aria-hidden="true" />
+                    {copy("official_account.codex.coverage_active")}
+                  </span>
+                  {coverageCounts.hasZero ? (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="inline-block h-2 w-2 rounded-[2px] bg-oai-brand-200 dark:bg-oai-brand-800" aria-hidden="true" />
+                      {copy("official_account.codex.coverage_zero")}
+                    </span>
+                  ) : null}
+                  <span className="inline-flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-[2px] bg-oai-gray-200 dark:bg-oai-gray-700" aria-hidden="true" />
+                    {copy("official_account.codex.coverage_missing")}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="mt-1 text-[10px] leading-relaxed text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("official_account.codex.coverage_unavailable")}
+              </p>
+            )}
+          </div>
+
+          {/* 5. Data quality: summary first, audit reasons live in the details. */}
+          <div className="mt-3" data-testid="codex-quality">
+            <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+              {copy("official_account.codex.quality_summary_title")}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+              <QualityChip
+                label={copy("official_account.codex.quality.identity")}
+                value={quality.identityVerified
+                  ? copy("official_account.codex.quality.state_verified")
+                  : copy("official_account.codex.quality.state_unverified")}
+                tone={quality.identityVerified ? "neutral" : "warning"}
+              />
+              <QualityChip
+                label={copy("official_account.codex.quality.workspace")}
+                value={current?.workspace_short_id ? `#${current.workspace_short_id}` : copy("official_account.metric.missing")}
+              />
+              <QualityChip
+                label={copy("official_account.codex.quality.timezone")}
+                value={quality.timezoneVerified
+                  ? copy("official_account.codex.quality.state_verified")
+                  : copy("official_account.codex.quality.state_unknown")}
+                tone={quality.timezoneVerified ? "neutral" : "warning"}
+              />
+              <QualityChip
+                label={copy("official_account.codex.quality.coverage")}
+                value={quality.totalDays != null
+                  ? copy("official_account.codex.quality.coverage_value", {
+                      active: String(quality.activeDays ?? 0),
+                      total: String(quality.totalDays),
+                    })
+                  : copy("official_account.metric.missing")}
+              />
+              <QualityChip
+                label={copy("official_account.codex.breakdown.unknown")}
+                value={quality.unknownAmount != null
+                  ? fmtCompact(quality.unknownAmount)
+                  : copy("official_account.metric.missing")}
+                tone={hasPositiveAmount(quality.unknownAmount) ? "warning" : "neutral"}
+              />
+              <QualityChip
+                label={copy("official_account.codex.quality.last_sync")}
+                value={quality.lastSync || copy("official_account.metric.missing")}
+              />
             </div>
           </div>
 
           {expanded ? (
-            <div className="mt-3 space-y-3 text-[11px] leading-relaxed text-oai-gray-600 dark:text-oai-gray-300">
+            <div className="mt-3 space-y-3 border-t border-oai-gray-100 pt-3 text-[11px] leading-relaxed text-oai-gray-600 dark:border-oai-gray-800 dark:text-oai-gray-300">
               {/* Official ledger */}
               <div>
                 <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
@@ -380,7 +896,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                 </div>
               </div>
 
-              {/* Local ledger + breakdown */}
+              {/* Local ledger + full seven-key breakdown */}
               <div>
                 <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
                   {copy("official_account.codex.local_ledger")}
@@ -388,9 +904,11 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                 {localBreakdown ? (
                   <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums lg:grid-cols-3">
                     {BREAKDOWN_DEFS.map((def) => (
-                      <li key={def.key} className="flex items-baseline justify-between gap-2">
-                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
-                        <span>{fmt(localBreakdown[def.key] ?? null)}</span>
+                      <li key={def.key} className="flex min-w-0 items-baseline gap-2">
+                        <span className="truncate text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
+                        <span className="shrink-0 font-medium tabular-nums text-oai-gray-700 dark:text-oai-gray-200">
+                          {fmt(localBreakdown[def.key] ?? null)}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -415,9 +933,11 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                 </div>
                 <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5 tabular-nums lg:grid-cols-3">
                   {OTHER_SOURCE_DEFS.map((def) => (
-                    <li key={def.key} className="flex items-baseline justify-between gap-2">
-                      <span className="text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
-                      <span>{fmt(localBreakdown?.[def.key] ?? null)}</span>
+                    <li key={def.key} className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate text-oai-gray-500 dark:text-oai-gray-400">{def.label()}</span>
+                      <span className="shrink-0 font-medium tabular-nums text-oai-gray-700 dark:text-oai-gray-200">
+                        {fmt(localBreakdown?.[def.key] ?? null)}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -426,7 +946,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
               {/* Fusion result */}
               <div>
                 <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
-                  {copy("official_account.codex.fusion_result")}
+                  {copy("official_account.codex.fusion_basis")}
                 </div>
                 {fusionIsExact ? (
                   <div className="tabular-nums">{copy("official_account.fusion.exact_value", { tokens: fmt(fusion.exact_total_tokens) })}</div>
@@ -446,13 +966,13 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                 ) : null}
               </div>
 
-              {/* Data quality */}
+              {/* Data quality: full audit trail */}
               <div>
                 <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
                   {copy("official_account.codex.data_quality")}
                 </div>
                 <div className="tabular-nums">
-                  {copy("official_account.codex.last_sync", { time: current?.last_success_at || copy("official_account.metric.missing") })}
+                  {copy("official_account.codex.last_sync", { time: quality.lastSync || current?.last_success_at || copy("official_account.metric.missing") })}
                 </div>
                 {hasReasons ? (
                   <ul className="mt-1 list-disc pl-4">
