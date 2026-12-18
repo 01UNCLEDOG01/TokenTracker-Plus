@@ -414,10 +414,15 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     const syncResult = await first.syncNow({ reason: 'manual', forceDiscovery: true });
     assert.equal(syncResult.ok, true, JSON.stringify(syncResult));
     const payload1 = first.getDashboardPayload();
-    assert.equal(payload1.fusion.status, 'independent_only');
-    assert.equal(payload1.fusion.official_included, false);
+    // V3 soft-block: identity stability unverified -> bounded range with the
+    // official ledger included; exact remains withheld.
+    assert.equal(payload1.fusion.status, 'bounded');
+    assert.equal(payload1.fusion.official_included, true);
+    assert.equal(payload1.fusion.exact_total_tokens, null);
+    assert.equal(payload1.fusion.lower_bound_tokens, '4000');
+    assert.equal(payload1.fusion.upper_bound_tokens, '5000');
     assert.ok(payload1.fusion.reasons.includes('official_identity_stability_not_verified'));
-    assert.equal(payload1.fusion.contract.views.today.basis, 'local_ledger_with_independent_official_ledger');
+    assert.equal(payload1.fusion.contract.views.today.basis, 'local_ledger_with_separate_fusion_range');
     first.stop();
 
     // Restart: fresh service instance reads the persisted snapshot; fusion result must match.
@@ -436,13 +441,14 @@ test('W05 matrix: restart, cache rebuild and configuration switch recompute fusi
     const payload3 = second.getDashboardPayload();
     // Synthetic official snapshot has identity_stability=unverified,
     // history_window_guaranteed=false and an unverified timezone; self-reported
-    // queue provenance is ignored and official stays independently presented.
-    assert.equal(payload3.fusion.status, 'independent_only');
+    // queue provenance is ignored: local codex stays in the at-risk band, the
+    // official ledger enters the conservative range, and exact is withheld.
+    assert.equal(payload3.fusion.status, 'bounded');
     assert.equal(payload3.fusion.exact_total_tokens, null);
-    assert.equal(payload3.fusion.lower_bound_tokens, '1500');
-    assert.equal(payload3.fusion.upper_bound_tokens, '1500');
+    assert.equal(payload3.fusion.lower_bound_tokens, '4000');
+    assert.equal(payload3.fusion.upper_bound_tokens, '5000');
     assert.ok(payload3.fusion.reasons.includes('official_identity_stability_not_verified'));
-    assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_independent_official_ledger');
+    assert.equal(payload3.fusion.contract.views.lifetime.basis, 'local_ledger_with_separate_fusion_range');
     assert.equal(payload3.fusion.contract.views.model_breakdown.fusion_applied, false);
 
     // Official ledger files are untouched by preview reads; only snapshot/state files exist.

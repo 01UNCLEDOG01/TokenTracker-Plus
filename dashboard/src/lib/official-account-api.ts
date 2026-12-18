@@ -78,6 +78,9 @@ export type OfficialAccountFusionPreview = {
   reasons?: string[];
   mode?: string;
   local_source?: string;
+  breakdown?: Record<string, string>;
+  local_breakdown?: Record<string, string>;
+  coverage?: Record<string, any>;
 };
 
 export type OfficialAccountPayload = {

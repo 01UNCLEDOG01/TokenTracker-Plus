@@ -17,7 +17,7 @@
  *     more than one workspace.
  */
 
-const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v2';
+const FUSION_ALGORITHM_VERSION = 'official-account-fusion/v3';
 
 const LOCAL_COMPONENTS = Object.freeze({
   FIRST_PARTY_BOUND: 'local_codex_first_party_bound',
@@ -159,27 +159,52 @@ function normalizeOfficial(official) {
   };
 }
 
+// TT-OAI-V3 W03: eligibility problems are split into two classes.
+//   - HARD problems make even a bounded comparison meaningless (the official
+//     ledger itself is untrusted/incomplete as a ledger of record): the result
+//     stays `independent_only`.
+//   - SOFT problems only block *exact merge* (the official identity is bound
+//     to a rotating workspace scope / member set, so per-token replacement
+//     cannot be proven). Under soft-only blocks the engine still emits a
+//     conservative range: the official total enters the lower bound, every
+//     identity-bound local row stays in the upper-bound risk band, and
+//     `exact` can never be produced.
 function officialEligibilityProblems(official) {
-  const problems = [];
-  if (official.trustState !== 'verified_official') problems.push('official_trust_state_not_verified_official');
-  if (!official.accountAlias) problems.push('official_account_alias_missing');
-  if (!official.workspaceScopeKey) problems.push('official_workspace_identity_missing');
+  const hard = [];
+  const soft = [];
+  if (official.trustState !== 'verified_official') hard.push('official_trust_state_not_verified_official');
+  if (!official.accountAlias) hard.push('official_account_alias_missing');
+  if (!official.workspaceScopeKey) hard.push('official_workspace_identity_missing');
   // workspace_scope_key is a rotating scope, not a permanent workspace identity.
   // Require explicit proof that identity is stable and merging was not blocked.
-  if (official.identityStability !== 'verified') problems.push('official_identity_stability_not_verified');
-  if (official.mergeBlockedReason) problems.push('official_identity_merge_blocked');
-  if (!official.windowStart || !official.windowEnd) problems.push('official_window_missing');
-  if (official.daily.length === 0) problems.push('official_daily_buckets_missing');
+  if (official.identityStability !== 'verified') soft.push('official_identity_stability_not_verified');
+  if (official.mergeBlockedReason) soft.push('official_identity_merge_blocked');
+  if (!official.windowStart || !official.windowEnd) hard.push('official_window_missing');
+  if (official.daily.length === 0) hard.push('official_daily_buckets_missing');
   if (official.lifetimeBig === null) {
-    problems.push('official_lifetime_tokens_missing');
+    hard.push('official_lifetime_tokens_missing');
   } else if (official.daily.length > 0) {
     const sum = sumRows(official.daily);
-    if (sum !== official.lifetimeBig) problems.push('official_lifetime_mismatch_daily_sum');
+    if (sum !== official.lifetimeBig) hard.push('official_lifetime_mismatch_daily_sum');
   }
   // Missing coverage metadata makes even a bounded comparison incomparable.
-  if (official.historyWindowGuaranteed === null) problems.push('official_history_window_guarantee_metadata_missing');
-  if (official.missingDaysWithinWindow === null) problems.push('official_missing_days_metadata_missing');
-  return problems;
+  if (official.historyWindowGuaranteed === null) hard.push('official_history_window_guarantee_metadata_missing');
+  if (official.missingDaysWithinWindow === null) hard.push('official_missing_days_metadata_missing');
+  return {
+    hard,
+    soft,
+    all: [...hard, ...soft]
+  };
+}
+
+/** Per-component local totals (decimal strings) for audit / UI breakdown. */
+function localBreakdown(normalizedLocal) {
+  const totals = {};
+  for (const component of Object.values(LOCAL_COMPONENTS)) totals[component] = 0n;
+  for (const row of normalizedLocal) totals[row.component] += row.tokensBig;
+  const out = {};
+  for (const [component, value] of Object.entries(totals)) out[component] = value.toString();
+  return out;
 }
 
 function isTimezoneVerified(timezoneStatus) {
@@ -206,6 +231,7 @@ function independentResult(normalizedLocal, official, status, reasons) {
       local_unverified_overlap_at_risk: '0',
       local_outside_window: '0'
     },
+    local_breakdown: localBreakdown(normalizedLocal),
     reasons
   };
 }
@@ -250,9 +276,13 @@ function computeFusion({ official, localRows, period = null } = {}) {
   }
   const normalized = normalizeOfficial(official);
   const problems = officialEligibilityProblems(normalized);
-  if (problems.length > 0) {
-    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.INDEPENDENT_ONLY, problems);
+  if (problems.hard.length > 0) {
+    return independentResult(rowsInPeriod, normalized, FUSION_STATUS.INDEPENDENT_ONLY, problems.all);
   }
+  // Soft-only block (identity stability / merge eligibility): keep the
+  // official ledger in the range as a conservative lower bound, but never
+  // allow `exact` and never treat identity-bound local rows as covered.
+  const identitySoftBlocked = problems.soft.length > 0;
 
   const { windowStart, windowEnd } = normalized;
   const alignmentVerified = normalized.dateAlignment === 'verified' && isTimezoneVerified(normalized.timezoneStatus);
@@ -376,12 +406,16 @@ function computeFusion({ official, localRows, period = null } = {}) {
   if (!isTimezoneVerified(normalized.timezoneStatus)) coverageCaveats.push('official_timezone_unverified_exact_withheld');
   if (normalized.dateAlignment !== 'verified') coverageCaveats.push('official_date_alignment_unverified_exact_withheld');
 
-  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0 || !alignmentVerified;
+  const softReasons = identitySoftBlocked ? problems.soft : [];
+  // Under a soft identity block, identity-bound rows can never be treated as
+  // proven-covered: keep them in the at-risk band so the range stays honest.
+  const nonExactCaveat = pendingRevision || coverageCaveats.length > 0 || !alignmentVerified || identitySoftBlocked;
 
   // If coverage is not guaranteed, a verified-covered candidate might be
   // absent from the official total; keep it in the unknown band instead of
   // subtracting it from the lower bound.
-  const coveredCandidateAtRisk = normalized.historyWindowGuaranteed !== true
+  const coveredCandidateAtRisk = identitySoftBlocked
+    || normalized.historyWindowGuaranteed !== true
     || normalized.missingDaysWithinWindow > 0
     || pendingRevision
     || normalized.stale;
@@ -402,6 +436,7 @@ function computeFusion({ official, localRows, period = null } = {}) {
 
   if (pendingRevision) reasons.push('official_revision_pending_confirmation');
   for (const caveat of coverageCaveats) reasons.push(caveat);
+  for (const softReason of softReasons) reasons.push(softReason);
   const exact = !nonExactCaveat && riskyForRange === 0n;
 
   const lower = officialSum + outsideSafeSum + outsideBoundModelled + provenNonOfficialInsideSum + provenNonOfficialBoundarySum;
@@ -446,6 +481,7 @@ function computeFusion({ official, localRows, period = null } = {}) {
       local_unverified_overlap_at_risk: riskyForRange.toString(),
       local_outside_window: outsideSafeSum.toString()
     },
+    local_breakdown: localBreakdown(rowsInPeriod),
     reasons
   };
 }
