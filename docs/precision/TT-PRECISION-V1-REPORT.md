@@ -70,3 +70,154 @@
 - 建议：**先合并 PR #52、再 PR #53，最后本专项**；合并后重跑本文件 §4 的定向集合。
 - 本专项不得单独发布：hero 文案与分项展示属用户可见变更，需总控与站主确认文案（`usage.precision.notice.*`）。
 - 未通过项：全量测试与发布门禁（按站主纪律，待全部整改完成后统一执行一次）。
+---
+
+# P06 整改报告（CHANGES REQUIRED）
+
+- 审查对象：PR #54，冻结审查 Head `4b43deec0c3f9fb2c1d620b611a91a76a0761b53`
+- 裁定：CHANGES REQUIRED / HOLD MERGE → 本文件记录 P06-A 至 P06-F 的逐项结果
+- 范围纪律：不重做 P01–P05，不扩大为新一期；PR #54 保持 Draft，不合并、不部署、不发布、不执行生产迁移或历史回补
+- 复现基线工作树：`D:\TokenTrackerPlus\.temp\p06-baseline`（`--detach 4b43deec0`，node_modules 目录联接）
+- 修复树：`D:\TokenTrackerPlus\.temp\tt-precision-v1`（分支 `feat/tt-precision-v1`）
+- 复现探针：`D:\TokenTrackerPlus\.temp\p06-probe\probe.js`（同一脚本、同一场景、三棵树分别执行）
+
+## 1. 逐项结果
+
+### P06-A｜unknown 与 null 合并语义
+
+- **缺陷**：`mergeUsagePrecision(null, "exact")` 返回 `exact`。两参接口只有标签，无法区分"空聚合初始值"与"已有未知精度的非零用量"，导致"未知"可被后到的精确数据抹掉。
+- **复现**：探针 `merge_null_exact_with_tokens` 在冻结 Head 上输出 `NOT IMPLEMENTED`（无该能力）；真实链路上 `session-analytics` 与 `queue` 均只传标签，`unknown` 会被 `exact` 覆盖。
+- **修复**：`hasPrecisionValue` / `resolveMergeSide` / `mergeResolvedUsagePrecision` 集中规则；新增 `mergeUsagePrecisionWithTokens(a, b, {currentTokens, nextTokens})`；三处调用链接线（`queue.js`、`grok-build.js`、`session-analytics.js`）。
+- **证据**：修复后 `merge_null_exact` 仍为 `exact`（两参旧语义保留），`merge_null_exact_with_tokens` 为 `unknown`；`null + exact(500/500) → unknown`、`null + estimated(500/500) → mixed`、`null + exact(0/500) → exact`。
+- **测试**：`precision-contract` 新增 3 项（含空桶初始化、旧桶合并、重启回放）；`queue-stream-rewrite` / `usage-queue-compaction` 全绿，证明初始化、重放、增量合并与幂等未被破坏。
+
+### P06-B｜覆盖完整性
+
+- **缺陷**：`reported_incomplete` 并入 `reported_tokens` 后 `is_complete` 为 true（错误宣称完整）；`emptyPrecisionBuckets()` 无 `incomplete_tokens`；范围完整性未被考察；`unknown` 被读作"数值缺失"。
+- **复现**：冻结 Head 探针 `exact_tokens: 400`、`is_complete: false`（偶然为 false 但原因错位）、无 `incomplete_tokens` 字段；antigravity 行 `usage_is_incomplete=true + usage_precision="exact"` 被直接算作 exact。
+- **修复**：`incomplete_tokens`（`reported_tokens` 子集，不计入 `measured_tokens`）；`resolveRowUsagePrecision` 把 `exact`/`reported` 降级为 `reported_incomplete`（`unknown` 不被提升）；`describeRangeCoverage`；`coverage_claim` / `coverage` / `is_strict_lower_bound:false`；`is_complete` 收紧。
+- **证据**：修复后 `exact_tokens: 0`、`reported_tokens: 750`、`incomplete_tokens: 400`、`is_complete: false`；分桶总和守恒（1870）。
+- **测试**：`precision-contract` +3、`local-api-usage-precision` +3（含 `all_time`、summary total 相等断言）。
+
+### P06-C｜费用精度误判
+
+- **缺陷**：`computeUsagePrecisionReport` / `deriveCostPrecision` 仅凭 `cost > 0` 判断"已定价"，导致 lmstudio（明确免费）被算成未定价、部分定价被误写成 `reported_incomplete`、已定价但本轮金额为零被写成 $0。
+- **复现**：冻结 Head 探针 `cost_precision: reported_incomplete`，无 `pricing_status`、无 `free_tokens`，`by_model_cost` 只有 `model` 字段。
+- **修复**：新增 `COST_PRECISION`（5 值）与 `PRICING_STATUS`（7 值）独立轴、`deriveCostView`；`local-api.js` 新增 `classifyRowCost`，用 `getModelPricingInfo().status` + `hasAuthoritativeRowCost()` 判定。
+- **证据**：修复后 `cost_precision: estimated`、`pricing_status: priced_and_free`、`free_tokens: 900`、`unpriced_tokens: 0`；`by_model_cost` 中 `qwen3-coder-30b → {free, free}`，`claude-sonnet-4-6 → {priced, estimated}`。
+- **测试**：`precision-contract` +4、`local-api-usage-precision` +2；两条旧断言按新语义修正（部分定价不再称 `reported_incomplete`）。
+
+### P06-D｜组件级精度闭环
+
+- **缺陷**：`normalizeComponentPrecision` 缺省时把行级标签赋给 `cost`（费用精度错误继承 Token 精度）；聚合侧完全没有组件分项。
+- **复现**：冻结 Head 探针 `has_components: false`、`components: NOT IMPLEMENTED`、`legacy_component_cost: reported`。
+- **修复**：token 组件缺省继承行级、`cost` 缺省恒为 `unavailable`；`computeUsagePrecisionReport` 按 `PRECISION_COMPONENT_TOKEN_FIELDS` 累加真实 Token 字段，产出 `components.{input,output,cache_read,cache_write,reasoning} = {tokens, tagged_rows, ...}`。
+- **证据**：修复后 `has_components: true`；`input tokens 1700 / mixed / tagged_rows 1`、`output tokens 170 / estimated / tagged_rows 1`、其余三组件 `tokens 0 / unavailable / tagged_rows 0`；`legacy_component_cost: unavailable`。
+- **能力边界（不作虚假声明）**：`tagged_rows` 在真实环境普遍为 0——36 个 adapter 未打标，`writeback.js` 又对组件字段零填充。因此**结构、传播、聚合、展示与兼容已完成；真实组件标签补齐未完成**，需实测样本后另行准入。界面只在"该组件有 tokens 且精度与行级不同"时显示组件行，不制造分项。
+
+### P06-E｜首页失败降级与显示一致性
+
+- **缺陷**：`getUsagePrecision()` 在 404 返回 `null`、其它错误抛异常被 `catch` 吞成 `null`，前端静默隐藏精度提示；用户会把"没有提示"读成"总量已验证为精确"；独立端点与主汇总读取不同队列快照时，精度分项可能被附着到旧总量。
+- **复现**：`precision-api` 原实现对 `endpoint_error` / `timeout` 无区分能力；`UsageOverview` 在 `precision === null` 时不渲染任何提示。
+- **修复**：
+  - `precision-api.ts` 改为判别式联合（`{status:"ok"} | {status:"unavailable", reason}`），永不抛错，8s `AbortController` 超时，新增 `allTime`；
+  - `precision-display.js` 新增 `unverified`（endpoint_missing / endpoint_error / timeout / bad_payload）与 `stale`（`reason:"total_mismatch"`，不附着分项）两种状态，`loading` 返回 `null` 防闪烁，新增 `reported_incomplete` 分支与 `componentPrecisionLines`；
+  - `DashboardPage` 维护 `usagePrecisionFetchState` 状态机，并以 `summary` 对象身份为依赖重拉精度——避免把两次不同快照拼在一起；
+  - 一致性比对取 `summary.total_tokens`（与精度分桶同源），不使用页面 billable 口径，避免合法差异被永久判为不一致；
+  - `UsageOverview` 改为原生 `<details data-precision-details>` + `<summary>`（手机端点按展开，不依赖 hover），内层 `[data-precision-breakdown]` / `[data-precision-component]`；
+  - 文案 +14 键（zh / zh-TW），云端未校核提示保持。
+- **测试**：`precision-display` 19 项、`UsageOverview` 39 项（新增 3 项：endpoint_error 显示未校核且 hero 数字不变、分项与总量不匹配降级为未校核、`details` 结构含 `summary` 与分项容器）；`DashboardView` 2 项。
+
+### P06-F｜三 PR 隔离集成
+
+- **执行**：独立工作树 `D:\TokenTrackerPlus\.temp\p06-integration`（分支 `p06-integration-check`，基于 `origin/main@673555c50`），按 #52 `6ae6a5887` → #53 `4eab95951` → #54 `a63f0c71d` 顺序 `merge --no-ff`，冲突 0；合并提交 `bc3ec89d2` / `f7482bd42` / `7844ebcd8`。
+- **核对**：文件重叠 10 个（#52∩#54 四个、#53∩#54 六个），逐文件 grep 确认两侧特征同时存活；两条精度/官方账号路由并存；#53 的 `RIGHT_CARD_ORDER_DEFAULTS` 精简与 `showOfficialAccount` 移除按其意图保留。
+- **回归**：后端 31（#52）+ 92（#53，含 1 条既有失败）+ 191 + 109；前端 68；`eslint` / `tsc` / `vite build` / copy / locale 全绿。集成树上重跑精度探针与 #54 单分支**逐字段一致**。
+- **唯一失败**：`serve-port-hint` 的 `serve first-run forwards the installer DI into cmdInit`（`ECONNREFUSED`，真实 serve 子进程健康检查）。三棵树对照（#52 树 / 干净 #53 Head / 集成树）同为该一条失败，且 #52 未触及相关文件 → 判定 `origin/main@673555c50` 既有失败，非集成引入；仅记录，不接管其他 Agent 研发。
+- 详见 `docs/precision/TT-PRECISION-V1-IMPACT-MATRIX.md` §6–§9。
+
+## 2. 未改变项
+
+| 项目 | 证据 |
+| --- | --- |
+| 既有 API 负载 | `local-api-e3d-behavioral-parity`（baseline `d5c4c83b`）25 场景 / 58 项在 #54 与集成树全绿，负载逐字节一致 |
+| Token 总和 | 探针场景冻结 Head 1870 = P06 1870（`reported 750` 内含 `incomplete 400` 子集 + `unknown 1120`） |
+| 费用金额 | 仅标签变化（`reported_incomplete` → `estimated`），金额仍取 `computeRowCost` / `foldTraeRowCost` |
+| 会话数量 | 未触碰 `conversation_count`、时间桶、去重；`session-archive` 断言快照 Token 前后一致 |
+| 适配器提取逻辑 | 未修改任何 adapter 的 Token 提取；未为 36 个未打标 adapter 批量认定精度 |
+| `trae.js` `reported → null` | 未改（`git show origin/main:src/lib/rollout/adapters/trae.js` 核实为既有行为），属总控未决项 |
+
+## 3. P06 定向测试汇总（#54 单分支）
+
+| 批次 | 内容 | 结果 |
+| --- | --- | --- |
+| 后端批 1 | `precision-contract`、`local-api-usage-precision`、`local-api-e3d-behavioral-parity`、`session-archive`、`local-api-account-view`、`local-api-zero-token-visibility` | 110 / 110 pass |
+| 后端批 2 | `session-analytics`、`-trae`、`-antigravity-speed`、`queue-stream-rewrite`、`usage-queue-compaction`、`grok-parser`、`trae-parser`、`trae-usage` | 109 / 109 pass |
+| 前端 | `precision-display` 19、`UsageOverview` 39、`DashboardView` 2 | 60 / 60 pass |
+| 静态 | `node --check`（5 个后端文件）、`eslint`（7 个前端文件）、copy registry 2522 entries、zh/zh-TW 2522/2522 | 全绿 |
+
+按站主纪律，整改期间只跑定向回归；全量测试与发布门禁在 P06 候选冻结后统一执行一次，不再反复全量。
+
+## 4. 遗留限制（真实，不美化）
+
+| 限制 | 影响 | 说明 |
+| --- | --- | --- |
+| 36 个 adapter 无精度标签 | 多数历史数据为 `unknown` | 事实披露；补标需实测样本，另行准入 |
+| 组件标签普遍缺失 | `tagged_rows` 多为 0，组件分项多为 `unavailable` | 结构已通，真实数据未通；界面不虚构分项 |
+| 维度完整性不可验证 | `dimensions_verified:false` | `writeback.js` 零填充，`输出缺失` 与 `输出为 0` 行级不可区分 |
+| 云端精度仍缺失 | 跨设备视图只能声明"未校核" | 协议版本化需另行准入（P04 §4） |
+| `trae.js` 精度表达 | Trae 行展示为 `unknown` | 未擅自改写既有行为，待总控拍板 |
+| `serve-port-hint` 既有失败 | 集成/全量门禁会带 1 条红 | 非本专项引入，需单独立项 |
+| 首次 Windows CI `W07 store lock` flaky | 首轮失败、重跑通过 | 失败与复跑证据保留在 PR 评论，不以绿色结果掩盖首轮失败 |
+
+## 5. 合并与发布准入建议
+
+1. **顺序**：PR #52 → PR #53 → 本专项（#54）。集成实测已按此顺序通过，冲突 0；若上游再推送新 Head，需重跑 §3 定向集合。
+2. **准入条件**：总控完成源码复核；首页文案（`usage.precision.notice.*`）经站主确认；`serve-port-hint` 既有失败由总控裁定是否阻塞。
+3. **不建议现在发布**：hero 标识与可展开分项属用户可见变更，且组件级真实标签未补齐，宜先小范围观察"未校核"提示的触发频率。
+4. **本次不做**：合并、部署、发布、生产迁移、历史回补、云端协议变更。
+
+## 6. 候选门禁与 CI 结果（Head `b6537a0d9` 起点记录，最终 Head 见 PR 正文）
+
+### 6.1 本地 `gate:candidate`
+
+| 步骤 | 结果 |
+| --- | --- |
+| edge-generated / migrations-generated | ok |
+| validate-fast（11 校验器） | ok（首轮被 `validate:ui-hardcode` 拦截，见 §6.2） |
+| dashboard-typecheck / dashboard-lint | ok |
+| dashboard-build / validate-dist | ok |
+| dashboard-vitest（全量） | **178 文件 / 1607 用例全通过**（848.7s） |
+| node-full-test（`npm test`） | 本机挂起（无 per-file 超时），改用 CI 同口径 `test-shard.cjs` 补跑 |
+
+### 6.2 首轮拦截（保留，不掩盖）
+
+`validate:ui-hardcode` 首轮失败：`UsageOverview.jsx` 的 `precisionComponentLines.length > 0 ? (` 被启发式扫描计为 rawText +1；测试注释中的 `<details>/<summary>` 被计为新增硬编码文本。按门禁不改基线，只改源码：条件改为 `Boolean(precisionComponentLines.length)`，注释去掉尖括号；复跑通过（colors=511, rawText=174），`UsageOverview` 39 项全绿。
+
+### 6.3 本机全量 Node 套件（分片执行）
+
+| 分片 | 结果 |
+| --- | --- |
+| 1/2 | 2671 项 · 2669 pass · 2 fail · 37 skipped |
+| 2/2 | 3087 项 · 3058 pass · 6 fail · 15 skipped |
+
+全部 8 个失败叶子在**冻结 Head `4b43deec0` 同机同树**上复现，归因为开发树环境：
+
+| 失败 | 原因 |
+| --- | --- |
+| `init then uninstall restores original Codex notify` | `node_modules` 为目录联接，`init` 测试对其 symlink 报 `EBADF` |
+| `decodeZedThreadBlob falls back when native zstd is unavailable` | 共享 `node_modules` 缺 `build/Debug/zstd.node` |
+| `status --json/--light/--no-spinner` 等 4 项 | 真实 CLI 子进程，冻结树同样 2 pass / 4 fail |
+| 搜索父目录去重、`discoverT3AntigravityBrainDirs`、原子 JSON 链接替换、loopback reset、device token 轮换、proxy 重启、notify 日志上限 | 真实网络/文件系统/CLI 交互 |
+
+结论：本机红点与 P06 改动文件无交集，同一 SHA 在 CI 全绿。
+
+### 6.4 GitHub CI（同一 Head）
+
+`Dashboard build, Vitest & gates`、`Ubuntu Node suite (1/2)(2/2)`、`Windows Node suite (2/2)`、`CodeQL`、`Analyze (javascript-typescript)`、`Security Admission Summary`、`CI Admission Summary` 全部 pass。
+
+**首轮失败（保留证据）**：`Windows Node suite (1/2)` 首轮在 `test/trae-read-guard.test.js` 报 `TRAE read guard startup timed out`（10.2s），套件 2708 项 / 2680 pass / 1 fail；`gh run rerun --failed` 重跑同 SHA 后 3m54s 通过。该用例与 P06 改动文件无交集。
+
+### 6.5 结论
+
+候选门禁与 CI 结论为通过（含 CI Admission）；本地唯一未完成项与本机红点已逐条归因到开发树环境并在冻结 Head 上复现，未发现 P06 引入的失败。PR #54 保持 Draft。

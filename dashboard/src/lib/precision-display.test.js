@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  componentPrecisionLines,
   describePrecisionNotice,
   isEstimatedPrecision,
+  isPrecisionConsistentWithTotal,
   normalizePrecision,
   precisionBreakdownArgs,
   sessionPrecisionBadgeKey,
@@ -56,7 +58,82 @@ describe("describePrecisionNotice", () => {
 
   it("returns null when the payload carries nothing to disclose", () => {
     expect(describePrecisionNotice({})).toBeNull();
-    expect(describePrecisionNotice(null)).toBeNull();
+    expect(describePrecisionNotice({ exact_tokens: 500, reported_tokens: 200 })).toBeNull();
+  });
+
+  // P06-E ------------------------------------------------------------------
+
+  it("P06-E: a missing route, a 5xx and a timeout read as unverified, not silence", () => {
+    for (const fetchState of ["endpoint_missing", "endpoint_error", "timeout", "bad_payload"]) {
+      const notice = describePrecisionNotice(null, { fetchState });
+      expect(notice).not.toBeNull();
+      expect(notice.kind).toBe("unverified");
+      expect(notice.labelKey).toBe("usage.precision.notice.unverified");
+      expect(notice.detail).toBeNull();
+    }
+  });
+
+  it("P06-E: an in-flight fetch does not flash a notice", () => {
+    expect(describePrecisionNotice(null, { fetchState: "loading" })).toBeNull();
+  });
+
+  it("P06-E: a local payload that never arrived is unverified, not verified", () => {
+    expect(describePrecisionNotice(null).kind).toBe("unverified");
+    expect(describePrecisionNotice(null).reason).toBe("no_payload");
+  });
+
+  it("P06-E: a split that does not match the hero total is not attached", () => {
+    const notice = describePrecisionNotice(
+      { estimated_tokens: 90, measured_tokens: 90 },
+      { summaryTotalTokens: 120 },
+    );
+    expect(notice.kind).toBe("stale");
+    expect(notice.reason).toBe("total_mismatch");
+    expect(notice.detail).toBeNull();
+    // Matching numbers keep the disclosure and the split.
+    const matched = describePrecisionNotice(
+      { estimated_tokens: 90, measured_tokens: 90 },
+      { summaryTotalTokens: 90 },
+    );
+    expect(matched.kind).toBe("estimated");
+    expect(matched.detail.estimated_tokens).toBe(90);
+  });
+
+  it("P06-E: consistency ignores a total the caller does not have yet", () => {
+    expect(isPrecisionConsistentWithTotal({ measured_tokens: 90 }, null)).toBe(true);
+    expect(isPrecisionConsistentWithTotal({ measured_tokens: 90 }, 0)).toBe(false);
+    expect(isPrecisionConsistentWithTotal(null, 90)).toBe(false);
+  });
+
+  it("P06-E: a client-reported gap still discloses reported, with the gap in detail", () => {
+    const notice = describePrecisionNotice({
+      precision: "reported_incomplete",
+      reported_tokens: 400,
+      incomplete_tokens: 400,
+      measured_tokens: 400,
+    });
+    expect(notice.kind).toBe("reported_incomplete");
+    expect(notice.labelKey).toBe("usage.precision.notice.reported");
+    expect(notice.detail.incomplete_tokens).toBe(400);
+  });
+});
+
+describe("componentPrecisionLines", () => {
+  it("P06-E: only components whose provenance differs from the row are listed", () => {
+    const lines = componentPrecisionLines(
+      {
+        input: { tokens: 300, precision: "reported" },
+        output: { tokens: 50, precision: "estimated" },
+        reasoning: { tokens: 0, precision: "unavailable" },
+      },
+      { rowPrecision: "reported" },
+    );
+    expect(lines).toEqual([{ component: "output", precision: "estimated", tokens: 50 }]);
+  });
+
+  it("P06-E: no components means no extra panel content", () => {
+    expect(componentPrecisionLines(null)).toEqual([]);
+    expect(componentPrecisionLines({ input: { tokens: 0, precision: "exact" } })).toEqual([]);
   });
 });
 

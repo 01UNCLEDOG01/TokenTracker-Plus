@@ -164,6 +164,8 @@ export function DashboardView(props) {
     summaryCostValue,
     summaryPrecision,
     summaryPrecisionAccountView,
+    summaryPrecisionFetchState,
+    summaryPrecisionTotalTokens,
     summaryConversationsValue,
     rollingUsage,
     costInfoEnabled,
@@ -344,6 +346,8 @@ export function DashboardView(props) {
               summaryCostValue={summaryCostValue}
               summaryPrecision={summaryPrecision}
               summaryPrecisionAccountView={summaryPrecisionAccountView}
+              summaryPrecisionFetchState={summaryPrecisionFetchState}
+              summaryTokenTotal={summaryPrecisionTotalTokens}
               onCostInfo={costInfoEnabled ? openCostModal : null}
               fleetData={fleetData}
               accountDataFallback={accountDataFallback}

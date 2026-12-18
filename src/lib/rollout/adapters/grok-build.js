@@ -716,10 +716,16 @@ function createGrokBuildAdapter({
       if (!legacyBaselineOnly) {
         for (const pending of pendingBucketDeltas) {
           const bucket = getHourlyBucket(hourlyState, "grok", pending.model, pending.hourStartStr);
+          // P06-A: hand the merge the token weight of both sides. A bucket that
+          // already holds untagged legacy usage keeps its unknown provenance
+          // instead of being relabelled by this precise-looking delta.
+          const priorTokens = Number(bucket.totals?.total_tokens) || 0;
+          const deltaTokens = Number(pending.delta?.total_tokens) || 0;
           addTotals(bucket.totals, pending.delta);
           bucket.usage_precision = mergeGrokUsagePrecision(
             bucket.usage_precision,
             pending.usagePrecision,
+            { currentTokens: priorTokens, nextTokens: deltaTokens },
           );
           touchedBuckets.add(bucketKey("grok", pending.model, pending.hourStartStr));
           eventsAggregated++;

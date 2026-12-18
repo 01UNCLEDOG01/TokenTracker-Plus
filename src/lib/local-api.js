@@ -24,7 +24,11 @@ const {
   emptyPrecisionBuckets,
   addPrecisionTokens,
   describeAggregatePrecision,
-  deriveCostPrecision,
+  deriveCostView,
+  resolveRowUsagePrecision,
+  normalizeUsagePrecision,
+  hasPrecisionValue,
+  TOKEN_PRECISION_COMPONENTS,
 } = require("./precision-contract");
 const { isLoopbackHostname } = require("./loopback-host");
 const { instanceFetch } = require("./instance-ca");
@@ -2505,81 +2509,256 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
 // Adding keys there would break a real gate rather than document a change, so
 // the precision split travels on its own route and the existing payloads stay
 // exactly as they were.
-function computeUsagePrecisionReport(rows, { from, to, timeZoneContext } = {}) {
+//
+// P06 rewrites the classification only: no token number, cost amount, bucket
+// key or de-duplication rule moves. What changes is which class each row lands
+// in and how much the report admits it does not know.
+const PRECISION_COMPONENT_TOKEN_FIELDS = Object.freeze({
+  input: "input_tokens",
+  output: "output_tokens",
+  cache_read: "cached_input_tokens",
+  cache_write: "cache_creation_input_tokens",
+  reasoning: "reasoning_output_tokens",
+});
+
+/**
+ * Cost class of one row (P06-C). `cost > 0` is never used as proof of pricing:
+ * the price catalogue already answers whether a model is priced, and it can
+ * answer "free" (a proven $0) separately from "unpriced" (no price known).
+ */
+function classifyRowCost(row, { source, model } = {}) {
+  const rowSource = source || row?.source || "unknown";
+  const rowModel = model || row?.model || "unknown";
+  const pricing = getModelPricingInfo(rowModel, { source: rowSource });
+  const pricingStatus = pricing?.status === "priced" || pricing?.status === "free"
+    ? pricing.status
+    : "unpriced";
+  const providerReported = hasAuthoritativeRowCost(rowSource, rowModel)
+    && Number(row?.total_cost_usd) > 0;
+  const amount = Number(foldTraeRowCost(row, computeRowCost(row))) || 0;
+  if (providerReported) return { kind: "provider", pricingStatus, amount };
+  if (pricingStatus === "free") return { kind: "free", pricingStatus, amount };
+  if (pricingStatus === "priced") {
+    // A priced model can still bill zero in a window (only zero-rate
+    // components). That is "priced, zero amount" — not "free".
+    return { kind: amount > 0 ? "estimated" : "priced_zero", pricingStatus, amount };
+  }
+  return { kind: "unpriced", pricingStatus, amount };
+}
+
+function computeUsagePrecisionReport(
+  rows,
+  { from, to, timeZoneContext, allTime = false } = {},
+) {
   const totals = emptyPrecisionBuckets();
   const byDay = new Map();
   const bySource = new Map();
   const byModel = new Map();
-  let pricedTokens = 0;
-  let unpricedTokens = 0;
-  let costTotal = 0;
-  let costPartial = false;
+  // Per-component accumulators (P06-D). Only components with real tokens are
+  // reported; a component nobody measured stays out instead of reading as 0.
+  const componentState = new Map(
+    TOKEN_PRECISION_COMPONENTS.map((component) => [
+      component,
+      { buckets: emptyPrecisionBuckets(), tokens: 0, taggedRows: 0, incompleteRows: 0 },
+    ]),
+  );
+  const costState = {
+    providerCost: 0,
+    estimatedCost: 0,
+    costPartial: false,
+    freeTokens: 0,
+    pricedTokens: 0,
+    unpricedTokens: 0,
+    unknownPriceRows: 0,
+  };
+  let incompleteRows = 0;
+  let observedFrom = null;
+  let observedTo = null;
+  const measureDay = (day) => {
+    if (!day) return;
+    if (!observedFrom || day < observedFrom) observedFrom = day;
+    if (!observedTo || day > observedTo) observedTo = day;
+  };
 
   const bucketFor = (map, key, seed) => {
-    if (!map.has(key)) map.set(key, { ...seed, precision: emptyPrecisionBuckets() });
+    if (!map.has(key)) {
+      map.set(key, {
+        ...seed,
+        precision: emptyPrecisionBuckets(),
+        incomplete_rows: 0,
+        cost: {
+          providerCost: 0,
+          estimatedCost: 0,
+          costPartial: false,
+          freeTokens: 0,
+          pricedTokens: 0,
+          unpricedTokens: 0,
+        },
+      });
+    }
     return map.get(key);
   };
 
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (!row || !row.hour_start) continue;
+  const account = (row, tokens) => {
+    const precision = resolveRowUsagePrecision(row);
+    const incomplete = row?.usage_is_incomplete === true;
     const day = rowDayKey(row, timeZoneContext);
-    if (!day) continue;
-    if (from && day < from) continue;
-    if (to && day > to) continue;
-    const tokens = Number(row.total_tokens) || 0;
     const source = row.source || "unknown";
     const model = row.model || "unknown";
 
-    addPrecisionTokens(totals, row.usage_precision, tokens);
-    addPrecisionTokens(bucketFor(byDay, day, { day }).precision, row.usage_precision, tokens);
-    addPrecisionTokens(
-      bucketFor(bySource, source, { source, source_scope: getSourceScope(source) }).precision,
-      row.usage_precision,
-      tokens,
-    );
-    addPrecisionTokens(
-      bucketFor(byModel, `${source}\0${model}`, { source, model }).precision,
-      row.usage_precision,
-      tokens,
-    );
+    addPrecisionTokens(totals, precision, tokens);
+    const dayEntry = day ? bucketFor(byDay, day, { day }) : null;
+    const sourceEntry = bucketFor(bySource, source, { source, source_scope: getSourceScope(source) });
+    const modelEntry = bucketFor(byModel, `${source}\0${model}`, { source, model });
+    for (const entry of [dayEntry, sourceEntry, modelEntry]) {
+      if (!entry) continue;
+      addPrecisionTokens(entry.precision, precision, tokens);
+      if (incomplete) entry.incomplete_rows += 1;
+    }
+    if (incomplete) incompleteRows += 1;
+
+    // Component loop (P06-D): a component's precision comes from its own tag
+    // when present, otherwise from the row-level token provenance. Cost is not
+    // part of this loop — a token tag never speaks for money.
+    const rowComponents = row?.usage_precision_by_component;
+    for (const component of TOKEN_PRECISION_COMPONENTS) {
+      const amount = Number(row?.[PRECISION_COMPONENT_TOKEN_FIELDS[component]]) || 0;
+      if (amount === 0) continue;
+      const state = componentState.get(component);
+      state.tokens += amount;
+      if (incomplete) state.incompleteRows += 1;
+      const tag = rowComponents && typeof rowComponents === "object"
+        ? rowComponents[component]
+        : null;
+      const componentPrecision = hasPrecisionValue(tag)
+        ? normalizeUsagePrecision(tag)
+        : precision;
+      if (hasPrecisionValue(tag)) state.taggedRows += 1;
+      addPrecisionTokens(state.buckets, componentPrecision, amount);
+    }
 
     if (tokens > 0) {
-      const cost = Number(foldTraeRowCost(row, computeRowCost(row))) || 0;
-      costTotal += cost;
-      if (cost > 0) pricedTokens += tokens;
-      else unpricedTokens += tokens;
+      const cost = classifyRowCost(row, { source, model });
+      const entry = modelEntry;
+      if (cost.kind === "provider") {
+        costState.providerCost += cost.amount;
+        entry.cost.providerCost += cost.amount;
+      } else if (cost.kind === "estimated") {
+        costState.estimatedCost += cost.amount;
+        entry.cost.estimatedCost += cost.amount;
+      }
+      if (cost.kind === "free") {
+        costState.freeTokens += tokens;
+        entry.cost.freeTokens += tokens;
+      } else if (cost.kind === "unpriced") {
+        costState.unpricedTokens += tokens;
+        entry.cost.unpricedTokens += tokens;
+        costState.unknownPriceRows += 1;
+      } else {
+        costState.pricedTokens += tokens;
+        entry.cost.pricedTokens += tokens;
+      }
+      if (row.cost_is_partial) {
+        costState.costPartial = true;
+        entry.cost.costPartial = true;
+      }
+      entry.cost.pricingStatus = cost.pricingStatus;
     }
-    if (row.cost_is_partial) costPartial = true;
+
+    return { day, incomplete, precision, tokens };
+  };
+
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!row) continue;
+    if (!row.hour_start) {
+      // Undated history has no day to bucket into. The summary only counts it
+      // in an explicit all-time request, so mirror that exactly — otherwise the
+      // two endpoints would disagree on the total and the UI could not tell a
+      // mismatched split from a real one.
+      if (allTime && row.date_unknown === true) {
+        account(row, Number(row.total_tokens) || 0);
+      }
+      continue;
+    }
+    const day = rowDayKey(row, timeZoneContext);
+    if (!day) continue;
+    measureDay(day);
+    if (from && day < from) continue;
+    if (to && day > to) continue;
+    account(row, Number(row.total_tokens) || 0);
   }
 
-  const describe = (buckets) => describeAggregatePrecision(buckets);
-  const totalView = describe(totals);
+  const range = { requestedFrom: from, requestedTo: to, observedFrom, observedTo };
+  const describe = (entry, { withRange = false, cost = null } = {}) => {
+    const view = describeAggregatePrecision(entry.precision, {
+      incompleteRows: entry.incomplete_rows,
+      ...(withRange ? { range } : {}),
+    });
+    if (cost) {
+      const costView = deriveCostView({
+        providerReportedCost: cost.providerCost,
+        estimatedCost: cost.estimatedCost,
+        costIsPartial: cost.costPartial,
+        freeTokens: cost.freeTokens,
+        pricedTokens: cost.pricedTokens,
+        unpricedTokens: cost.unpricedTokens,
+      });
+      view.cost_precision = costView.cost_precision;
+      view.pricing_status = costView.pricing_status;
+      view.cost_source = costView.cost_source;
+      view.cost_is_partial = costView.cost_is_partial;
+      view.priced_tokens = costView.priced_tokens;
+      view.unpriced_tokens = costView.unpriced_tokens;
+      view.free_tokens = costView.free_tokens;
+    }
+    return view;
+  };
+
+  const totalView = describe(
+    { precision: totals, incomplete_rows: incompleteRows },
+    {
+      withRange: true,
+      cost: {
+        providerCost: costState.providerCost,
+        estimatedCost: costState.estimatedCost,
+        costPartial: costState.costPartial,
+        freeTokens: costState.freeTokens,
+        pricedTokens: costState.pricedTokens,
+        unpricedTokens: costState.unpricedTokens,
+      },
+    },
+  );
   totalView.scope = "local";
-  totalView.cost_is_partial = costPartial;
-  totalView.cost_precision = deriveCostPrecision({
-    costIsPartial: costPartial,
-    pricedTokens,
-    unpricedTokens,
-    totalUsd: costTotal,
-  });
+  totalView.unknown_price_rows = costState.unknownPriceRows;
+
+  const components = {};
+  for (const component of TOKEN_PRECISION_COMPONENTS) {
+    const state = componentState.get(component);
+    components[component] = {
+      tokens: state.tokens,
+      tagged_rows: state.taggedRows,
+      ...describeAggregatePrecision(state.buckets, { incompleteRows: state.incompleteRows }),
+    };
+  }
 
   return {
     totals: totalView,
+    components,
     by_day: Array.from(byDay.values())
-      .map((entry) => ({ day: entry.day, ...describe(entry.precision) }))
+      .map((entry) => ({ day: entry.day, ...describe(entry) }))
       .sort((a, b) => a.day.localeCompare(b.day)),
     by_source: Array.from(bySource.values())
       .map((entry) => ({
         source: entry.source,
         source_scope: entry.source_scope,
-        ...describe(entry.precision),
+        ...describe(entry),
       }))
       .sort((a, b) => b.measured_tokens - a.measured_tokens),
     by_model: Array.from(byModel.values())
       .map((entry) => ({
         source: entry.source,
         model: entry.model,
-        ...describe(entry.precision),
+        ...describe(entry, { cost: entry.cost }),
       }))
       .sort((a, b) => b.measured_tokens - a.measured_tokens),
   };
@@ -5129,6 +5308,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
     if (p === "/functions/tokentracker-usage-precision") {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
+      const allTime = url.searchParams.get("all_time") === "1";
       res.setHeader("Cache-Control", "no-store");
       if (url.searchParams.get("account") === "1") {
         // Cloud aggregate: no precision metadata exists upstream (verified), so
@@ -5147,11 +5327,17 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       try {
         const timeZoneContext = getTimeZoneContext(url);
         const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-        const report = computeUsagePrecisionReport(rows, { from, to, timeZoneContext });
+        const report = computeUsagePrecisionReport(rows, {
+          from,
+          to,
+          timeZoneContext,
+          allTime,
+        });
         json(res, {
           available: true,
           from,
           to,
+          all_time: allTime,
           scope,
           excluded_sources: excludedSources,
           ...report,

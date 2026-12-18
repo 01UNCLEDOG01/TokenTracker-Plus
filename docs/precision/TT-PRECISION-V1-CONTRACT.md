@@ -94,3 +94,143 @@ is_partial      = measured > 0 且 (estimated > 0 或 unknown > 0)
 
 1. `trae.js` 将 `reported` 写为 `null`（`trae.js:592` 区）是否改为显式 `reported`：本专项**未改**，按契约读作 `unknown`。属"精度表达"层面的可选修正，需实测证据后再定。
 2. 首页"含估算"具体形态（是否显示 `≈`）已实现为文字标识 + 分项展开，未使用 `≈`，避免与既有费用口径冲突。
+---
+
+# P06 契约增补（CHANGES REQUIRED 整改，向后兼容）
+
+审查依据：TT-PRECISION-V1 P06 总控源码审查整改令（审查 Head `4b43deec0`）。本节修订 §3（合并）、§4（聚合）、§5（组件）、§6（成本），不改动任何已冻结的 Token 数值、时间桶与去重口径。
+
+## 9.1 合并语义：区分"空聚合初始值"与"已有未知精度用量"
+
+原 §3 的 `mergeUsagePrecision(current, next)` 只有标签，无法区分两件事：
+
+- 累加器尚未拿到任何用量（初始 `null`）——此时另一侧的 `exact` 应当直接落位；
+- 累加器里已经躺着**非零的真实用量**，只是没有精度标签——此时把 `exact` 盖上去等于凭空升级。
+
+因此新增"带用量"的成对接口：
+
+```
+hasPrecisionValue(v)                      // null / undefined / "" 视为无值
+resolveMergeSide(precision, tokens)       // 无标签且 tokens > 0 -> "unknown"；否则 normalize
+mergeResolvedUsagePrecision(a, b)         // 标签级合并（唯一权威规则表）
+mergeUsagePrecision(current, next)        // 两参：保留旧语义，供纯标签场景
+mergeUsagePrecisionWithTokens(current, next, { currentTokens, nextTokens })
+```
+
+二维（当前侧 × 下一侧）解析结果：
+
+| 当前侧 | 下一侧 | 结果 |
+| --- | --- | --- |
+| 无值 / tokens=0 | `exact` | `exact`（空初始值消失，不制造 unknown） |
+| 无值 / tokens=0 | `reported` / `estimated` | 同该值 |
+| 无值但 tokens>0 | `exact` | `unknown`（**不得升级**） |
+| 无值但 tokens>0 | `estimated` | `mixed`（未知 + 估算并存） |
+| `unknown` | `exact` | `mixed`（未知属性不被精确数据抹掉） |
+| 同值 | 同值 | 该值 |
+| `exact` | `reported` | `mixed` |
+| 其它组合 | | 按 §3 规则表 |
+
+接入点（三处真实调用链，均已用探针复现后修复）：
+
+| 调用点 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `rollout/core/queue.js` `mergeGrokUsagePrecision(cur, next, usage)` | 只传标签 | 第三参带 `total_tokens`，转调 `mergeUsagePrecisionWithTokens` |
+| `rollout/adapters/grok-build.js` pendingBucketDeltas 循环 | 先 `addTotals` 后合并（用量已被覆盖） | 先取 `priorTokens` / `deltaTokens`，`addTotals` 后带 tokens 合并 |
+| `session-analytics.js` 跨行合并 | 标签合并，`unknown` 可被 `exact` 覆盖 | 累加前取 `curTokensBefore` / `rowTokens`，带 tokens 合并 |
+
+旧队列的初始化、重放、增量合并与幂等由 `queue-stream-rewrite`、`usage-queue-compaction` 与 `replay and restart are idempotent` 覆盖，P06 未改变其语义。
+
+## 9.2 覆盖完整性：数值精度 ≠ 统计完整性
+
+新增独立维度，**不得由数值精度推断**：
+
+```
+emptyPrecisionBuckets()
+  exact_tokens / reported_tokens / estimated_tokens / unknown_tokens
+  incomplete_tokens          // reported_tokens 的子集，不计入 measured_tokens
+
+resolveRowUsagePrecision(row)
+  usage_is_incomplete === true 且精度为 exact|reported -> reported_incomplete
+  unknown 保持 unknown（不因 flag 被"提升"）
+
+describeRangeCoverage(range)
+  无 from+to -> null（不阻拦）
+  无任何观测 -> false
+  requestedFrom >= observedFrom 才算完整
+  窗口尾部晚于最后有数据日 -> 不判不完整（属"尚无用量"）
+
+describeAggregatePrecision(buckets, options)
+  追加 incomplete_tokens / contains_incomplete
+  coverage_claim: complete | partial | unavailable
+  coverage: { precision_complete, incomplete_tokens, incomplete_rows,
+              time_range_complete, observed_from, observed_to, dimensions_verified }
+  is_strict_lower_bound: false         // 常数：估算合计永远不是严格下界
+  is_complete 收紧为 measured>0 且 unknown/estimated/incomplete 均为 0
+                 且 incompleteRows===0 且 time_range_complete!==false
+```
+
+`dimensions_verified` 恒为 `false` 的事实依据：队列行由 `writeback.js` 写盘时对 `input/cached/cache_creation/output/reasoning` 一律零填充，"输出缺失"与"输出为 0"在行级不可区分。唯一硬信号是 `usage_is_incomplete`，目前仅 `antigravity` 在 `writeback.js` 写入。因此：
+
+1. `reported_incomplete` 不得成为完整统计；
+2. 输入准确不构成"会话完整"的理由；
+3. `unknown` 只表示**精度来源未知**，不表示 Token 数缺失；
+4. 估算/覆盖缺失一律不得描述为严格下界。
+
+## 9.3 成本精度：独立轴，禁止从 Token 精度继承
+
+```
+COST_PRECISION   = reported | reported_incomplete | estimated | free | unavailable
+PRICING_STATUS   = priced | free | unpriced | partially_unpriced
+                 | priced_and_free | priced_zero | unknown
+
+deriveCostView({ providerReportedCost, estimatedCost, costIsPartial,
+                 freeTokens, pricedTokens, unpricedTokens })
+  -> { cost_precision, pricing_status, cost_source, cost_is_partial,
+       priced_tokens, unpriced_tokens, free_tokens }
+deriveCostPrecision(...)   // 兼容 façade，仅返回 cost_precision
+```
+
+`local-api.js` 的 `classifyRowCost(row, { source, model })` 以 `getModelPricingInfo()` 的 `status`（priced / free / unpriced）加 `hasAuthoritativeRowCost()` 判定，**不再以 `cost > 0` 作为"已定价"的证据**：
+
+| 情形 | `pricing_status` | `cost_precision` |
+| --- | --- | --- |
+| 提供方权威账单且金额>0 | `priced` | `reported` / `reported_incomplete` |
+| 目录价计算 | `priced` | `estimated` |
+| 本轮金额为 0 但模型已定价 | `priced_zero` | `estimated` |
+| 明确免费源（如 `lmstudio`） | `free` | `free` |
+| 未定价模型 | `unpriced` | `unavailable`（禁止 $0 / 免费） |
+| 已定价与未定价并存 | `partially_unpriced` / `priced_and_free` | `estimated` + 保留 `unpriced_tokens` |
+| 无任何费用来源 | `unknown` | `unavailable` |
+
+成本金额仍取原 `computeRowCost` / `foldTraeRowCost`，数值口径未变。
+
+## 9.4 组件级精度：token 组件继承行级，cost 永不继承
+
+```
+TOKEN_PRECISION_COMPONENTS = input | output | cache_read | cache_write | reasoning
+
+normalizeComponentPrecision(map, fallback)
+  token 组件缺省 -> 继承行级 fallback
+  cost 缺省      -> unavailable（即使行级为 reported/exact 也不继承）
+```
+
+聚合侧 `computeUsagePrecisionReport()` 对每个组件独立累加真实 Token 字段（`input_tokens` / `output_tokens` / `cached_input_tokens` / `cache_creation_input_tokens` / `reasoning_output_tokens`），产出：
+
+```
+components.<key> = { tokens, tagged_rows, ...describeAggregatePrecision }
+```
+
+`tagged_rows` 记录该组件**真正被打标**的行数。当前仅有 claude 等少数路径写入组件标签，因此多数环境该值为 0——这是能力边界的事实披露，不得在文档或界面宣称"组件级闭环已完成"。P06 明确区分：
+
+- **已完成**：结构、传播、聚合、展示与旧数据兼容；
+- **未完成**：为 36 个未打标 adapter 与 `writeback.js` 零填充字段补真实组件标签（需实测样本，另行准入）。
+
+## 9.5 兼容性补充
+
+| 场景 | 行为 |
+| --- | --- |
+| 旧队列行无 `usage_precision` | 读作 `unknown`，写入侧不被升级为 `exact` |
+| 旧档案无 `usage_precision_by_component` | 组件视图按行级继承（cost 为 `unavailable`） |
+| 旧桶缺 `incomplete_tokens` | 视为 0；`reported` 桶不被误判为完整 |
+| 旧客户端忽略新增字段 | 展示退回行级标签，不报错 |
+| 云端旧协议 | 精度端点对 `account=1` 仍返回 `scope:"cloud"` / `cloud_verified:false`，**不推测分项**（P04 结论未变） |

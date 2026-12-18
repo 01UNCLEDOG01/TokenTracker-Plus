@@ -28,7 +28,7 @@ import { useTheme } from "../../../hooks/useTheme.js";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { copy, getCopyLocale } from "../../../lib/copy";
-import { describePrecisionNotice } from "../../../lib/precision-display";
+import { describePrecisionNotice, componentPrecisionLines } from "../../../lib/precision-display";
 import { QoderCnOfficialSpend, QoderIntlCreditsNote, VyceAiSpend, WorkbuddyCreditSpend } from "./LedgerNotices.jsx";
 import { CURRENCY_USD, getCurrencySymbol } from "../../../lib/currency";
 import { formatProviderDisplayName } from "../../../lib/provider-display";
@@ -302,6 +302,11 @@ export function UsageOverview({
   // from reading as a measured one.
   summaryPrecision = null,
   summaryPrecisionAccountView = false,
+  // P06-E: fetch state of the precision endpoint plus the hero total it must
+  // match. A failed or mismatched split is disclosed as unverified rather than
+  // hidden, and never alters the number above it.
+  summaryPrecisionFetchState = "ok",
+  summaryTokenTotal = null,
   onCostInfo,
   fleetData = [],
   accountDataFallback = false,
@@ -387,8 +392,14 @@ export function UsageOverview({
   // One-line disclosure for the hero total (TT-PRECISION-V1 P03). Null when the
   // total is fully measured, so a clean install looks exactly as before.
   const precisionNotice = useMemo(
-    () => describePrecisionNotice(summaryPrecision, { accountView: summaryPrecisionAccountView }),
-    [summaryPrecision, summaryPrecisionAccountView],
+    () =>
+      describePrecisionNotice(summaryPrecision, {
+        accountView: summaryPrecisionAccountView,
+        fetchState: summaryPrecisionFetchState,
+        // A zero/absent hero total is "nothing loaded yet", not a mismatch.
+        summaryTotalTokens: Number(summaryTokenTotal) > 0 ? Number(summaryTokenTotal) : null,
+      }),
+    [summaryPrecision, summaryPrecisionAccountView, summaryPrecisionFetchState, summaryTokenTotal],
   );
   const precisionBreakdown = useMemo(() => {
     const detail = precisionNotice?.detail;
@@ -400,6 +411,13 @@ export function UsageOverview({
       unknown: formatTokens(detail.unknown_tokens),
     });
   }, [precisionNotice, formatTokens]);
+  const precisionComponentLines = useMemo(
+    () =>
+      componentPrecisionLines(summaryPrecision?.components, {
+        rowPrecision: summaryPrecision?.precision,
+      }),
+    [summaryPrecision],
+  );
   const isDark = resolvedTheme === "dark";
   const gradientFrom = isDark ? "rgba(10,10,10,0.98)" : "rgba(255,255,255,0.96)";
   const gradientTo = isDark ? "rgba(10,10,10,0)" : "rgba(255,255,255,0)";
@@ -654,23 +672,45 @@ export function UsageOverview({
           ) : null}
         </div>
 
-        {/* TT-PRECISION-V1 P03 — one line, no badge soup: the hero total keeps
-            its value, and this states whether it contains estimated or
-            unknown data. The per-class split stays one hover/expansion away. */}
+        {/* TT-PRECISION-V1 P03/P06 — one line, no badge soup: the hero total
+            keeps its value, and this states whether it contains estimated,
+            unknown or unverified data. P06-E: the split is behind a native
+            <details> so a phone tap opens it (no hover dependency), and a
+            failed/mismatched split says "unverified" instead of disappearing. */}
         {precisionNotice ? (
-          <div className="-mt-4 mb-6 flex flex-col items-center gap-1 text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400">
-            <span
-              data-precision-kind={precisionNotice.kind}
-              className="inline-flex items-center gap-1 rounded-full border border-oai-gray-200/70 bg-oai-gray-50/70 px-2 py-0.5 font-medium dark:border-oai-gray-800/70 dark:bg-oai-gray-900/40"
-              title={precisionBreakdown || undefined}
-            >
-              <Info size={11} strokeWidth={2} className="opacity-70" />
-              {copy(precisionNotice.labelKey)}
-            </span>
-            {precisionBreakdown ? (
-              <span className="tabular-nums text-oai-gray-400 dark:text-oai-gray-500">{precisionBreakdown}</span>
+          <details
+            className="-mt-4 mb-6 flex flex-col items-center text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400"
+            data-precision-details={precisionNotice.kind}
+          >
+            <summary className="flex cursor-pointer list-none flex-col items-center gap-1 [&::-webkit-details-marker]:hidden">
+              <span
+                data-precision-kind={precisionNotice.kind}
+                className="inline-flex items-center gap-1 rounded-full border border-oai-gray-200/70 bg-oai-gray-50/70 px-2 py-0.5 font-medium dark:border-oai-gray-800/70 dark:bg-oai-gray-900/40"
+                title={precisionBreakdown || undefined}
+              >
+                <Info size={11} strokeWidth={2} className="opacity-70" />
+                {copy(precisionNotice.labelKey)}
+              </span>
+            </summary>
+            {precisionBreakdown || Boolean(precisionComponentLines.length) ? (
+              <div className="mt-1 flex flex-col items-center gap-0.5 text-oai-gray-400 dark:text-oai-gray-500">
+                {precisionBreakdown ? (
+                  <span className="tabular-nums" data-precision-breakdown>
+                    {precisionBreakdown}
+                  </span>
+                ) : null}
+                {precisionComponentLines.map((line) => (
+                  <span key={line.component} className="tabular-nums" data-precision-component={line.component}>
+                    {copy("usage.precision.component", {
+                      component: copy(`usage.precision.component.${line.component}`),
+                      precision: copy(`usage.precision.level.${line.precision}`),
+                      tokens: formatTokens(line.tokens),
+                    })}
+                  </span>
+                ))}
+              </div>
             ) : null}
-          </div>
+          </details>
         ) : null}
 
         {/* Provider Distribution */}
