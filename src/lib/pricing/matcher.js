@@ -321,6 +321,38 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
   if (hasRejectedRawGpt63Suffix(rawLower, sourceKey)) {
     return { hit: false, source: "miss", value: null };
   }
+  // GPT-6.1 Terra / GPT-6 Luna Healthcare configurations (upstream TT #1273)
+  // and MiniMax-M4-Highspeed (upstream TT #1286): validate the raw id before
+  // source normalizers strip decorations or provider prefixes. Unknown
+  // suffixes, Cline gateways and Batch/Flex delivery ids stay unpriced or $0.
+  const rawHealthcareMatch = rawLower.trim().match(
+    /(?:^|[^a-z0-9])(gpt-6(?:\.1|-1)-terra-healthcare|gpt-6-luna-healthcare)(.*)$/,
+  );
+  if (rawHealthcareMatch) {
+    const normalizedKey = rawHealthcareMatch[1].replace("gpt-6-1-", "gpt-6.1-");
+    const suffix = rawHealthcareMatch[2];
+    const knownSuffix = /^(?:(?:-?(?:low|medium|high|xhigh|max))?(?:-fast)?)?$/.test(suffix);
+    const clineGateway = /(?:^|[^a-z0-9])cline-(?:free|pass)[-/]/.test(rawLower);
+    const rawDelivery = /(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(rawLower);
+    const unpricedRoute = rawDelivery ||
+      (sourceKey === "unsloth" && /^(?:local|unpriced)\//.test(rawLower));
+    if (!knownSuffix || unpricedRoute) return { hit: false, source: "miss", value: null };
+    if (clineGateway && curated.exact?.["cline-gateway-models"]) {
+      return { hit: true, source: "curated:cline-gateway", value: curated.exact["cline-gateway-models"] };
+    }
+    if (curated.exact?.[normalizedKey]) {
+      return { hit: true, source: "curated:healthcare", value: curated.exact[normalizedKey] };
+    }
+    return { hit: false, source: "miss", value: null };
+  }
+  if (rawLower.trim().includes("minimax-m4-highspeed")) {
+    const trimmed = rawLower.trim();
+    const served = /^(?:(?:openrouter\/)?minimax(?:-cn)?\/)?minimax-m4-highspeed$/.test(trimmed);
+    if (!served) return { hit: false, source: "miss", value: null };
+    if (curated.exact?.["MiniMax-M4-Highspeed"]) {
+      return { hit: true, source: "curated:exact", value: curated.exact["MiniMax-M4-Highspeed"] };
+    }
+  }
   const normalize = typeof source === "string" ? SOURCE_MODEL_NORMALIZERS[sourceKey] : null;
   const lookupModel = normalize ? normalize(model) : model;
   const lower = lookupModel.toLowerCase();
@@ -377,6 +409,28 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
   const curatedCiExact = lookupExactCaseInsensitive(curated.exact, lookupModel);
   if (curatedCiExact) {
     return { hit: true, source: "curated:exact-ci", value: curatedCiExact };
+  }
+
+  // GPT-6.1 Terra / GPT-6 Luna Healthcare: provider prefixes and reasoning/
+  // Fast decorations resolve to the curated Standard card before LiteLLM exact
+  // so a stale LiteLLM row cannot drop the published Fast multiplier or rates.
+  const healthcareMatch = [lower.trim(), dotForm.trim()]
+    .map((value) => value.match(/(?:^|[^a-z0-9])(gpt-6\.1-terra-healthcare|gpt-6-luna-healthcare)(.*)$/))
+    .find((match) => match && /^(?:(?:-?(?:low|medium|high|xhigh|max))?(?:-fast)?)?$/.test(match[2]));
+  if (healthcareMatch) {
+    const rawDelivery =
+      /(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(rawLower) ||
+      /(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(lower);
+    const unpricedHealthcare =
+      lookupModel === "__tokentracker_unpriced_unsloth_model__" ||
+      (sourceKey === "unsloth" && /^(?:local|unpriced)\//.test(rawLower));
+    if (rawDelivery || unpricedHealthcare) return { hit: false, source: "miss", value: null };
+    const value = curated.exact?.[healthcareMatch[1]];
+    if (value) return { hit: true, source: "curated:healthcare", value };
+    return { hit: false, source: "miss", value: null };
+  }
+  if (rawLower.includes("healthcare") && /gpt-6(?:[.-]1-terra|-luna)-healthcare/.test(rawLower)) {
+    return { hit: false, source: "miss", value: null };
   }
 
   // 2. LiteLLM exact

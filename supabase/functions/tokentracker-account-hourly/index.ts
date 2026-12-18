@@ -159,6 +159,10 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // GPT-6.1 Terra (litellm:exact, synced 2026-11-16) — before this entry the
   // account view billed the owner's 192M terra rows at $0.
   "gpt-6.1-terra": { input: 1, output: 5, cache_read: 0.05, cache_write: 1.25 },
+  // GPT-6.1 Terra / GPT-6 Luna Healthcare configurations (upstream TT #1273):
+  // Standard rates verified 2026-12-18 against OpenAI pricing and the Dec 11 changelog.
+  "gpt-6.1-terra-healthcare": { input: 1, output: 5, cache_read: 0.05, cache_write: 1.25 },
+  "gpt-6-luna-healthcare": { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
   "gpt-6-cyber": { input: 20, output: 100, cache_read: 2, cache_write: 25 },
   "gpt-5-mini": { input: 0.25, output: 2, cache_read: 0.025 },
   "o3": { input: 2, output: 8, cache_read: 0.5 },
@@ -256,6 +260,11 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // chain captures minimax-m3 and doubles the cache-read rate (2026-11-16).
   "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "minimax-m4": { input: 0.8, output: 3.1, cache_read: 0.05, cache_write: 0.8 },
+  // MiniMax-M4-Highspeed (official id, pay-as-you-go only; upstream TT #1286):
+  // $1.60 input / $6.20 output / $0.10 cache read per MTok; cache creation bills
+  // at the input rate per the official MiniMax cost formula. Must precede the
+  // broad minimax-m4 matcher.
+  "MiniMax-M4-Highspeed": { input: 1.6, output: 6.2, cache_read: 0.1, cache_write: 1.6 },
   // MiniMax Code's agent model (litellm:prefix-strip, 2026-11-16).
   "agnes-2.5-flash": { input: 0.03, output: 0.15, cache_read: 0, cache_write: 0 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
@@ -550,7 +559,9 @@ function getModelPricing(model: string, source = "") {
   // curated-overrides.json `cline-gateway-models` fuzzy entries; a turn that
   // reports its own positive cost still wins earlier via
   // SOURCES_WITH_AUTHORITATIVE_COST.
-  if (lower.includes("cline-free/") || lower.includes("cline-pass/")) return ZERO_PRICING;
+  // Also cover variant ids that omit the slash (e.g. cline-free-<model>) so
+  // the edge stays consistent with the local matcher's clineGateway boundary.
+  if (/(?:^|[^a-z0-9])cline-(?:free|pass)[-/]/.test(lower)) return ZERO_PRICING;
   const exact = MODEL_PRICING[model] || MODEL_PRICING[model.toLowerCase()];
   if (exact) return exact;
   // SenseNova-hosted models report with an `sn-` namespace prefix through the
@@ -646,6 +657,18 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gpt-6-cyber")) return MODEL_PRICING["gpt-6-cyber"];
   // The terra family carries reasoning-effort suffixes like sol/luna do; the
   // bare key alone would bill gpt-6.1-terra-high at $0 (2026-11-16).
+  // GPT-6.1 Terra / GPT-6 Luna Healthcare (upstream TT #1273): exact family,
+  // provider prefixes and reasoning/Fast decorations share the Standard card;
+  // unknown suffixes and Batch/Flex delivery ids stay unpriced.
+  const gptHealthcareNormalized = lower.trim().replace(/(\d+)-(\d+)/g, "$1.$2");
+  const gptHealthcareMatch = gptHealthcareNormalized.match(/(?:^|\/)(gpt-6\.1-terra-healthcare|gpt-6-luna-healthcare)(.*)$/);
+  if (gptHealthcareMatch) {
+    if (/(?:^|[-/:_])(?:batch|flex)(?:$|[-/:_])/.test(lower) ||
+        !/^(?:(?:-?(?:low|medium|high|xhigh|max))?(?:-fast)?)?$/.test(gptHealthcareMatch[2])) {
+      return ZERO_PRICING;
+    }
+    return MODEL_PRICING[gptHealthcareMatch[1]];
+  }
   if (lower.includes("gpt-6.1-terra")) return MODEL_PRICING["gpt-6.1-terra"];
   // Prefixed/free-suffixed gemma spellings route to the same card the local
   // curated fuzzy entry uses (2026-11-16).
@@ -679,6 +702,12 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gemini-3") && lower.includes("pro")) return MODEL_PRICING["gemini-3-pro-preview"];
   if (lower.includes("gemini-3")) return MODEL_PRICING["gemini-3-flash-preview"];
   if (lower.includes("gemini-2.5")) return MODEL_PRICING["gemini-2.5-pro"];
+  if (lower.includes("minimax-m4-highspeed")) {
+    // Strict official id and provider aliases only; free/gateway/Batch/Flex
+    // routes stay unpriced (upstream TT #1286).
+    if (!/^(?:(?:openrouter\/)?minimax(?:-cn)?\/)?minimax-m4-highspeed$/.test(lower.trim())) return ZERO_PRICING;
+    return MODEL_PRICING["MiniMax-M4-Highspeed"];
+  }
   if (lower.includes("minimax-m4")) return MODEL_PRICING["minimax-m4"];
   if (lower.includes("minimax-m3")) return MODEL_PRICING["minimax-m3"];
   if (lower.includes("minimax-m2.7-highspeed")) return MODEL_PRICING["MiniMax-M2.7-highspeed"];
