@@ -66,6 +66,7 @@ function parseAntigravityCliUsage(stdout) {
   if (!Array.isArray(groups) || groups.length === 0) return null;
 
   const normalizedGroups = [];
+  const seenBucketIds = new Set();
   let knownBuckets = 0;
   for (const group of groups) {
     if (!group || typeof group !== "object" || !Array.isArray(group.buckets)) continue;
@@ -79,9 +80,22 @@ function parseAntigravityCliUsage(stdout) {
           ? bucket.remaining_fraction
           : null;
       if (typeof bucketId !== "string" || !bucketId.trim()) continue;
-      if (remainingFraction === null || !Number.isFinite(remainingFraction)) continue;
-      const resetTime = bucket.resetTime ?? bucket.reset_time ?? null;
       const id = bucketId.trim();
+      const known = KNOWN_ANTIGRAVITY_BUCKETS.has(id);
+      if (
+        remainingFraction === null
+        || !Number.isFinite(remainingFraction)
+        || remainingFraction < 0
+        || remainingFraction > 1
+      ) {
+        if (known) return null;
+        continue;
+      }
+      // A duplicate bucket id is ambiguous data (possibly from a changed CLI
+      // envelope); reject the report so the caller falls back to IDE RPC.
+      if (seenBucketIds.has(id)) return null;
+      seenBucketIds.add(id);
+      const resetTime = bucket.resetTime ?? bucket.reset_time ?? null;
       buckets.push({
         bucketId: id,
         remainingFraction,
@@ -89,7 +103,7 @@ function parseAntigravityCliUsage(stdout) {
           ? null
           : String(resetTime),
       });
-      if (KNOWN_ANTIGRAVITY_BUCKETS.has(id)) knownBuckets += 1;
+      if (known) knownBuckets += 1;
     }
     if (buckets.length > 0) {
       normalizedGroups.push({

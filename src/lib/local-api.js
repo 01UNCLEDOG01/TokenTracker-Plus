@@ -2834,20 +2834,36 @@ function createLocalApiHandler({
   async function buildSessionsForBrowserSnapshot({ force = false } = {}) {
     const { buildSessionAnalytics, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
     // Streamed during the warm-up window — see readSessionSidecarRows().
+    const warmupFallback = sessionsWarmupInFlight();
     const sessions = sessionsWarmupInFlight()
       ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
       : await buildSessionAnalytics({ force });
     applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
     for (const session of sessions) applyWallClockSpeed(session);
-    return sessions;
+    return { sessions, warmupFallback };
   }
   async function runSessionsBrowserBuild({ force = false } = {}) {
     await yieldToRequests();
     const buildSeq = ++_sessionsBuildSeq;
-    const sessions = await buildSessionsForBrowserSnapshot({ force });
+    const { sessions, warmupFallback } = await buildSessionsForBrowserSnapshot({ force });
     // A late older build must never overwrite a snapshot that a newer build
     // already published (nor replace the durable L2 snapshot with stale rows).
     if (buildSeq < _sessionsAppliedBuildSeq) return _sessionsSnapshot;
+    if (warmupFallback) {
+      // The warm-up child is still rebuilding the sidecar. Its read (which can
+      // be empty or partial) is a transient response only: keep an existing
+      // trusted snapshot intact and never persist or mark it fresh.
+      if (_sessionsSnapshot) return _sessionsSnapshot;
+      _sessionsAppliedBuildSeq = buildSeq;
+      _sessionsSnapshot = {
+        sessions,
+        savedAt: new Date().toISOString(),
+        freshUntilMs: 0,
+        revision: ++_sessionsSnapshotRevision,
+      };
+      _sessionsResultCache.clear();
+      return _sessionsSnapshot;
+    }
     _sessionsAppliedBuildSeq = buildSeq;
     _sessionsSnapshot = {
       sessions,

@@ -2804,6 +2804,7 @@ function parseWindowsProcesses(output) {
 const ANTIGRAVITY_HUB_DAEMON_DIR = path.join(".gemini", "antigravity", "daemon");
 const ANTIGRAVITY_HUB_FILE_RE = /^hub_\d+\.json$/;
 const ANTIGRAVITY_CLI_TIMEOUT_MS = 23_000;
+const ANTIGRAVITY_CLI_BUDGET_FRACTION = 0.35;
 const ANTIGRAVITY_PROBE_ENDPOINTS = Object.freeze(["GetUserStatus", "GetStatus"]);
 
 function normalizeAntigravityPort(value) {
@@ -4201,7 +4202,7 @@ function normalizeAntigravityQuotaSummary(body) {
     if (typeof remainingFraction !== "number") return null;
     return buildWindow({
       usedPercent: Math.round((1 - remainingFraction) * 100),
-      resetAt: parseAntigravityDate(resetTime) || (typeof resetTime === "string" ? resetTime : null),
+      resetAt: parseAntigravityDate(resetTime),
     });
   };
 
@@ -5056,7 +5057,13 @@ async function fetchAntigravityLimits({
   // CLI and IDE numbers for the same account; on CLI absence/failure the
   // existing local RPC path runs unchanged.
   try {
-    const cliTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_CLI_TIMEOUT_MS);
+    const cliBudgetCapMs = Number.isFinite(providerTimeoutMs) && providerTimeoutMs > 0
+      ? Math.floor(providerTimeoutMs * ANTIGRAVITY_CLI_BUDGET_FRACTION)
+      : ANTIGRAVITY_CLI_TIMEOUT_MS;
+    const cliTimeoutMs = Math.min(
+      budgetedTimeoutMs(ANTIGRAVITY_CLI_TIMEOUT_MS),
+      cliBudgetCapMs,
+    );
     if (cliTimeoutMs > 0) {
       const cliQuota = await cliQuotaReader({
         env,
