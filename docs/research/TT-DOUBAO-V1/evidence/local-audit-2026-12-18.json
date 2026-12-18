@@ -1,0 +1,174 @@
+{
+  "study": "TT-DOUBAO-V1",
+  "capturedAt": "2026-12-18T17:38:20+08:00",
+  "timezone": "Asia/Shanghai",
+  "scope": "single Windows machine; read-only; metadata-only aggregate probe; no message text or credentials extracted, archived, or uploaded",
+  "upstreamReference": {
+    "repo": "xiufengsun/TokenTracker",
+    "pr": 1295,
+    "url": "https://github.com/xiufengsun/TokenTracker/pull/1295",
+    "headSha": "ad35042905c69456518349bc7cc827589a5d3de3",
+    "baseSha": "fe093813e06c7696613259e29c885e47bb574889",
+    "state": "OPEN",
+    "reviewDecision": "CHANGES_REQUESTED",
+    "changedFiles": 11,
+    "additions": 7708,
+    "deletions": 0,
+    "upstreamPackageVersion": "1.5.57",
+    "upstreamCommitDate": "2026-12-18T11:25:19+08:00"
+  },
+  "apps": [
+    {
+      "product": "豆包桌面版",
+      "process": "Doubao",
+      "version": "2.34.6",
+      "installDir": "D:\\Doubao",
+      "dataProfile": "%LOCALAPPDATA%\\Doubao\\User Data\\Default",
+      "indexedDbRoot": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\IndexedDB",
+      "workspaceRoot": "%LOCALAPPDATA%\\Doubao\\User Data\\Default\\.doubao\\agent_mode\\workspace",
+      "indexedDbStores": [
+        { "name": "chrome_doubao-background_0.indexeddb.leveldb", "files": 6, "bytes": 156567, "latestWrite": "2026-11-30T00:11:16+08:00" },
+        { "name": "chrome_doubao-chat_0.indexeddb.leveldb", "files": 8, "bytes": 5422614, "latestWrite": "2026-11-30T00:11:29+08:00" },
+        { "name": "chrome_doubao-launcher_0.indexeddb.leveldb", "files": 7, "bytes": 1090365, "latestWrite": "2026-06-17T08:56:29+08:00" },
+        { "name": "chrome_doubao-text-picker_0.indexeddb.leveldb", "files": 6, "bytes": 11289, "latestWrite": "2026-06-18T08:38:39+08:00" },
+        { "name": "chrome_doubao-voice-chat_0.indexeddb.leveldb", "files": 7, "bytes": 3454, "latestWrite": "2026-04-24T04:49:06+08:00" },
+        { "name": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb", "files": 6, "bytes": 1970, "latestWrite": "2026-10-31T19:07:41+08:00" }
+      ],
+      "schemaObservation": "launcher/text-picker/chat use older chatTaskDataMap / subAgentTaskDataMap shape; no structured usage events decoded from any store; upstream probe events = 0 on every store",
+      "workspaceStats": { "trajectoryFiles": 3, "bytes": 1767679 }
+    },
+    {
+      "product": "豆包工作桌面版",
+      "process": "DoubaoWork",
+      "version": "2.41.19",
+      "installDir": "D:\\DoubaoWork",
+      "dataProfile": "%LOCALAPPDATA%\\DoubaoWork\\User Data\\Default",
+      "indexedDbRoot": "%LOCALAPPDATA%\\DoubaoWork\\User Data\\Default\\IndexedDB",
+      "workspaceRoot": "%LOCALAPPDATA%\\DoubaoWork\\User Data\\Default\\.doubaowork\\agent_mode\\workspace",
+      "indexedDbStores": [
+        { "name": "chrome_doubaowork-background_0.indexeddb.leveldb", "files": 7, "bytes": 11030, "latestWrite": "2026-12-18T15:31:34+08:00" },
+        { "name": "chrome_doubaowork-chat_0.indexeddb.leveldb", "files": 7, "bytes": 1272150, "latestWrite": "2026-12-18T17:30:30+08:00" },
+        { "name": "chrome_doubaowork-launcher_0.indexeddb.leveldb", "files": 9, "bytes": 3906994, "latestWrite": "2026-10-20T06:22:24+08:00" },
+        { "name": "chrome_doubaowork-text-picker_0.indexeddb.leveldb", "files": 6, "bytes": 8272698, "latestWrite": "2026-10-08T00:35:08+08:00" },
+        { "name": "chrome-extension_obkcimipmjdkghadnfcjojepocldeggd_0.indexeddb.leveldb", "files": 5, "bytes": 1856, "latestWrite": "2026-08-30T09:21:52+08:00" }
+      ],
+      "schemaObservation": {
+        "chatStore": "generic chat UI state; mainTaskDataMap absent; 0 structured usage events",
+        "launcherStore": "117 decoded snapshots carry context_window_usage string; deduped to 16 calls",
+        "textPickerStore": "322 decoded snapshots carry context_window_usage string; deduped to 5 calls",
+        "generalAgentCotStore": "absent on this machine for both apps"
+      },
+      "workspaceStats": {
+        "sessionDirs": 30,
+        "trajectoryFiles": 44,
+        "bytes": 77725891,
+        "oldestTrajectoryMtime": "2026-09-11T15:07:55+08:00",
+        "newestTrajectoryMtime": "2026-12-18T17:32:29+08:00",
+        "trajectoriesModifiedLast7Days": 23
+      }
+    }
+  ],
+  "usageProbe": {
+    "probeModule": "upstream PR #1295 src/lib/doubao-idb.js harvestDoubaoIdbStore (read-only, in-memory)",
+    "dedupKey": "sessionId|messageId|usageSignature(systemPrompt,messages,skills,tools)",
+    "perStore": [
+      {
+        "app": "DoubaoWork",
+        "store": "chrome_doubaowork-launcher_0.indexeddb.leveldb",
+        "rawEvents": 117,
+        "dedupedEvents": 16,
+        "distinctMessages": 2,
+        "distinctConversations": 1,
+        "distinctRounds": [5, 18],
+        "inputTokens": { "total": 1991132, "min": 116110, "max": 178986, "avg": 124446 },
+        "timeRangeUtc": ["2026-10-19T20:46:34.090Z", "2026-10-19T22:20:18.248Z"],
+        "missingTimestampEvents": 0,
+        "distinctModelIds": ["38"],
+        "distinctAgentNames": ["Agent-GeneralTask"],
+        "decodeDiagnostics": 0
+      },
+      {
+        "app": "DoubaoWork",
+        "store": "chrome_doubaowork-text-picker_0.indexeddb.leveldb",
+        "rawEvents": 322,
+        "dedupedEvents": 5,
+        "distinctMessages": 2,
+        "distinctConversations": 1,
+        "distinctRounds": [4],
+        "inputTokens": { "total": 650901, "min": 120861, "max": 149193, "avg": 130180 },
+        "timeRangeUtc": ["2026-10-07T16:32:54.623Z", "2026-10-07T16:33:05.798Z"],
+        "missingTimestampEvents": 0,
+        "distinctModelIds": ["38"],
+        "distinctAgentNames": ["Agent-GeneralTask"],
+        "decodeDiagnostics": 0
+      },
+      {
+        "app": "Doubao (classic)",
+        "store": "all classic stores (6)",
+        "rawEvents": 0,
+        "dedupedEvents": 0,
+        "decodeDiagnostics": 0
+      },
+      {
+        "app": "DoubaoWork",
+        "store": "chrome_doubaowork-chat_0.indexeddb.leveldb",
+        "rawEvents": 0,
+        "dedupedEvents": 0,
+        "decodeDiagnostics": 0
+      }
+    ],
+    "crossStoreUnion": {
+      "rawEvents": 439,
+      "dedupedEvents": 21,
+      "duplicatesRemovedDuringDedup": 418,
+      "distinctSessions": 3,
+      "distinctConversations": 2,
+      "matchedToWorkspaceSessionDirs": 2,
+      "inputTokens": {
+        "total": 2642033,
+        "systemPrompt": 177698,
+        "messages": 760916,
+        "skills": 18596,
+        "tools": 1684823
+      },
+      "timeRangeUtc": ["2026-10-07T16:32:54.623Z", "2026-10-19T22:20:18.248Z"]
+    }
+  },
+  "transcriptComparison": {
+    "method": "upstream parseDoubaoIncremental (estimate mode) run read-only on the 2 workspace trajectories matching exact conversation/session dirs; temp queue under OS temp, removed after run",
+    "matchedSessionDirs": 2,
+    "matchedTrajectoryFiles": 2,
+    "transcriptAssistantLines": 128,
+    "exactCalls": 21,
+    "exactInputTokens": 2642033,
+    "estimatedInputTokens": 7738207,
+    "estimatedOutputTokens": 108148,
+    "estimatedToExactInputRatio": 2.9289,
+    "estimateBucketsQueued": 2,
+    "interpretation": "Not a controlled estimator error rate: transcripts cover 128 assistant turns while retained exact IndexedDB snapshots cover 21 calls. Shows backfill/retention mismatch that upstream authority logic resolves toward estimate when totalTurns > 2 * exactEvents."
+  },
+  "otherSourcesChecked": {
+    "saman_shell_db_storage": {
+      "valuesParsed": 343,
+      "valuesContainingMarkerInToolText": 9,
+      "structuredContextWindowUsageFields": 0,
+      "mainTaskDataMaps": 0,
+      "note": "literal marker only appears inside tool command/input/result text strings; not a structured usage store"
+    },
+    "TeaDirectory": "absent under DoubaoWork profile",
+    "classicDoubaoWorkspace": "3 trajectory files; no exact usage events under classic IndexedDB"
+  },
+  "benchmark": {
+    "note": "single informal wall-clock run via Node process per store, includes startup; not a rigorous benchmark",
+    "launcherProbeMs": 377.1,
+    "textPickerProbeMs": 524.1,
+    "chatProbeMs": 323.3,
+    "threeStoresSequentialMs": 1228.7
+  },
+  "privacyAndWriteGuards": [
+    "No message bodies, system prompts, credentials, tokens, or raw session/message IDs were printed into this evidence file.",
+    "Only counts, numeric usage totals/ranges, timestamps, schema field names, store names, versions, and file metadata are recorded.",
+    "Doubao app, IndexedDB stores, login state, config, and live TokenTracker install tree were not modified.",
+    "No network upload was performed; all probes ran locally and read-only."
+  ]
+}
