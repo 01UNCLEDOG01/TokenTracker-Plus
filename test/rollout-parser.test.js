@@ -13715,6 +13715,25 @@ test("parseAntigravityIncremental ignores SQLite -shm read-mark changes", async 
     assert.equal(third.eventsAggregated, 0);
     assert.equal(third.bucketsQueued, 0);
     assert.equal((await readJsonLines(queuePath)).length, queueBeforeThird.length);
+
+    // An empty 0-byte -wal (often left by SQLite read-only opens) must be
+    // treated like an absent WAL; its timestamp must not force reconciliation.
+    const walPath = `${dbPath}-wal`;
+    await fs.writeFile(walPath, Buffer.alloc(0));
+    await fs.utimes(walPath, new Date(), new Date(Date.now() + 8000));
+    const queueBeforeFourth = await readJsonLines(queuePath);
+    const fourth = await parseAntigravityIncremental({
+      sessionFiles: [transcriptPath],
+      cursors,
+      queuePath,
+    });
+    assert.equal(fourth.eventsAggregated, 0);
+    assert.equal(fourth.bucketsQueued, 0);
+    assert.equal((await readJsonLines(queuePath)).length, queueBeforeFourth.length);
+    const storedDb = cursors.files[transcriptPath];
+    assert.equal(Number(storedDb.dbWalSize || 0), 0);
+    assert.equal(Number(storedDb.dbWalInode || 0), 0, "0-byte WAL is not part of the stored DB identity");
+    assert.equal(Number(storedDb.dbWalMtimeMs || 0), 0, "0-byte WAL timestamp is not stored");
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }

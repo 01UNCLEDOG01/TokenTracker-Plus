@@ -8,6 +8,7 @@ const https = require("node:https");
 const { performance } = require("node:perf_hooks");
 const { promisify } = require("node:util");
 const { writeJsonAtomicSync } = require("./atomic-json");
+const { readAntigravityCliQuota: defaultReadAntigravityCliQuota } = require("./antigravity-cli-quota");
 
 const {
   detectClaudeCodeCredentialsPresence,
@@ -2802,38 +2803,114 @@ function parseWindowsProcesses(output) {
 // every local RPC is answered with 401 "missing CSRF token".
 const ANTIGRAVITY_HUB_DAEMON_DIR = path.join(".gemini", "antigravity", "daemon");
 const ANTIGRAVITY_HUB_FILE_RE = /^hub_\d+\.json$/;
+const ANTIGRAVITY_CLI_TIMEOUT_MS = 23_000;
+const ANTIGRAVITY_CLI_BUDGET_FRACTION = 0.35;
+const ANTIGRAVITY_PROBE_ENDPOINTS = Object.freeze(["GetUserStatus", "GetStatus"]);
 
-function readAntigravityHubDaemonInfo({ home, pid } = {}) {
-  if (!Number.isFinite(pid) || pid <= 0) return null;
+function normalizeAntigravityPort(value) {
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : null;
+}
+
+function parseAntigravityHubDiscoveryJson(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(String(raw || ""));
+  } catch (_error) {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const rawToken = typeof parsed.csrfToken === "string" ? parsed.csrfToken.trim() : "";
+  // A token carrying whitespace cannot be sent as a header; reject the record
+  // instead of silently normalizing a corrupted file.
+  const csrfToken = rawToken && !/\s/.test(rawToken) ? rawToken : null;
+  const httpPort = normalizeAntigravityPort(parsed.httpPort);
+  const httpsPort = normalizeAntigravityPort(parsed.httpsPort);
+  if (!csrfToken && !httpPort && !httpsPort) return null;
+  const pid = Number(parsed.pid);
+  return {
+    pid: Number.isInteger(pid) && pid > 0 ? pid : null,
+    csrfToken,
+    httpPort,
+    httpsPort,
+  };
+}
+
+function listAntigravityHubDiscoveryRecords({ home } = {}) {
   const dir = path.join(home || os.homedir(), ANTIGRAVITY_HUB_DAEMON_DIR);
   let entries;
   try {
-    entries = fs.readdirSync(dir);
-  } catch {
-    return null;
+    entries = fs.readdirSync(dir).sort();
+  } catch (_error) {
+    return [];
   }
+  const records = [];
   for (const name of entries) {
     if (!ANTIGRAVITY_HUB_FILE_RE.test(name)) continue;
-    let parsed;
+    let raw;
     try {
-      parsed = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
-    } catch {
+      raw = fs.readFileSync(path.join(dir, name), "utf8");
+    } catch (_error) {
       continue;
     }
-    // Only trust the entry written by the server process we just matched; a hub
-    // file left over from an earlier run would carry a dead token and dead ports.
-    if (Number(parsed?.pid) !== pid) continue;
-    const csrfToken = typeof parsed?.csrfToken === "string" && parsed.csrfToken.trim()
-      ? parsed.csrfToken.trim()
-      : null;
-    const httpsPort = Number(parsed?.httpsPort);
-    const httpPort = Number(parsed?.httpPort);
-    const usableHttpsPort = Number.isFinite(httpsPort) && httpsPort > 0 ? httpsPort : null;
-    const usableHttpPort = Number.isFinite(httpPort) && httpPort > 0 ? httpPort : null;
-    if (!csrfToken && !usableHttpsPort && !usableHttpPort) continue;
-    return { csrfToken, httpsPort: usableHttpsPort, httpPort: usableHttpPort };
+    const record = parseAntigravityHubDiscoveryJson(raw);
+    if (record) records.push(record);
   }
-  return null;
+  return records;
+}
+
+function readAntigravityHubDaemonInfo({ home, pid } = {}) {
+  if (!Number.isFinite(pid) || pid <= 0) return null;
+  // Only trust the entry written by the server process we just matched; a hub
+  // file left over from an earlier run would carry a dead token and dead ports.
+  const record = listAntigravityHubDiscoveryRecords({ home }).find((entry) => entry.pid === pid);
+  if (!record) return null;
+  return { csrfToken: record.csrfToken, httpsPort: record.httpsPort, httpPort: record.httpPort };
+}
+
+function resolveAntigravityHubDiscovery(processInfo, { home, ports = [] } = {}) {
+  if (!processInfo?.configured || processInfo.error) return processInfo;
+  const records = listAntigravityHubDiscoveryRecords({ home });
+  if (!records.length) return processInfo;
+  const knownPorts = new Set([
+    processInfo.hubPort,
+    processInfo.httpPort,
+    processInfo.httpsPort,
+    ...ports,
+  ].map(normalizeAntigravityPort).filter(Boolean));
+  let record = Number.isFinite(processInfo.pid)
+    ? records.find((entry) => entry.pid === processInfo.pid) || null
+    : null;
+  if (!record) {
+    // A 2.34+ hub can rewrite its JSON with a fresh pid after the process scan
+    // (or the process command line may omit the pid); a listening port that
+    // matches exactly one record is still a reliable binding. Multiple
+    // ambiguous matches are rejected rather than guessing a token.
+    const byPort = records.filter((entry) =>
+      (entry.httpPort && knownPorts.has(entry.httpPort))
+      || (entry.httpsPort && knownPorts.has(entry.httpsPort)));
+    if (byPort.length === 1) record = byPort[0];
+  }
+  if (!record) return processInfo;
+  const httpPort = normalizeAntigravityPort(processInfo.httpPort) || record.httpPort || null;
+  const httpsPort = normalizeAntigravityPort(processInfo.httpsPort) || record.httpsPort || null;
+  return {
+    ...processInfo,
+    csrfToken: processInfo.csrfToken || record.csrfToken || null,
+    httpPort,
+    httpsPort,
+    hubPort: normalizeAntigravityPort(processInfo.hubPort) || httpPort || null,
+  };
+}
+
+function mergeAntigravityProbePorts(processInfo, discoveredPorts = []) {
+  const ports = [
+    processInfo?.httpsPort,
+    processInfo?.httpPort,
+    processInfo?.hubPort,
+    ...discoveredPorts,
+  ].map(normalizeAntigravityPort).filter(Boolean);
+  return [...new Set(ports)];
 }
 
 async function detectAntigravityProcess({
@@ -2883,14 +2960,19 @@ async function detectAntigravityProcess({
     sawProcess = true;
     const csrfToken = extractCommandFlag(parsed.command, "--csrf_token") || null;
     const extensionPort = extractFirstNumber(extractCommandFlag(parsed.command, "--extension_server_port"));
+    const declaredHubPort = normalizeAntigravityPort(extractFirstNumber(extractCommandFlag(parsed.command, "--hub-port")));
+    const declaredHttpsPort = normalizeAntigravityPort(extractFirstNumber(extractCommandFlag(parsed.command, "--https_server_port")));
     const hubInfo = csrfToken ? null : readAntigravityHubDaemonInfo({ home, pid: parsed.pid });
+    const httpPort = hubInfo?.httpPort ?? declaredHubPort;
+    const httpsPort = hubInfo?.httpsPort ?? declaredHttpsPort;
     return {
       configured: true,
       pid: parsed.pid,
       csrfToken: csrfToken || hubInfo?.csrfToken || null,
       extensionPort: Number.isFinite(extensionPort) ? extensionPort : null,
-      httpsPort: hubInfo?.httpsPort ?? null,
-      httpPort: hubInfo?.httpPort ?? null,
+      hubPort: httpPort,
+      httpsPort,
+      httpPort,
     };
   }
 
@@ -4120,7 +4202,7 @@ function normalizeAntigravityQuotaSummary(body) {
     if (typeof remainingFraction !== "number") return null;
     return buildWindow({
       usedPercent: Math.round((1 - remainingFraction) * 100),
-      resetAt: parseAntigravityDate(resetTime) || (typeof resetTime === "string" ? resetTime : null),
+      resetAt: parseAntigravityDate(resetTime),
     });
   };
 
@@ -4160,23 +4242,55 @@ function isAntigravityHttpStatusError(error) {
   return /^HTTP \d{3}\b/.test(message) || message.startsWith("Invalid JSON response");
 }
 
+function isAntigravityProbeUnimplementedError(error) {
+  return /^HTTP (?:404|501)\b/.test(String(error?.message || ""));
+}
+
+function isAntigravityProbeBodyValid(endpoint, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+  if (body.code !== undefined && body.code !== null && !antigravityCodeIsOk(body.code)) return false;
+  if (endpoint === "GetUserStatus") {
+    if (body.userStatus && typeof body.userStatus === "object") return true;
+    // Some builds return only a success envelope on the liveness probe; that
+    // proves the API is reachable, not that quota data is valid.
+    return antigravityCodeIsOk(body.code);
+  }
+  return true;
+}
+
 async function probeAntigravityPortResult(port, csrfToken, { timeoutMs, requestFn, scheme = "https", signal } = {}) {
   if (signal?.aborted) return { ok: false, responded: false };
-  try {
-    await requestLocalJson({
-      scheme,
-      port,
-      path: "/exa.language_server_pb.LanguageServerService/GetUserStatus",
-      body: antigravityDefaultBody(),
-      csrfToken,
-      timeoutMs,
-      requestFn,
-      signal,
-    });
-    return { ok: true, responded: true };
-  } catch (error) {
-    return { ok: false, responded: isAntigravityHttpStatusError(error) };
+  const startedAtMs = performance.now();
+  let responded = false;
+  for (const endpoint of ANTIGRAVITY_PROBE_ENDPOINTS) {
+    if (signal?.aborted) break;
+    const elapsedMs = performance.now() - startedAtMs;
+    const callTimeoutMs = Number.isFinite(timeoutMs)
+      ? Math.max(0, Math.floor(timeoutMs - elapsedMs))
+      : timeoutMs;
+    if (Number.isFinite(callTimeoutMs) && callTimeoutMs <= 0) break;
+    try {
+      const body = await requestLocalJson({
+        scheme,
+        port,
+        path: `/exa.language_server_pb.LanguageServerService/${endpoint}`,
+        body: antigravityDefaultBody(),
+        csrfToken,
+        timeoutMs: callTimeoutMs,
+        requestFn,
+        signal,
+      });
+      if (isAntigravityProbeBodyValid(endpoint, body)) {
+        return { ok: true, responded: true };
+      }
+      responded = true;
+    } catch (error) {
+      if (isAntigravityHttpStatusError(error)) responded = true;
+      if (isAntigravityProbeUnimplementedError(error)) continue;
+      return { ok: false, responded };
+    }
   }
+  return { ok: false, responded };
 }
 
 function hasAntigravityInstallEvidence({ home } = {}) {
@@ -4843,9 +4957,11 @@ async function fetchAntigravityLimits({
   providerTimeoutMs = DEFAULT_PROVIDER_TIMEOUT_MS,
   nowMs = Date.now(),
   platform = process.platform,
+  env = process.env,
   securityRunner,
   secretToolRunner,
   credentialRunner,
+  cliQuotaReader = defaultReadAntigravityCliQuota,
   signal,
 } = {}) {
   if (isAntigravityQuotaDisabled()) return { configured: false, error: null };
@@ -4936,12 +5052,69 @@ async function fetchAntigravityLimits({
     }
   }
 
+  // Optional official CLI source: a validated `agy usage --json` reading is
+  // preferred over the local IDE RPC. Returning immediately avoids merging
+  // CLI and IDE numbers for the same account; on CLI absence/failure the
+  // existing local RPC path runs unchanged.
+  try {
+    const cliBudgetCapMs = Number.isFinite(providerTimeoutMs) && providerTimeoutMs > 0
+      ? Math.floor(providerTimeoutMs * ANTIGRAVITY_CLI_BUDGET_FRACTION)
+      : ANTIGRAVITY_CLI_TIMEOUT_MS;
+    const cliTimeoutMs = Math.min(
+      budgetedTimeoutMs(ANTIGRAVITY_CLI_TIMEOUT_MS),
+      cliBudgetCapMs,
+    );
+    if (cliTimeoutMs > 0) {
+      const cliQuota = await cliQuotaReader({
+        env,
+        platform,
+        home,
+        signal,
+        timeoutMs: cliTimeoutMs,
+      });
+      if (cliQuota) {
+        const cliEmail = typeof cliQuota.accountEmail === "string" && cliQuota.accountEmail
+          ? cliQuota.accountEmail
+          : null;
+        // The CLI report may not name its account. Never let an identified
+        // CLI reading displace a verified reading for a different account, and
+        // never attach the verified e-mail to an anonymous CLI reading.
+        //
+        // An anonymous reading is unattributable: it cannot be proven to belong
+        // to the account verified on this machine, so it must not replace that
+        // account's quota, not even while the IDE is unreachable (the cached
+        // verified reading is the correct fallback there). Only a named reading
+        // may claim an identity, and only a named reading is worth caching.
+        const knownEmail = readAntigravityLimitsCache({ home, nowMs })?.account_email || null;
+        const accountConflict = Boolean(
+          cliEmail && knownEmail && cliEmail.toLowerCase() !== knownEmail.toLowerCase(),
+        );
+        const anonymousAgainstVerified = !cliEmail && Boolean(knownEmail);
+        if (!accountConflict && !anonymousAgainstVerified) {
+          const identityVerified = Boolean(cliEmail);
+          const result = {
+            configured: true,
+            error: null,
+            ...normalizeAntigravityQuotaSummary(cliQuota),
+            account_email: cliEmail,
+            account_identity: identityVerified ? "verified" : "unverified",
+            quota_source: "cli",
+          };
+          if (identityVerified) writeAntigravityLimitsCache(result, { home, nowMs });
+          return result;
+        }
+      }
+    }
+  } catch (_cliError) {
+    // CLI is a best-effort source; local IDE RPC remains the fallback.
+  }
+
   try {
     const processScanTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_PROCESS_SCAN_TIMEOUT_MS);
     if (processScanTimeoutMs <= 0) {
       throw new Error(ANTIGRAVITY_BUDGET_EXHAUSTED_MESSAGE);
     }
-    const processInfo = await detectAntigravityProcess({
+    let processInfo = await detectAntigravityProcess({
       commandRunner,
       home,
       platform,
@@ -4973,11 +5146,10 @@ async function fetchAntigravityLimits({
       timeoutMs: portScanTimeoutMs,
       signal,
     });
-    // The hub daemon file names the exact ports it listens on; probe them first so
-    // a busy pid with extra listeners cannot spend the budget before the real one.
-    const hubPorts = [processInfo.httpsPort, processInfo.httpPort]
-      .filter((port) => Number.isFinite(port) && port > 0);
-    const ports = [...new Set([...hubPorts, ...scannedPorts])];
+    processInfo = resolveAntigravityHubDiscovery(processInfo, { home, ports: scannedPorts });
+    // Declared hub ports are probed first so a busy pid with extra listeners
+    // cannot spend the budget before the real one.
+    const ports = mergeAntigravityProbePorts(processInfo, scannedPorts);
     let workingPort = null;
     let workingScheme = "https";
     // Each probe draws from the same budget, so a long port list cannot multiply it:
@@ -4996,7 +5168,7 @@ async function fetchAntigravityLimits({
       if (tryHttp) {
         const httpProbeTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_LOCAL_REQUEST_TIMEOUT_MS);
         if (httpProbeTimeoutMs <= 0) break;
-        const httpProbe = await probeAntigravityPortResult(port, null, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal });
+        const httpProbe = await probeAntigravityPortResult(port, processInfo.csrfToken, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal });
         if (httpProbe.ok) {
           workingPort = port;
           workingScheme = "http";
@@ -6197,6 +6369,10 @@ module.exports = {
   readAntigravityWindowsCredentialRaw,
   decodeAntigravityWindowsCredentialBlob,
   probeAntigravityPortResult,
+  parseAntigravityHubDiscoveryJson,
+  listAntigravityHubDiscoveryRecords,
+  resolveAntigravityHubDiscovery,
+  mergeAntigravityProbePorts,
   writeAntigravityLinuxSecretRaw,
   refreshAntigravityAccessToken,
   ANTIGRAVITY_OAUTH_CLIENT_ID,

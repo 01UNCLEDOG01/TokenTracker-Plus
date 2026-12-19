@@ -157,6 +157,39 @@ test("TRAE CN unchanged store is skipped; a grow books only the new calls", asyn
   assert.equal(latest.get("deepseek-v4.1-flash|" + HOUR).total_tokens, 500, "new call adds to the bucket");
 });
 
+test("TRAE CN ignores 0-byte WAL timestamp churn but still notices a non-empty WAL", async (t) => {
+  const f = await fixture(t);
+  const rows = [row(1, { total: 300, output: 20 })];
+  let readCalls = 0;
+  const readRowsImpl = async (_, { lastRowId = 0 }) => {
+    readCalls += 1;
+    const all = rows;
+    return {
+      maxRowId: all.reduce((max, r) => Math.max(max, Number(r.id)), 0),
+      rows: all.filter((r) => Number(r.id) > lastRowId),
+    };
+  };
+  const args = { ...f, readRowsImpl };
+
+  await parseTraeCnLocalIncremental(args);
+  assert.equal(readCalls, 1);
+
+  // SQLite read-only opens leave a 0-byte -wal whose timestamp churns; an
+  // empty WAL contains no committed frames so the cached ledger stays valid.
+  const walPath = `${f.dbPath}-wal`;
+  fs.writeFileSync(walPath, Buffer.alloc(0));
+  const stamp = new Date(Date.now() + 10000);
+  fs.utimesSync(walPath, stamp, stamp);
+  const skipped = await parseTraeCnLocalIncremental(args);
+  assert.equal(readCalls, 1, "empty -wal timestamp must not invalidate the store signature");
+  assert.equal(skipped.recordsProcessed, 0);
+
+  // Non-empty WAL frames are real data and must invalidate the signature.
+  fs.writeFileSync(walPath, Buffer.from("wal-header-and-frames"));
+  await parseTraeCnLocalIncremental(args);
+  assert.equal(readCalls, 2, "non-empty WAL change must invalidate the signature");
+});
+
 test("TRAE CN exact_* rows book the provider-raw split including cache read", async (t) => {
   const f = await fixture(t);
   const rows = [

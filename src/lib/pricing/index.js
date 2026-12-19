@@ -355,6 +355,9 @@ function computeRowCost(row) {
   const usesOpenAILongContextTier =
     model === "gpt-5.6" || model.includes("gpt-5.6-sol") || model.includes("gpt-6-astra") ||
     model.includes("gpt-6-sol") || model.includes("gpt-6.1-sol") ||
+    model.includes("gpt-6.1-terra") ||
+    /(?:^|[^a-z0-9])gpt-6[.-]1-terra-healthcare(?:(?:-?(?:low|medium|high|xhigh|max))?(?:-fast)?)?$/.test(model) ||
+    /(?:^|[^a-z0-9])gpt-6-luna-healthcare(?:(?:-?(?:low|medium|high|xhigh|max))?(?:-fast)?)?$/.test(model) ||
     model.includes("gpt-6.2-astra") || model.includes("gpt-6.2-sol") ||
     model.includes("gpt-6.3-astra") || model.includes("gpt-6-3-astra");
   // Only models whose curated entry carries an explicit Fast/priority rate get

@@ -512,7 +512,7 @@ export function SessionsPage() {
   }, [load]);
 
   useEffect(() => {
-    if (!data?.stale || cachePollsRef.current >= 10) return;
+    if ((!data?.stale && !data?.refreshing) || cachePollsRef.current >= 10) return;
     const timer = setTimeout(() => {
       if (document.visibilityState === "hidden") return;
       cachePollsRef.current += 1;
@@ -744,7 +744,7 @@ export function SessionsPage() {
             <div className="min-w-0">
               <h1 className="mb-3 text-3xl font-semibold tracking-tight text-oai-black dark:text-white sm:text-4xl">{copy("nav.sessions")}</h1>
               <p className="text-sm text-oai-gray-500 dark:text-oai-gray-400 sm:text-base">{copy("sessions.page.summary")}</p>
-              {data?.stale && (
+              {(data?.stale || data?.refreshing) && (
                 <p role="status" className="mt-2 text-xs text-oai-gray-600 dark:text-oai-gray-300">
                   {copy("sessions.page.cached", { date: data.asOf ? new Date(data.asOf).toLocaleString(resolvedLocale) : "—" })}
                 </p>
@@ -758,7 +758,7 @@ export function SessionsPage() {
               title={copy("sessions.page.refresh")}
               className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-oai-gray-200 text-oai-gray-600 transition-colors hover:bg-oai-gray-100 hover:text-oai-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oai-brand-500 disabled:opacity-50 dark:border-oai-gray-800 dark:text-oai-gray-400 dark:hover:bg-oai-gray-800 dark:hover:text-white"
             >
-              <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} aria-hidden />
+              <RefreshCw className={cn("h-4 w-4", (refreshing || data?.refreshing) && "animate-spin")} aria-hidden />
             </button>
           </div>
 

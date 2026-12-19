@@ -3074,12 +3074,18 @@ function createLocalApiHandler({
   const BADGE_SYNC_BACKOFF_MS = 10 * 60 * 1000;
   const BADGE_TIER_KEYS = ["bronze", "silver", "gold", "diamond"];
 
-  let _sessionsCache = null;
   const SESSIONS_CACHE_TTL_MS = 30000;
-  // 会话浏览的磁盘二级缓存：buildSessionAnalytics 冷侧最坏 ~60s（1413 会话实测），
-  // 热侧 ~3.3s，但 L1 只活 30s——每次进页面都可能白等。L2 落盘后任何缓存未命中
-  // 都先秒回上一次的完整集合（标 stale），后台重建完成后 L1/L2 一起翻新。
+  // 会话浏览的二级缓存与 SWR 状态：L2 落盘保存最后一次完整会话集合，L1 按快照
+  // 版本缓存不同查询视图。已有可信快照立即返回（stale + refreshing），后台单飞
+  // 刷新同一来源；成功后一次性切换快照并清空视图缓存，失败则保留旧快照。
+  let _sessionsSnapshot = null;
+  let _sessionsSnapshotRevision = 0;
+  let _sessionsResultCache = new Map();
   let _sessionsRebuildPromise = null;
+  let _sessionsRebuildForce = false;
+  let _sessionsBuildSeq = 0;
+  let _sessionsAppliedBuildSeq = 0;
+  const SESSIONS_RESULT_CACHE_MAX = 12;
   const sessionsDiskCachePath = () => path.join(trackerDataDir, "sessions-browser-cache.json");
   let sessionsDiskCache;
   const getSessionsDiskCache = () => sessionsDiskCache ||= require("./sessions-disk-cache").createSessionsDiskCache(sessionsDiskCachePath());
@@ -3088,6 +3094,110 @@ function createLocalApiHandler({
       console.warn("[local-api] sessions disk cache write failed");
     });
   };
+  const adoptSessionsDiskSnapshot = (disk) => {
+    if (!disk || _sessionsSnapshot) return;
+    _sessionsSnapshot = {
+      sessions: Array.isArray(disk.sessions) ? disk.sessions : [],
+      savedAt: typeof disk.savedAt === "string" && disk.savedAt ? disk.savedAt : new Date().toISOString(),
+      // A snapshot read from disk has not been revalidated by this process yet.
+      freshUntilMs: 0,
+      revision: ++_sessionsSnapshotRevision,
+    };
+    _sessionsResultCache.clear();
+  };
+  const sessionsSnapshotIsFresh = (snapshot, atMs = Date.now()) =>
+    Boolean(snapshot && snapshot.freshUntilMs > atMs);
+  const sessionsRefreshing = () => Boolean(_sessionsRebuildPromise) || sessionsWarmupInFlight();
+  async function buildSessionsForBrowserSnapshot({ force = false } = {}) {
+    const { buildSessionAnalytics, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
+    // Streamed during the warm-up window — see readSessionSidecarRows().
+    const warmupFallback = sessionsWarmupInFlight();
+    const sessions = sessionsWarmupInFlight()
+      ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
+      : await buildSessionAnalytics({ force });
+    applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
+    for (const session of sessions) applyWallClockSpeed(session);
+    return { sessions, warmupFallback };
+  }
+  async function runSessionsBrowserBuild({ force = false } = {}) {
+    await yieldToRequests();
+    const buildSeq = ++_sessionsBuildSeq;
+    const { sessions, warmupFallback } = await buildSessionsForBrowserSnapshot({ force });
+    // A late older build must never overwrite a snapshot that a newer build
+    // already published (nor replace the durable L2 snapshot with stale rows).
+    if (buildSeq < _sessionsAppliedBuildSeq) return _sessionsSnapshot;
+    if (warmupFallback) {
+      // The warm-up child is still rebuilding the sidecar. Its read (which can
+      // be empty or partial) is a transient response only: keep an existing
+      // trusted snapshot intact and never persist or mark it fresh.
+      if (_sessionsSnapshot) return _sessionsSnapshot;
+      _sessionsAppliedBuildSeq = buildSeq;
+      _sessionsSnapshot = {
+        sessions,
+        savedAt: new Date().toISOString(),
+        freshUntilMs: 0,
+        revision: ++_sessionsSnapshotRevision,
+      };
+      _sessionsResultCache.clear();
+      return _sessionsSnapshot;
+    }
+    _sessionsAppliedBuildSeq = buildSeq;
+    _sessionsSnapshot = {
+      sessions,
+      savedAt: new Date().toISOString(),
+      freshUntilMs: Date.now() + SESSIONS_CACHE_TTL_MS,
+      revision: ++_sessionsSnapshotRevision,
+    };
+    _sessionsResultCache.clear();
+    persistSessionsDiskCache(sessions);
+    return _sessionsSnapshot;
+  }
+  function scheduleSessionsRebuild({ force = false } = {}) {
+    if (_sessionsRebuildPromise) {
+      if (!force || _sessionsRebuildForce) return _sessionsRebuildPromise;
+      // A forced refresh arrived while a non-forced rebuild is running: wait for
+      // it, then run one forced pass instead of two scans racing the sidecar.
+      const previous = _sessionsRebuildPromise;
+      let chained;
+      const runChained = async () => {
+        try {
+          await previous.catch(() => {});
+          return await runSessionsBrowserBuild({ force: true });
+        } finally {
+          if (_sessionsRebuildPromise === chained) {
+            _sessionsRebuildPromise = null;
+            _sessionsRebuildForce = false;
+          }
+        }
+      };
+      chained = runChained();
+      _sessionsRebuildPromise = chained;
+      _sessionsRebuildForce = true;
+      return chained;
+    }
+    let promise;
+    const run = async () => {
+      try {
+        return await runSessionsBrowserBuild({ force });
+      } finally {
+        if (_sessionsRebuildPromise === promise) {
+          _sessionsRebuildPromise = null;
+          _sessionsRebuildForce = false;
+        }
+      }
+    };
+    promise = run();
+    _sessionsRebuildPromise = promise;
+    _sessionsRebuildForce = force;
+    return promise;
+  }
+  function startBackgroundSessionsRebuild() {
+    if (_sessionsRebuildPromise || sessionsWarmupInFlight()) return;
+    const rebuild = scheduleSessionsRebuild({ force: false });
+    rebuild.catch((error) => {
+      console.warn("[local-api] session background rebuild failed:", error?.message || error);
+    });
+  }
   const normalizedServerVersion = typeof serverVersion === "string" ? serverVersion.trim() : "";
   // Opt-in HTTP quota source for external clients (T3 Code). Null unless an
   // operator provisioned TOKENTRACKER_T3_QUOTA_TOKEN; see docs/t3-quota-source.md.
@@ -5412,6 +5522,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const from = url.searchParams.get("from") || "";
       const to = url.searchParams.get("to") || "";
       const refresh = ["1", "true"].includes(url.searchParams.get("refresh"));
+      const awaitInflight = ["1", "true"].includes(url.searchParams.get("await_inflight"));
       const limitParam = parseInt(url.searchParams.get("limit") || "0", 10);
       const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 2000) : 0;
       // This payload contains local paths and resumable session identifiers.
@@ -5421,78 +5532,136 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       res.setHeader("X-Content-Type-Options", "nosniff");
       const tzCtx = getTimeZoneContext(url);
       const cacheKey = `${from}|${to}|${limit}|${tzCtx.timeZone || ""}|${tzCtx.offsetMinutes || 0}`;
-      const now = Date.now();
-      if (
-        !refresh &&
-        _sessionsCache &&
-        now - _sessionsCache.timestamp < SESSIONS_CACHE_TTL_MS &&
-        _sessionsCache.key === cacheKey
-      ) {
-        await require("./sessions-response").writeSessionsResponse(req, res, _sessionsCache.payload);
-        return true;
-      }
-
-      const buildSessions = async () => {
-        const { buildSessionAnalytics, applyQoderSessionUsageEstimates, applyWallClockSpeed } = require("./session-analytics");
-        // Streamed during the warm-up window — see readSessionSidecarRows().
-        const sessions = sessionsWarmupInFlight()
-          ? await readSessionSidecarRows(path.join(path.dirname(qp), "session.queue.jsonl"))
-          : await buildSessionAnalytics({ force: refresh });
-        applyQoderSessionUsageEstimates(sessions, await loadSessionQueueRows());
-        for (const session of sessions) applyWallClockSpeed(session);
-        return sessions;
-      };
       const { listSessionsForBrowser } = require("./session-analytics");
-
-      // Stale-while-revalidate：缓存未命中时先秒回磁盘上的上一次完整集合
-      // （标 stale），后台重建完成后 L1/L2 一起翻新。冷启动（无磁盘缓存）
-      // 与显式 refresh=1 保持原同步构建路径。
-      const stale = !refresh ? await getSessionsDiskCache().load() : null;
-      // Another request can populate L1 while this one awaits the disk read.
-      if (!refresh && _sessionsCache?.key === cacheKey && Date.now() - _sessionsCache.timestamp < SESSIONS_CACHE_TTL_MS) {
-        await require("./sessions-response").writeSessionsResponse(req, res, _sessionsCache.payload);
-        return true;
-      }
-      if (stale) {
-        const result = listSessionsForBrowser(stale.sessions, { from, to, limit, ...tzCtx });
-        const payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
-        _sessionsCache = { key: cacheKey, timestamp: Date.now(), payload };
-        await require("./sessions-response").writeSessionsResponse(req, res, payload);
-        if (!_sessionsRebuildPromise && !sessionsWarmupInFlight()) {
-          _sessionsRebuildPromise = (async () => {
-            try {
-              await yieldToRequests();
-              const sessions = await buildSessions();
-              persistSessionsDiskCache(sessions);
-              _sessionsCache = {
-                key: cacheKey,
-                timestamp: Date.now(),
-                payload: { from, to, ...listSessionsForBrowser(sessions, { from, to, limit, ...tzCtx }) },
-              };
-            } catch (error) {
-              console.warn("[local-api] session background rebuild failed:", error?.message || error);
-            } finally {
-              _sessionsRebuildPromise = null;
-            }
-          })();
+      const resultForSnapshot = (snapshot) => {
+        const resultKey = `${snapshot.revision}|${cacheKey}`;
+        let result = _sessionsResultCache.get(resultKey);
+        if (!result) {
+          result = listSessionsForBrowser(snapshot.sessions, { from, to, limit, ...tzCtx });
+          if (_sessionsResultCache.size >= SESSIONS_RESULT_CACHE_MAX) {
+            _sessionsResultCache.delete(_sessionsResultCache.keys().next().value);
+          }
+          _sessionsResultCache.set(resultKey, result);
         }
-        return true;
-      }
+        return result;
+      };
+      const respondWithSnapshot = async (snapshot, { stale, refreshing }) => {
+        const result = resultForSnapshot(snapshot);
+        const payload = { from, to, ...result };
+        if (stale) {
+          payload.stale = true;
+          payload.asOf = snapshot.savedAt;
+          payload.refreshing = Boolean(refreshing);
+        } else if (refreshing) {
+          payload.refreshing = true;
+        }
+        await require("./sessions-response").writeSessionsResponse(req, res, payload);
+      };
 
       try {
-        // Explicit refresh waits for the older scan before forcing a new one.
-        if (_sessionsRebuildPromise) await _sessionsRebuildPromise;
-        const sessions = await buildSessions();
-        persistSessionsDiskCache(sessions);
-        const result = listSessionsForBrowser(sessions, { from, to, limit, ...tzCtx });
-        const payload = { from, to, ...result };
-        _sessionsCache = {
-          key: cacheKey,
-          timestamp: Date.now(),
-          payload,
-        };
-        await require("./sessions-response").writeSessionsResponse(req, res, payload);
+        if (refresh) {
+          // Keep a trusted fallback even if the forced scan fails on a cold
+          // handler (the disk snapshot is still the last complete collection).
+          if (!_sessionsSnapshot) {
+            try {
+              const disk = await getSessionsDiskCache().load();
+              if (disk && !_sessionsSnapshot) adoptSessionsDiskSnapshot(disk);
+            } catch { /* proceed without L2 */ }
+          }
+          let refreshError = null;
+          try {
+            await scheduleSessionsRebuild({ force: true });
+          } catch (error) {
+            refreshError = error;
+          }
+          if (refreshError && !_sessionsSnapshot) throw refreshError;
+          if (refreshError) {
+            console.warn("[local-api] session refresh failed:", refreshError?.message || refreshError);
+            // Keep the last trusted snapshot rather than blanking the page.
+            await respondWithSnapshot(_sessionsSnapshot, {
+              stale: true,
+              refreshing: sessionsRefreshing(),
+            });
+            return true;
+          }
+          const refreshing = sessionsRefreshing();
+          await respondWithSnapshot(_sessionsSnapshot, {
+            stale: !sessionsSnapshotIsFresh(_sessionsSnapshot) || refreshing,
+            refreshing,
+          });
+          return true;
+        }
+
+        // await_inflight=1 opts out of stale-first: join the running rebuild
+        // (or start one) so callers/tests can converge on a fresh snapshot.
+        if (awaitInflight) {
+          try {
+            if (_sessionsRebuildPromise) {
+              await _sessionsRebuildPromise;
+            } else {
+              if (!_sessionsSnapshot) {
+                const disk = await getSessionsDiskCache().load();
+                if (disk && !_sessionsSnapshot) adoptSessionsDiskSnapshot(disk);
+              }
+              if (!_sessionsSnapshot || !sessionsSnapshotIsFresh(_sessionsSnapshot)) {
+                await scheduleSessionsRebuild({ force: false });
+              }
+            }
+          } catch (error) {
+            if (_sessionsSnapshot) {
+              console.warn("[local-api] session await_inflight rebuild failed:", error?.message || error);
+              await respondWithSnapshot(_sessionsSnapshot, { stale: true, refreshing: sessionsRefreshing() });
+              return true;
+            }
+            throw error;
+          }
+          const refreshing = sessionsRefreshing();
+          await respondWithSnapshot(_sessionsSnapshot, {
+            stale: !sessionsSnapshotIsFresh(_sessionsSnapshot) || refreshing,
+            refreshing,
+          });
+          return true;
+        }
+
+        // L2 trusted snapshot: serve immediately (stale/refreshing), then start
+        // one background rebuild shared by every concurrent request.
+        if (!_sessionsSnapshot) {
+          const disk = await getSessionsDiskCache().load();
+          if (disk && !_sessionsSnapshot) adoptSessionsDiskSnapshot(disk);
+        }
+        if (_sessionsSnapshot) {
+          if (!sessionsSnapshotIsFresh(_sessionsSnapshot)) startBackgroundSessionsRebuild();
+          const refreshing = sessionsRefreshing();
+          await respondWithSnapshot(_sessionsSnapshot, {
+            stale: !sessionsSnapshotIsFresh(_sessionsSnapshot) || refreshing,
+            refreshing,
+          });
+          return true;
+        }
+
+        // First cold start with no snapshot: preserve the synchronous build
+        // behaviour, but share one in-flight scan across concurrent requests.
+        try {
+          await scheduleSessionsRebuild({ force: false });
+        } catch (error) {
+          if (_sessionsSnapshot) {
+            console.warn("[local-api] session browser rebuild failed:", error?.message || error);
+            await respondWithSnapshot(_sessionsSnapshot, { stale: true, refreshing: sessionsRefreshing() });
+            return true;
+          }
+          throw error;
+        }
+        const refreshing = sessionsRefreshing();
+        await respondWithSnapshot(_sessionsSnapshot, {
+          stale: !sessionsSnapshotIsFresh(_sessionsSnapshot) || refreshing,
+          refreshing,
+        });
       } catch (error) {
+        if (_sessionsSnapshot) {
+          console.warn("[local-api] session browser failed; serving last snapshot:", error?.message || error);
+          await respondWithSnapshot(_sessionsSnapshot, { stale: true, refreshing: false });
+          return true;
+        }
         // Node fs errors embed the absolute path ("EACCES ... open '/Users/…'").
         // Keep that out of the HTTP body and log it locally instead.
         console.warn("[local-api] session browser failed:", error?.message || error);

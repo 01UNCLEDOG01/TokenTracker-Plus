@@ -167,6 +167,7 @@ export interface SessionsResponse {
   returned_count: number;
   sessions: SessionRow[];
   stale?: boolean;
+  refreshing?: boolean;
   asOf?: string;
   provenance?: Record<string, unknown>;
   error?: string;
@@ -177,6 +178,7 @@ interface FetchOptions {
   to?: string;
   limit?: number;
   refresh?: boolean;
+  awaitInflight?: boolean;
 }
 
 export async function getSessions(options: FetchOptions = {}): Promise<SessionsResponse> {
@@ -185,6 +187,7 @@ export async function getSessions(options: FetchOptions = {}): Promise<SessionsR
   if (options.to) url.searchParams.set("to", options.to);
   if (options.limit) url.searchParams.set("limit", String(options.limit));
   if (options.refresh) url.searchParams.set("refresh", "1");
+  if (options.awaitInflight) url.searchParams.set("await_inflight", "1");
   const response = await fetch(url.toString(), {
     headers: { Accept: "application/json" },
     cache: "no-store",
