@@ -371,9 +371,14 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   // use `fusion.local_total_tokens` (that is all local rows, including
   // OTHER_TOOLS). `provider.usage` is the CODEX provider card's own local
   // usage, so it is the only fallback when source breakdown is unavailable.
+  // `provider.localTokens` is the CODEX total before the official supplement
+  // was folded in (TT-OAI-V4 W07); `provider.usage` already includes it, so it
+  // must never be used as the local ledger number once the supplement is on.
   const localTotal = breakdownTotals.codexTotal != null
     ? breakdownTotals.codexTotal
-    : (provider?.usage != null ? String(provider.usage) : null);
+    : (provider?.localTokens != null
+      ? String(provider.localTokens)
+      : (provider?.usage != null ? String(provider.usage) : null));
   const officialTotal = fusion?.official_total_tokens != null
     ? fusion.official_total_tokens
     : (summary.lifetime_tokens != null ? String(summary.lifetime_tokens) : null);

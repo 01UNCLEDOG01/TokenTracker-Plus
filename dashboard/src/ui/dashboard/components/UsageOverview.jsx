@@ -495,7 +495,9 @@ export function UsageOverview({
   // card in the grid; the former request-only footnote row (issue 948) was
   // removed in the 2026-12-13 credits batch — zero-token sources now carry
   // their bill money or request count on the card sub-line instead.
-  const providers = fleetData.filter((f) => f.models?.length > 0);
+  // W07: a provider with tokens but no model rows (official-only CODEX usage)
+  // must still get its card, otherwise the supplement would vanish from the grid.
+  const providers = fleetData.filter((f) => f.models?.length > 0 || Number(f.totalTokens) > 0);
   // Devin contributes real token counts but its models (swe-2, swe-2-high,
   // compactor) ship without pricing data, so the dollar figure silently
   // under-reports whenever Devin is in view — surface the notice on both the
@@ -509,7 +511,17 @@ export function UsageOverview({
       String(provider?.source || provider?.label || "").trim().toLowerCase() === "kiro",
   );
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
-  const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
+  // TT-OAI-V4 W07: read the total from the provider rows, not from the merged
+  // model rows. The official supplement raises the CODEX provider total but is
+  // deliberately not given a model, so a model-derived sum would understate the
+  // fleet while the cards and the composition bar above it already used the
+  // raised total.
+  const allUsage = providers.length > 0
+    ? providers.reduce(
+      (sum, provider) => sum + (Number(provider?.usage ?? provider?.totalTokens) || 0),
+      0,
+    )
+    : allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
   const undatedTokens = allModels.reduce(
     (sum, model) => sum + (Number(model?.dateUnknownTokens) || 0),
     0,

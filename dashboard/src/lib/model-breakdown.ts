@@ -94,6 +94,12 @@ const TOKEN_TOTAL_KEYS = [
   // the accounting truth). Must survive alias merging like the rest.
   "credits",
   "cost_cny",
+  // TT-OAI-V4 W07: the server reports the CODEX total with the official
+  // supplement already folded in, plus these two split fields. They must
+  // survive alias merging, otherwise the CODEX panel reads the merged total as
+  // "local ledger" and adds the supplement a second time.
+  "local_total_tokens",
+  "official_supplement_tokens",
 ];
 
 // Token-type split keys as carried on provider/all-model entries (`tokens`
@@ -243,6 +249,12 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
         totalCredits,
         totalCny,
         totalDateUnknownTokens: Math.max(0, toFiniteNumber(entry?.totals?.date_unknown_tokens) ?? 0),
+        // TT-OAI-V4 W07: the server folds the official supplement into the
+        // CODEX total and reports the pre-supplement amount alongside it. Keep
+        // both so the CODEX panel can print "local ledger" and "supplement"
+        // without reading the merged total as local.
+        localTokens: toFiniteNumber(entry?.totals?.local_total_tokens),
+        officialSupplementTokens: toFiniteNumber(entry?.totals?.official_supplement_tokens),
         inputTokens: Math.max(0, toFiniteNumber(entry?.totals?.input_tokens) ?? 0),
         cacheRead: Math.max(0, toFiniteNumber(entry?.totals?.cached_input_tokens) ?? 0),
         cacheCreate: Math.max(0, toFiniteNumber(entry?.totals?.cache_creation_input_tokens) ?? 0),
@@ -409,6 +421,10 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           ? { costPartial: true }
           : {}),
         usage: entry.totalTokens,
+        ...(entry.localTokens != null ? { localTokens: entry.localTokens } : {}),
+        ...(entry.officialSupplementTokens
+          ? { officialSupplementTokens: entry.officialSupplementTokens }
+          : {}),
         ...(entry.totalDateUnknownTokens > 0 ? { dateUnknownTokens: entry.totalDateUnknownTokens } : {}),
         requests: entry.totalRequests,
         // Bill money for the credits card sub-line (TRAE CN, 2026-12-13).

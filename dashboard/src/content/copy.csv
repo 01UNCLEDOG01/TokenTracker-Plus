@@ -2645,3 +2645,4 @@ official_account.codex.supplement_reason.official_missing_days_metadata_missing,
 official_account.codex.supplement_reason.official_revision_pending_confirmation,dashboard,DashboardPage,CodexOfficialAccountPanel,official_revision_pending_confirmation,an official revision is awaiting confirmation,,active
 official_account.codex.supplement_reason.local_ledger_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger_unavailable,"the local ledger is unavailable, so overlap cannot be excluded",,active
 official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,unknown reason ({{code}}),,active
+details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active

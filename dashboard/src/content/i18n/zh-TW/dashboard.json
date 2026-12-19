@@ -1296,5 +1296,6 @@
   "official_account.codex.supplement_reason.official_missing_days_metadata_missing": "缺少缺失日元資料",
   "official_account.codex.supplement_reason.official_revision_pending_confirmation": "官方帳本修訂待確認",
   "official_account.codex.supplement_reason.local_ledger_unavailable": "本地帳本不可用，無法排除重疊",
-  "official_account.codex.supplement_reason.unknown": "未知原因（{{code}}）"
+  "official_account.codex.supplement_reason.unknown": "未知原因（{{code}}）",
+  "details.official_supplement_mark": "該日總量含 OpenAI 官方補充（估算）"
 }

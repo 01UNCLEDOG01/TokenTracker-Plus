@@ -74,6 +74,14 @@ const { handleLocalLeaderboard } = require("./local-api/leaderboard");
 const { handleDaily, handleHourly, handleMonthly } = require("./local-api/trends");
 const { buildLocalStatisticsDataContract } = require("./official-account/data-contract");
 const { sumSupplementForRange } = require("./official-account/supplement");
+const {
+  buildSupplementScope,
+  supplementTotalInRange,
+  supplementDaysInRange,
+  applyDailySupplement,
+  applyMonthlySupplement,
+  applySupplementToSources,
+} = require("./official-account/supplement-scope");
 
 // Opt-in additive contract for existing stats endpoints. Default responses stay
 // byte-for-byte compatible with the frozen E3-D behavioral parity baseline;
@@ -1464,7 +1472,7 @@ function domesticFamilyFor(modelLower, sourceKey) {
  * around_the_clock) follows the caller's tz query params like every other
  * usage endpoint.
  */
-function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [] } = {}) {
+function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [], officialSupplementTokens = 0 } = {}) {
   const sortByHour = (rows) =>
     rows
       .filter((row) => row && row.hour_start)
@@ -2042,6 +2050,17 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     if (dow === 0 || dow === 6) wInfo.weekendTokens += entry.tokens;
   }
 
+  // TT-OAI-V4 W07: the official supplement is real usage, so the cumulative
+  // token badge has to see it. It is added once, at the last day that has
+  // evidence, because the ledger reports a daily total for the account — not
+  // which day this machine "earned" it. Per-day badges (big_day, streak,
+  // full_blast…) are deliberately untouched: an amount with no event, session
+  // or hour behind it cannot be attributed to a day's activity.
+  const supplementTokens = Number(officialSupplementTokens) || 0;
+  if (supplementTokens > 0 && dayKeys.length > 0) {
+    bump("token_titan", totalTokens + supplementTokens, `${dayKeys[dayKeys.length - 1]}T00:00:00.000Z`);
+  }
+
   let zenWeeksCount = 0;
   for (const [wStart, wInfo] of isoWeeksTracking) {
     if (wInfo.weekdays > 0 && wInfo.weekendTokens === 0) {
@@ -2277,8 +2296,14 @@ function computeLocalLeaderboard(queueRows, projectRows, {
   displayName = null,
   machineId = null,
   timeZoneContext = null,
+  supplementScope = null,
 } = {}) {
   const window = leaderboardWindow(period, nowMs);
+  // TT-OAI-V4 W07: a period total that omits the official supplement would
+  // contradict the home hero and the CODEX card. The supplement joins the
+  // window total and the CODEX column only — no input/output split, no model,
+  // no conversation count.
+  const supplementTokens = Number(supplementTotalInRange(supplementScope, window.from || "", window.to || ""));
   const inWindow = (row) => {
     const day = String(row?.hour_start || "").slice(0, 10);
     if (!day) return false;
@@ -2310,6 +2335,10 @@ function computeLocalLeaderboard(queueRows, projectRows, {
     providerTotals[leaderboardProviderColumn(row.source)] += tokens;
     if (row.model) models[row.model] = (models[row.model] || 0) + tokens;
   }
+  if (supplementTokens > 0) {
+    totals.total_tokens += supplementTokens;
+    providerTotals[leaderboardProviderColumn("codex")] += supplementTokens;
+  }
 
   const from = window.from || String(
     (Array.isArray(queueRows) ? queueRows : [])
@@ -2318,12 +2347,12 @@ function computeLocalLeaderboard(queueRows, projectRows, {
       .sort()[0] || window.to,
   );
   const generatedAt = new Date(nowMs).toISOString();
-  const earned = computeLocalAchievements(queueRows, projectRows, { timeZoneContext })
+  const earned = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, officialSupplementTokens: supplementTokens })
     .filter((badge) => (badge.tier || 0) >= 1)
     .sort((a, b) => (b.tier || 0) - (a.tier || 0) || String(a.id).localeCompare(String(b.id)));
   const badges = earned.slice(0, 3).map((badge) => ({ id: badge.id, tier: badge.tier }));
 
-  if (!rows.length || totals.total_tokens <= 0) {
+  if (totals.total_tokens <= 0) {
     return {
       entries: [],
       me: null,
@@ -2987,6 +3016,24 @@ function createLocalApiHandler({
     };
   }
 
+  // TT-OAI-V4 W07 (P0 统一口径): every aggregate that reports a token total has
+  // to consume the same per-day supplement, or the page contradicts itself
+  // (hero includes it, the day tab does not). This returns that one derived
+  // scope; callers must treat `null` as "no supplement, behave exactly as
+  // before" rather than "zero supplement".
+  function officialSupplementScopeFor(scope) {
+    if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
+    const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
+    if (!codexInScope) return null;
+    let supplement = null;
+    try {
+      supplement = officialAccountService.getSupplementView();
+    } catch {
+      return null;
+    }
+    return buildSupplementScope(supplement);
+  }
+
   // Session views need the same Qoder credit estimates the usage cards use.
   // The session scanner itself only sees zero-usage transcripts; allocate the
   // queue's Qoder pool at render time so both views tell one story.
@@ -3007,7 +3054,9 @@ function createLocalApiHandler({
   // 66 张徽章图（同源静态文件）——图片排在计算后面，用户看到的就是一片金色圆片。
   // 两层收敛：①载荷落盘，冷启动直接出数据；②后台重算延后到页面资源加载之后，
   // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
-  const ACHIEVEMENTS_DISK_SCHEMA = 3;
+  // Schema 4 (TT-OAI-V4 W07): the cumulative-token badge now counts the official
+  // supplement, so a schema-3 file would keep serving a lower tier.
+  const ACHIEVEMENTS_DISK_SCHEMA = 4;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
   const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
@@ -5344,6 +5393,25 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const l7fromStr = shiftDay(todayStr, -6);
       const l30fromStr = shiftDay(todayStr, -29);
 
+      // TT-OAI-V4 W07: the 7-day / 30-day tiles used to report local-only
+      // usage, which is exactly the contradiction the 整改令 forbids (hero with
+      // supplement, rolling window without). Same per-day map, same day basis.
+      const supplementScope = officialSupplementScopeFor(scope);
+      const l7Supplement = supplementTotalInRange(supplementScope, l7fromStr, todayStr);
+      const l30Supplement = supplementTotalInRange(supplementScope, l30fromStr, todayStr);
+      const applyRollingSupplement = (bucket, amount) => {
+        if (!(amount > 0n)) return;
+        bucket.billable_total_tokens += Number(amount);
+        bucket.official_supplement_tokens = Number(amount);
+      };
+      applyRollingSupplement(l7t, l7Supplement);
+      applyRollingSupplement(l30t, l30Supplement);
+      // Days only the official ledger knows about still count as active usage;
+      // leaving them out of the denominator would inflate the daily average.
+      const l30OfficialOnlyDays = Array.from(supplementDaysInRange(supplementScope, l30fromStr, todayStr).keys())
+        .filter((day) => !allDaily.some((x) => x.day === day)).length;
+      const l30ActiveDays = l30.length + l30OfficialOnlyDays;
+
       json(res, withOptionalStatisticsContract(url, {
         from, to, days: daily.length, scope, excluded_sources: excludedSources,
         totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
@@ -5356,7 +5424,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         ...(undated.total_tokens > 0 ? { undated: { ...undated, total_cost_usd: undated.total_cost_usd.toFixed(6) } } : {}),
         rolling: {
           last_7d: { from: l7fromStr, to: todayStr, active_days: l7.length, totals: l7t },
-          last_30d: { from: l30fromStr, to: todayStr, active_days: l30.length, totals: l30t, avg_per_active_day: l30.length > 0 ? Math.round(l30t.billable_total_tokens / l30.length) : 0 },
+          last_30d: { from: l30fromStr, to: todayStr, active_days: l30ActiveDays, totals: l30t, avg_per_active_day: l30ActiveDays > 0 ? Math.round(l30t.billable_total_tokens / l30ActiveDays) : 0 },
         },
       }));
       return true;
@@ -5364,7 +5432,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- usage-daily ---
     if (p === "/functions/tokentracker-usage-daily") {
-      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay });
+      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor });
     }
 
     // --- usage-precision (TT-PRECISION-V1 P03, local only) ---
@@ -5664,8 +5732,18 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const from = start.toISOString().slice(0, 10);
       const to = end.toISOString().slice(0, 10);
       const byDay = new Map(daily.map((d) => [d.day, d]));
+      // TT-OAI-V4 W07: the heatmap is a per-day usage view, so a day whose
+      // tokens came from the official ledger has to show up as usage instead of
+      // an empty square. The supplement is added on top of the local bucket —
+      // it is never written back into `daily`.
+      const heatmapSupplementScope = officialSupplementScopeFor(scope);
+      const heatmapSupplementByDay = supplementDaysInRange(heatmapSupplementScope, from, to);
+      const effectiveBillable = (day) => (byDay.get(day)?.billable_total_tokens || 0) + Number(heatmapSupplementByDay.get(day) || 0n);
 
-      const allValues = daily.map((d) => d.billable_total_tokens).filter((v) => v > 0);
+      const allValues = daily.map((d) => effectiveBillable(d.day)).filter((v) => v > 0);
+      for (const [day, amount] of heatmapSupplementByDay) {
+        if (!byDay.has(day) && Number(amount) > 0) allValues.push(Number(amount));
+      }
       const maxValue = allValues.length > 0 ? Math.max(...allValues) : 0;
       const calcLevel = (v) => {
         if (v <= 0) return 0;
@@ -5687,12 +5765,14 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       while (cursor <= end) {
         const day = cursor.toISOString().slice(0, 10);
         const data = byDay.get(day);
-        const billable = data?.billable_total_tokens || 0;
-        cells.push({ day, total_tokens: data?.total_tokens || 0, billable_total_tokens: billable,
+        const daySupplement = Number(heatmapSupplementByDay.get(day) || 0n);
+        const billable = (data?.billable_total_tokens || 0) + daySupplement;
+        cells.push({ day, total_tokens: (data?.total_tokens || 0) + daySupplement, billable_total_tokens: billable,
           // Per-day spend rides along so the heatmap tooltip can show it without
           // a second round trip; the day rows already priced this bucket.
           total_cost_usd: data?.total_cost_usd || 0,
-          level: calcLevel(billable), models: data?.models || null });
+          level: calcLevel(billable), models: data?.models || null,
+          ...(daySupplement > 0 ? { official_supplement_tokens: daySupplement, derived: data ? "merged" : "official_only" } : {}) });
         cursor.setUTCDate(cursor.getUTCDate() + 1);
       }
       const weeksArr = [];
@@ -5745,8 +5825,26 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         if (error === PRICING_REVISION_CHANGED) return handleLocalApi(req, res, url);
         throw error;
       }
+      // TT-OAI-V4 W07: the tool-share cards and the coloured composition bar are
+      // computed from these source totals, so the CODEX bucket must carry the
+      // supplement or the shares would keep dividing local-only numbers. Models
+      // are deliberately left untouched — the official ledger reports one daily
+      // total for the account, not which model produced it. `applySupplementTo-
+      // Sources` returns a fresh array; the memoized payload is never mutated.
+      const breakdownSupplementScope = officialSupplementScopeFor(scope);
+      const breakdownSources = applySupplementToSources(result.sources, breakdownSupplementScope, { from, to });
+      const breakdownSupplementTokens = Number(supplementTotalInRange(breakdownSupplementScope, from, to));
       json(res, withOptionalStatisticsContract(url, {
-        from, to, days: 0, scope, excluded_sources: excludedSources, sources: result.sources, trae_estimate_applied: true,
+        from, to, days: 0, scope, excluded_sources: excludedSources, sources: breakdownSources, trae_estimate_applied: true,
+        ...(breakdownSupplementTokens > 0
+          ? { official_supplement: {
+              tokens: breakdownSupplementTokens,
+              tool: "codex",
+              day_basis: breakdownSupplementScope?.day_basis || "official_utc_day",
+              precision: breakdownSupplementScope?.precision || null,
+              source: "official_ledger",
+            } }
+          : {}),
         // Model totals carry conversation_count (this aggregate always has) —
         // the marker lets the dashboard's localStorage cache gate trust the
         // payload's per-model request counts instead of treating it as a
@@ -6210,6 +6308,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           rowDayKey,
           foldTraeRowCost,
           computeRowCost,
+          officialSupplementScopeFor,
         });
     }
 
@@ -6584,14 +6683,18 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         void refreshAchievementSkills();
         // These snapshots come from different files. Fold in the stored session
         // values without waiting for the background rescan.
-        const [{ allRows: queueRows }, { projectRows }, highlights] = await Promise.all([
+        const [{ allRows: queueRows, scope: achievementScope }, { projectRows }, highlights] = await Promise.all([
           scopedRowsForUrl(url),
           readProjectUsageContext(qp, url),
           readStoredSessionHighlights(),
         ]);
         const { readCachedSkillUsage } = require("./skill-usage");
         const skills = readCachedSkillUsage(achievementsScanHome())?.skills || [];
-        const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ...highlights, skills });
+        // TT-OAI-V4 W07: only the cumulative-token badge consumes the official
+        // supplement; every other badge is an event/habit fact the ledger
+        // cannot prove. All-time on purpose — this is a lifetime badge.
+        const achievementSupplementTokens = Number(supplementTotalInRange(officialSupplementScopeFor(achievementScope), "", ""));
+        const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ...highlights, skills, officialSupplementTokens: achievementSupplementTokens });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
         const earnedValues = captureBadgeEarnedValues(path.dirname(qp), achievements);
@@ -6615,6 +6718,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           // without replaying the queue a second time.
           queueRows,
           projectRows,
+          // Part of the badge arithmetic (token_titan), so the background
+          // session refresh must replay it or the badge would lose the
+          // supplement on the next scan.
+          officialSupplementTokens: achievementSupplementTokens,
           recomputing: false,
         };
         return payload;
@@ -6642,6 +6749,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             if (_achievementsCache !== cache) return;
             const achievements = computeLocalAchievements(cache.queueRows, cache.projectRows, {
               timeZoneContext, sessions, skills: readCachedSkillUsage(home)?.skills || [],
+              officialSupplementTokens: cache.officialSupplementTokens || 0,
             });
             cache.payload = {
               generated_at: new Date().toISOString(),
@@ -6824,6 +6932,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           getSystemDeviceName,
           getOrCreateMachineId,
           getTimeZoneContext,
+          officialSupplementScopeFor,
         });
     }
 

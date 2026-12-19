@@ -10,8 +10,9 @@
  *   - repeated reads and repeated official syncs never add it twice;
  *   - the hero reads `billable_total_tokens`, so the supplement moves that
  *     counter too — otherwise the number on screen would stay local-only;
- *   - nothing else is invented: cost, conversation counts, daily rows and
- *     session rows stay pure local evidence;
+ *   - nothing else is invented: cost, conversation counts, input/output split
+ *     and session rows stay pure local evidence, while dated daily rows carry
+ *     the supplement so the day/week/month tabs agree with the hero (W07);
  *   - a missing/unavailable supplement leaves the response untouched.
  */
 const test = require('node:test');
@@ -135,7 +136,18 @@ test('W02: official supplement enters the cumulative total exactly once', async 
     assert.equal(first.totals.total_cost_usd, '0.000000');
     const daily = await call(handler, new URL('http://127.0.0.1:7680/functions/tokentracker-usage-daily?from=2026-01-01&to=2026-01-02&tz=UTC'));
     const dailySum = (daily.data || []).reduce((sum, row) => sum + Number(row.total_tokens || 0), 0);
-    assert.equal(dailySum, 1500, 'daily rows must stay pure local evidence');
+    // TT-OAI-V4 W07: the daily series is now on the same 口径 as the hero — the
+    // day that only the official ledger knows about is dated and counted, not
+    // dropped. Its other fields stay at zero because the ledger cannot prove
+    // them.
+    assert.equal(dailySum, 4000, 'daily rows must agree with the summary total');
+    const day2 = (daily.data || []).find((row) => row.day === '2026-01-02');
+    assert.equal(day2.official_supplement_tokens, 2500);
+    assert.equal(day2.total_tokens, 3000, 'local cursor row + official residual');
+    assert.equal(day2.conversation_count, 0);
+    assert.equal(Number(day2.total_cost_usd), 0);
+    assert.equal(day2.input_tokens, 0);
+    assert.equal((daily.data || []).find((row) => row.day === '2026-01-01').official_supplement_tokens, undefined);
 
     // Re-reading must not accumulate.
     const second = await call(handler, url);
