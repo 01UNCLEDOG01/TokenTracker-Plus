@@ -105,6 +105,28 @@ describe("UsageOverview", () => {
     );
     unmount();
 
+    // TT-OAI-V4 × TT-PRECISION-V1: an unverified supplement is a derived
+    // estimate. The caption has to say so, or a number this machine never
+    // measured would read as measured.
+    const estimated = render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        summarySupplementValue="7.2B"
+        summarySupplementEstimated
+        fleetData={[]}
+      />,
+    );
+
+    expect(estimated.getByTestId("summary-official-supplement")).toHaveTextContent(
+      copy("usage.summary.includes_official_supplement_estimated", { tokens: "7.2B" }),
+    );
+    expect(estimated.getByTestId("summary-official-supplement")).toHaveTextContent("~");
+    estimated.unmount();
+
     // Fail-closed supplement (absent) adds nothing to the hero: no fake "0".
     render(
       <UsageOverview
@@ -548,6 +570,100 @@ describe("UsageOverview", () => {
     });
 
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels a hero total that contains estimated usage (TT-PRECISION-V1)", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "estimated", estimated_tokens: 1200 }}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.getByText(copy("usage.precision.notice.estimated"))).toBeTruthy();
+  });
+
+  it("stays silent when the hero total is fully measured", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "exact", exact_tokens: 1200 }}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.queryByText(copy("usage.precision.notice.estimated"))).toBeNull();
+    expect(screen.queryByText(copy("usage.precision.notice.partial_data"))).toBeNull();
+  });
+
+  it("P06-E: an unavailable split is disclosed, not hidden", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={null}
+        summaryPrecisionFetchState="endpoint_error"
+        summaryTokenTotal={1230000}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.getByText(copy("usage.precision.notice.unverified"))).toBeTruthy();
+    // The hero number is untouched by the precision state.
+    expect(screen.getByText("1.23B")).toBeTruthy();
+  });
+
+  it("P06-E: a split that no longer matches the total degrades to unverified", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "estimated", estimated_tokens: 900, measured_tokens: 900 }}
+        summaryPrecisionFetchState="ok"
+        summaryTokenTotal={1230000}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    expect(screen.getByText(copy("usage.precision.notice.unverified"))).toBeTruthy();
+    expect(screen.queryByText(copy("usage.precision.notice.estimated"))).toBeNull();
+  });
+
+  it("P06-E: the breakdown sits behind a tappable disclosure", () => {
+    render(
+      <UsageOverview
+        period="month"
+        periods={[]}
+        summaryLabel="Total"
+        summaryValue="1.23B"
+        summaryPrecision={{ precision: "estimated", estimated_tokens: 1200, measured_tokens: 1200 }}
+        summaryPrecisionFetchState="ok"
+        summaryTokenTotal={1200}
+        fleetData={[]}
+        from="2026-05-01"
+        to="2026-05-31"
+      />,
+    );
+    const details = document.querySelector("details[data-precision-details]");
+    expect(details).toBeTruthy();
+    // Native details/summary element — a tap opens it, no hover required.
+    expect(details.querySelector("summary")).toBeTruthy();
+    expect(details.querySelector("[data-precision-breakdown]")).toBeTruthy();
   });
 
   it("renders the hero total as plain text when no toggle handler is provided", () => {

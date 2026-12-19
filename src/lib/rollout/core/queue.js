@@ -13,11 +13,22 @@ const {
   normalizeModelInput,
   totalsKey,
 } = require("./shared");
+const { mergeUsagePrecision, mergeUsagePrecisionWithTokens } = require("../../precision-contract");
 
-function mergeGrokUsagePrecision(current, next) {
-  if (!current) return next;
-  if (!next || current === next) return current;
-  return "mixed";
+// TT-PRECISION-V1 P01: single merge rule for every source. Kept under the old
+// name because grok-build/trae call it directly. Legacy `null` stays `null`
+// when both sides are untagged and is read as `unknown` downstream.
+//
+// P06-A: callers that already know how much usage each side represents must
+// pass `{ currentTokens, nextTokens }` as the third argument. An untagged side
+// with tokens is *counted but unverified*, so a precise sibling can no longer
+// overwrite it; an untagged side with zero tokens is an empty initialiser and
+// disappears from the merge exactly as before.
+function mergeGrokUsagePrecision(current, next, usage) {
+  if (usage && typeof usage === "object") {
+    return mergeUsagePrecisionWithTokens(current, next, usage);
+  }
+  return mergeUsagePrecision(current, next);
 }
 
 function clearSourceHourlyBuckets(hourlyState, source) {
@@ -130,6 +141,7 @@ function reconcilePassiveUsageEvent({ event, source, messages, hourlyState, touc
 module.exports = {
   mergeUsagePrecision: mergeGrokUsagePrecision,
   mergeGrokUsagePrecision,
+  mergeUsagePrecisionWithTokens,
   clearSourceHourlyBuckets,
   retractStaleSourceQueueRows,
   stageProviderBuckets,

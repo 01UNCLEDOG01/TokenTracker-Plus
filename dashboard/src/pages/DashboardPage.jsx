@@ -34,6 +34,7 @@ import { startLocalUsageAutoRefresh } from "../lib/local-usage-auto-refresh";
 import { startLocalQueueRevisionWatch } from "../lib/local-queue-revision";
 import { buildDailyBreakdownRange, selectDailyBreakdownRows } from "../lib/daily-breakdown";
 import { formatSummaryCost } from "../lib/summary-cost";
+import { getUsagePrecision } from "../lib/precision-api";
 import { applyTraeEstimatedCosts, buildFleetData, buildTopModels, resolveDisplayTokens } from "../lib/model-breakdown";
 import { safeWriteClipboard } from "../lib/safe-browser";
 import { isScreenshotModeEnabled } from "../lib/screenshot-mode";
@@ -1524,6 +1525,58 @@ export function DashboardPage({
   const summaryCostValue = summaryCost.kind === "unpriced_label"
     ? copy("dashboard.cost_breakdown.unpriced_label")
     : formatUsdCurrency(summaryCost.value, { currency, rate });
+
+  // TT-PRECISION-V1 P03/P06: precision split travels on its own endpoint so the
+  // summary/daily/model payloads stay byte-identical to the frozen E3-D
+  // baseline. P06-E: every outcome is a state the hero discloses — a missing
+  // route, a 5xx and a timeout all read as "unverified", never as silence.
+  // Re-fetched whenever the summary itself refreshes, so a split can never
+  // outlive the total it describes.
+  const [usagePrecision, setUsagePrecision] = useState(null);
+  const [usagePrecisionFetchState, setUsagePrecisionFetchState] = useState("loading");
+  // The precision split classifies `total_tokens`; the hero shows the billable
+  // figure. Compare against the same quantity the split sums, or a repo whose
+  // billable total legitimately differs would read as a permanent mismatch.
+  // TT-OAI-V4: the split only ever classifies local rows, so the official
+  // supplement (folded into `total_tokens` by the local API) must be excluded
+  // here — otherwise every total that carries a supplement reads as a false
+  // "total_mismatch" against a split that is actually consistent.
+  const precisionTotalTokens = summary?.local_total_tokens ?? summary?.total_tokens ?? null;
+  useEffect(() => {
+    let cancelled = false;
+    setUsagePrecisionFetchState((prev) => (prev === "ok" ? prev : "loading"));
+    (async () => {
+      const result = await getUsagePrecision({
+        from,
+        to,
+        allTime: period === "total",
+        timeZone,
+        tzOffsetMinutes,
+        accountView: Boolean(accountView),
+      });
+      if (cancelled) return;
+      if (result.status === "ok") {
+        setUsagePrecision(result.report);
+        setUsagePrecisionFetchState("ok");
+        return;
+      }
+      setUsagePrecision(null);
+      setUsagePrecisionFetchState(result.reason);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // `summary` identity changes on every successful refresh, so the split is
+    // re-read whenever the ledger is re-aggregated — never attached across two
+    // different queue snapshots.
+  }, [from, to, period, timeZone, tzOffsetMinutes, accountView, summary]);
+  const summaryPrecision = useMemo(() => {
+    if (!usagePrecision) return null;
+    if (usagePrecision.available === false) {
+      return usagePrecision.scope === "cloud" ? { scope: "cloud" } : null;
+    }
+    return usagePrecision.totals || null;
+  }, [usagePrecision]);
   const summaryConversationsValue = useMemo(
     () => summary?.conversation_count ?? null,
     [summary?.conversation_count],
@@ -1540,6 +1593,18 @@ export function DashboardPage({
     if (!Number.isFinite(tokens) || tokens <= 0) return null;
     return formatTokens(tokens);
   }, [summary?.official_supplement_tokens]);
+
+  // TT-OAI-V4 + TT-PRECISION-V1: the precision line speaks about local rows.
+  // As soon as the hero carries a supplement that was not measured on this
+  // machine, the caption has to say so, or the number would read as fully
+  // measured. Only an explicitly `verified` supplement may be called measured.
+  const summarySupplementEstimated = useMemo(() => {
+    const raw = summary?.official_supplement_tokens;
+    if (raw === null || raw === undefined) return false;
+    const tokens = Number(raw);
+    if (!Number.isFinite(tokens) || tokens <= 0) return false;
+    return summary?.official_supplement?.precision !== "verified";
+  }, [summary?.official_supplement_tokens, summary?.official_supplement?.precision]);
 
   const topModels = useMemo(
     () => buildTopModels(modelBreakdown, { limit: 3, copyFn: copy }),
@@ -1718,6 +1783,11 @@ export function DashboardPage({
       summaryTotalTokensRaw={toFiniteNumber(summaryTotalTokens) || 0}
       summaryCostValue={summaryCostValue}
       summarySupplementValue={summarySupplementValue}
+      summarySupplementEstimated={summarySupplementEstimated}
+      summaryPrecision={summaryPrecision}
+      summaryPrecisionAccountView={Boolean(accountView)}
+      summaryPrecisionFetchState={usagePrecisionFetchState}
+      summaryPrecisionTotalTokens={precisionTotalTokens}
       summaryConversationsValue={summaryConversationsValue}
       rollingUsage={rolling}
       costInfoEnabled={costInfoEnabled}

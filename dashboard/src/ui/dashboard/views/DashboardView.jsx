@@ -163,6 +163,11 @@ export function DashboardView(props) {
     summaryTotalTokensRaw,
     summaryCostValue,
     summarySupplementValue,
+    summarySupplementEstimated,
+    summaryPrecision,
+    summaryPrecisionAccountView,
+    summaryPrecisionFetchState,
+    summaryPrecisionTotalTokens,
     summaryConversationsValue,
     rollingUsage,
     costInfoEnabled,
@@ -345,6 +350,11 @@ export function DashboardView(props) {
               onToggleSummaryFormat={hasSummary ? onToggleSummaryFormat : null}
               summaryCostValue={summaryCostValue}
               summarySupplementValue={summarySupplementValue}
+              summarySupplementEstimated={summarySupplementEstimated}
+              summaryPrecision={summaryPrecision}
+              summaryPrecisionAccountView={summaryPrecisionAccountView}
+              summaryPrecisionFetchState={summaryPrecisionFetchState}
+              summaryTokenTotal={summaryPrecisionTotalTokens}
               onCostInfo={costInfoEnabled ? openCostModal : null}
               fleetData={fleetData}
               accountDataFallback={accountDataFallback}

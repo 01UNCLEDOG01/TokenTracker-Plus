@@ -11,6 +11,7 @@ import { copy } from "../lib/copy";
 import { cn } from "../lib/cn";
 import { getSessions } from "../lib/sessions-api";
 import { formatDuration, formatWhen } from "../lib/session-format";
+import { sessionPrecisionBadgeKey } from "../lib/precision-display";
 import { formatCompactNumber, formatUsdCurrency } from "../lib/format";
 import { useCurrency } from "../hooks/useCurrency";
 import { useTokenFormat } from "../hooks/useTokenFormat.js";
@@ -176,14 +177,18 @@ const SessionRow = React.memo(function SessionRow({
     : (session.title || projectLabel);
   const isCreditEstimate = session.usage_source === "qoder-credit-estimate";
   const estimatePrefix = copy("sessions.estimate.prefix");
+  // TT-PRECISION-V1 P03: the badge follows the frozen precision enum, not a
+  // single hard-coded source. `estimated` / `mixed` rows are flagged; `unknown`
+  // rows stay quiet so 36 legacy adapters do not decorate every line.
+  const precisionBadgeKey = sessionPrecisionBadgeKey(session, { creditEstimate: isCreditEstimate });
   // The "estimated" badge scopes to the token column only: credit-based rows
   // carry real per-message credits, so the money figure is exact even though
   // the token count is back-derived.
-  const costBadge = isCreditEstimate
-    ? copy("sessions.badge.estimated")
-    : session.usage_is_incomplete
+  const costBadge = precisionBadgeKey
+    ? copy(precisionBadgeKey)
+    : (session.usage_is_incomplete
       ? copy("sessions.badge.partial_usage")
-      : session.cost_is_partial ? copy("sessions.badge.partial_cost") : null;
+      : session.cost_is_partial ? copy("sessions.badge.partial_cost") : null);
   // WorkBuddy charges credits and writes the figure into its own log per
   // request, so a conversation can show what it cost in the unit that product
   // actually bills in — which a transcript-only reader cannot know.

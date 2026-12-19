@@ -24,6 +24,20 @@ const {
   totalsKey,
 } = require("./shared");
 
+// TT-PRECISION-V1 P02: per-component precision is optional. When an adapter
+// carries it, it must survive the queue write unchanged; when it is absent the
+// row-level usage_precision stays the only statement, so old rows keep reading
+// exactly as before.
+function componentPrecisionSubset(bucket) {
+  const components = bucket?.usage_precision_by_component;
+  if (!components || typeof components !== "object") return {};
+  const kept = {};
+  for (const key of ["input", "output", "cache_read", "cache_write", "reasoning", "cost"]) {
+    if (typeof components[key] === "string") kept[key] = components[key];
+  }
+  return Object.keys(kept).length > 0 ? { usage_precision_by_component: kept } : {};
+}
+
 async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets }) {
   if (!touchedBuckets || touchedBuckets.size === 0) return 0;
 
@@ -182,6 +196,7 @@ async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets })
           credits: totals.credits || undefined,
           cost_cny: totals.cost_cny || undefined,
           usage_precision: usagePrecision || undefined,
+          ...componentPrecisionSubset(bucket),
           ...metadata,
           ...prioritySubsetOf(totals),
           conversation_count: totals.conversation_count,
@@ -275,6 +290,7 @@ async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets })
             credits: totals.credits || undefined,
             cost_cny: totals.cost_cny || undefined,
             usage_precision: usagePrecision || undefined,
+            ...componentPrecisionSubset(bucket),
             ...metadata,
             ...prioritySubsetOf(totals),
             conversation_count: totals.conversation_count,
@@ -359,6 +375,7 @@ async function enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets })
         billable_total_tokens: unknownBucket.totals.billable_total_tokens ?? unknownBucket.totals.total_tokens,
         total_cost_usd: unknownBucket.totals.total_cost_usd || 0,
         usage_precision: usagePrecision || undefined,
+        ...componentPrecisionSubset(unknownBucket),
         ...metadata,
         ...prioritySubsetOf(unknownBucket.totals),
         conversation_count: unknownBucket.totals.conversation_count,
