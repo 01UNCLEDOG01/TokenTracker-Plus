@@ -1784,6 +1784,7 @@ export function DashboardPage({
       summaryCostValue={summaryCostValue}
       summarySupplementValue={summarySupplementValue}
       summarySupplementEstimated={summarySupplementEstimated}
+      heroNotes={false}
       summaryPrecision={summaryPrecision}
       summaryPrecisionAccountView={Boolean(accountView)}
       summaryPrecisionFetchState={usagePrecisionFetchState}

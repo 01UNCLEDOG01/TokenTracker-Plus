@@ -305,6 +305,12 @@ export function UsageOverview({
   // TT-OAI-V4 × TT-PRECISION-V1: a supplement that is not `verified` is a
   // derived estimate, and the caption must not let the hero read as measured.
   summarySupplementEstimated = false,
+  // Owner UI order (2026-12-19): the dashboard hero shows the cumulative token
+  // number only. Both disclosures below the number stay implemented — the
+  // official-supplement caption and the precision line are still rendered by
+  // default so the component keeps its own contract and tests — but the app
+  // passes `false`, and the same facts live in the CODEX card's details.
+  heroNotes = true,
   summaryCostValue,
   // TT-PRECISION-V1 P03: precision disclosure for the hero total. Never a
   // decoration — it is the only thing that keeps an estimated/partial total
@@ -662,7 +668,7 @@ export function UsageOverview({
           </div>
           {/* The hero total now includes usage this machine cannot capture.
               State the official supplement once, right under the number. */}
-          {summarySupplementValue ? (
+          {heroNotes && summarySupplementValue ? (
             <div
               className="mt-2 text-[11px] font-medium tabular-nums text-oai-gray-500 dark:text-oai-gray-400"
               data-testid="summary-official-supplement"
@@ -707,7 +713,7 @@ export function UsageOverview({
             unknown or unverified data. P06-E: the split is behind a native
             <details> so a phone tap opens it (no hover dependency), and a
             failed/mismatched split says "unverified" instead of disappearing. */}
-        {precisionNotice ? (
+        {heroNotes && precisionNotice ? (
           <details
             className="-mt-4 mb-6 flex flex-col items-center text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400"
             data-precision-details={precisionNotice.kind}

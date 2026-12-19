@@ -2534,7 +2534,7 @@ official_account.fusion.reason.identity_unverified,dashboard,DashboardPage,Offic
 official_account.fusion.reason.local_ledger_unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_local_ledger_unavailable,"The local ledger is unavailable, so overlap with the official ledger cannot be checked and no fused total is reported.",,active
 official_account.fusion.reason.outside_official_window,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_outside_official_window,"The selected period lies outside the official ledger window, so official data does not apply and only the independent ledgers are shown.",,active
 official_account.fusion.reason.invalid_period,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_invalid_period,"The selected statistics period is invalid, so fusion cannot be computed.",,active
-official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official account × local Codex,,active
+official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official usage supplement,,active
 official_account.codex.status.disabled,dashboard,DashboardPage,CodexOfficialAccountPanel,disabled,Official ledger not enabled,,active
 official_account.codex.status.no_data,dashboard,DashboardPage,CodexOfficialAccountPanel,no_data,No official snapshot yet,,active
 official_account.codex.status.independent,dashboard,DashboardPage,CodexOfficialAccountPanel,independent,Independent ledgers,,active
@@ -2613,6 +2613,10 @@ official_account.codex.supplement_precision_value,dashboard,DashboardPage,CodexO
 official_account.codex.precision.verified,dashboard,DashboardPage,CodexOfficialAccountPanel,verified,verified,,active
 official_account.codex.precision.conservative,dashboard,DashboardPage,CodexOfficialAccountPanel,conservative,conservative,,active
 official_account.codex.precision.degraded,dashboard,DashboardPage,CodexOfficialAccountPanel,degraded,degraded,,active
+official_account.codex.badge.verified,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_verified,Verified,,active
+official_account.codex.badge.conservative,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_conservative,Conservative estimate,,active
+official_account.codex.badge.degraded,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_degraded,Rough estimate,,active
+official_account.codex.badge.unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_unavailable,Not available,,active
 official_account.codex.supplement_blocked,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_blocked,No supplement added: {{reason}},,active
 official_account.codex.supplement_other_workspaces_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_other_workspaces_title,"Other official workspaces (may overlap, not counted)",,active
 official_account.codex.supplement_other_workspace_row,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_other_workspace_row,{{plan}} - official total {{total}} - {{state}},,active

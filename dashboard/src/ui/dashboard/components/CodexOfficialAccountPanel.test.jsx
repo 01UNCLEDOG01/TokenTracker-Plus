@@ -192,7 +192,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     // Local capture 1B + supplement 2B = 3B, and the supplement never hides
     // inside the local figure (that was the V1-V3 product mismatch).
@@ -203,6 +203,11 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     // Labels are the product's three answers, not the fusion vocabulary.
     expect(screen.getByText(copy("official_account.codex.combined_total"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.supplement_total"))).toBeTruthy();
+
+    // The card is titled as a supplement, and the badge states how trustworthy
+    // that supplement is — not whether the raw fusion engine could merge it.
+    expect(screen.queryByText(copy("official_account.fusion.status.bounded"))).toBeNull();
+    expect(screen.getByText(copy("official_account.codex.badge.conservative"))).toBeTruthy();
 
     // One evidence caption: raw official total, coverage and precision.
     const caption = screen.getByTestId("codex-evidence-caption");
@@ -219,7 +224,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("moves the fusion interval, composition, coverage grid and quality chips into the details", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     // Nothing wide or dense is allowed in the collapsed card any more.
     expect(screen.queryByTestId("codex-fusion")).toBeNull();
@@ -249,7 +254,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("explains how the supplement was derived and never overclaims it as Dot usage", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     const detail = screen.getByTestId("codex-supplement-detail");
@@ -292,7 +297,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     expect(screen.getByTestId("codex-metric-supplement").textContent)
       .toBe(copy("official_account.codex.supplement_unavailable"));
@@ -314,7 +319,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     // Codex total (111 + 222 + 333 = 666) excludes other tools (444).
@@ -361,7 +366,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     const legend = legendByKey("local_codex_unknown");
@@ -379,7 +384,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_breakdown: null },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     expect(screen.getByText(copy("official_account.codex.composition_missing"))).toBeTruthy();
@@ -395,7 +400,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_breakdown: null },
     }));
     renderPanel({ provider: null });
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expect(screen.getByTestId("codex-metric-local").textContent)
       .toBe(copy("official_account.codex.local_total_unknown"));
   });
@@ -403,7 +408,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("draws the bounded interval without pretending the midpoint is exact", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     const interval = screen.getByTestId("codex-fusion-interval");
@@ -434,7 +439,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.independent"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
     expect(screen.getByText(copy("official_account.codex.independent_title"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.independent_body"))).toBeTruthy();
@@ -454,13 +459,14 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.hold"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
     const fusion = screen.getByTestId("codex-fusion");
     await waitFor(() => expect(within(fusion).getByText(copy("official_account.codex.hold_title"))).toBeTruthy());
     expect(within(fusion).getByText(copy("official_account.fusion.hold_hint"))).toBeTruthy();
-    // The status chip carries the blocked state once; the block explains it.
-    expect(screen.getByText(copy("official_account.fusion.status.hold"))).toBeTruthy();
+    // The chip no longer reports the raw fusion state: it reports how
+    // trustworthy the supplement is. The blocked state lives in the details.
+    expect(screen.getByText(copy("official_account.codex.badge.conservative"))).toBeTruthy();
     expect(within(fusion).queryByText(copy("official_account.codex.independent_title"))).toBeNull();
     expect(screen.queryByTestId("codex-fusion-interval")).toBeNull();
   });
@@ -489,7 +495,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.exact"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     const fusion = screen.getByTestId("codex-fusion");
@@ -502,7 +508,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("draws the daily-bucket coverage grid without inventing tokens for missing days", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     const coverage = screen.getByTestId("codex-coverage");
@@ -528,7 +534,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       current: makeCurrent({ daily: [], active_observed_days: 0 }),
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
     expect(screen.getByText(copy("official_account.codex.coverage_unavailable"))).toBeTruthy();
     expect(screen.getByTestId("codex-coverage").querySelectorAll("[data-state]")).toHaveLength(0);
@@ -537,7 +543,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("summarises account, workspace, timezone, coverage, UNKNOWN and last sync", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     // The audit reasons stay behind the expand toggle.
     expect(screen.queryByText(copy("official_account.fusion.reason.missing_days"))).toBeNull();
@@ -560,7 +566,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     expect(screen.queryByText(copy("official_account.codex.official_ledger"))).toBeNull();
     expect(screen.queryByTestId("codex-supplement-detail")).toBeNull();
@@ -582,7 +588,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     postOfficialAccountAction.mockRejectedValue(new Error("sync failed"));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     fireEvent.click(screen.getByRole("button", { name: copy("official_account.action.refresh") }));
     await screen.findByRole("status");
     // A failed refresh must not silently drop the supplement out of the total.
@@ -599,7 +605,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("stays fluid: no fixed widths, wrapping summaries and truncating long numbers", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     const { container } = renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expandDetails();
 
     // jsdom has no layout engine, so the responsive contract is asserted on the

@@ -239,30 +239,30 @@ function mapFusionReasons(fusion, current) {
   return keys;
 }
 
-function StatusBadge({ fusion, enabled, current }) {
+/**
+ * The badge answers one question: how trustworthy is the number the card shows
+ * as "official supplement"? It used to report the raw fusion state, which
+ * contradicted the card itself — the supplement is already folded into the home
+ * total while the badge said "fusion blocked". The fusion state and its
+ * technical reasons are still available in the expanded details.
+ */
+function StatusBadge({ fusion, enabled, current, supplementTotal, supplementPrecision }) {
   if (!enabled) {
     return <Badge variant="secondary" size="sm">{copy("official_account.codex.status.disabled")}</Badge>;
   }
   if (!current && !fusion) {
     return <Badge variant="secondary" size="sm">{copy("official_account.codex.status.no_data")}</Badge>;
   }
-  const status = fusion?.status || "";
-  const exact = status === "exact" && fusion?.official_included === true
-    && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
-  const range = !exact && fusion?.official_included === true && fusion?.lower_bound_tokens != null && fusion?.upper_bound_tokens != null;
-  let variant = "secondary";
-  let label = copy("official_account.fusion.status.independent");
-  if (exact) {
-    variant = "success";
-    label = copy("official_account.fusion.status.exact");
-  } else if (range) {
-    variant = "info";
-    label = copy("official_account.fusion.status.bounded");
-  } else if (typeof status === "string" && status.startsWith("hold_")) {
-    variant = "warning";
-    label = copy("official_account.fusion.status.hold");
+  if (supplementTotal == null) {
+    return <Badge variant="secondary" size="sm">{copy("official_account.codex.badge.unavailable")}</Badge>;
   }
-  return <Badge variant={variant} size="sm">{label}</Badge>;
+  if (supplementPrecision === "verified") {
+    return <Badge variant="success" size="sm">{copy("official_account.codex.badge.verified")}</Badge>;
+  }
+  if (supplementPrecision === "degraded") {
+    return <Badge variant="warning" size="sm">{copy("official_account.codex.badge.degraded")}</Badge>;
+  }
+  return <Badge variant="info" size="sm">{copy("official_account.codex.badge.conservative")}</Badge>;
 }
 
 function QualityChip({ label, value, tone = "neutral" }) {
@@ -501,7 +501,13 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
           {loading && !payload ? (
             <Badge variant="secondary" size="sm">{copy("official_account.card.loading")}</Badge>
           ) : (
-            <StatusBadge fusion={fusion} enabled={enabled} current={current} />
+            <StatusBadge
+              fusion={fusion}
+              enabled={enabled}
+              current={current}
+              supplementTotal={supplementTotal}
+              supplementPrecision={supplementPrecision}
+            />
           )}
         </div>
         <div className="flex items-center gap-1.5">
