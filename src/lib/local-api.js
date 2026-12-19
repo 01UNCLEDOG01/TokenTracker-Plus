@@ -92,6 +92,8 @@ const {
   supplementCostByDay,
   summarizeSupplementCost,
 } = require("./official-account/supplement-cost");
+const settlementRules = require("./official-account/settlement-rules");
+const { buildLocalModelIndex } = require("./official-account/settlement-cost");
 
 // Opt-in additive contract for existing stats endpoints. Default responses stay
 // byte-for-byte compatible with the frozen E3-D behavioral parity baseline;
@@ -3102,10 +3104,96 @@ function createLocalApiHandler({
       rowDayKey: (row) => rowDayKey(row, timeZoneContext),
       priceRow: (row) => foldTraeRowCost(row, computeRowCost(row)),
     });
+    // W12: an explicit settlement model (per workspace, effective-dated) is
+    // priced from that model's own component prices instead of the blended
+    // local rate. Auto mode has no rules and keeps the existing behaviour.
+    const scopeKey = supplementScope.workspace_scope_key || null;
+    const rules = scopeKey ? settlementRules.listRules(scopeKey) : [];
+    let settlement = null;
+    if (rules.length) {
+      settlement = {
+        rules,
+        priceFor: (model) => {
+          const pricing = getModelPricing(model) || {};
+          if (!pricing || !(Number(pricing.input) > 0 || Number(pricing.output) > 0)) return null;
+          return {
+            input: Number(pricing.input) || 0,
+            output: Number(pricing.output) || 0,
+            cache_read: Number(pricing.cache_read) || 0,
+            cache_write: Number(pricing.cache_write) || 0,
+            priority_multiplier: Number(pricing.priority_multiplier) || 1,
+            source: 'pricing_engine',
+          };
+        },
+        sampleIndex: buildLocalModelIndex(rows, {
+          rowDayKey: (row) => rowDayKey(row, timeZoneContext),
+          rowModel: (row) => row.model || row.model_id || null,
+        }),
+        // Observed service tier per day across this workspace's own Codex rows:
+        // what the day actually cost vs what it would have cost at standard
+        // rates for each row's own model. Used only when the named model has no
+        // local sample on that day.
+        workspaceTierIndex: (() => {
+          const byDay = new Map();
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (!row || String(row.source || '').toLowerCase() !== 'codex') continue;
+            const total = Number(row.total_tokens) || 0;
+            if (!(total > 0)) continue;
+            const day = rowDayKey(row, timeZoneContext);
+            if (!day) continue;
+            const model = row.model || row.model_id || null;
+            const pricing = model ? getModelPricing(model) : null;
+            if (!pricing) continue;
+            const cost = Number(foldTraeRowCost(row, computeRowCost(row)));
+            if (!(cost > 0)) continue;
+            const input = Number(row.input_tokens) || 0;
+            const cached = Number(row.cached_input_tokens) || 0;
+            const output = Number(row.output_tokens) || 0;
+            const cacheRate = input + cached > 0 ? cached / (input + cached) : 0;
+            const outputShare = output / total;
+            const unit = Number(pricing.input) / 1e6 * (1 - outputShare) * (1 - cacheRate)
+              + Number(pricing.cache_read) / 1e6 * (1 - outputShare) * cacheRate
+              + Number(pricing.output) / 1e6 * outputShare;
+            if (!(unit > 0)) continue;
+            const entry = byDay.get(day) || { observed: 0, standard: 0 };
+            entry.observed += cost;
+            entry.standard += unit * total;
+            byDay.set(day, entry);
+          }
+          const out = new Map();
+          for (const [day, entry] of byDay) {
+            if (entry.standard > 0) out.set(day, { ratio: entry.observed / entry.standard });
+          }
+          return out;
+        })(),
+        // Last-resort ratios: this workspace's own Codex mix across all models.
+        // Used only when the named model has no local sample, and always
+        // labelled `workspace_blend` on the way out.
+        workspaceRatios: (() => {
+          let input = 0;
+          let cached = 0;
+          let output = 0;
+          let tokens = 0;
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (!row || String(row.source || '').toLowerCase() !== 'codex') continue;
+            const total = Number(row.total_tokens) || 0;
+            if (!(total > 0)) continue;
+            input += Number(row.input_tokens) || 0;
+            cached += Number(row.cached_input_tokens) || 0;
+            output += Number(row.output_tokens) || 0;
+            tokens += total;
+          }
+          return tokens > 0 && input + cached > 0
+            ? { cache_rate: cached / (input + cached), output_share: output / tokens }
+            : null;
+        })(),
+      };
+    }
     return estimateSupplementCost({
       days: supplementScope.days,
       codexDaily,
       window: { from: supplementScope.from, to: supplementScope.to },
+      settlement,
     });
   }
 
@@ -4335,13 +4423,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               tokens: tokens > 0 ? String(tokens) : "0",
               days,
               cost_usd: costSummary ? costSummary.cost_usd : null,
-              cost_state: costSummary ? "estimated" : "unavailable",
+              cost_state: costSummary && costSummary.unpriced_days && costSummary.unpriced_days.length
+                ? "partial"
+                : (costSummary ? "estimated" : "unavailable"),
               cost_method: costSummary ? costSummary.method : null,
               rate_per_million_usd: costSummary ? costSummary.rate_per_million_usd : null,
+              settlement: costSummary ? (costSummary.settlement || null) : null,
+              unpriced_days: costSummary ? (costSummary.unpriced_days || []) : [],
             };
           }
           officialPayload.supplement_range = supplementRange;
           officialPayload.query_window = { from: rangeFrom, to: rangeTo };
+        }
+        // W12: which settlement model priced this workspace, and the editable
+        // rule list. This is configuration *and* explanation: the panel shows
+        // the model, ratios and price basis that produced the money column.
+        try {
+          const supplementView = officialAccountService.getSupplementView();
+          const settlementScopeKey = supplementView?.workspace_scope_key || null;
+          const rules = settlementScopeKey ? settlementRules.listRules(settlementScopeKey) : [];
+          officialPayload.settlement = {
+            schema_version: "official-account-settlement/v1",
+            workspace_scope_key: settlementScopeKey,
+            mode: rules.length ? "rules" : "auto",
+            rules,
+            service_tiers: ["auto", "standard", "priority"],
+          };
+        } catch {
+          officialPayload.settlement = null;
         }
         json(res, officialPayload);
         return true;
@@ -4434,6 +4543,46 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           if (action === "unbindBinding") {
             const result = officialAccountService.unbindLedgerBinding();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "settlementSave" || action === "settlementDelete" || action === "settlementReset") {
+            // Settlement rules only change how the supplement is priced. They
+            // never touch the official ledger, the local rows or the dedupe.
+            let payloadForScope = null;
+            try {
+              payloadForScope = officialAccountService.getDashboardPayload({ probeDiscovery: false });
+            } catch {
+              payloadForScope = null;
+            }
+            const activeScopeKey = payloadForScope?.supplement?.workspace_scope_key
+              || payloadForScope?.binding?.workspace_scope_key
+              || "";
+            const targetScopeKey = body?.workspaceScopeKey || activeScopeKey;
+            if (!targetScopeKey || !/^[A-Za-z0-9_-]{1,128}$/.test(targetScopeKey)) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            if (activeScopeKey && targetScopeKey !== activeScopeKey) {
+              json(res, { ok: false, error: "workspace_mismatch" }, 400);
+              return true;
+            }
+            if (action === "settlementSave") {
+              const result = settlementRules.saveRule(targetScopeKey, body?.rule || {});
+              if (!result.ok) {
+                json(res, { ok: false, error: "invalid_rule", errors: result.errors }, 400);
+                return true;
+              }
+              json(res, { ok: true, action, rules: result.rules });
+              return true;
+            }
+            if (action === "settlementDelete") {
+              const id = typeof body?.id === "string" ? body.id : "";
+              const result = settlementRules.deleteRule(targetScopeKey, id);
+              json(res, { ok: true, action, rules: result.rules });
+              return true;
+            }
+            const result = settlementRules.resetRules(targetScopeKey);
+            json(res, { ok: true, action, rules: result.rules });
             return true;
           }
           if (action === "setBinaryPreference") {

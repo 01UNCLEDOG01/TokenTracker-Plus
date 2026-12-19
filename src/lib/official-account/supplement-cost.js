@@ -102,8 +102,14 @@ function sumIndex(index, from, to) {
  * @param {Map<string, {tokens:number, cost:number}>} codexDaily  local Codex index
  * @param {{from?:string, to?:string}} [window]  official ledger window
  */
-function estimateSupplementCost({ days, codexDaily, window: officialWindow } = {}) {
+function estimateSupplementCost({ days, codexDaily, window: officialWindow, settlement } = {}) {
   const scopeDays = days instanceof Map ? days : new Map();
+  // Optional explicit settlement model: `settlement` = { rules, priceFor,
+  // sampleIndex }. Days with a rule are priced from that model's own component
+  // prices; days without one stay on the automatic blended rate below.
+  const resolveSettlement = settlement && typeof settlement === 'object'
+    ? require('./settlement-cost').resolveSettlementDay
+    : null;
   if (scopeDays.size === 0) {
     return {
       available: false,
@@ -125,7 +131,14 @@ function estimateSupplementCost({ days, codexDaily, window: officialWindow } = {
 
   const baseRate = windowRate || historyRate;
   const baseMethod = windowRate ? METHOD.WINDOW : (historyRate ? METHOD.HISTORY : METHOD.UNAVAILABLE);
-  if (!baseRate) {
+  const settlementRules = settlement && Array.isArray(settlement.rules) ? settlement.rules : [];
+  const priceFor = settlement && typeof settlement.priceFor === 'function' ? settlement.priceFor : null;
+  const sampleIndex = settlement && settlement.sampleIndex instanceof Map ? settlement.sampleIndex : null;
+  const workspaceRatios = settlement && settlement.workspaceRatios ? settlement.workspaceRatios : null;
+  const workspaceTierIndex = settlement && settlement.workspaceTierIndex instanceof Map
+    ? settlement.workspaceTierIndex
+    : null;
+  if (!baseRate && !(resolveSettlement && settlementRules.length)) {
     return {
       available: false,
       status: 'unavailable',
@@ -145,9 +158,59 @@ function estimateSupplementCost({ days, codexDaily, window: officialWindow } = {
   let sameDayDays = 0;
   let windowDays = 0;
   let historyDays = 0;
+  let ruleDays = 0;
+  const unpricedDays = [];
+  const ruleMeta = [];
   for (const [day, amount] of scopeDays) {
     const tokens = toNumber(amount);
     if (!(tokens > 0)) continue;
+    let settled = null;
+    if (resolveSettlement) {
+      settled = resolveSettlement({ day, tokens, rules: settlementRules, priceFor, sampleIndex, workspaceRatios, workspaceTierIndex });
+    }
+    if (settled && settled.mode === 'rule' && settled.unavailable) {
+      // An explicit rule exists but cannot be priced honestly today. Report the
+      // gap instead of silently falling back to a blended rate the user did not
+      // choose.
+      unpricedDays.push({ day, reason: settled.unavailable, model: settled.meta?.model || null });
+      byDay.set(day, {
+        usd: null,
+        rate_per_million_usd: null,
+        method: METHOD.UNAVAILABLE,
+        confidence: 'none',
+        reason: settled.unavailable,
+        settlement: settled.meta || null,
+      });
+      totalTokens += tokens;
+      continue;
+    }
+    if (settled && settled.mode === 'rule') {
+      total += settled.usd;
+      totalTokens += tokens;
+      ruleDays += 1;
+      ruleMeta.push({ day, ...settled.meta });
+      byDay.set(day, {
+        usd: round6(settled.usd),
+        rate_per_million_usd: settled.meta.rate_per_million_usd,
+        method: 'settlement_model',
+        confidence: 'settlement_rule',
+        settlement: settled.meta,
+      });
+      continue;
+    }
+    if (!baseRate) {
+      unpricedDays.push({ day, reason: 'no_local_codex_cost_evidence', model: null });
+      byDay.set(day, {
+        usd: null,
+        rate_per_million_usd: null,
+        method: METHOD.UNAVAILABLE,
+        confidence: 'none',
+        reason: 'no_local_codex_cost_evidence',
+        settlement: null,
+      });
+      totalTokens += tokens;
+      continue;
+    }
     const dayEntry = index.get(day);
     const dayRate = rateFrom(dayEntry);
     let rate = baseRate;
@@ -171,24 +234,58 @@ function estimateSupplementCost({ days, codexDaily, window: officialWindow } = {
     });
   }
 
+  const methodsUsed = new Set();
+  for (const entry of byDay.values()) {
+    if (entry && entry.usd !== null && entry.usd !== undefined) methodsUsed.add(entry.method);
+  }
+  const methodList = Array.from(methodsUsed);
+  const planMethod = methodList.length === 1 ? methodList[0] : (methodList.length > 1 ? METHOD.MIXED : METHOD.UNAVAILABLE);
+  // Settlement detail the panel needs: per-day model/ratio/price evidence plus
+  // the resolved rule list, without ever inventing model usage rows.
+  const settlementSummary = ruleMeta.length || unpricedDays.length
+    ? {
+        active: true,
+        rule_days: ruleMeta.length,
+        unpriced_days: unpricedDays,
+        days: ruleMeta.map((entry) => ({
+          day: entry.day,
+          model: entry.model,
+          from: entry.from,
+          cache_rate: entry.cache_rate,
+          output_share: entry.output_share,
+          ratios_source: entry.ratios_source,
+          sample_day: entry.sample_day,
+          service_tier: entry.service_tier,
+          multiplier: entry.multiplier,
+          price: entry.price,
+          price_source: entry.price_source,
+          rate_per_million_usd: entry.rate_per_million_usd,
+        })),
+      }
+    : null;
+
   return {
     available: true,
     status: 'estimated',
     total_usd: round6(total),
     by_day: byDay,
-    method: sameDayDays > 0 && windowDays === 0 && historyDays === 0
-      ? METHOD.SAME_DAY
-      : (sameDayDays === 0 ? baseMethod : METHOD.MIXED),
+    method: planMethod,
     // What the money column actually used across the requested range: total
     // value / total tokens, which is the only rate that reconciles with the
     // displayed USD figure when the days disagree.
-    effective_rate_per_million_usd: totalTokens > 0 ? round6((total / totalTokens) * 1e6) : round6(baseRate * 1e6),
+    effective_rate_per_million_usd: totalTokens > 0 ? round6((total / totalTokens) * 1e6) : null,
     base_method: baseMethod,
-    rate_per_million_usd: round6(baseRate * 1e6),
+    rate_per_million_usd: baseRate ? round6(baseRate * 1e6) : null,
+    settlement: settlementSummary,
+    partial: unpricedDays.length > 0,
     sample_tokens: Math.round(baseMethod === METHOD.WINDOW ? windowAgg.tokens : historyAgg.tokens),
     same_day_days: sameDayDays,
     window: officialWindow || null,
-    confidence: sameDayDays > 0 ? 'day_sample' : (baseMethod === METHOD.WINDOW ? 'window_sample' : 'history_sample'),
+    confidence: unpricedDays.length > 0
+      ? 'partial'
+      : (planMethod === 'settlement_model'
+        ? 'settlement_rule'
+        : (sameDayDays > 0 ? 'day_sample' : (baseMethod === METHOD.WINDOW ? 'window_sample' : 'history_sample'))),
     // The other observable rates, kept for the detail panel so the user can see
     // how wide the honest uncertainty band is.
     window_rate_per_million_usd: windowRate ? round6(windowRate * 1e6) : null,
@@ -227,11 +324,18 @@ function summarizeSupplementCost(plan, from, to) {
   let tokens = 0;
   const methods = new Set();
   let days = 0;
+  const unpriced = [];
+  const settlements = [];
   for (const [day, entry] of plan.by_day) {
     if (from && day < from) continue;
     if (to && day > to) continue;
+    if (entry && (entry.usd === null || entry.usd === undefined)) {
+      unpriced.push({ day, reason: entry.reason || 'unpriced' });
+      continue;
+    }
     const amount = Number(entry?.usd) || 0;
     if (amount <= 0) continue;
+    if (entry && entry.settlement) settlements.push(entry.settlement);
     days += 1;
     usd += amount;
     const dayRate = Number(entry?.rate_per_million_usd) / 1e6;
@@ -241,10 +345,32 @@ function summarizeSupplementCost(plan, from, to) {
   if (days === 0) return null;
   const unique = Array.from(methods);
   const method = unique.length === 1 ? unique[0] : 'mixed';
+  let settlement = null;
+  if (settlements.length) {
+    const models = Array.from(new Set(settlements.map((s) => s.model).filter(Boolean)));
+    const first = settlements[0];
+    settlement = models.length === 1
+      ? {
+          model: first.model,
+          cache_rate: first.cache_rate,
+          output_share: first.output_share,
+          ratios_source: first.ratios_source,
+          sample_day: first.sample_day || null,
+          service_tier: first.service_tier,
+          multiplier: first.multiplier,
+          price: first.price,
+          price_source: first.price_source,
+          rate_per_million_usd: first.rate_per_million_usd,
+          days: settlements.length,
+        }
+      : { model: null, models, mixed: true, days: settlements.length };
+  }
   return {
     cost_usd: round6(usd),
     days,
     method,
+    settlement,
+    unpriced_days: unpriced,
     // Effective range rate: value per token actually implied by the days shown.
     rate_per_million_usd: tokens > 0 ? round6((usd / tokens) * 1e6) : (plan.rate_per_million_usd ?? null),
     window_rate_per_million_usd: plan.window_rate_per_million_usd ?? null,

@@ -692,4 +692,115 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
     expect(metric.getAttribute("title")).toContain("2,000,000,000");
     expect(fetchOfficialAccountStatus).toHaveBeenCalledWith(null);
   });
+
+  describe("settlement model", () => {
+    const RANGE = { from: "2026-12-18", to: "2026-12-18" };
+
+    function settlementPayload({ rangeSettlement, rules = [], mode = "rules" } = {}) {
+      const payload = makePayload();
+      return {
+        ...payload,
+        settlement: {
+          schema_version: "official-account-settlement/v1",
+          workspace_scope_key: "scope_local_3d331896",
+          mode,
+          rules,
+          service_tiers: ["auto", "standard", "priority"],
+        },
+        supplement_range: {
+          from: "2026-12-18",
+          to: "2026-12-18",
+          tokens: "1343552537",
+          days: 1,
+          cost_usd: 2031.84,
+          cost_state: rangeSettlement?.unpriced_days?.length ? "partial" : "estimated",
+          cost_method: "settlement_model",
+          rate_per_million_usd: 1.512287,
+          settlement: rangeSettlement,
+          unpriced_days: rangeSettlement?.unpriced_days || [],
+        },
+      };
+    }
+
+    async function openSettlement() {
+      await screen.findByText(copy("official_account.codex.section_title"));
+      expandDetails();
+      fireEvent.click(await screen.findByTestId("codex-settlement-toggle"));
+    }
+
+    it("shows which model priced the range and its ratios", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.9591,
+          output_share: 0.00369,
+          ratios_source: "local_same_model_sample",
+          service_tier: "priority",
+          multiplier: 2,
+          rate_per_million_usd: 1.512287,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      const line = await screen.findByTestId("codex-settlement-current");
+      expect(line.textContent).toContain("gpt-6.2-astra");
+      expect(line.textContent).toContain("95.9");
+      expect(line.textContent).toContain("0.4");
+    });
+
+    it("saves a rule with manual ratios converted to fractions", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({ rangeSettlement: null }));
+      postOfficialAccountAction.mockResolvedValue({ ok: true });
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.change(screen.getByTestId("codex-settlement-model"), { target: { value: "gpt-6.2-astra" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-from"), { target: { value: "2026-12-18" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-cache"), { target: { value: "95" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-output"), { target: { value: "2" } });
+      fireEvent.click(screen.getByTestId("codex-settlement-save"));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementSave", {
+        workspaceScopeKey: "scope_local_3d331896",
+        rule: {
+          model: "gpt-6.2-astra",
+          from: "2026-12-18",
+          cache_rate: 0.95,
+          output_share: 0.02,
+          service_tier: "auto",
+        },
+      }));
+      // A save must refresh the panel so the new money shows immediately.
+      await waitFor(() => expect(fetchOfficialAccountStatus).toHaveBeenCalledTimes(2));
+    });
+
+    it("deletes a rule and can fall back to automatic pricing", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: null,
+        rules: [{ id: "rule-1", model: "gpt-6.3-astra", from: "2026-01-01", service_tier: "auto" }],
+      }));
+      postOfficialAccountAction.mockResolvedValue({ ok: true });
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.click(screen.getByText(copy("official_account.settlement.delete_rule")));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementDelete", {
+        workspaceScopeKey: "scope_local_3d331896",
+        id: "rule-1",
+      }));
+      fireEvent.click(screen.getByTestId("codex-settlement-reset"));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementReset", {
+        workspaceScopeKey: "scope_local_3d331896",
+      }));
+    });
+
+    it("says so when a day has no trustworthy price instead of showing zero", async () => {
+      const payload = settlementPayload({ rangeSettlement: null });
+      payload.supplement_range.cost_state = "partial";
+      payload.supplement_range.cost_usd = null;
+      payload.supplement_range.unpriced_days = ["2026-12-18"];
+      fetchOfficialAccountStatus.mockResolvedValue(payload);
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      expect(await screen.findByTestId("codex-settlement-unpriced")).toBeTruthy();
+    });
+  });
 });

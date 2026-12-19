@@ -2606,6 +2606,32 @@ official_account.codex.supplement_hint,dashboard,DashboardPage,CodexOfficialAcco
 official_account.codex.supplement_range_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_hint,"This range: {{days}} day(s), est. {{cost}}",,active
 official_account.codex.supplement_range_label,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_label,Official supplement (this range),,active
 official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_unavailable,Unavailable,,active
+official_account.settlement.title,dashboard,DashboardPage,CodexOfficialAccountPanel,title,"Settlement model",,active
+official_account.settlement.configure,dashboard,DashboardPage,CodexOfficialAccountPanel,configure,"Configure",,active
+official_account.settlement.source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,source_sample,"ratios from same-model local sample",,active
+official_account.settlement.source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,source_workspace,"ratios from this workspace's local Codex mix (no same-model sample)",,active
+official_account.settlement.source.manual,dashboard,DashboardPage,CodexOfficialAccountPanel,source_manual,"ratios set manually",,active
+official_account.settlement.error.mismatch,dashboard,DashboardPage,CodexOfficialAccountPanel,error_mismatch,"This workspace changed; reopen the panel and retry.",,active
+official_account.settlement.error.invalid,dashboard,DashboardPage,CodexOfficialAccountPanel,error_invalid,"Rule not saved: check the model and dates.",,active
+official_account.settlement.hint,dashboard,DashboardPage,CodexOfficialAccountPanel,hint,"Changes only the estimated value of the official supplement; tokens, the raw ledger and dedupe stay untouched.",,active
+official_account.settlement.mode_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_auto,"Automatic estimate",,active
+official_account.settlement.mode_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_rules,"Specify model",,active
+official_account.settlement.model_label,dashboard,DashboardPage,CodexOfficialAccountPanel,model_label,"Model",,active
+official_account.settlement.from_label,dashboard,DashboardPage,CodexOfficialAccountPanel,from_label,"Effective from",,active
+official_account.settlement.cache_label,dashboard,DashboardPage,CodexOfficialAccountPanel,cache_label,"Cache hit %",,active
+official_account.settlement.output_label,dashboard,DashboardPage,CodexOfficialAccountPanel,output_label,"Output share %",,active
+official_account.settlement.tier_label,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_label,"Service tier",,active
+official_account.settlement.tier_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_auto,"Auto (local samples)",,active
+official_account.settlement.tier_standard,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_standard,"Standard",,active
+official_account.settlement.tier_priority,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_priority,"Priority",,active
+official_account.settlement.save,dashboard,DashboardPage,CodexOfficialAccountPanel,save,"Save rule",,active
+official_account.settlement.reset,dashboard,DashboardPage,CodexOfficialAccountPanel,reset,"Back to automatic",,active
+official_account.settlement.delete_rule,dashboard,DashboardPage,CodexOfficialAccountPanel,delete_rule,"Delete",,active
+official_account.settlement.no_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,no_rules,"No history rules yet",,active
+official_account.settlement.current_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,current_auto,"Automatic estimate · {{rate}} per 1M tokens",,active
+official_account.settlement.current_model,dashboard,DashboardPage,CodexOfficialAccountPanel,current_model,"{{model}} · cache {{cache}}% · output {{output}}% · {{rate}}/1M",,active
+official_account.settlement.unpriced,dashboard,DashboardPage,CodexOfficialAccountPanel,unpriced,"Some days have no trustworthy price ({{days}}); their amount is left unestimated.",,active
+official_account.settlement.ratios_note,dashboard,DashboardPage,CodexOfficialAccountPanel,ratios_note,"Ratios from local same-model samples when available",,active
 official_account.codex.official_raw,dashboard,DashboardPage,CodexOfficialAccountPanel,official_raw,Official ledger {{total}},,active
 official_account.codex.details_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,details_hint,"Expand for the raw official total, sources and coverage",,active
 official_account.codex.supplement_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_title,Official supplement,,active
