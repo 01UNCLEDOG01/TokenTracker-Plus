@@ -740,7 +740,7 @@ usage.overview.all_models,ui,DashboardPage,UsageOverview,all_models,All models,,
 usage.overview.all_models_note,ui,DashboardPage,UsageOverview,all_models_note,Models with the same name are combined across tools and ranked by total usage.,,active
 usage.overview.all_tools_card_aria,ui,DashboardPage,UsageOverview,all_tools_card_aria,"All tools: {{tokens}} tokens, {{cost}}, {{count}} models. Show combined model ranking",,active
 usage.overview.unknown_model_history,ui,DashboardPage,UsageOverview,unknown_model_history,Historical usage (model unconfirmed),,active
-usage.overview.official_supplement_model,dashboard,DashboardPage,UsageOverview,official_supplement_model,Official supplement (estimated),,active
+usage.overview.official_supplement_model,dashboard,DashboardPage,UsageOverview,official_supplement_model,OpenAI,,active
 usage.overview.undated_history,ui,DashboardPage,UsageOverview,undated_history,Historical usage (date unconfirmed),,active
 usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_history_note,Included only in the all-time total; excluded from day, week, month and custom ranges.,,active
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
@@ -1757,7 +1757,7 @@ heatmap.tooltip.level,ui,ActivityHeatmap,ActivityHeatmap,tooltip_level,Level {{l
 heatmap.tooltip.cost,ui,ActivityHeatmap,ActivityHeatmap,tooltip_cost,Day spend {{value}},,active
 heatmap.tooltip.tokens,ui,ActivityHeatmap3D,ActivityHeatmap3D,tooltip_tokens,{{day}}: {{value}} tokens,,active
 heatmap.tooltip.model_breakdown,ui,ActivityHeatmap,ActivityHeatmap,model_breakdown,Model Breakdown,,active
-heatmap.tooltip.official_supplement,ui,ActivityHeatmap,ActivityHeatmap,official_supplement,"Official supplement (estimated)",,active
+heatmap.tooltip.official_supplement,ui,ActivityHeatmap,ActivityHeatmap,official_supplement,OpenAI,,active
 heatmap.tooltip.token_breakdown,ui,TrendMonitor,TrendMonitor,token_breakdown,Token Breakdown,,active
 trend.monitor.empty,ui,DashboardPage,TrendMonitor,empty,No data yet,,active
 trend.monitor.unsynced,ui,DashboardPage,TrendMonitor,unsynced,Unsynced,,active
