@@ -40,13 +40,34 @@ zh / zh-TW 同步修正了原「融合」表述。
 
 ## 5. 数值不变证明
 
-Mac（2026-12-19，7799 实机）：
+提交 `b674f45a` 落地后，双端实机读数（`/functions/tokentracker-usage-summary`，`all_time=1`）：
 
-- 首页 `total_tokens = billable_total_tokens = 30,488,880,105`，展示 `30.6B`；`local_total_tokens = 18,614,305,133`；`official_supplement_tokens = 11,874,574,972`。
-- 精度端点 `measured_tokens = 18,614,305,133`（与 local 一致，未把补充量当实测）。
-- 合计恒等式：`18,614,305,133 + 11,874,574,972 = 30,488,880,105`。
+| 项 | Mac（7799） | Windows（7803） |
+| --- | --- | --- |
+| `total_tokens` = `billable_total_tokens` | 30,584,107,825（30.6B） | 134,098,636,295（134.1B） |
+| `local_total_tokens` | 18,709,532,853 | 121,787,486,570 |
+| `official_supplement_tokens` | 11,874,574,972 | 12,311,149,725 |
+| `total_cost_usd` | 1,732.744050 | 7,709.055273 |
+| 恒等式 | 18,709,532,853 + 11,874,574,972 = 30,584,107,825 ✅ | 121,787,486,570 + 12,311,149,725 = 134,098,636,295 ✅ |
+
+- 补充量与 W01–W04 结论完全一致（Mac 11,874,574,972 / Windows 12,311,149,725），说明本轮未触碰算法与去重。
+- `local_total_tokens` 较前次验收略有增长，属采集端持续入库的正常增量，与补充量无关。
+- 精度端点仍以 `local_total_tokens` 为实测口径，未把补充量计入实测。
 
 ## 6. 截图
 
-- `screenshots/W06-mac-hero-clean.png` — 首页（30.6B / $1,732.74 / 10月13—12月19），下方两处文案已消失。
+Mac：
+
+- `screenshots/W06-mac-hero-clean.png` — 首页（30.6B / $1,732.74 / 10月13—12月19），下方两处文案已消失，无占位。
 - `screenshots/W06-mac-codex-card.png` — CODEX 卡片：`OpenAI 官方用量补充` + `保守估算` + 15B / 3.2B / 11.9B。
+
+Windows（Playwright + 本机 Chromium 实拍）：
+
+- `screenshots/W06-win-hero-clean.png` — 首页（134.1B / $7,709.05 / 6月17—12月19），两处文案同样不存在（DOM 断言 `supplement:false, precision:false`）。
+- `screenshots/W06-win-codex-card.png` — CODEX 卡片：`OpenAI 官方用量补充` + `保守估算` + 36.2B / 23.9B / 12.3B。
+
+## 7. 双端验收
+
+- Mac：`vitest` 定向 61/61（面板 20 + 概览 41）；`validate:fast` 11/11；`validate:copy` 2642 entries / 2066 keys；`validate:locale` zh、zh-TW 100%；`vite build` 通过；7799 实机 DOM 断言两处文案消失。
+- Windows：同步至 `b674f45a` 后同样 61/61；`validate:fast` 11/11；copy 与 locale 一致；`vite build` 通过（1m 2s）。
+- 两端截图均由真实数据渲染，未使用 mock。
