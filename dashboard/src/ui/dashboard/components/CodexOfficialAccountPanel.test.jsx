@@ -685,6 +685,40 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
     expect(screen.getByText(/This range: 1 day\(s\), est\. \$2,144\.66/)).toBeTruthy();
   });
 
+  it("keeps the subtraction lifetime-scoped even when the page has a window", async () => {
+    // Regression (W13 final acceptance): the official total and the actual
+    // deduction are lifetime figures, so the equation has to close against the
+    // lifetime supplement. Printing the range-scoped supplement here produced
+    // "14,679,026,973 − 2,079,197,463 = 2,683,708,650", which is false.
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    await screen.findByTestId("codex-metric-supplement");
+    expandDetails();
+    const detail = screen.getByTestId("codex-supplement-detail");
+    expect(detail.textContent).toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "2,000,000,000",
+    }));
+    expect(detail.textContent).not.toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "1,343,552,537",
+    }));
+  });
+
   it("keeps the lifetime reconciliation intact when no window is given", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();

@@ -1089,7 +1089,12 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                     <div>{copy("official_account.codex.supplement_formula", {
                       official: fmt(supplement.official_total_tokens),
                       deducted: fmt(supplementDeducted),
-                      supplement: fmt(supplementTotal),
+                      /* Lifetime on purpose: official/deducted above are lifetime
+                         figures, so the equation must close against the lifetime
+                         supplement. The range-scoped number is rendered
+                         separately ("本区间 N 天") and must never be mixed into
+                         this line. */
+                      supplement: fmt(supplementLifetime),
                     })}</div>
                     {supplementCandidateOverlap != null ? (
                       <div data-testid="codex-supplement-candidate-overlap">
@@ -1411,3 +1416,4 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 }
 
 export default CodexOfficialAccountPanel;
+
