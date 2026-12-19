@@ -2606,7 +2606,8 @@ official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOffic
 official_account.codex.official_raw,dashboard,DashboardPage,CodexOfficialAccountPanel,official_raw,Official ledger {{total}},,active
 official_account.codex.details_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,details_hint,"Expand for the raw official total, sources and coverage",,active
 official_account.codex.supplement_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_title,Official supplement,,active
-official_account.codex.supplement_formula,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_formula,Official {{official}} - already counted locally {{overlap}} = supplement {{supplement}},,active
+official_account.codex.supplement_formula,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_formula,Official {{official}} - actual deduction {{deducted}} = supplement {{supplement}},,active
+official_account.codex.supplement_overlap_evidence,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_overlap_evidence,"Candidate overlap {{overlap}}: local usage on the days the official ledger also covers. Evidence only, not part of the subtraction above.",,active
 official_account.codex.supplement_rule,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_rule,"Per-day floor: max(0, official day - local Codex day). The official difference is never assumed to be Dot.",,active
 official_account.codex.supplement_window,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_window,Supplement window {{start}} - {{end}},,active
 official_account.codex.supplement_precision_value,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_precision_value,Precision: {{level}} ({{count}} caveats),,active

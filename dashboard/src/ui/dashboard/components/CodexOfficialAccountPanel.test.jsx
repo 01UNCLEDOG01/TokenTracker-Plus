@@ -233,7 +233,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(screen.queryByTestId("codex-quality")).toBeNull();
     expect(screen.queryByText(copy("official_account.codex.supplement_formula", {
       official: "4,751,845,315",
-      overlap: "1,000,000",
+      deducted: "2,751,845,315",
       supplement: "2,000,000,000",
     }))).toBeNull();
 
@@ -259,9 +259,12 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 
     const detail = screen.getByTestId("codex-supplement-detail");
     expect(within(detail).getByText(copy("official_account.codex.supplement_title"))).toBeTruthy();
+    // The subtraction uses the amount actually deducted (official − supplement),
+    // never the candidate overlap. Using `local_overlap_tokens` here would print
+    // "4,751,845,315 − 1,000,000 = 2,000,000,000", which is arithmetically false.
     expect(detail.textContent).toContain(copy("official_account.codex.supplement_formula", {
       official: "4,751,845,315",
-      overlap: "1,000,000",
+      deducted: "2,751,845,315",
       supplement: "2,000,000,000",
     }));
     // The per-day floor rule and its precision are stated, not implied.
@@ -271,6 +274,16 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(detail.textContent).toContain(copy("official_account.codex.caveat.official_merge_blocked", {
       reason: "workspace_or_member_identity_not_proven",
     }));
+
+    // Candidate overlap is evidence only: it is rendered separately and must not
+    // leak back into the subtraction (regression for the v1.63.0 fix).
+    expect(detail.textContent).not.toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "1,000,000",
+      supplement: "2,000,000,000",
+    }));
+    expect(within(detail).getByTestId("codex-supplement-candidate-overlap").textContent)
+      .toBe(copy("official_account.codex.supplement_overlap_evidence", { overlap: "1,000,000" }));
 
     // The second official workspace is listed but explicitly not counted: a
     // Team ledger sitting on a personal Plus account must never be summed.

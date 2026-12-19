@@ -400,9 +400,28 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const supplementCaveats = supplementComputed && Array.isArray(supplement?.precision?.caveats)
     ? supplement.precision.caveats
     : [];
-  const supplementOverlap = supplementComputed && supplement?.local_overlap_tokens != null
+  // `local_overlap_tokens` is the *candidate* overlap: the local Codex usage
+  // that falls on days the official ledger also covers. It is an upper bound
+  // for deduplication, not the amount actually subtracted — days where the
+  // local ledger exceeds the official bucket keep their local usage and take a
+  // zero supplement, so the real deduction is the per-day floor sum. The
+  // formula therefore uses `official − supplement` and the candidate overlap is
+  // shown only as separate evidence.
+  const supplementCandidateOverlap = supplementComputed && supplement?.local_overlap_tokens != null
     ? String(supplement.local_overlap_tokens)
     : null;
+  const supplementDeducted = useMemo(() => {
+    if (!supplementComputed) return null;
+    const official = supplement?.official_total_tokens;
+    const supplementTokens = supplement?.supplement_tokens;
+    if (official == null || supplementTokens == null) return null;
+    try {
+      const deducted = BigInt(official) - BigInt(supplementTokens);
+      return deducted >= 0n ? deducted.toString() : null;
+    } catch {
+      return null;
+    }
+  }, [supplementComputed, supplement?.official_total_tokens, supplement?.supplement_tokens]);
   const supplementWindow = supplement?.official_window || {};
   const supplementWorkspaces = Array.isArray(supplement?.other_workspaces) ? supplement.other_workspaces : [];
   // Cumulative total = everything the local ledger measured + the official
@@ -994,9 +1013,16 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                   <div className="space-y-0.5 tabular-nums">
                     <div>{copy("official_account.codex.supplement_formula", {
                       official: fmt(supplement.official_total_tokens),
-                      overlap: fmt(supplementOverlap),
+                      deducted: fmt(supplementDeducted),
                       supplement: fmt(supplementTotal),
                     })}</div>
+                    {supplementCandidateOverlap != null ? (
+                      <div data-testid="codex-supplement-candidate-overlap">
+                        {copy("official_account.codex.supplement_overlap_evidence", {
+                          overlap: fmt(supplementCandidateOverlap),
+                        })}
+                      </div>
+                    ) : null}
                     <div>{copy("official_account.codex.supplement_rule")}</div>
                     {supplementWindow.from || supplementWindow.to ? (
                       <div>{copy("official_account.codex.supplement_window", {
