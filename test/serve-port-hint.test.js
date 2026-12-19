@@ -278,6 +278,44 @@ test("serve-command parsing survives ps output quirks", () => {
   assert.equal(parseServeScriptPath(""), null);
 });
 
+test("serve-command parsing supports spaced node executables and rejects wrappers", () => {
+  // POSIX argv[0] under a directory containing spaces.
+  assert.equal(
+    parseServeScriptPath("/opt/My Node Runtime/bin/node /opt/my app/bin/tracker.js serve"),
+    "/opt/my app/bin/tracker.js",
+  );
+  // A `node` directory component inside the runtime path must not leak into
+  // the script path: the executable prefix ends at the final `/node`.
+  assert.equal(
+    parseServeScriptPath("/opt/node runtime/bin/node /opt/app/bin/tracker.js serve"),
+    "/opt/app/bin/tracker.js",
+  );
+  // Spaces in both argv[0] and an install path containing `serve`.
+  assert.equal(
+    parseServeScriptPath("/opt/My Node Runtime/bin/node /opt/my serve dir/bin/tracker.js serve"),
+    "/opt/my serve dir/bin/tracker.js",
+  );
+
+  // Windows argv[0] under `Program Files`, both separator styles.
+  assert.equal(
+    parseServeScriptPath("C:\\Program Files\\nodejs\\node.exe C:\\Users\\Test User\\Token Tracker\\bin\\tracker.js serve --no-open"),
+    "C:\\Users\\Test User\\Token Tracker\\bin\\tracker.js",
+  );
+  assert.equal(
+    parseServeScriptPath("C:/Program Files/nodejs/node.exe C:/Users/Test User/Token Tracker/bin/tracker.js serve"),
+    "C:/Users/Test User/Token Tracker/bin/tracker.js",
+  );
+
+  // Argument lists that merely contain a node executable or tracker path must
+  // not turn a non-node process into a TokenTracker server.
+  assert.equal(parseServeScriptPath("python3 /usr/bin/node /opt/tt/bin/tracker.js serve"), null);
+  assert.equal(parseServeScriptPath("/usr/bin/env node /opt/tt/bin/tracker.js serve"), null);
+  assert.equal(
+    parseServeScriptPath("C:\\Windows\\System32\\cmd.exe /c C:\\Program Files\\nodejs\\node.exe C:\\Users\\u\\Token Tracker\\bin\\tracker.js serve"),
+    null,
+  );
+});
+
 test("port cleanup only targets a real TokenTracker package", (t) => {
   // Path shape alone is not identifying: unrelated projects ship a
   // `bin/tracker.js` too, so the entry must resolve into a genuine
@@ -295,6 +333,10 @@ test("port cleanup only targets a real TokenTracker package", (t) => {
 
   const ours = install("ours", NPM_PACKAGE_NAME);
   assert.equal(isTokenTrackerServeCommand(`node ${ours} serve --port 7680`), true);
+  // The same real package must still be identified when argv[0] contains
+  // spaces (POSIX sandbox runtime dirs and Windows Program Files).
+  assert.equal(isTokenTrackerServeCommand(`/opt/My Node Runtime/bin/node ${ours} serve --port 7680`), true);
+  assert.equal(isTokenTrackerServeCommand(`C:\\Program Files\\nodejs\\node.exe ${ours} serve --port 7680`), true);
 
   // Same layout, different package: someone else's tracker.
   const theirs = install("theirs", "some-other-tracker");

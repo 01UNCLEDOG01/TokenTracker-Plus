@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
 const {
   LOCAL_COMPONENTS,
   FUSION_STATUS,
@@ -19,6 +20,7 @@ function makeOfficial(overrides = {}) {
   return {
     workspace_scope_key: 'scope_synthetic_v2',
     account_alias: 'aaaaaaaaaaaa',
+    captured_at: '2026-12-10T12:00:00.000Z',
     identity_stability: 'verified',
     merge_blocked_reason: null,
     trust_state: 'verified_official',
@@ -36,22 +38,43 @@ function makeOfficial(overrides = {}) {
   };
 }
 
-test('exact fusion replaces covered first-party rows and keeps outside/non-official usage', () => {
+test('exact fusion replaces covered first-party rows and requires proof for every non-official component', () => {
   const official = makeOfficial();
+  const thirdPartyProof = makeResolvedProof({
+    official,
+    proof_type: 'independent_third_party_billing',
+    provider_alias: 'proxy-host-alias'
+  });
   const rows = [
     { date: '2026-12-10', component: LOCAL_COMPONENTS.FIRST_PARTY_BOUND, tokens: 30 },
-    { date: '2026-12-10', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: 10 },
+    { date: '2026-12-10', component: LOCAL_COMPONENTS.THIRD_PARTY, tokens: 10, non_overlap_proof: thirdPartyProof },
     { date: '2026-12-09', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 5 }
   ];
-  const result = computeFusion({ official, localRows: rows });
-  assert.equal(result.status, FUSION_STATUS.EXACT);
-  assert.equal(result.official_included, true);
-  assert.equal(result.exact_total_tokens, '115');
-  assert.equal(result.lower_bound_tokens, '115');
-  assert.equal(result.upper_bound_tokens, '115');
-  assert.equal(result.breakdown.official_account_openai, '100');
-  assert.equal(result.breakdown.local_first_party_bound_dropped_as_covered, '30');
-  assert.equal(result.breakdown.local_counted_in_lower_bound, '15');
+  // W08: unproven OTHER_TOOLS stays in the risk band.
+  const bounded = computeFusion({ official, localRows: rows });
+  assert.equal(bounded.status, FUSION_STATUS.BOUNDED);
+  assert.equal(bounded.exact_total_tokens, null);
+  assert.equal(bounded.lower_bound_tokens, '110');
+  assert.equal(bounded.upper_bound_tokens, '115');
+  assert.equal(bounded.breakdown.official_account_openai, '100');
+  assert.equal(bounded.breakdown.local_first_party_bound_dropped_as_covered, '30');
+  assert.equal(bounded.breakdown.local_proven_non_official_counted, '10');
+  assert.equal(bounded.breakdown.local_unproven_non_official_at_risk, '5');
+
+  const otherToolsProof = makeResolvedProof({
+    official,
+    proof_type: 'independent_other_tool_billing',
+    provider_alias: 'claude'
+  });
+  const exact = computeFusion({
+    official,
+    localRows: rows.map((r, i) => (i === 2 ? { ...r, source: 'claude', non_overlap_proof: otherToolsProof } : r))
+  });
+  assert.equal(exact.status, FUSION_STATUS.EXACT);
+  assert.equal(exact.exact_total_tokens, '115');
+  assert.equal(exact.lower_bound_tokens, '115');
+  assert.equal(exact.upper_bound_tokens, '115');
+  assert.equal(exact.breakdown.local_counted_in_lower_bound, '15');
 });
 
 test('unverified overlap yields an explicit range instead of a fake exact total', () => {
@@ -65,9 +88,11 @@ test('unverified overlap yields an explicit range instead of a fake exact total'
   const result = computeFusion({ official, localRows: rows });
   assert.equal(result.status, FUSION_STATUS.BOUNDED);
   assert.equal(result.exact_total_tokens, null);
-  assert.equal(result.lower_bound_tokens, '115');
+  // W08: unproven third-party (10), unknown (7) and unproven other tools (5)
+  // all stay in the risk band.
+  assert.equal(result.lower_bound_tokens, '100');
   assert.equal(result.upper_bound_tokens, '122');
-  assert.equal(result.unreconciled_tokens, '7');
+  assert.equal(result.unreconciled_tokens, '22');
   assert.ok(result.reasons.includes('local_rows_with_unverified_overlap_reported_as_range'));
 });
 
@@ -204,9 +229,12 @@ test('multi-workspace results are never summed and unpartitioned local rows are 
       ['scope_b', [{ date: '2026-12-10', component: LOCAL_COMPONENTS.UNKNOWN, tokens: 7 }]]
     ])
   });
-  assert.equal(partitioned.per_workspace[0].result.status, FUSION_STATUS.EXACT);
+  // W07: third-party row without independent billing proof stays at risk.
+  assert.equal(partitioned.per_workspace[0].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(partitioned.per_workspace[0].result.local_total_tokens, '5');
-  assert.equal(partitioned.per_workspace[0].result.exact_total_tokens, '105');
+  assert.equal(partitioned.per_workspace[0].result.exact_total_tokens, null);
+  assert.equal(partitioned.per_workspace[0].result.lower_bound_tokens, '100');
+  assert.equal(partitioned.per_workspace[0].result.upper_bound_tokens, '105');
   assert.equal(partitioned.per_workspace[1].result.status, FUSION_STATUS.BOUNDED);
   assert.equal(partitioned.per_workspace[1].result.local_total_tokens, '7');
   assert.equal(partitioned.per_workspace[1].result.lower_bound_tokens, '20');

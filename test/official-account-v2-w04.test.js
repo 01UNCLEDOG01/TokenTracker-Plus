@@ -208,14 +208,16 @@ test('W04 service payload: fusion preview is read-only, reported separately, and
     assert.ok(payload.fusion);
     assert.equal(payload.fusion.mode, 'preview_read_only');
     assert.equal(payload.fusion.local_source, 'local_queue');
-    // Synthetic snapshot identity_stability is unverified: fail-closed means
-    // the official ledger stays independent and no bounds are combined.
-    assert.equal(payload.fusion.official_included, false);
-    assert.equal(payload.fusion.status, 'independent_only');
+    // Synthetic snapshot identity_stability is unverified: V3 soft-block keeps
+    // the official ledger in a conservative range (official enters the lower
+    // bound, unverified local codex stays in the at-risk band) and never exact.
+    assert.equal(payload.fusion.official_included, true);
+    assert.equal(payload.fusion.status, 'bounded');
     assert.equal(payload.fusion.exact_total_tokens, null);
     assert.equal(payload.fusion.official_total_tokens, '3500');
-    assert.equal(payload.fusion.lower_bound_tokens, '1000500');
-    assert.equal(payload.fusion.upper_bound_tokens, '1000500');
+    // W08: cursor (other tools) has no trusted proof and stays in the risk band.
+    assert.equal(payload.fusion.lower_bound_tokens, '3500');
+    assert.equal(payload.fusion.upper_bound_tokens, '1004000');
     assert.equal(payload.fusion.local_total_tokens, '1000500');
     assert.ok(payload.fusion.reasons.includes('official_identity_stability_not_verified'));
     assert.ok(payload.fusion.reasons.includes('official_identity_merge_blocked'));

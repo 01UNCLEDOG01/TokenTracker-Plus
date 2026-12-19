@@ -8,6 +8,7 @@ const {
   BILLING_ENTITIES,
   componentForProvenanceClass,
 } = require('./provenance');
+const { COMPONENT_PROOF_TYPE } = require('./non-overlap-proof');
 const {
   appendJsonlLines,
   canonicalJson,
@@ -316,13 +317,19 @@ function effectiveProvenanceForRecord(record, officialAccountAlias) {
  * Attribution is derived only from the persisted provenance record, never from
  * queue rows or from fields carried on a usage event itself.
  */
-function aggregateTrustedProvenanceUsage({ provenanceStore, usageStore, officialAccountAlias } = {}) {
+function aggregateTrustedProvenanceUsage({
+  provenanceStore,
+  usageStore,
+  officialAccountAlias,
+  proofsByProvenanceId = null,
+} = {}) {
   const usageEvents = usageStore && typeof usageStore.readAll === 'function' ? usageStore.readAll() : [];
   const provenanceMap = provenanceStore && typeof provenanceStore.readAll === 'function' ? provenanceStore.readAll() : new Map();
   const byDateComponent = new Map();
   let joinedEvents = 0;
   let missingProvenance = 0;
   let invalidTokens = 0;
+  let provenEvents = 0;
   for (const event of usageEvents) {
     const record = provenanceMap.get(event.provenance_id) || null;
     if (!record) {
@@ -338,15 +345,28 @@ function aggregateTrustedProvenanceUsage({ provenanceStore, usageStore, official
     try { tokens = BigInt(event.total_tokens); } catch (_) { invalidTokens += 1; continue; }
     if (tokens < 0n) { invalidTokens += 1; continue; }
     joinedEvents += 1;
-    const key = `${event.date_utc}|${effective.component}`;
-    byDateComponent.set(key, (byDateComponent.get(key) || 0n) + tokens);
+    // W08: a resolved proof only attaches when its proof type matches the
+    // effective component derived from the immutable provenance record.
+    let proof = proofsByProvenanceId && typeof proofsByProvenanceId.get === 'function'
+      ? proofsByProvenanceId.get(event.provenance_id) || null
+      : null;
+    if (proof && COMPONENT_PROOF_TYPE[effective.component] !== proof.proof_type) proof = null;
+    if (proof) provenEvents += 1;
+    const proofKey = proof ? proof.proof_id : '';
+    const key = `${event.date_utc}|${effective.component}|${proofKey}`;
+    if (!byDateComponent.has(key)) byDateComponent.set(key, { tokens: 0n, proof });
+    byDateComponent.get(key).tokens += tokens;
   }
   const rows = [...byDateComponent.entries()]
-    .map(([key, tokens]) => {
+    .map(([key, entry]) => {
       const [date, component] = key.split('|');
-      return { date, component, tokens: tokens.toString() };
+      const row = { date, component, tokens: entry.tokens.toString() };
+      if (entry.proof) row.non_overlap_proof = entry.proof;
+      return row;
     })
-    .sort((a, b) => a.date.localeCompare(b.date) || a.component.localeCompare(b.component));
+    .sort((a, b) => a.date.localeCompare(b.date)
+      || a.component.localeCompare(b.component)
+      || String(a.non_overlap_proof && a.non_overlap_proof.proof_id || '').localeCompare(String(b.non_overlap_proof && b.non_overlap_proof.proof_id || '')));
   return {
     rows,
     stats: {
@@ -354,6 +374,7 @@ function aggregateTrustedProvenanceUsage({ provenanceStore, usageStore, official
       joined_events: joinedEvents,
       missing_provenance: missingProvenance,
       invalid_tokens: invalidTokens,
+      proven_events: provenEvents,
     },
   };
 }

@@ -743,6 +743,35 @@ usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_histo
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
 usage.overview.cache_hit_rate_detail,ui,DashboardPage,UsageOverview,cache_hit_rate_detail,{{reused}} reused / {{input}} input,,active
 usage.overview.antigravity_notice_title,ui,DashboardPage,UsageOverview,antigravity_notice_title,Token details,,active
+usage.precision.notice.estimated,ui,DashboardPage,UsageOverview,precision_notice,"Total includes estimated usage",Shown under the hero token total when estimated_tokens > 0,active
+usage.precision.notice.mixed,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured and estimated usage",Hero total mixes exact/reported rows with estimated rows,active
+usage.precision.notice.partial_data,ui,DashboardPage,UsageOverview,precision_notice,"Part of this total has unknown precision",Some rows carry no precision information (legacy untagged),active
+usage.precision.notice.mixed_partial,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured, estimated and unknown data",Three-way coverage gap,active
+usage.precision.notice.reported,ui,DashboardPage,UsageOverview,precision_notice,"Usage reported by the client",Provider-reported counters,active
+usage.precision.notice.cloud,ui,DashboardPage,UsageOverview,precision_notice,"Cloud aggregate — precision not verified",Account view payloads carry no precision metadata,active
+usage.precision.breakdown,ui,DashboardPage,UsageOverview,precision_breakdown,"exact {{exact}} · reported {{reported}} · estimated {{estimated}} · unknown {{unknown}}",Expandable breakdown under the hero total,active
+usage.precision.notice.unverified,ui,DashboardPage,UsageOverview,precision_notice,"Precision not verified for this total",Shown when the precision split is unavailable (older server, 5xx, timeout) or does not match the total on screen,active
+usage.precision.component,ui,DashboardPage,UsageOverview,precision_component,"{{component}} · {{precision}} · {{tokens}}",One line per component whose provenance differs from the row-level label,active
+usage.precision.component.input,ui,DashboardPage,UsageOverview,precision_component_input,"input",Component label: input tokens,active
+usage.precision.component.output,ui,DashboardPage,UsageOverview,precision_component_output,"output",Component label: output tokens,active
+usage.precision.component.cache_read,ui,DashboardPage,UsageOverview,precision_component_cache_read,"cache read",Component label: cached input tokens,active
+usage.precision.component.cache_write,ui,DashboardPage,UsageOverview,precision_component_cache_write,"cache write",Component label: cache creation tokens,active
+usage.precision.component.reasoning,ui,DashboardPage,UsageOverview,precision_component_reasoning,"reasoning",Component label: reasoning output tokens,active
+usage.precision.level.exact,ui,DashboardPage,UsageOverview,precision_level_exact,"exact",Precision level word: measured exactly,active
+usage.precision.level.reported,ui,DashboardPage,UsageOverview,precision_level_reported,"reported",Precision level word: reported by the client,active
+usage.precision.level.estimated,ui,DashboardPage,UsageOverview,precision_level_estimated,"estimated",Precision level word: estimated,active
+usage.precision.level.mixed,ui,DashboardPage,UsageOverview,precision_level_mixed,"mixed",Precision level word: mixes measured and estimated,active
+usage.precision.level.unknown,ui,DashboardPage,UsageOverview,precision_level_unknown,"unknown",Precision level word: provenance unknown,active
+usage.precision.level.unavailable,ui,DashboardPage,UsageOverview,precision_level_unavailable,"unavailable",Precision level word: no usable measurement,active
+usage.precision.level.reported_incomplete,ui,DashboardPage,UsageOverview,precision_level_reported_incomplete,"reported, incomplete",Precision level word: client-reported with a known gap,active
+usage.precision.axis.precision_partial,ui,DashboardPage,UsageOverview,precision_axis_precision_partial,"Precision: partly unverified",Coverage axis line: some counted tokens lack provenance,active
+usage.precision.axis.precision_unavailable,ui,DashboardPage,UsageOverview,precision_axis_precision_unavailable,"Precision: not verified",Coverage axis line: no verified tokens were counted,active
+usage.precision.axis.collection_unverified,ui,DashboardPage,UsageOverview,precision_axis_collection_unverified,"Collection coverage: not verified",Coverage axis line: the window's gaps cannot be verified from ledger presence,active
+usage.precision.axis.collection_partial,ui,DashboardPage,UsageOverview,precision_axis_collection_partial,"Collection coverage: incomplete",Coverage axis line: the window starts before anything was ever observed,active
+usage.precision.axis.collection_complete,ui,DashboardPage,UsageOverview,precision_axis_collection_complete,"Collection coverage: verified",Coverage axis line: a collector attested a gap-free window,active
+usage.precision.axis.dimensions_unverified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_unverified,"Input/output dimensions: not verified",Coverage axis line: per-dimension presence was not verified (queue rows zero-fill),active
+usage.precision.axis.dimensions_verified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_verified,"Input/output dimensions: verified",Coverage axis line: every token dimension was verified present,active
+sessions.badge.estimated_partial,ui,SessionsPage,SessionsPage,badge_estimated_partial,"Mixed precision tokens",Session row mixes estimated and measured turns,active
 usage.overview.antigravity_notice_body,ui,DashboardPage,UsageOverview,antigravity_notice_body,Exact token usage and prompt-cache hits are parsed from Antigravity session metadata when available. Fallback transcripts without metadata are estimated from text length (~4 chars/token).,,active
 usage.overview.devin_notice_title,ui,DashboardPage,UsageOverview,devin_notice_title,Cost not estimated,,active
 usage.overview.devin_notice_body,ui,DashboardPage,UsageOverview,devin_notice_body,"Devin reports real local token counts, but swe-2, swe-2-high and compactor have no pricing data in this build, so they are excluded from dollar estimates. A $0 figure does not mean the usage was free.",,active
@@ -2503,3 +2532,67 @@ official_account.fusion.reason.identity_unverified,dashboard,DashboardPage,Offic
 official_account.fusion.reason.local_ledger_unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_local_ledger_unavailable,"The local ledger is unavailable, so overlap with the official ledger cannot be checked and no fused total is reported.",,active
 official_account.fusion.reason.outside_official_window,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_outside_official_window,"The selected period lies outside the official ledger window, so official data does not apply and only the independent ledgers are shown.",,active
 official_account.fusion.reason.invalid_period,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_invalid_period,"The selected statistics period is invalid, so fusion cannot be computed.",,active
+official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official account × local Codex,,active
+official_account.codex.status.disabled,dashboard,DashboardPage,CodexOfficialAccountPanel,disabled,Official ledger not enabled,,active
+official_account.codex.status.no_data,dashboard,DashboardPage,CodexOfficialAccountPanel,no_data,No official snapshot yet,,active
+official_account.codex.status.independent,dashboard,DashboardPage,CodexOfficialAccountPanel,independent,Independent ledgers,,active
+official_account.codex.expand,dashboard,DashboardPage,CodexOfficialAccountPanel,expand,Show details,,active
+official_account.codex.collapse,dashboard,DashboardPage,CodexOfficialAccountPanel,collapse,Hide details,,active
+official_account.codex.unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,unavailable,Official account activity is unavailable on this host.,,active
+official_account.codex.not_enabled_body,dashboard,DashboardPage,CodexOfficialAccountPanel,not_enabled_body,Enable it to read the OpenAI official account's read-only usage ledger and show it next to local Codex usage.,,active
+official_account.codex.enable,dashboard,DashboardPage,CodexOfficialAccountPanel,enable,Enable official account activity,,active
+official_account.codex.official_total,dashboard,DashboardPage,CodexOfficialAccountPanel,official_total,Official total,,active
+official_account.codex.local_total,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total,Local Codex ledger,,active
+official_account.codex.local_total_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total_unknown,UNKNOWN (breakdown unavailable),,active
+official_account.codex.fusion_result,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_result,Fusion result,,active
+official_account.codex.fusion_basis,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_basis,Fusion rationale,,active
+official_account.codex.range_compact,dashboard,DashboardPage,CodexOfficialAccountPanel,range_compact,trusted range {{lower}} – {{upper}},,active
+official_account.codex.third_party,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party,Third-party endpoints & proxy,,active
+official_account.codex.official_ledger,dashboard,DashboardPage,CodexOfficialAccountPanel,official_ledger,Official account ledger,,active
+official_account.codex.official_summary,dashboard,DashboardPage,CodexOfficialAccountPanel,official_summary,Lifetime {{total}} · window {{start}} – {{end}} · {{active}} active days · {{missing}} missing days,,active
+official_account.codex.official_meta,dashboard,DashboardPage,CodexOfficialAccountPanel,official_meta,Plan: {{plan}} · client: {{client}},,active
+official_account.codex.local_ledger,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger,Local Codex ledger,,active
+official_account.codex.breakdown.bound,dashboard,DashboardPage,CodexOfficialAccountPanel,bound,First-party bound,,active
+official_account.codex.breakdown.other_account,dashboard,DashboardPage,CodexOfficialAccountPanel,other_account,Other account,,active
+official_account.codex.breakdown.third_party,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party,Third-party endpoint,,active
+official_account.codex.breakdown.proxy,dashboard,DashboardPage,CodexOfficialAccountPanel,proxy,Unverified proxy,,active
+official_account.codex.breakdown.other_tools,dashboard,DashboardPage,CodexOfficialAccountPanel,other_tools,Other tools,,active
+official_account.codex.breakdown.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,Unknown ownership,,active
+official_account.codex.breakdown.unbound,dashboard,DashboardPage,CodexOfficialAccountPanel,unbound,First-party unbound,,active
+official_account.codex.local_total_value,dashboard,DashboardPage,CodexOfficialAccountPanel,local_total_value,Local total: {{total}},,active
+official_account.codex.no_provenance,dashboard,DashboardPage,CodexOfficialAccountPanel,no_provenance,Local provenance records are missing; local Codex usage is kept in the upper bound as unknown ownership.,,active
+official_account.codex.third_party_subtotal,dashboard,DashboardPage,CodexOfficialAccountPanel,third_party_subtotal,Third-party endpoints and proxy subtotal: {{total}},,active
+official_account.codex.unreconciled_value,dashboard,DashboardPage,CodexOfficialAccountPanel,unreconciled_value,Unconfirmed overlap: {{tokens}},,active
+official_account.codex.data_quality,dashboard,DashboardPage,CodexOfficialAccountPanel,data_quality,Data quality notes,,active
+official_account.codex.last_sync,dashboard,DashboardPage,CodexOfficialAccountPanel,last_sync,Official last sync: {{time}},,active
+official_account.codex.local_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,local_hint,Local Codex only; other tools excluded,,active
+official_account.codex.official_window,dashboard,DashboardPage,CodexOfficialAccountPanel,official_window,Window {{start}} – {{end}},,active
+official_account.codex.fusion_exact_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_exact_label,Fusion result · exact,,active
+official_account.codex.fusion_bounded_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_bounded_label,Fusion result · trusted range,,active
+official_account.codex.range_axis,dashboard,DashboardPage,CodexOfficialAccountPanel,range_axis,trusted lower bound → possible upper bound,,active
+official_account.codex.independent_title,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_title,"Separate ledgers; fusion conditions not met yet",,active
+official_account.codex.independent_body,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_body,Official usage is not counted into the local total.,,active
+official_account.codex.exact_note,dashboard,DashboardPage,CodexOfficialAccountPanel,exact_note,Fusion criteria met; the exact total is shown.,,active
+official_account.codex.interval_confirmed,dashboard,DashboardPage,CodexOfficialAccountPanel,interval_confirmed,Confirmed,,active
+official_account.codex.interval_unconfirmed,dashboard,DashboardPage,CodexOfficialAccountPanel,interval_unconfirmed,Unconfirmed overlap,,active
+official_account.codex.composition_title,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_title,Local Codex source mix,,active
+official_account.codex.composition_total,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_total,Total {{total}},,active
+official_account.codex.composition_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_missing,Source breakdown unavailable; no share chart is drawn.,,active
+official_account.codex.composition_other_tools,dashboard,DashboardPage,CodexOfficialAccountPanel,composition_other_tools,Other tools (not Codex),,active
+official_account.codex.coverage_title,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_title,Official daily bucket coverage,,active
+official_account.codex.coverage_summary,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_summary,Window {{start}} – {{end}} · {{active}} active days · {{missing}} missing,,active
+official_account.codex.coverage_active,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_active,Observed,,active
+official_account.codex.coverage_zero,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_zero,Reported zero,,active
+official_account.codex.coverage_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_missing,Missing,,active
+official_account.codex.coverage_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,coverage_unavailable,Coverage window or daily buckets unavailable; no day grid is drawn.,,active
+official_account.codex.quality_summary_title,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_summary_title,Data quality at a glance,,active
+official_account.codex.quality.identity,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_identity,Account,,active
+official_account.codex.quality.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_workspace,Workspace,,active
+official_account.codex.quality.timezone,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_timezone,Timezone,,active
+official_account.codex.quality.coverage,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage,History coverage,,active
+official_account.codex.quality.last_sync,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_last_sync,Last sync,,active
+official_account.codex.quality.state_verified,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_verified,Verified,,active
+official_account.codex.quality.state_unverified,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unverified,Unverified,,active
+official_account.codex.quality.state_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unknown,Unclear,,active
+official_account.codex.quality.coverage_value,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage_value,{{active}} of {{total}} days,,active
+official_account.codex.hold_title,dashboard,DashboardPage,CodexOfficialAccountPanel,hold_title,Kept separate for now,,active

@@ -4,6 +4,7 @@ import { copy } from "../../../lib/copy";
 import { formatCompactNumber, formatUsdCurrency } from "../../../lib/format";
 import { sessionModels, sessionOwnCost, sessionOwnTokens, summarizeSessions } from "../../../lib/sessions-insights";
 import { formatDuration, formatWhen } from "../../../lib/session-format";
+import { sessionPrecisionBadgeKey } from "../../../lib/precision-display";
 import { useCurrency } from "../../../hooks/useCurrency";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { useLocale } from "../../../hooks/useLocale";
@@ -134,8 +135,10 @@ export function SessionDetailModal({ session, subagents = [], onClose }) {
   const hasSubagents = subagentTokens > 0 || subagentCost > 0;
   const isCreditEstimate = session.usage_source === "qoder-credit-estimate";
   const estimatePrefix = copy("sessions.estimate.prefix");
-  const usageBadge = isCreditEstimate
-    ? copy("sessions.badge.estimated")
+  // TT-PRECISION-V1 P03: precision enum drives the badge; `unknown` stays quiet.
+  const precisionBadgeKey = sessionPrecisionBadgeKey(session, { creditEstimate: isCreditEstimate });
+  const usageBadge = precisionBadgeKey
+    ? copy(precisionBadgeKey)
     : session.usage_is_incomplete ? copy("sessions.badge.partial_usage") : null;
   const combinedPartial = session.cost_is_partial || (hasSubagents && descendants.costIsPartial);
   // The headline numbers cover the whole thread; the breakdown below them only

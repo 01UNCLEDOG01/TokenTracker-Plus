@@ -25,11 +25,12 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const Module = require("node:module");
-const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const test = require("node:test");
 const zlib = require("node:zlib");
+
+const { makeTempDir, canonicalPath } = require("./helpers/temp-dir");
 
 const refactoredRollout = require("../src/lib/rollout");
 
@@ -66,7 +67,7 @@ function loadIsolatedBaseline({ sha = PRE_E3_MAIN_SHA, requireBaseline = REQUIRE
   }
 
   if (baselineAvailable) {
-    const snapDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3a-snap-"));
+    const snapDir = makeTempDir("tt-e3a-snap-");
     process.once("exit", () => {
       try { fs.rmSync(snapDir, { recursive: true, force: true }); } catch {}
     });
@@ -91,15 +92,18 @@ function loadIsolatedBaseline({ sha = PRE_E3_MAIN_SHA, requireBaseline = REQUIRE
     const baselineMod = require(snapRolloutPath);
 
     // Guarantee zero accidental fallback to live workspace src/ files.
-    const liveSrcPrefix = path.join(REPO_ROOT, "src") + path.sep;
-    const snapSrcPrefix = path.join(snapDir, "src") + path.sep;
-    const snapCacheEntries = Object.keys(require.cache).filter((k) => k.startsWith(snapSrcPrefix));
+    // Compare through canonicalPath so the macOS `/var` vs `/private/var`
+    // realpath split and Windows case/separator differences do not mislead
+    // the prefix match.
+    const liveSrcPrefix = canonicalPath(path.join(REPO_ROOT, "src"));
+    const snapSrcPrefix = canonicalPath(path.join(snapDir, "src"));
+    const snapCacheEntries = Object.keys(require.cache).filter((k) => canonicalPath(k).startsWith(snapSrcPrefix));
     assert.ok(snapCacheEntries.length >= 1, "expected isolated snapshot modules in require.cache");
     for (const snapKey of snapCacheEntries) {
       const m = require.cache[snapKey];
       for (const child of m?.children || []) {
         assert.equal(
-          child.filename.startsWith(liveSrcPrefix),
+          canonicalPath(child.filename).startsWith(liveSrcPrefix),
           false,
           `isolated baseline ${snapKey} polluted by live workspace dependency ${child.filename}`,
         );
@@ -238,13 +242,13 @@ function createGitRepo(dir, repoSlug) {
 }
 
 async function runBeforeAfter(t, scenarioFn) {
-  const refDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3a-r-"));
+  const refDir = makeTempDir("tt-e3a-r-");
   t.after(() => fs.rmSync(refDir, { recursive: true, force: true }));
   const refOut = await scenarioFn(refactoredRollout, refDir);
 
   const baselineState = getIsolatedPreE3Baseline();
   if (baselineState.module) {
-    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-e3a-b-"));
+    const baseDir = makeTempDir("tt-e3a-b-");
     t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
     const baseOut = await scenarioFn(baselineState.module, baseDir);
     assert.deepStrictEqual(

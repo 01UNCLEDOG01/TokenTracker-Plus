@@ -34,6 +34,7 @@ import { startLocalUsageAutoRefresh } from "../lib/local-usage-auto-refresh";
 import { startLocalQueueRevisionWatch } from "../lib/local-queue-revision";
 import { buildDailyBreakdownRange, selectDailyBreakdownRows } from "../lib/daily-breakdown";
 import { formatSummaryCost } from "../lib/summary-cost";
+import { getUsagePrecision } from "../lib/precision-api";
 import { applyTraeEstimatedCosts, buildFleetData, buildTopModels, resolveDisplayTokens } from "../lib/model-breakdown";
 import { safeWriteClipboard } from "../lib/safe-browser";
 import { isScreenshotModeEnabled } from "../lib/screenshot-mode";
@@ -94,7 +95,7 @@ const LEFT_CARD_ORDER_DEFAULTS = [
   "qualityPerDollar",
   "sessionInsights",
 ];
-const RIGHT_CARD_ORDER_DEFAULTS = ["usageOverview", "officialAccount", "dataDetails"];
+const RIGHT_CARD_ORDER_DEFAULTS = ["usageOverview", "dataDetails"];
 
 function hasUsageValue(value, level) {
   if (typeof level === "number" && level > 0) return true;
@@ -1524,6 +1525,54 @@ export function DashboardPage({
   const summaryCostValue = summaryCost.kind === "unpriced_label"
     ? copy("dashboard.cost_breakdown.unpriced_label")
     : formatUsdCurrency(summaryCost.value, { currency, rate });
+
+  // TT-PRECISION-V1 P03/P06: precision split travels on its own endpoint so the
+  // summary/daily/model payloads stay byte-identical to the frozen E3-D
+  // baseline. P06-E: every outcome is a state the hero discloses — a missing
+  // route, a 5xx and a timeout all read as "unverified", never as silence.
+  // Re-fetched whenever the summary itself refreshes, so a split can never
+  // outlive the total it describes.
+  const [usagePrecision, setUsagePrecision] = useState(null);
+  const [usagePrecisionFetchState, setUsagePrecisionFetchState] = useState("loading");
+  // The precision split classifies `total_tokens`; the hero shows the billable
+  // figure. Compare against the same quantity the split sums, or a repo whose
+  // billable total legitimately differs would read as a permanent mismatch.
+  const precisionTotalTokens = summary?.total_tokens ?? null;
+  useEffect(() => {
+    let cancelled = false;
+    setUsagePrecisionFetchState((prev) => (prev === "ok" ? prev : "loading"));
+    (async () => {
+      const result = await getUsagePrecision({
+        from,
+        to,
+        allTime: period === "total",
+        timeZone,
+        tzOffsetMinutes,
+        accountView: Boolean(accountView),
+      });
+      if (cancelled) return;
+      if (result.status === "ok") {
+        setUsagePrecision(result.report);
+        setUsagePrecisionFetchState("ok");
+        return;
+      }
+      setUsagePrecision(null);
+      setUsagePrecisionFetchState(result.reason);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // `summary` identity changes on every successful refresh, so the split is
+    // re-read whenever the ledger is re-aggregated — never attached across two
+    // different queue snapshots.
+  }, [from, to, period, timeZone, tzOffsetMinutes, accountView, summary]);
+  const summaryPrecision = useMemo(() => {
+    if (!usagePrecision) return null;
+    if (usagePrecision.available === false) {
+      return usagePrecision.scope === "cloud" ? { scope: "cloud" } : null;
+    }
+    return usagePrecision.totals || null;
+  }, [usagePrecision]);
   const summaryConversationsValue = useMemo(
     () => summary?.conversation_count ?? null,
     [summary?.conversation_count],
@@ -1705,6 +1754,10 @@ export function DashboardPage({
       onToggleSummaryFormat={toggleSummaryFormat}
       summaryTotalTokensRaw={toFiniteNumber(summaryTotalTokens) || 0}
       summaryCostValue={summaryCostValue}
+      summaryPrecision={summaryPrecision}
+      summaryPrecisionAccountView={Boolean(accountView)}
+      summaryPrecisionFetchState={usagePrecisionFetchState}
+      summaryPrecisionTotalTokens={precisionTotalTokens}
       summaryConversationsValue={summaryConversationsValue}
       rollingUsage={rolling}
       costInfoEnabled={costInfoEnabled}
@@ -1764,7 +1817,6 @@ export function DashboardPage({
       onLeftReorder={dashboardCardOrder.left.reorder}
       rightCardOrder={dashboardCardOrder.right.order}
       onRightReorder={dashboardCardOrder.right.reorder}
-      showOfficialAccount={isLocalMode}
     />
     <ShareModal
       open={shareModalOpen}

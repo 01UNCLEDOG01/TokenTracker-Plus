@@ -162,6 +162,10 @@ export function DashboardView(props) {
     onToggleSummaryFormat,
     summaryTotalTokensRaw,
     summaryCostValue,
+    summaryPrecision,
+    summaryPrecisionAccountView,
+    summaryPrecisionFetchState,
+    summaryPrecisionTotalTokens,
     summaryConversationsValue,
     rollingUsage,
     costInfoEnabled,
@@ -209,7 +213,6 @@ export function DashboardView(props) {
     onLeftReorder,
     rightCardOrder,
     onRightReorder,
-    showOfficialAccount,
   } = props;
 
   // Header 和 Footer 已简化
@@ -232,7 +235,11 @@ export function DashboardView(props) {
 
   const rightVisible = {
     usageOverview: true,
-    officialAccount: Boolean(showOfficialAccount) && !screenshotMode,
+    // TT-OAI-V3 W04: the standalone official account card is no longer part of
+    // the default dashboard layout (its ledger now lives inside the CODEX
+    // provider card). Older saved layouts still listing `officialAccount` are
+    // filtered out here.
+    officialAccount: false,
     dataDetails: !screenshotMode,
   };
   const visibleRightOrder = (rightCardOrder || []).filter(
@@ -340,6 +347,10 @@ export function DashboardView(props) {
               providersLoading={providersLoading}
               onToggleSummaryFormat={hasSummary ? onToggleSummaryFormat : null}
               summaryCostValue={summaryCostValue}
+              summaryPrecision={summaryPrecision}
+              summaryPrecisionAccountView={summaryPrecisionAccountView}
+              summaryPrecisionFetchState={summaryPrecisionFetchState}
+              summaryTokenTotal={summaryPrecisionTotalTokens}
               onCostInfo={costInfoEnabled ? openCostModal : null}
               fleetData={fleetData}
               accountDataFallback={accountDataFallback}

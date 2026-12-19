@@ -8,6 +8,7 @@ const { setImmediate: yieldToEventLoop } = require("node:timers/promises");
 const { createHash } = require("node:crypto");
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
+const { PRECISION_COMPONENTS } = require("./precision-contract");
 
 const TEXT_FIELDS = [
   "session_hash", "session_id", "parent_session_id", "source", "project_key", "project_ref", "model",
@@ -68,6 +69,16 @@ function snapshotSession(row) {
   }
   for (const key of BOOLEAN_FIELDS) {
     if (typeof row[key] === "boolean") out[key] = row[key];
+  }
+  // TT-PRECISION-V1 P02: optional per-component precision survives archiving.
+  // Absent = "same as usage_precision", so old archives stay valid.
+  const components = row.usage_precision_by_component;
+  if (components && typeof components === "object") {
+    const kept = {};
+    for (const key of PRECISION_COMPONENTS) {
+      if (typeof components[key] === "string") kept[key] = components[key];
+    }
+    if (Object.keys(kept).length > 0) out.usage_precision_by_component = kept;
   }
   out.tokens = numbers(row.tokens || row, TOKEN_FIELDS);
   out.performance = numbers(row.performance, PERFORMANCE_FIELDS);

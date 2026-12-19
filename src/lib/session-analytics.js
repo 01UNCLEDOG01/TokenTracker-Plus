@@ -28,6 +28,11 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
+// TT-PRECISION-V1 P01 contract: precision merge/read rules live in one module.
+const {
+  mergeUsagePrecisionWithTokens,
+  mergeComponentPrecision,
+} = require("./precision-contract");
 const {
   resolveAutoClawSessionFiles,
   resolveColaSessionFiles,
@@ -6232,6 +6237,11 @@ function mergeSessionFragments(rows, { includeCost = true } = {}) {
       ...(cur.model_usage || []),
       ...(row.model_usage || []),
     ]);
+    // P06-A: capture both sides' token weight *before* the totals are summed, so
+    // a legacy untagged row with real usage keeps its unknown provenance instead
+    // of being relabelled by a precise sibling.
+    const curTokensBefore = finite(cur.total_tokens);
+    const rowTokens = finite(row.total_tokens);
     cur.total_tokens = finite(cur.total_tokens) + finite(row.total_tokens);
     if (Number.isFinite(row.session_store_bytes)) cur.session_store_bytes = finite(cur.session_store_bytes) + row.session_store_bytes;
     cur.cost_usd = finite(cur.cost_usd) + finite(row.cost_usd);
@@ -6248,7 +6258,21 @@ function mergeSessionFragments(rows, { includeCost = true } = {}) {
     cur.context_usage_percent = Math.max(finite(cur.context_usage_percent), finite(row.context_usage_percent));
     cur.usage_is_incomplete = Boolean(cur.usage_is_incomplete) || Boolean(row.usage_is_incomplete);
     cur.cost_is_partial = Boolean(cur.cost_is_partial) || Boolean(row.cost_is_partial);
-    if (cur.usage_precision !== row.usage_precision) cur.usage_precision = "mixed";
+    // TT-PRECISION-V1 P02: merge through the frozen contract so a legacy `null`
+    // sibling can neither be promoted to `exact` nor misread as `reported`.
+    // P06-A: the merge is token-aware — an untagged side that already carries
+    // usage is unknown provenance, not an empty initialiser.
+    const mergedPrecision = mergeUsagePrecisionWithTokens(
+      cur.usage_precision,
+      row.usage_precision,
+      { currentTokens: curTokensBefore, nextTokens: rowTokens },
+    );
+    if (mergedPrecision) cur.usage_precision = mergedPrecision;
+    const mergedComponents = mergeComponentPrecision(
+      cur.usage_precision_by_component,
+      row.usage_precision_by_component,
+    );
+    if (mergedComponents) cur.usage_precision_by_component = mergedComponents;
     if (cur.cost_source !== row.cost_source) cur.cost_source = "mixed";
     cur.productive = Boolean(cur.productive) || Boolean(row.productive);
     cur.active_ms = finite(cur.active_ms) + finite(row.active_ms);

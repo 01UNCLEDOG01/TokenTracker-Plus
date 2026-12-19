@@ -140,19 +140,26 @@ test('W10 fusion fail-closed: missing workspace partition is withheld and unguar
   assert.equal(guaranteed.status, FUSION_STATUS.EXACT);
   assert.equal(guaranteed.exact_total_tokens, '130');
 
+  // TT-OAI-V3 W03: identity stability / merge eligibility only block exact
+  // merge. The official ledger still enters a conservative range (lower bound),
+  // and `exact` stays null.
   const unstable = computeFusion({
     official: eligibleOfficial({ identity_stability: 'unverified' }),
     localRows: [],
   });
-  assert.equal(unstable.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.equal(unstable.status, FUSION_STATUS.BOUNDED);
+  assert.equal(unstable.official_included, true);
   assert.equal(unstable.exact_total_tokens, null);
+  assert.equal(unstable.lower_bound_tokens, unstable.upper_bound_tokens);
   assert.ok(unstable.reasons.includes('official_identity_stability_not_verified'));
 
   const blocked = computeFusion({
     official: eligibleOfficial({ merge_blocked_reason: 'workspace_or_member_identity_not_proven' }),
     localRows: [],
   });
-  assert.equal(blocked.status, FUSION_STATUS.INDEPENDENT_ONLY);
+  assert.equal(blocked.status, FUSION_STATUS.BOUNDED);
+  assert.equal(blocked.official_included, true);
+  assert.equal(blocked.exact_total_tokens, null);
   assert.ok(blocked.reasons.includes('official_identity_merge_blocked'));
 });
 
