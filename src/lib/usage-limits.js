@@ -5073,13 +5073,27 @@ async function fetchAntigravityLimits({
         timeoutMs: cliTimeoutMs,
       });
       if (cliQuota) {
-        const result = {
-          configured: true,
-          error: null,
-          ...normalizeAntigravityQuotaSummary(cliQuota),
-        };
-        writeAntigravityLimitsCache(result, { home, nowMs });
-        return result;
+        const cliEmail = typeof cliQuota.accountEmail === "string" && cliQuota.accountEmail
+          ? cliQuota.accountEmail
+          : null;
+        // The CLI report may not name its account. Never let an identified
+        // CLI reading displace a verified reading for a different account, and
+        // never attach the verified e-mail to an anonymous CLI reading.
+        const knownEmail = readAntigravityLimitsCache({ home, nowMs })?.account_email || null;
+        const accountConflict = Boolean(
+          cliEmail && knownEmail && cliEmail.toLowerCase() !== knownEmail.toLowerCase(),
+        );
+        if (!accountConflict) {
+          const result = {
+            configured: true,
+            error: null,
+            ...normalizeAntigravityQuotaSummary(cliQuota),
+            account_email: cliEmail,
+            quota_source: "cli",
+          };
+          writeAntigravityLimitsCache(result, { home, nowMs });
+          return result;
+        }
       }
     }
   } catch (_cliError) {

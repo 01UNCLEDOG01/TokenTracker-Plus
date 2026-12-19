@@ -52,6 +52,33 @@ function findAgy({ env = process.env, platform = process.platform, home } = {}) 
   return null;
 }
 
+function normalizeAgyAccountEmail(value) {
+  if (typeof value !== "string") return null;
+  const email = value.trim();
+  if (!email || email.length > 320 || /\s/.test(email)) return null;
+  const parts = email.split("@");
+  if (parts.length !== 2) return null;
+  if (!parts[0] || !parts[1] || !parts[1].includes(".")) return null;
+  return email;
+}
+
+function pickAgyAccountEmail(report) {
+  const commandData = report?.command?.data;
+  const candidates = [
+    commandData?.account?.email,
+    commandData?.user?.email,
+    commandData?.account_email,
+    report?.account?.email,
+    report?.user?.email,
+    report?.account_email,
+  ];
+  for (const candidate of candidates) {
+    const email = normalizeAgyAccountEmail(candidate);
+    if (email) return email;
+  }
+  return null;
+}
+
 function parseAntigravityCliUsage(stdout) {
   let report;
   try {
@@ -65,6 +92,11 @@ function parseAntigravityCliUsage(stdout) {
   const groups = report?.command?.data?.groups;
   if (!Array.isArray(groups) || groups.length === 0) return null;
 
+  // The CLI envelope is not required to name its account, and the shapes that
+  // carry it differ between releases. Only a single, well-formed e-mail is
+  // exposed; anything else stays `null` (= account unknown) instead of being
+  // guessed, so a reading can never be attributed to the wrong account.
+  const accountEmail = pickAgyAccountEmail(report);
   const normalizedGroups = [];
   const seenBucketIds = new Set();
   let knownBuckets = 0;
@@ -117,7 +149,7 @@ function parseAntigravityCliUsage(stdout) {
     }
   }
   if (knownBuckets === 0) return null;
-  return { groups: normalizedGroups };
+  return { groups: normalizedGroups, accountEmail };
 }
 
 function abortError() {
