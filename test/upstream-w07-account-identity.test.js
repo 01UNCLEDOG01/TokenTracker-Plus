@@ -119,7 +119,7 @@ test("W07-A: a CLI reading for another account does not override the verified ID
   }
 });
 
-test("W07-A: a CLI reading with no identity does not inherit a cached account email", async () => {
+test("W07-A: a CLI reading with no identity never takes over a cached account (W07-E semantics)", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tt-w07-acct-anon-"));
   try {
     seedVerifiedCache(tmp);
@@ -138,8 +138,9 @@ test("W07-A: a CLI reading with no identity does not inherit a cached account em
     });
 
     assert.equal(result.configured, true);
-    assert.equal(result.account_email, null, "an anonymous CLI reading must not claim account A");
-    assert.equal(result.primary_window?.used_percent, 25, "anonymous CLI values are still accepted (source: cli)");
+    assert.equal(result.account_email, "a@example.com", "the verified account keeps its identity");
+    assert.equal(result.primary_window?.used_percent, 50, "an unattributable CLI reading never displaces the verified account");
+    assert.equal(result.quota_source, undefined, "the CLI source is not reported for the verified account");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

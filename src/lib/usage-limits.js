@@ -5079,19 +5079,28 @@ async function fetchAntigravityLimits({
         // The CLI report may not name its account. Never let an identified
         // CLI reading displace a verified reading for a different account, and
         // never attach the verified e-mail to an anonymous CLI reading.
+        //
+        // An anonymous reading is unattributable: it cannot be proven to belong
+        // to the account verified on this machine, so it must not replace that
+        // account's quota, not even while the IDE is unreachable (the cached
+        // verified reading is the correct fallback there). Only a named reading
+        // may claim an identity, and only a named reading is worth caching.
         const knownEmail = readAntigravityLimitsCache({ home, nowMs })?.account_email || null;
         const accountConflict = Boolean(
           cliEmail && knownEmail && cliEmail.toLowerCase() !== knownEmail.toLowerCase(),
         );
-        if (!accountConflict) {
+        const anonymousAgainstVerified = !cliEmail && Boolean(knownEmail);
+        if (!accountConflict && !anonymousAgainstVerified) {
+          const identityVerified = Boolean(cliEmail);
           const result = {
             configured: true,
             error: null,
             ...normalizeAntigravityQuotaSummary(cliQuota),
             account_email: cliEmail,
+            account_identity: identityVerified ? "verified" : "unverified",
             quota_source: "cli",
           };
-          writeAntigravityLimitsCache(result, { home, nowMs });
+          if (identityVerified) writeAntigravityLimitsCache(result, { home, nowMs });
           return result;
         }
       }
