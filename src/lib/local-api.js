@@ -6086,11 +6086,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         const daySupplement = Number(heatmapSupplementByDay.get(day) || 0n);
         const daySupplementCost = Number(heatmapSupplementCostByDay.get(day) || 0);
         const billable = (data?.billable_total_tokens || 0) + daySupplement;
+        // The tooltip lists this day's models. Official supplement has no model
+        // rows of its own, so it rides in as one labelled attribution entry —
+        // otherwise a day paid for by the official ledger reads as "no models".
+        const dayModels = data?.models && typeof data.models === 'object' ? { ...data.models } : {};
+        if (daySupplement > 0) {
+          dayModels.official_supplement = (Number(dayModels.official_supplement) || 0) + daySupplement;
+        }
         cells.push({ day, total_tokens: (data?.total_tokens || 0) + daySupplement, billable_total_tokens: billable,
           // Per-day spend rides along so the heatmap tooltip can show it without
           // a second round trip; the day rows already priced this bucket.
           total_cost_usd: (data?.total_cost_usd || 0) + daySupplementCost,
-          level: calcLevel(billable), models: data?.models || null,
+          level: calcLevel(billable),
+          models: Object.keys(dayModels).length > 0 ? dayModels : null,
           ...(daySupplement > 0 ? { official_supplement_tokens: daySupplement, derived: data ? "merged" : "official_only" } : {}),
           ...(daySupplementCost > 0 ? { official_supplement_cost_usd: daySupplementCost, cost_is_estimated: true } : {}) });
         cursor.setUTCDate(cursor.getUTCDate() + 1);

@@ -380,6 +380,14 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 
   const pct = (value) => (value == null ? copy("official_account.metric.missing") : (value * 100).toFixed(1));
   const perMillion = (value) => (value == null ? copy("official_account.metric.missing") : `${formatUsdCurrency(value)}`);
+  // Where the service-tier multiplier came from: the rule the user set, this
+  // workspace's own billed rows, a same-model sample, or plain standard.
+  const settlementTierSourceKey = (source) => {
+    if (source === "service_tier_rule") return "rule";
+    if (source === "workspace_observed") return "workspace";
+    if (source === "same_model_observed") return "sample";
+    return "standard";
+  };
 
   const service = payload?.service || {};
   const enabled = Boolean(service.enabled);
@@ -464,6 +472,34 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
     ? Number(supplementRange.cost_usd)
     : null;
   const supplementRangeDays = supplementRange ? Number(supplementRange.days) || 0 : 0;
+  // Light preview for the settlement form. It reuses the price the range already
+  // resolved for the *same* model, so a typed model we have no price for never
+  // shows a made-up figure — it just asks the user to save and let the backend
+  // recalculate.
+  const settlementPreview = (() => {
+    const price = settlementRange?.price;
+    const typedModel = settlementForm.model.trim();
+    if (!price || !typedModel || typedModel !== settlementRange?.model) return null;
+    const cache = settlementForm.cache !== "" ? Number(settlementForm.cache) / 100 : settlementRange.cache_rate;
+    const output = settlementForm.output !== "" ? Number(settlementForm.output) / 100 : settlementRange.output_share;
+    if (!Number.isFinite(cache) || !Number.isFinite(output)) return null;
+    if (cache < 0 || output < 0 || cache > 1 || output > 1 || cache + output > 1) return null;
+    const inputShare = 1 - output;
+    const tier = settlementForm.tier;
+    const multiplier = tier === "standard"
+      ? 1
+      : tier === "priority" ? Math.max(2, Number(settlementRange.multiplier) || 1) : (Number(settlementRange.multiplier) || 1);
+    const ratePerMillion = (
+      inputShare * (1 - cache) * Number(price.input || 0)
+      + inputShare * cache * Number(price.cache_read || 0)
+      + output * Number(price.output || 0)
+    ) * multiplier;
+    const tokens = Number(supplementRange?.tokens) || 0;
+    return {
+      ratePerMillion,
+      amount: tokens > 0 ? (ratePerMillion * tokens) / 1e6 : null,
+    };
+  })();
   const supplementPrecision = supplementComputed && supplement?.precision?.level
     ? String(supplement.precision.level)
     : "";
@@ -1219,6 +1255,14 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                         : copy("official_account.settlement.source.sample")}
                   </div>
                 ) : null}
+                {settlementRange?.multiplier != null ? (
+                  <div className="text-[10px] text-oai-gray-400 dark:text-oai-gray-500" data-testid="codex-settlement-tier-current">
+                    {copy("official_account.settlement.tier_current", {
+                      multiplier: `${settlementRange.multiplier}\u00d7`,
+                      source: copy(`official_account.settlement.tier_source.${settlementTierSourceKey(settlementRange.tier_source)}`),
+                    })}
+                  </div>
+                ) : null}
                 <div className="mt-0.5 text-oai-gray-400 dark:text-oai-gray-500">
                   {copy("official_account.settlement.hint")}
                 </div>
@@ -1296,6 +1340,20 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                         </select>
                       </label>
                     </div>
+                    {settlementPreview ? (
+                      <div className="tabular-nums text-oai-gray-500 dark:text-oai-gray-400" data-testid="codex-settlement-preview">
+                        {copy("official_account.settlement.preview", {
+                          rate: perMillion(settlementPreview.ratePerMillion),
+                          amount: settlementPreview.amount != null
+                            ? formatUsdCurrency(settlementPreview.amount)
+                            : copy("official_account.metric.missing"),
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-oai-gray-400 dark:text-oai-gray-500" data-testid="codex-settlement-preview-hint">
+                        {copy("official_account.settlement.preview_unavailable")}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"

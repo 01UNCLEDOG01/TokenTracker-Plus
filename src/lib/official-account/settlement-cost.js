@@ -184,8 +184,12 @@ function resolveSettlementDay({ day, tokens, rules = [], priceFor, sampleIndex, 
     return { mode: 'rule', unavailable: 'ratios_unavailable', meta };
   }
   let multiplier = 1;
+  meta.tier_source = 'standard_default';
   if (meta.service_tier === 'priority') {
     multiplier = Math.max(1, toNumber(price.priority_multiplier) || 2);
+    meta.tier_source = 'service_tier_rule';
+  } else if (meta.service_tier === 'standard') {
+    meta.tier_source = 'service_tier_rule';
   } else if (meta.service_tier === 'auto') {
     const sample = findSample(sampleIndex, rule.model, day);
     const dayTier = !sample && workspaceTierIndex instanceof Map
@@ -208,6 +212,8 @@ function resolveSettlementDay({ day, tokens, rules = [], priceFor, sampleIndex, 
       }
       meta.observed_rate_per_million_usd = round6(observed * 1e6);
       meta.standard_rate_per_million_usd = round6(standard * 1e6);
+      meta.tier_source = 'same_model_observed';
+      meta.sample_tier_ratio = round6(observed / standard);
     }
   }
   const usd = componentCost({ tokens, cacheRate, outputShare, price });

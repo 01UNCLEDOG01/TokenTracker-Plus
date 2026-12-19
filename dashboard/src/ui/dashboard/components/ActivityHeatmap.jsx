@@ -1086,11 +1086,17 @@ export function ActivityHeatmap({
                       .map(({ name, val }) => {
                         const total = Number(hoveredCell.total_tokens ?? hoveredCell.value) || 1;
                         const pct = Math.round((val / total) * 100);
+                        // Official supplement has no model rows of its own; the
+                        // backend tags it as `official_supplement` so the day's
+                        // tooltip lists it instead of showing local models only.
+                        const label = name === "official_supplement"
+                          ? copy("heatmap.tooltip.official_supplement")
+                          : name;
                         return (
                           <div key={name} className="flex flex-col gap-1">
                             <div className="flex items-center justify-between text-[11px] gap-3">
-                              <span className="font-medium text-oai-gray-750 dark:text-oai-gray-200 truncate max-w-[120px]" title={name}>
-                                {name}
+                              <span className="font-medium text-oai-gray-750 dark:text-oai-gray-200 truncate max-w-[120px]" title={label}>
+                                {label}
                               </span>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span

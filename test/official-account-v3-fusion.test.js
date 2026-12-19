@@ -84,7 +84,7 @@ test('V3 W03: hard problems still degrade to independent_only even with soft blo
 
 test('V3 W03: unverified timezone + coverage + soft identity => bounded range with transparent breakdown', () => {
   const official = {
-    workspace_scope_key: '3d33189600d50f61',
+    workspace_scope_key: '3d33…0f61',
     account_alias: '9d86de5adc41',
     identity_stability: 'unverified',
     merge_blocked_reason: 'workspace_or_member_identity_not_proven',

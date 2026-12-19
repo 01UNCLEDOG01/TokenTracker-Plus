@@ -175,6 +175,72 @@ test('copies the workspace-observed tier only when it is clearly above standard'
   assert.equal(standard.meta.multiplier, 1);
 });
 
+test('tier_source names where every multiplier came from', () => {
+  const rulePriority = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-18', service_tier: 'priority', cache_rate: 0.9, output_share: 0.01 }],
+    priceFor: () => PRICE,
+    sampleIndex: new Map(),
+  });
+  assert.equal(rulePriority.meta.multiplier, 2);
+  assert.equal(rulePriority.meta.tier_source, 'service_tier_rule');
+
+  const ruleStandard = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-18', service_tier: 'standard', cache_rate: 0.9, output_share: 0.01 }],
+    priceFor: () => PRICE,
+    sampleIndex: new Map(),
+  });
+  assert.equal(ruleStandard.meta.multiplier, 1);
+  assert.equal(ruleStandard.meta.tier_source, 'service_tier_rule');
+
+  const sameModel = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-01', service_tier: 'auto' }],
+    priceFor: () => PRICE,
+    sampleIndex: sampleIndex('2026-12-18', 'gpt-6.2-astra', { cost: 60 }),
+  });
+  assert.equal(sameModel.meta.tier_source, 'same_model_observed');
+  assert.equal(sameModel.meta.multiplier, 2);
+
+  const noEvidence = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-18', cache_rate: 0.9, output_share: 0.01 }],
+    priceFor: () => PRICE,
+    sampleIndex: new Map(),
+    workspaceTierIndex: new Map([['2026-12-18', { ratio: 1.1 }]]),
+  });
+  assert.equal(noEvidence.meta.tier_source, 'standard_default');
+  assert.equal(noEvidence.meta.multiplier, 1);
+});
+
+test('manual ratios at the edges never spill into another price bucket', () => {
+  // 100% cache, no output: nothing is billed at the fresh-input or output rate.
+  const allCached = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-18', service_tier: 'standard', cache_rate: 1, output_share: 0 }],
+    priceFor: () => PRICE,
+    sampleIndex: new Map(),
+  });
+  assert.equal(Math.round(allCached.usd * 1e6) / 1e6, 0.4);
+
+  // 90% output, 0% cache: output dominates at $40/M.
+  const outputHeavy = resolveSettlementDay({
+    day: '2026-12-18',
+    tokens: 1_000_000,
+    rules: [{ model: 'gpt-6.2-astra', from: '2026-12-18', service_tier: 'standard', cache_rate: 0, output_share: 0.9 }],
+    priceFor: () => PRICE,
+    sampleIndex: new Map(),
+  });
+  // fresh 100k*8 + output 900k*40 = 0.8 + 36
+  assert.equal(Math.round(outputHeavy.usd * 1e6) / 1e6, 36.8);
+});
+
 test('local model index keeps models and days apart', () => {
   const rows = [
     { source: 'codex', model: 'gpt-6.3-astra', date: '2026-12-18', total_tokens: 100, input_tokens: 10, cached_input_tokens: 80, output_tokens: 10, total_cost_usd: 1 },

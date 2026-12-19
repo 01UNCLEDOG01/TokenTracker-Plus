@@ -165,6 +165,9 @@ test('summary, daily, monthly, tool shares and leaderboard report one total', as
     const jan2Cell = cells.find((c) => c.day === '2026-01-02');
     assert.equal(jan2Cell.billable_total_tokens, 3000);
     assert.equal(jan2Cell.official_supplement_tokens, 2500);
+    // The day's tooltip has to name the supplement too: it is normal usage, not
+    // a number that only lives in the CODEX card.
+    assert.equal(Number(jan2Cell.models?.official_supplement), 2500);
 
     // Everything fingerprint-identical on a second read (no double counting).
     const again = await call(handler, `/functions/tokentracker-usage-summary?from=2026-01-01&to=2026-01-02${TZ}`);

@@ -25,7 +25,7 @@ const DAILY = Array.from({ length: 10 }, (_, index) => {
 
 function makeCurrent(overrides = {}) {
   return {
-    workspace_scope_key: "scope_local_3d331896",
+    workspace_scope_key: "scope_local_demo",
     workspace_short_id: "ws42ab",
     stale: false,
     captured_at: "2026-12-18T02:43:30.952Z",
@@ -96,7 +96,7 @@ const SUPPLEMENT = {
   schema_version: "official-account-supplement/v1",
   algorithm_version: "official-account-supplement-algorithm/v1",
   status: "computed",
-  workspace_scope_key: "scope_local_3d331896",
+  workspace_scope_key: "scope_local_demo",
   official_total_tokens: "4751845315",
   official_window: { from: "2026-12-04", to: "2026-12-17" },
   local_overlap_tokens: "1000000",
@@ -736,7 +736,7 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
         ...payload,
         settlement: {
           schema_version: "official-account-settlement/v1",
-          workspace_scope_key: "scope_local_3d331896",
+          workspace_scope_key: "scope_local_demo",
           mode,
           rules,
           service_tiers: ["auto", "standard", "priority"],
@@ -771,6 +771,8 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
           ratios_source: "local_same_model_sample",
           service_tier: "priority",
           multiplier: 2,
+          tier_source: "same_model_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
           rate_per_million_usd: 1.512287,
           days: 1,
         },
@@ -781,6 +783,58 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       expect(line.textContent).toContain("gpt-6.2-astra");
       expect(line.textContent).toContain("95.9");
       expect(line.textContent).toContain("0.4");
+      const tier = await screen.findByTestId("codex-settlement-tier-current");
+      expect(tier.textContent).toContain("2");
+      expect(tier.textContent).toContain(copy("official_account.settlement.tier_source.sample"));
+    });
+
+    it("names the workspace-observed tier instead of hiding it in the API", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.9,
+          output_share: 0.002,
+          ratios_source: "workspace_blend",
+          service_tier: "auto",
+          multiplier: 2,
+          tier_source: "workspace_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.25,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      const tier = await screen.findByTestId("codex-settlement-tier-current");
+      expect(tier.textContent).toContain(copy("official_account.settlement.tier_source.workspace"));
+      const source = await screen.findByTestId("codex-settlement-source");
+      expect(source.textContent).toContain("local Codex sample");
+    });
+
+    it("previews the amount for the typed ratios before saving", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.98,
+          output_share: 0.002,
+          ratios_source: "workspace_blend",
+          service_tier: "auto",
+          multiplier: 2,
+          tier_source: "workspace_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.2608,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.change(screen.getByTestId("codex-settlement-model"), { target: { value: "gpt-6.2-astra" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-cache"), { target: { value: "100" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-output"), { target: { value: "0" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-tier"), { target: { value: "priority" } });
+      const preview = await screen.findByTestId("codex-settlement-preview");
+      // 100% cache at $0.4/M with the 2x priority tier = $0.8 per 1M tokens.
+      expect(preview.textContent).toContain("0.8");
     });
 
     it("saves a rule with manual ratios converted to fractions", async () => {
@@ -794,7 +848,7 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       fireEvent.change(screen.getByTestId("codex-settlement-output"), { target: { value: "2" } });
       fireEvent.click(screen.getByTestId("codex-settlement-save"));
       await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementSave", {
-        workspaceScopeKey: "scope_local_3d331896",
+        workspaceScopeKey: "scope_local_demo",
         rule: {
           model: "gpt-6.2-astra",
           from: "2026-12-18",
@@ -817,12 +871,12 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       await openSettlement();
       fireEvent.click(screen.getByText(copy("official_account.settlement.delete_rule")));
       await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementDelete", {
-        workspaceScopeKey: "scope_local_3d331896",
+        workspaceScopeKey: "scope_local_demo",
         id: "rule-1",
       }));
       fireEvent.click(screen.getByTestId("codex-settlement-reset"));
       await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementReset", {
-        workspaceScopeKey: "scope_local_3d331896",
+        workspaceScopeKey: "scope_local_demo",
       }));
     });
 

@@ -1757,6 +1757,7 @@ heatmap.tooltip.level,ui,ActivityHeatmap,ActivityHeatmap,tooltip_level,Level {{l
 heatmap.tooltip.cost,ui,ActivityHeatmap,ActivityHeatmap,tooltip_cost,Day spend {{value}},,active
 heatmap.tooltip.tokens,ui,ActivityHeatmap3D,ActivityHeatmap3D,tooltip_tokens,{{day}}: {{value}} tokens,,active
 heatmap.tooltip.model_breakdown,ui,ActivityHeatmap,ActivityHeatmap,model_breakdown,Model Breakdown,,active
+heatmap.tooltip.official_supplement,ui,ActivityHeatmap,ActivityHeatmap,official_supplement,"Official supplement (estimated)",,active
 heatmap.tooltip.token_breakdown,ui,TrendMonitor,TrendMonitor,token_breakdown,Token Breakdown,,active
 trend.monitor.empty,ui,DashboardPage,TrendMonitor,empty,No data yet,,active
 trend.monitor.unsynced,ui,DashboardPage,TrendMonitor,unsynced,Unsynced,,active
@@ -2609,7 +2610,14 @@ official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOffic
 official_account.settlement.title,dashboard,DashboardPage,CodexOfficialAccountPanel,title,"Settlement model",,active
 official_account.settlement.configure,dashboard,DashboardPage,CodexOfficialAccountPanel,configure,"Configure",,active
 official_account.settlement.source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,source_sample,"ratios from same-model local sample",,active
-official_account.settlement.source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,source_workspace,"ratios from this workspace's local Codex mix (no same-model sample)",,active
+official_account.settlement.source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,source_workspace,"ratios from this workspace's own local Codex mix — a local Codex sample, not the real cache behaviour of Dot, ChatGPT or the official supplement",,active
+official_account.settlement.tier_current,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_current,"Service tier {{multiplier}} · {{source}}",,active
+official_account.settlement.tier_source.rule,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_rule,"from the rule you set",,active
+official_account.settlement.tier_source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_workspace,"inferred from this workspace's local Codex rows (observed above standard)",,active
+official_account.settlement.tier_source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_sample,"inferred from the same-model local sample",,active
+official_account.settlement.tier_source.standard,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_standard,"standard rate, no above-standard evidence",,active
+official_account.settlement.preview,dashboard,DashboardPage,CodexOfficialAccountPanel,preview,"Preview {{rate}}/1M · about {{amount}} for this range (recalculated after saving)",,active
+official_account.settlement.preview_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,preview_unavailable,"Save the rule to recalculate this range's amount.",,active
 official_account.settlement.source.manual,dashboard,DashboardPage,CodexOfficialAccountPanel,source_manual,"ratios set manually",,active
 official_account.settlement.error.mismatch,dashboard,DashboardPage,CodexOfficialAccountPanel,error_mismatch,"This workspace changed; reopen the panel and retry.",,active
 official_account.settlement.error.invalid,dashboard,DashboardPage,CodexOfficialAccountPanel,error_invalid,"Rule not saved: check the model and dates.",,active
