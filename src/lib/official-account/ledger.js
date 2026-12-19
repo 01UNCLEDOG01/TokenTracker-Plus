@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { OfficialAccountError, ERROR_CATEGORIES } = require('./errors');
+const { normalizeBinding } = require('./binding');
 const { writeJsonAtomicSync } = require('../atomic-json');
 const {
   PROTOCOL_VERSION,
@@ -371,6 +372,10 @@ class OfficialAccountLedger {
       sequence: 0,
       enabled: this.defaultEnabled,
       active_workspace_scope_key: null,
+      // TT-OAI-V4 W08: the workspace whose official ledger feeds the
+      // supplement. Independent of `active_workspace_scope_key` so an automatic
+      // workspace switch cannot move the tracked ledger.
+      bound_workspace: null,
       unbound_workspaces: {},
       last_attempt_at: null,
       last_error_category: null,
@@ -389,6 +394,7 @@ class OfficialAccountLedger {
       local_installation_id: state.local_installation_id,
       enabled: Boolean(state.enabled),
       active_workspace_scope_key: state.active_workspace_scope_key || null,
+      bound_workspace: normalizeBinding(state.bound_workspace),
       unbound_workspaces: { ...(state.unbound_workspaces || {}) },
       updated_at: nowIso(this.now())
     };
@@ -568,6 +574,11 @@ class OfficialAccountLedger {
       }
       if (controlSource.unbound_workspaces && typeof controlSource.unbound_workspaces === 'object') {
         state.unbound_workspaces = { ...controlSource.unbound_workspaces };
+      }
+      if (Object.prototype.hasOwnProperty.call(controlSource, 'bound_workspace')) {
+        // A binding is user intent, so it lives with the other controls and is
+        // recovered from the higher-revision source like `enabled` is.
+        state.bound_workspace = normalizeBinding(controlSource.bound_workspace);
       }
       state.control_revision = Math.max(
         controlsValid ? this._controlRevisionOf(parsedControls) : 0,
@@ -1437,6 +1448,23 @@ class OfficialAccountLedger {
       state.active_workspace_scope_key = scopeKey || null;
       this.saveState(state);
     });
+  }
+
+  /**
+   * TT-OAI-V4 W08: persist which official workspace this installation tracks.
+   * Unlike `setActiveWorkspace` this is never written by the sync loop.
+   */
+  setBoundWorkspace(binding) {
+    return this._withLock(() => {
+      const state = this.loadState();
+      state.bound_workspace = normalizeBinding(binding);
+      this.saveState(state);
+      return state.bound_workspace;
+    });
+  }
+
+  getBoundWorkspace() {
+    return normalizeBinding(this.loadState().bound_workspace);
   }
 
   markAttempt({ ok, errorCategory, at }) {

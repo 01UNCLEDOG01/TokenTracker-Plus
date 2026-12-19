@@ -11,6 +11,12 @@ const { writeJsonAtomicSync } = require('../atomic-json');
 const { computeFusionPreview, buildOfficialFusionInput } = require('./fusion-input');
 const { FUSION_ALGORITHM_VERSION, computeFusionSet } = require('./fusion');
 const { computeOfficialSupplement } = require('./supplement');
+const {
+  BINDING_STATUS,
+  buildBinding,
+  evaluateBinding,
+  bindingSummary
+} = require('./binding');
 const { buildFusionDataContract } = require('./data-contract');
 const { trustedNowDate } = require('./non-overlap-evidence');
 
@@ -417,6 +423,44 @@ class OfficialAccountSyncService {
     return res;
   }
 
+  /**
+   * TT-OAI-V4 W08: record which official workspace this installation tracks.
+   * The binding is built from the ledger's own identity fingerprint and is
+   * never derived from a plan name, device name or the active pointer.
+   */
+  bindWorkspace(scopeKey, { source = 'api' } = {}) {
+    if (!scopeKey) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'workspaceScopeKey is required');
+    }
+    const heads = this.ledger.listWorkspaces({ includeUnbound: false });
+    if (!heads.some((h) => h.workspace_scope_key === scopeKey)) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Unknown workspace');
+    }
+    const evaluatedAt = trustedNowDate(this.now()) || new Date();
+    const view = this.ledger.getCurrentView(scopeKey, {
+      now: evaluatedAt,
+      staleThresholdMs: this.staleThresholdMs
+    });
+    if (!view) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Workspace has no readable snapshot');
+    }
+    const binding = buildBinding(view, { source, boundAt: evaluatedAt.toISOString() });
+    if (!binding) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Workspace identity is not bindable');
+    }
+    const saved = this.ledger.setBoundWorkspace(binding);
+    this._supplementView = null;
+    this._fusionCache = null;
+    return { binding: saved };
+  }
+
+  unbindLedgerBinding() {
+    this.ledger.setBoundWorkspace(null);
+    this._supplementView = null;
+    this._fusionCache = null;
+    return { binding: null };
+  }
+
   rebindWorkspace(scopeKey) {
     if (!scopeKey) {
       throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'workspaceScopeKey is required');
@@ -781,10 +825,30 @@ class OfficialAccountSyncService {
     const activeKey = state.active_workspace_scope_key
       || (this.adapter && this.adapter._activeWorkspaceKey)
       || null;
-    const current = views.find((v) => v.workspace_scope_key === activeKey) || views[0] || null;
-    const currentRaw = current
-      ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
-      : null;
+    // TT-OAI-V4 W08: the tracked (bound) ledger wins over the active pointer.
+    // An automatic workspace switch only moves `active_workspace_scope_key`; it
+    // must never move the ledger that feeds the supplement.
+    const binding = state.bound_workspace || null;
+    const evaluation = evaluateBinding(binding, rawViews);
+    let current = null;
+    let currentRaw = null;
+    if (evaluation.status === BINDING_STATUS.BOUND) {
+      current = views.find((v) => v.workspace_scope_key === evaluation.workspace_scope_key) || null;
+      currentRaw = rawViews.find((v) => v.workspaceScopeKey === evaluation.workspace_scope_key) || null;
+    } else if (!binding) {
+      // Legacy behaviour when no binding was ever recorded.
+      current = views.find((v) => v.workspace_scope_key === activeKey) || views[0] || null;
+      currentRaw = current
+        ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
+        : null;
+    }
+    // A recorded binding that cannot be resolved fails closed: no fusion, no
+    // supplement, and the reason is visible in `binding.status`. Falling back to
+    // another workspace here would silently move the number the owner tracks.
+    if (!current && binding) {
+      this._supplementView = null;
+      this._fusionCache = null;
+    }
     const fusion = this._buildFusionPreview(current, currentRaw, rawViews, evaluatedAt);
     const prefs = this._loadPreferences();
 
@@ -822,7 +886,11 @@ class OfficialAccountSyncService {
         last_success_at: v.last_success_at,
         pending_confirmation: v.revision.pending_confirmation
       })),
-      active_workspace_scope_key: current ? current.workspace_scope_key : null,
+      active_workspace_scope_key: activeKey,
+      // The ledger the supplement/home total actually follow. Equal to the
+      // active workspace only when no binding was recorded.
+      current_workspace_scope_key: current ? current.workspace_scope_key : null,
+      binding: bindingSummary(evaluation, binding),
       fusion,
       // TT-OAI-V4 W02: official-only supplement (see supplement.js). This is a
       // derived view: it never adds a fake session/model/device/request/cost

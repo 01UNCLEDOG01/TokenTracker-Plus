@@ -28,6 +28,8 @@ V1–V3 的研究与实现不做重复研发：fusion 引擎、proof 链、指�
 | W03 | [W03-界面简化与CODEX卡片.md](./W03-界面简化与CODEX卡片.md) | `CodexOfficialAccountPanel.jsx`、`UsageOverview.jsx`、`DashboardPage.jsx`、`DashboardView.jsx`、`copy.csv`、`i18n/{zh,zh-TW}/*`、组件测试 |
 | W04 | [W04-双端与云端验收.md](./W04-双端与云端验收.md) | 双端实机记录 + 截图 |
 | W05 | [W05-发布候选与门禁.md](./W05-发布候选与门禁.md) | 门禁、Draft PR、发布候选说明 |
+| W07 | [W07-全局统计口径统一.md](./W07-全局统计口径统一.md) | `supplement-scope.js`、`local-api.js`、`trends.js`、`leaderboard.js`、`test/official-account-v4-{scope,unified-stats}.test.js` |
+| W08 | [W08-账本空间绑定与统计口径终验.md](./W08-账本空间绑定与统计口径终验.md) | `binding.js`、`day-boundary.js`、`commands/official-account.js`、`sync-service.js`、`ledger.js`、成就口径、`test/official-account-w08-{binding,stats}.test.js` |
 
 截图目录：[`screenshots/`](./screenshots)。
 
@@ -39,8 +41,9 @@ V1–V3 的研究与实现不做重复研发：fusion 引擎、proof 链、指�
 - 一个官方账本只算一次：Team 与 Plus 别名不同不等于账本独立，不得相加。
 - CLEAN-GOV：临时资产只进废纸篓/回收站，不永久删除。
 
-## 4. 结论速览
+## 4. 结论速览（以 W08 为准）
 
-- **Mac 真实数据（2026-12-19）**：官方（Plus 工作空间 `0c4bd67d2ac0975f`）14,390,347,188，本地同窗口 Codex 3,149,988,860，逐日取正差额后补充量 **11,874,574,972**；首页总计 18,611,384,852 → **30,485,959,824**，卡片与首页均显示「含官方 OpenAI 账本补充 11.9B」。
-- **精度**：`conservative`（7 条 caveat），因为官方身份未证明、日界/时区未验证、窗口内缺 11 天、部分日期本地反超官方。补充量按「下界」语义展示，不宣称全历史精确去重。
-- **Team 账本**：lifetime 4,751,845,315 标记 `counted:false`，理由 `official_workspace_overlap_not_excludable` —— 站主的 Team 工作空间建在同一个 Plus 账号之上，无法排除重复，只展示不累加。
+- **Mac（Business 账本 `3d33189600d50f61`，2026-12-19）**：官方 7,088,020,871，逐日重叠 1,425,065,964，补充量 **6,036,567,886**；首页总计 24,749,650,445 = 本地 18,713,082,559 + 补充 6,036,567,886。活跃空间切到 Plus 再切回，总量不变（绑定优先）。
+- **Windows（私人 Plus 账本）**：官方 14,390,347,188，补充量 **12,311,149,725**；首页总计 134,108,261,351 = 本地 121,797,111,626 + 补充 12,311,149,725。
+- **精度**：`conservative`（官方身份未证明、日界未验证、窗口内缺天、部分日期本地反超）。补充量按「下界」语义展示，不宣称全历史精确去重。
+- **两本官方账本不合并**：Mac Business 与 Windows Plus 各自绑定、各自统计，互不相加；另一本快照保留在盘上并标 `counted:false`。

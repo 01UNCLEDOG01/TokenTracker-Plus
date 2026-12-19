@@ -58,6 +58,9 @@ async function run(argv) {
     case "restore":
       await require("./commands/backup").cmdRestore(rest);
       return;
+    case "official-account":
+      await require("./commands/official-account").cmdOfficialAccount(rest);
+      return;
     default:
       throw new Error(`Unknown command: ${command}`);
   }
@@ -84,6 +87,7 @@ function printHelp() {
       "  npx tokentracker sessions [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--format json|csv] [--out file] [--refresh] [--no-git]",
       "  npx tokentracker [--debug] backup [--out <path>]",
       "  npx tokentracker [--debug] restore <backup.ttbackup> [--force]",
+      "  npx tokentracker official-account status|workspaces|bind --workspace <key>|unbind|verify [--json]",
       "",
       "Notes:",
       "  - init: consent first, local setup next, browser sign-in last.",

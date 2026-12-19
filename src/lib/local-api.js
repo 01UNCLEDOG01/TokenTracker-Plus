@@ -1472,7 +1472,7 @@ function domesticFamilyFor(modelLower, sourceKey) {
  * around_the_clock) follows the caller's tz query params like every other
  * usage endpoint.
  */
-function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [], officialSupplementTokens = 0 } = {}) {
+function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [], officialSupplementTokens = 0, officialSupplementDays = null } = {}) {
   const sortByHour = (rows) =>
     rows
       .filter((row) => row && row.hour_start)
@@ -2050,15 +2050,45 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     if (dow === 0 || dow === 6) wInfo.weekendTokens += entry.tokens;
   }
 
-  // TT-OAI-V4 W07: the official supplement is real usage, so the cumulative
-  // token badge has to see it. It is added once, at the last day that has
-  // evidence, because the ledger reports a daily total for the account — not
-  // which day this machine "earned" it. Per-day badges (big_day, streak,
-  // full_blast…) are deliberately untouched: an amount with no event, session
-  // or hour behind it cannot be attributed to a day's activity.
-  const supplementTokens = Number(officialSupplementTokens) || 0;
+  // TT-OAI-V4 W08: the official supplement is real usage and already carries a
+  // per-day amount (the official daily bucket), so token-amount badges use the
+  // same merged per-day figures as the daily table:
+  //   - token_titan: cumulative tokens;
+  //   - big_day: a single day's tokens (official bucket day = the same UTC day
+  //     basis this badge already uses);
+  //   - full_blast / momentum: ISO-week totals.
+  // Badges that need an event, a model, a session, a cost or a device are left
+  // untouched: the official ledger cannot prove any of those.
+  const supplementByDay = new Map();
+  if (officialSupplementDays && typeof officialSupplementDays.forEach === 'function') {
+    for (const [day, amount] of officialSupplementDays) {
+      if (!utcDayKey(day)) continue;
+      const tokens = Number(amount);
+      if (!Number.isFinite(tokens) || tokens <= 0) continue;
+      supplementByDay.set(day, (supplementByDay.get(day) || 0) + tokens);
+    }
+  }
+  let supplementTokens = 0;
+  for (const amount of supplementByDay.values()) supplementTokens += amount;
+  if (!(supplementTokens > 0)) supplementTokens = Number(officialSupplementTokens) || 0;
+
   if (supplementTokens > 0 && dayKeys.length > 0) {
     bump("token_titan", totalTokens + supplementTokens, `${dayKeys[dayKeys.length - 1]}T00:00:00.000Z`);
+  }
+
+  if (supplementByDay.size > 0) {
+    for (const [day, amount] of supplementByDay) {
+      const atIso = `${day}T00:00:00.000Z`;
+      const localDayTokens = days.has(day) ? days.get(day).tokens : 0;
+      bump("big_day", localDayTokens + amount, atIso, { day });
+      const dayMs = Date.parse(`${day}T00:00:00Z`);
+      if (!Number.isFinite(dayMs)) continue;
+      const weekStart = isoWeekStartMs(dayMs);
+      weekTokens.set(weekStart, (weekTokens.get(weekStart) || 0) + amount);
+      bump("full_blast", weekTokens.get(weekStart), atIso, {
+        week: new Date(weekStart).toISOString().slice(0, 10),
+      });
+    }
   }
 
   let zenWeeksCount = 0;
@@ -2347,7 +2377,13 @@ function computeLocalLeaderboard(queueRows, projectRows, {
       .sort()[0] || window.to,
   );
   const generatedAt = new Date(nowMs).toISOString();
-  const earned = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, officialSupplementTokens: supplementTokens })
+  const earned = computeLocalAchievements(queueRows, projectRows, {
+    timeZoneContext,
+    officialSupplementTokens: supplementTokens,
+    officialSupplementDays: supplementTokens > 0
+      ? supplementDaysInRange(supplementScope, window.from || "", window.to || "")
+      : null,
+  })
     .filter((badge) => (badge.tier || 0) >= 1)
     .sort((a, b) => (b.tier || 0) - (a.tier || 0) || String(a.id).localeCompare(String(b.id)));
   const badges = earned.slice(0, 3).map((badge) => ({ id: badge.id, tier: badge.tier }));
@@ -4287,6 +4323,20 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.selectWorkspace(scopeKey);
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "bind") {
+            if (!scopeKeyIsSafe) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            const result = officialAccountService.bindWorkspace(scopeKey, { source: "api" });
+            json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "unbindBinding") {
+            const result = officialAccountService.unbindLedgerBinding();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -6690,11 +6740,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         ]);
         const { readCachedSkillUsage } = require("./skill-usage");
         const skills = readCachedSkillUsage(achievementsScanHome())?.skills || [];
-        // TT-OAI-V4 W07: only the cumulative-token badge consumes the official
-        // supplement; every other badge is an event/habit fact the ledger
-        // cannot prove. All-time on purpose — this is a lifetime badge.
-        const achievementSupplementTokens = Number(supplementTotalInRange(officialSupplementScopeFor(achievementScope), "", ""));
-        const achievements = computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ...highlights, skills, officialSupplementTokens: achievementSupplementTokens });
+        // TT-OAI-V4 W08: token-amount badges consume the per-day supplement, so
+        // big_day / full_blast / momentum use the same day figures as the daily
+        // table. Badges that need a model, session, cost, device or event stay
+        // on the local ledger only — the official ledger cannot prove those.
+        const achievementSupplementScope = officialSupplementScopeFor(achievementScope);
+        const achievementSupplementTokens = Number(supplementTotalInRange(achievementSupplementScope, "", "")) || 0;
+        const achievementSupplementDays = achievementSupplementTokens > 0
+          ? supplementDaysInRange(achievementSupplementScope, "", "")
+          : new Map();
+        const achievements = computeLocalAchievements(queueRows, projectRows, {
+          timeZoneContext,
+          ...highlights,
+          skills,
+          officialSupplementTokens: achievementSupplementTokens,
+          officialSupplementDays: achievementSupplementDays,
+        });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
         const earnedValues = captureBadgeEarnedValues(path.dirname(qp), achievements);
@@ -6718,10 +6779,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           // without replaying the queue a second time.
           queueRows,
           projectRows,
-          // Part of the badge arithmetic (token_titan), so the background
-          // session refresh must replay it or the badge would lose the
-          // supplement on the next scan.
+          // Part of the badge arithmetic (token_titan / big_day / full_blast /
+          // momentum), so the background session refresh must replay the same
+          // day figures or the badges would lose the supplement on the next scan.
           officialSupplementTokens: achievementSupplementTokens,
+          officialSupplementDays: achievementSupplementDays,
           recomputing: false,
         };
         return payload;
@@ -6750,6 +6812,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             const achievements = computeLocalAchievements(cache.queueRows, cache.projectRows, {
               timeZoneContext, sessions, skills: readCachedSkillUsage(home)?.skills || [],
               officialSupplementTokens: cache.officialSupplementTokens || 0,
+              officialSupplementDays: cache.officialSupplementDays || null,
             });
             cache.payload = {
               generated_at: new Date().toISOString(),
