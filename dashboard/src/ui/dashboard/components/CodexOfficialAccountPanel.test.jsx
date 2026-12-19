@@ -25,7 +25,7 @@ const DAILY = Array.from({ length: 10 }, (_, index) => {
 
 function makeCurrent(overrides = {}) {
   return {
-    workspace_scope_key: "scope_local_3d331896",
+    workspace_scope_key: "scope_local_demo",
     workspace_short_id: "ws42ab",
     stale: false,
     captured_at: "2026-12-18T02:43:30.952Z",
@@ -96,7 +96,7 @@ const SUPPLEMENT = {
   schema_version: "official-account-supplement/v1",
   algorithm_version: "official-account-supplement-algorithm/v1",
   status: "computed",
-  workspace_scope_key: "scope_local_3d331896",
+  workspace_scope_key: "scope_local_demo",
   official_total_tokens: "4751845315",
   official_window: { from: "2026-12-04", to: "2026-12-17" },
   local_overlap_tokens: "1000000",
@@ -194,14 +194,15 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     renderPanel();
     await screen.findByText(copy("official_account.codex.section_title"));
 
-    // Local capture 1B + supplement 2B = 3B, and the supplement never hides
-    // inside the local figure (that was the V1-V3 product mismatch).
+    // The local ledger and the supplement stay separate figures, each with its
+    // own scope, and the supplement never hides inside the local figure (that
+    // was the V1-V3 product mismatch). The panel deliberately shows no pre-summed
+    // number: the two scopes differ and any sum was read as a total.
     expect(screen.getByTestId("codex-metric-local").textContent).toBe("1B");
     expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
-    expect(screen.getByTestId("codex-metric-combined").textContent).toBe("3B");
+    expect(screen.queryByTestId("codex-metric-combined")).toBeNull();
 
-    // Labels are the product's three answers, not the fusion vocabulary.
-    expect(screen.getByText(copy("official_account.codex.combined_total"))).toBeTruthy();
+    // Labels are the product's answers, not the fusion vocabulary.
     expect(screen.getByText(copy("official_account.codex.supplement_total"))).toBeTruthy();
 
     // The card is titled as a supplement, and the badge states how trustworthy
@@ -295,7 +296,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     }));
   });
 
-  it("fails closed: an unavailable supplement shows no number and no combined total", async () => {
+  it("fails closed: an unavailable supplement shows no number and no sum", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload({
       supplement: {
         ...SUPPLEMENT,
@@ -314,10 +315,9 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 
     expect(screen.getByTestId("codex-metric-supplement").textContent)
       .toBe(copy("official_account.codex.supplement_unavailable"));
-    // No supplement means no cumulative claim: a silent local-only total would
-    // look like a complete answer.
-    expect(screen.getByTestId("codex-metric-combined").textContent)
-      .toBe(copy("official_account.metric.missing"));
+    // No supplement means no total claim: a silent local-only total would look
+    // like a complete answer.
+    expect(screen.queryByTestId("codex-metric-combined")).toBeNull();
     expect(screen.queryByTestId("codex-precision")).toBeNull();
 
     expandDetails();
@@ -606,7 +606,6 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     await screen.findByRole("status");
     // A failed refresh must not silently drop the supplement out of the total.
     expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
-    expect(screen.getByTestId("codex-metric-combined").textContent).not.toBe(copy("official_account.metric.missing"));
   });
 
   it("shows an unavailable hint when the status request fails", async () => {
@@ -623,9 +622,9 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 
     // jsdom has no layout engine, so the responsive contract is asserted on the
     // class contract that Tailwind applies at narrow and wide breakpoints.
-    const combined = screen.getByTestId("codex-metric-combined");
-    expect(combined.className).toContain("truncate");
-    const metricsRow = combined.parentElement.parentElement;
+    const supplement = screen.getByTestId("codex-metric-supplement");
+    expect(supplement.className).toContain("truncate");
+    const metricsRow = supplement.parentElement.parentElement;
     expect(metricsRow.className).toContain("flex-wrap");
     expect(screen.getByTestId("codex-composition").className).not.toContain("w-[");
     const legend = screen.getAllByTestId("codex-composition-legend");
@@ -635,5 +634,261 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(screen.getByTestId("codex-quality").querySelector(".flex-wrap")).toBeTruthy();
     // No inline pixel widths on the bars either.
     expect(container.querySelector('[style*="px"]')).toBeNull();
+  });
+});
+
+describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
+  beforeEach(() => {
+    fetchOfficialAccountStatus.mockReset();
+  });
+
+  it("prices and scopes the supplement to the page's own window", async () => {
+    // A one-day page must never print the lifetime supplement (6 B) beside a
+    // one-day total, and the supplement's value has to be visible.
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    const metric = await screen.findByTestId("codex-metric-supplement");
+    expect(metric.getAttribute("title")).toContain("1,343,552,537");
+    expect(metric.getAttribute("title")).not.toContain("6,036,567,886");
+    expect(fetchOfficialAccountStatus).toHaveBeenCalledWith({ from: "2026-12-18", to: "2026-12-18" });
+  });
+
+  it("shows the estimated value with its day count", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    await screen.findByTestId("codex-metric-supplement");
+    expect(screen.getByText(/This range: 1 day\(s\), est\. \$2,144\.66/)).toBeTruthy();
+  });
+
+  it("keeps the subtraction lifetime-scoped even when the page has a window", async () => {
+    // Regression (W13 final acceptance): the official total and the actual
+    // deduction are lifetime figures, so the equation has to close against the
+    // lifetime supplement. Printing the range-scoped supplement here produced
+    // "14,679,026,973 − 2,079,197,463 = 2,683,708,650", which is false.
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    await screen.findByTestId("codex-metric-supplement");
+    expandDetails();
+    const detail = screen.getByTestId("codex-supplement-detail");
+    expect(detail.textContent).toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "2,000,000,000",
+    }));
+    expect(detail.textContent).not.toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "1,343,552,537",
+    }));
+
+  });
+
+  it("keeps the lifetime reconciliation intact when no window is given", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload());
+    renderPanel();
+    const metric = await screen.findByTestId("codex-metric-supplement");
+    expect(metric.getAttribute("title")).toContain("2,000,000,000");
+    expect(fetchOfficialAccountStatus).toHaveBeenCalledWith(null);
+  });
+
+  describe("settlement model", () => {
+    const RANGE = { from: "2026-12-18", to: "2026-12-18" };
+
+    function settlementPayload({ rangeSettlement, rules = [], mode = "rules" } = {}) {
+      const payload = makePayload();
+      return {
+        ...payload,
+        settlement: {
+          schema_version: "official-account-settlement/v1",
+          workspace_scope_key: "scope_local_demo",
+          mode,
+          rules,
+          service_tiers: ["auto", "standard", "priority"],
+        },
+        supplement_range: {
+          from: "2026-12-18",
+          to: "2026-12-18",
+          tokens: "1343552537",
+          days: 1,
+          cost_usd: 2031.84,
+          cost_state: rangeSettlement?.unpriced_days?.length ? "partial" : "estimated",
+          cost_method: "settlement_model",
+          rate_per_million_usd: 1.512287,
+          settlement: rangeSettlement,
+          unpriced_days: rangeSettlement?.unpriced_days || [],
+        },
+      };
+    }
+
+    async function openSettlement() {
+      await screen.findByText(copy("official_account.codex.section_title"));
+      expandDetails();
+      fireEvent.click(await screen.findByTestId("codex-settlement-toggle"));
+    }
+
+    it("shows which model priced the range and its ratios", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.9591,
+          output_share: 0.00369,
+          ratios_source: "local_same_model_sample",
+          service_tier: "priority",
+          multiplier: 2,
+          tier_source: "same_model_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.512287,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      const line = await screen.findByTestId("codex-settlement-current");
+      expect(line.textContent).toContain("gpt-6.2-astra");
+      expect(line.textContent).toContain("95.9");
+      expect(line.textContent).toContain("0.4");
+      const tier = await screen.findByTestId("codex-settlement-tier-current");
+      expect(tier.textContent).toContain("2");
+      expect(tier.textContent).toContain(copy("official_account.settlement.tier_source.sample"));
+    });
+
+    it("names the workspace-observed tier instead of hiding it in the API", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.9,
+          output_share: 0.002,
+          ratios_source: "workspace_blend",
+          service_tier: "auto",
+          multiplier: 2,
+          tier_source: "workspace_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.25,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      const tier = await screen.findByTestId("codex-settlement-tier-current");
+      expect(tier.textContent).toContain(copy("official_account.settlement.tier_source.workspace"));
+      const source = await screen.findByTestId("codex-settlement-source");
+      expect(source.textContent).toContain("local Codex sample");
+    });
+
+    it("previews the amount for the typed ratios before saving", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.98,
+          output_share: 0.002,
+          ratios_source: "workspace_blend",
+          service_tier: "auto",
+          multiplier: 2,
+          tier_source: "workspace_observed",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.2608,
+          days: 1,
+        },
+      }));
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.change(screen.getByTestId("codex-settlement-model"), { target: { value: "gpt-6.2-astra" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-cache"), { target: { value: "100" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-output"), { target: { value: "0" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-tier"), { target: { value: "priority" } });
+      const preview = await screen.findByTestId("codex-settlement-preview");
+      // 100% cache at $0.4/M with the 2x priority tier = $0.8 per 1M tokens.
+      expect(preview.textContent).toContain("0.8");
+    });
+
+    it("saves a rule with manual ratios converted to fractions", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({ rangeSettlement: null }));
+      postOfficialAccountAction.mockResolvedValue({ ok: true });
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.change(screen.getByTestId("codex-settlement-model"), { target: { value: "gpt-6.2-astra" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-from"), { target: { value: "2026-12-18" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-cache"), { target: { value: "95" } });
+      fireEvent.change(screen.getByTestId("codex-settlement-output"), { target: { value: "2" } });
+      fireEvent.click(screen.getByTestId("codex-settlement-save"));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementSave", {
+        workspaceScopeKey: "scope_local_demo",
+        rule: {
+          model: "gpt-6.2-astra",
+          from: "2026-12-18",
+          cache_rate: 0.95,
+          output_share: 0.02,
+          service_tier: "auto",
+        },
+      }));
+      // A save must refresh the panel so the new money shows immediately.
+      await waitFor(() => expect(fetchOfficialAccountStatus).toHaveBeenCalledTimes(2));
+    });
+
+    it("deletes a rule and can fall back to automatic pricing", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: null,
+        rules: [{ id: "rule-1", model: "gpt-6.3-astra", from: "2026-01-01", service_tier: "auto" }],
+      }));
+      postOfficialAccountAction.mockResolvedValue({ ok: true });
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      fireEvent.click(screen.getByText(copy("official_account.settlement.delete_rule")));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementDelete", {
+        workspaceScopeKey: "scope_local_demo",
+        id: "rule-1",
+      }));
+      fireEvent.click(screen.getByTestId("codex-settlement-reset"));
+      await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("settlementReset", {
+        workspaceScopeKey: "scope_local_demo",
+      }));
+    });
+
+    it("says so when a day has no trustworthy price instead of showing zero", async () => {
+      const payload = settlementPayload({ rangeSettlement: null });
+      payload.supplement_range.cost_state = "partial";
+      payload.supplement_range.cost_usd = null;
+      payload.supplement_range.unpriced_days = ["2026-12-18"];
+      fetchOfficialAccountStatus.mockResolvedValue(payload);
+      renderPanel({ range: RANGE });
+      await openSettlement();
+      expect(await screen.findByTestId("codex-settlement-unpriced")).toBeTruthy();
+    });
   });
 });

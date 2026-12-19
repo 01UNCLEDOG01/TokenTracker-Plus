@@ -82,6 +82,18 @@ const {
   applyMonthlySupplement,
   applySupplementToSources,
 } = require("./official-account/supplement-scope");
+// TT-OAI-V4 W11 (P0 口径纠偏): the supplement is ordinary Codex consumption, so
+// it has to carry a value as well as a token count. The estimator derives one
+// blended $/token from this machine's own local Codex cost evidence.
+const {
+  buildCodexDailyCostIndex,
+  estimateSupplementCost,
+  supplementCostInRange,
+  supplementCostByDay,
+  summarizeSupplementCost,
+} = require("./official-account/supplement-cost");
+const settlementRules = require("./official-account/settlement-rules");
+const { buildLocalModelIndex } = require("./official-account/settlement-cost");
 
 // Opt-in additive contract for existing stats endpoints. Default responses stay
 // byte-for-byte compatible with the frozen E3-D behavioral parity baseline;
@@ -1472,7 +1484,7 @@ function domesticFamilyFor(modelLower, sourceKey) {
  * around_the_clock) follows the caller's tz query params like every other
  * usage endpoint.
  */
-function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [], officialSupplementTokens = 0, officialSupplementDays = null } = {}) {
+function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, sessions = [], editSessions = sessions, skills = [], officialSupplementTokens = 0, officialSupplementDays = null, officialSupplementCostUsd = 0, officialSupplementCostDay = null } = {}) {
   const sortByHour = (rows) =>
     rows
       .filter((row) => row && row.hour_start)
@@ -2089,6 +2101,17 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
         week: new Date(weekStart).toISOString().slice(0, 10),
       });
     }
+  }
+
+  // TT-OAI-V4 W11 (P0 口径纠偏): lifetime spend badges count the estimated
+  // value of official-only usage as well. Without this the money badge would
+  // describe a strictly smaller bill than the card and the site total show.
+  const supplementCostUsd = Number(officialSupplementCostUsd) || 0;
+  if (supplementCostUsd > 0) {
+    const atIso = officialSupplementCostDay
+      ? `${officialSupplementCostDay}T00:00:00.000Z`
+      : (dayKeys.length > 0 ? `${dayKeys[dayKeys.length - 1]}T00:00:00.000Z` : null);
+    bump("real_money", costTotal + supplementCostUsd, atIso);
   }
 
   let zenWeeksCount = 0;
@@ -3068,6 +3091,110 @@ function createLocalApiHandler({
       return null;
     }
     return buildSupplementScope(supplement);
+  }
+
+  // TT-OAI-V4 W11 (P0 口径纠偏): the supplement is normal Codex consumption, so
+  // it carries a value, not just a token count. The plan prices it from this
+  // machine's own local Codex cost evidence (same day -> same window -> all
+  // history). Null when there is nothing supplementable or no price evidence at
+  // all; callers must treat null as "cannot price yet", never as "zero".
+  function officialSupplementCostPlan({ supplementScope, rows, timeZoneContext }) {
+    if (!supplementScope || !(supplementScope.days instanceof Map) || supplementScope.days.size === 0) return null;
+    const codexDaily = buildCodexDailyCostIndex(rows, {
+      rowDayKey: (row) => rowDayKey(row, timeZoneContext),
+      priceRow: (row) => foldTraeRowCost(row, computeRowCost(row)),
+    });
+    // W12: an explicit settlement model (per workspace, effective-dated) is
+    // priced from that model's own component prices instead of the blended
+    // local rate. Auto mode has no rules and keeps the existing behaviour.
+    const scopeKey = supplementScope.workspace_scope_key || null;
+    const rules = scopeKey ? settlementRules.listRules(scopeKey) : [];
+    let settlement = null;
+    if (rules.length) {
+      settlement = {
+        rules,
+        priceFor: (model) => {
+          const pricing = getModelPricing(model) || {};
+          if (!pricing || !(Number(pricing.input) > 0 || Number(pricing.output) > 0)) return null;
+          return {
+            input: Number(pricing.input) || 0,
+            output: Number(pricing.output) || 0,
+            cache_read: Number(pricing.cache_read) || 0,
+            cache_write: Number(pricing.cache_write) || 0,
+            priority_multiplier: Number(pricing.priority_multiplier) || 1,
+            source: 'pricing_engine',
+          };
+        },
+        sampleIndex: buildLocalModelIndex(rows, {
+          rowDayKey: (row) => rowDayKey(row, timeZoneContext),
+          rowModel: (row) => row.model || row.model_id || null,
+        }),
+        // Observed service tier per day across this workspace's own Codex rows:
+        // what the day actually cost vs what it would have cost at standard
+        // rates for each row's own model. Used only when the named model has no
+        // local sample on that day.
+        workspaceTierIndex: (() => {
+          const byDay = new Map();
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (!row || String(row.source || '').toLowerCase() !== 'codex') continue;
+            const total = Number(row.total_tokens) || 0;
+            if (!(total > 0)) continue;
+            const day = rowDayKey(row, timeZoneContext);
+            if (!day) continue;
+            const model = row.model || row.model_id || null;
+            const pricing = model ? getModelPricing(model) : null;
+            if (!pricing) continue;
+            const cost = Number(foldTraeRowCost(row, computeRowCost(row)));
+            if (!(cost > 0)) continue;
+            const input = Number(row.input_tokens) || 0;
+            const cached = Number(row.cached_input_tokens) || 0;
+            const output = Number(row.output_tokens) || 0;
+            const cacheRate = input + cached > 0 ? cached / (input + cached) : 0;
+            const outputShare = output / total;
+            const unit = Number(pricing.input) / 1e6 * (1 - outputShare) * (1 - cacheRate)
+              + Number(pricing.cache_read) / 1e6 * (1 - outputShare) * cacheRate
+              + Number(pricing.output) / 1e6 * outputShare;
+            if (!(unit > 0)) continue;
+            const entry = byDay.get(day) || { observed: 0, standard: 0 };
+            entry.observed += cost;
+            entry.standard += unit * total;
+            byDay.set(day, entry);
+          }
+          const out = new Map();
+          for (const [day, entry] of byDay) {
+            if (entry.standard > 0) out.set(day, { ratio: entry.observed / entry.standard });
+          }
+          return out;
+        })(),
+        // Last-resort ratios: this workspace's own Codex mix across all models.
+        // Used only when the named model has no local sample, and always
+        // labelled `workspace_blend` on the way out.
+        workspaceRatios: (() => {
+          let input = 0;
+          let cached = 0;
+          let output = 0;
+          let tokens = 0;
+          for (const row of Array.isArray(rows) ? rows : []) {
+            if (!row || String(row.source || '').toLowerCase() !== 'codex') continue;
+            const total = Number(row.total_tokens) || 0;
+            if (!(total > 0)) continue;
+            input += Number(row.input_tokens) || 0;
+            cached += Number(row.cached_input_tokens) || 0;
+            output += Number(row.output_tokens) || 0;
+            tokens += total;
+          }
+          return tokens > 0 && input + cached > 0
+            ? { cache_rate: cached / (input + cached), output_share: output / tokens }
+            : null;
+        })(),
+      };
+    }
+    return estimateSupplementCost({
+      days: supplementScope.days,
+      codexDaily,
+      window: { from: supplementScope.from, to: supplementScope.to },
+      settlement,
+    });
   }
 
   // Session views need the same Qoder credit estimates the usage cards use.
@@ -4247,7 +4374,85 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           json(res, { ok: false, error: "Unauthorized" }, 401);
           return true;
         }
-        json(res, officialAccountService.getDashboardPayload({ probeDiscovery: true }));
+        const officialPayload = officialAccountService.getDashboardPayload({ probeDiscovery: true });
+        // TT-OAI-V4 W11 (P0): the panel used to pair a lifetime supplement with
+        // a day-scoped total, so "today" appeared to be 6 B tokens. When the
+        // page states its window, answer in that window and leave the lifetime
+        // number explicitly labelled as such.
+        const requestUrl = new URL(req.url || "/", "http://127.0.0.1");
+        const dayParam = (value) => {
+          const raw = String(value || "").trim();
+          return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "";
+        };
+        const rangeFrom = dayParam(requestUrl.searchParams.get("from"));
+        const rangeTo = dayParam(requestUrl.searchParams.get("to"));
+        let supplementRange = null;
+        if (rangeFrom || rangeTo) {
+          let supplementView = null;
+          try {
+            supplementView = officialAccountService.getSupplementView();
+          } catch {
+            supplementView = null;
+          }
+          const supplementScope = supplementView ? buildSupplementScope(supplementView) : null;
+          if (supplementScope && supplementScope.days instanceof Map) {
+            let tokens = 0;
+            let days = 0;
+            for (const [day, entry] of supplementScope.days) {
+              if (rangeFrom && day < rangeFrom) continue;
+              if (rangeTo && day > rangeTo) continue;
+              // `days` maps a UTC day to a BigInt token count, not an object.
+              const value = Number(entry || 0);
+              if (value <= 0) continue;
+              tokens += value;
+              days += 1;
+            }
+            let costSummary = null;
+            if (tokens > 0) {
+              const { allRows } = await scopedRowsForUrl(requestUrl);
+              const costPlan = officialSupplementCostPlan({
+                supplementScope,
+                rows: allRows,
+                timeZoneContext: getTimeZoneContext(requestUrl),
+              });
+              costSummary = summarizeSupplementCost(costPlan, rangeFrom, rangeTo);
+            }
+            supplementRange = {
+              from: rangeFrom,
+              to: rangeTo,
+              tokens: tokens > 0 ? String(tokens) : "0",
+              days,
+              cost_usd: costSummary ? costSummary.cost_usd : null,
+              cost_state: costSummary && costSummary.unpriced_days && costSummary.unpriced_days.length
+                ? "partial"
+                : (costSummary ? "estimated" : "unavailable"),
+              cost_method: costSummary ? costSummary.method : null,
+              rate_per_million_usd: costSummary ? costSummary.rate_per_million_usd : null,
+              settlement: costSummary ? (costSummary.settlement || null) : null,
+              unpriced_days: costSummary ? (costSummary.unpriced_days || []) : [],
+            };
+          }
+          officialPayload.supplement_range = supplementRange;
+          officialPayload.query_window = { from: rangeFrom, to: rangeTo };
+        }
+        // W12: which settlement model priced this workspace, and the editable
+        // rule list. This is configuration *and* explanation: the panel shows
+        // the model, ratios and price basis that produced the money column.
+        try {
+          const supplementView = officialAccountService.getSupplementView();
+          const settlementScopeKey = supplementView?.workspace_scope_key || null;
+          const rules = settlementScopeKey ? settlementRules.listRules(settlementScopeKey) : [];
+          officialPayload.settlement = {
+            schema_version: "official-account-settlement/v1",
+            workspace_scope_key: settlementScopeKey,
+            mode: rules.length ? "rules" : "auto",
+            rules,
+            service_tiers: ["auto", "standard", "priority"],
+          };
+        } catch {
+          officialPayload.settlement = null;
+        }
+        json(res, officialPayload);
         return true;
       }
       if (method === "POST") {
@@ -4338,6 +4543,46 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           if (action === "unbindBinding") {
             const result = officialAccountService.unbindLedgerBinding();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
+            return true;
+          }
+          if (action === "settlementSave" || action === "settlementDelete" || action === "settlementReset") {
+            // Settlement rules only change how the supplement is priced. They
+            // never touch the official ledger, the local rows or the dedupe.
+            let payloadForScope = null;
+            try {
+              payloadForScope = officialAccountService.getDashboardPayload({ probeDiscovery: false });
+            } catch {
+              payloadForScope = null;
+            }
+            const activeScopeKey = payloadForScope?.supplement?.workspace_scope_key
+              || payloadForScope?.binding?.workspace_scope_key
+              || "";
+            const targetScopeKey = body?.workspaceScopeKey || activeScopeKey;
+            if (!targetScopeKey || !/^[A-Za-z0-9_-]{1,128}$/.test(targetScopeKey)) {
+              json(res, { ok: false, error: "workspaceScopeKey required" }, 400);
+              return true;
+            }
+            if (activeScopeKey && targetScopeKey !== activeScopeKey) {
+              json(res, { ok: false, error: "workspace_mismatch" }, 400);
+              return true;
+            }
+            if (action === "settlementSave") {
+              const result = settlementRules.saveRule(targetScopeKey, body?.rule || {});
+              if (!result.ok) {
+                json(res, { ok: false, error: "invalid_rule", errors: result.errors }, 400);
+                return true;
+              }
+              json(res, { ok: true, action, rules: result.rules });
+              return true;
+            }
+            if (action === "settlementDelete") {
+              const id = typeof body?.id === "string" ? body.id : "";
+              const result = settlementRules.deleteRule(targetScopeKey, id);
+              json(res, { ok: true, action, rules: result.rules });
+              return true;
+            }
+            const result = settlementRules.resetRules(targetScopeKey);
+            json(res, { ok: true, action, rules: result.rules });
             return true;
           }
           if (action === "setBinaryPreference") {
@@ -5409,6 +5654,24 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         totals.official_supplement_tokens = supplementTokens;
         totals.total_tokens += supplementTokens;
         totals.billable_total_tokens = Number(totals.billable_total_tokens || 0) + supplementTokens;
+        // TT-OAI-V4 W11 (P0 口径纠偏): the supplement is ordinary Codex usage,
+        // so its estimated model value has to reach the money column too. Zero
+        // is not an acceptable answer; when the estimator has no price evidence
+        // the field says so explicitly instead of pretending zero.
+        const summarySupplementScope = officialSupplementScopeFor(scope);
+        const costPlan = officialSupplementCostPlan({ supplementScope: summarySupplementScope, rows, timeZoneContext });
+        const costSummary = summarizeSupplementCost(costPlan, from, to);
+        const supplementCost = costSummary ? costSummary.cost_usd : 0;
+        if (costSummary && supplementCost > 0) {
+          totals.total_cost_usd = Number(totals.total_cost_usd || 0) + supplementCost;
+          totals.official_supplement_cost_usd = supplementCost;
+          totals.cost_is_estimated = true;
+          totals.official_supplement_cost_method = costSummary.method;
+          totals.official_supplement_cost_rate_per_million_usd = costSummary.rate_per_million_usd;
+        } else {
+          totals.official_supplement_cost_state = 'unavailable';
+          totals.official_supplement_cost_reason = costPlan?.reason || 'no_cost_plan';
+        }
       }
       const totalCost = totals.total_cost_usd;
 
@@ -5482,7 +5745,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
     // --- usage-daily ---
     if (p === "/functions/tokentracker-usage-daily") {
-      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor });
+      return handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor, supplementCostPlanFor: officialSupplementCostPlan });
     }
 
     // --- usage-precision (TT-PRECISION-V1 P03, local only) ---
@@ -5788,6 +6051,11 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // it is never written back into `daily`.
       const heatmapSupplementScope = officialSupplementScopeFor(scope);
       const heatmapSupplementByDay = supplementDaysInRange(heatmapSupplementScope, from, to);
+      // TT-OAI-V4 W11: a day the official ledger paid for has a value too, so
+      // the tooltip and the headline spend include the estimate instead of
+      // showing a populated square worth $0.
+      const heatmapCostPlan = officialSupplementCostPlan({ supplementScope: heatmapSupplementScope, rows, timeZoneContext });
+      const heatmapSupplementCostByDay = supplementCostByDay(heatmapCostPlan);
       const effectiveBillable = (day) => (byDay.get(day)?.billable_total_tokens || 0) + Number(heatmapSupplementByDay.get(day) || 0n);
 
       const allValues = daily.map((d) => effectiveBillable(d.day)).filter((v) => v > 0);
@@ -5816,13 +6084,23 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         const day = cursor.toISOString().slice(0, 10);
         const data = byDay.get(day);
         const daySupplement = Number(heatmapSupplementByDay.get(day) || 0n);
+        const daySupplementCost = Number(heatmapSupplementCostByDay.get(day) || 0);
         const billable = (data?.billable_total_tokens || 0) + daySupplement;
+        // The tooltip lists this day's models. Official supplement has no model
+        // rows of its own, so it rides in as one labelled attribution entry —
+        // otherwise a day paid for by the official ledger reads as "no models".
+        const dayModels = data?.models && typeof data.models === 'object' ? { ...data.models } : {};
+        if (daySupplement > 0) {
+          dayModels.official_supplement = (Number(dayModels.official_supplement) || 0) + daySupplement;
+        }
         cells.push({ day, total_tokens: (data?.total_tokens || 0) + daySupplement, billable_total_tokens: billable,
           // Per-day spend rides along so the heatmap tooltip can show it without
           // a second round trip; the day rows already priced this bucket.
-          total_cost_usd: data?.total_cost_usd || 0,
-          level: calcLevel(billable), models: data?.models || null,
-          ...(daySupplement > 0 ? { official_supplement_tokens: daySupplement, derived: data ? "merged" : "official_only" } : {}) });
+          total_cost_usd: (data?.total_cost_usd || 0) + daySupplementCost,
+          level: calcLevel(billable),
+          models: Object.keys(dayModels).length > 0 ? dayModels : null,
+          ...(daySupplement > 0 ? { official_supplement_tokens: daySupplement, derived: data ? "merged" : "official_only" } : {}),
+          ...(daySupplementCost > 0 ? { official_supplement_cost_usd: daySupplementCost, cost_is_estimated: true } : {}) });
         cursor.setUTCDate(cursor.getUTCDate() + 1);
       }
       const weeksArr = [];
@@ -5835,6 +6113,9 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         if (d.day >= from && d.day <= to) {
           totalCostUsd += d.total_cost_usd || 0;
         }
+      }
+      for (const [day, usd] of heatmapSupplementCostByDay) {
+        if (day >= from && day <= to) totalCostUsd += usd;
       }
 
       json(res, withOptionalStatisticsContract(url, { 
@@ -5882,7 +6163,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // total for the account, not which model produced it. `applySupplementTo-
       // Sources` returns a fresh array; the memoized payload is never mutated.
       const breakdownSupplementScope = officialSupplementScopeFor(scope);
-      const breakdownSources = applySupplementToSources(result.sources, breakdownSupplementScope, { from, to });
+      const breakdownCostPlan = officialSupplementCostPlan({ supplementScope: breakdownSupplementScope, rows: scopedRows, timeZoneContext });
+      const breakdownCostSummary = summarizeSupplementCost(breakdownCostPlan, from, to);
+      const breakdownSupplementCost = breakdownCostSummary ? breakdownCostSummary.cost_usd : 0;
+      const breakdownSources = applySupplementToSources(result.sources, breakdownSupplementScope, { from, to }, {
+        costUsd: breakdownCostPlan && breakdownCostPlan.available ? breakdownSupplementCost : null,
+      });
       const breakdownSupplementTokens = Number(supplementTotalInRange(breakdownSupplementScope, from, to));
       json(res, withOptionalStatisticsContract(url, {
         from, to, days: 0, scope, excluded_sources: excludedSources, sources: breakdownSources, trae_estimate_applied: true,
@@ -5893,6 +6179,14 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               day_basis: breakdownSupplementScope?.day_basis || "official_utc_day",
               precision: breakdownSupplementScope?.precision || null,
               source: "official_ledger",
+              ...(breakdownCostPlan && breakdownCostPlan.available
+                ? {
+                    cost_usd: breakdownSupplementCost,
+                    cost_state: "estimated",
+                    cost_method: breakdownCostSummary.method,
+                    rate_per_million_usd: breakdownCostSummary.rate_per_million_usd,
+                  }
+                : { cost_state: "unavailable", cost_reason: breakdownCostPlan?.reason || "no_cost_plan" }),
             } }
           : {}),
         // Model totals carry conversation_count (this aggregate always has) —
@@ -6359,6 +6653,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           foldTraeRowCost,
           computeRowCost,
           officialSupplementScopeFor,
+          supplementCostPlanFor: officialSupplementCostPlan,
         });
     }
 
@@ -6749,12 +7044,33 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         const achievementSupplementDays = achievementSupplementTokens > 0
           ? supplementDaysInRange(achievementSupplementScope, "", "")
           : new Map();
+        // TT-OAI-V4 W11: the same per-day supplement now carries an estimated
+        // value, and the spend badge has to see it or the money badge would
+        // contradict the card. Latest estimated day is the badge timestamp.
+        const achievementCostPlan = officialSupplementCostPlan({
+          supplementScope: achievementSupplementScope,
+          rows: queueRows,
+          timeZoneContext,
+        });
+        const achievementSupplementCost = achievementCostPlan && achievementCostPlan.available
+          ? supplementCostInRange(achievementCostPlan, "", "")
+          : 0;
+        let achievementSupplementCostDay = null;
+        if (achievementSupplementCost > 0 && achievementCostPlan.by_day instanceof Map) {
+          for (const [day, entry] of achievementCostPlan.by_day) {
+            if (Number(entry?.usd) > 0 && (!achievementSupplementCostDay || day > achievementSupplementCostDay)) {
+              achievementSupplementCostDay = day;
+            }
+          }
+        }
         const achievements = computeLocalAchievements(queueRows, projectRows, {
           timeZoneContext,
           ...highlights,
           skills,
           officialSupplementTokens: achievementSupplementTokens,
           officialSupplementDays: achievementSupplementDays,
+          officialSupplementCostUsd: achievementSupplementCost,
+          officialSupplementCostDay: achievementSupplementCostDay,
         });
         // 挣到值捕获（KI-084）：首观察的实时读数落盘，随 badge-sync 上传。
         // 放在重算路径上（缓存直答不重捕），文件只在学到新值时改写。
@@ -6784,6 +7100,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           // day figures or the badges would lose the supplement on the next scan.
           officialSupplementTokens: achievementSupplementTokens,
           officialSupplementDays: achievementSupplementDays,
+          officialSupplementCostUsd: achievementSupplementCost,
+          officialSupplementCostDay: achievementSupplementCostDay,
           recomputing: false,
         };
         return payload;
@@ -6813,6 +7131,8 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               timeZoneContext, sessions, skills: readCachedSkillUsage(home)?.skills || [],
               officialSupplementTokens: cache.officialSupplementTokens || 0,
               officialSupplementDays: cache.officialSupplementDays || null,
+              officialSupplementCostUsd: cache.officialSupplementCostUsd || 0,
+              officialSupplementCostDay: cache.officialSupplementCostDay || null,
             });
             cache.payload = {
               generated_at: new Date().toISOString(),

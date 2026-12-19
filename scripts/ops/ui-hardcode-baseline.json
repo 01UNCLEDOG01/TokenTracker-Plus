@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-12T21:25:26.024Z",
+  "generatedAt": "2026-12-19T12:30:23.866Z",
   "root": "dashboard/src",
   "rules": {
     "colors": "hex/rgb(a) literals",
@@ -7,7 +7,7 @@
   },
   "totals": {
     "colors": 511,
-    "rawText": 174
+    "rawText": 175
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -308,6 +308,13 @@
       "rawTextTokens": [
         "0 ? (",
         "maxX) maxX = x + padding; if (y - padding"
+      ]
+    },
+    "dashboard/src/ui/dashboard/components/CodexOfficialAccountPanel.jsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        ") : settlementRange.rate_per_million_usd != null ? ("
       ]
     },
     "dashboard/src/ui/dashboard/components/ContextBreakdownPanel.jsx": {

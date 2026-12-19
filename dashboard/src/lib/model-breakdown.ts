@@ -1010,6 +1010,12 @@ export function buildAllModels(fleetData: any) {
  * into the explicit "historical usage (model unconfirmed)" wording.
  */
 export function modelDisplayName(model: any, safeCopy: (key: string) => string) {
+  // TT-OAI-V4 W11: the official supplement enters model breakdowns as a derived
+  // attribution row. It has no model name of its own, so it must be labelled as
+  // the supplement bucket instead of printing the raw id.
+  if (model?.derived === "official_supplement_estimate" || model?.name === "official_supplement") {
+    return safeCopy("usage.overview.official_supplement_model");
+  }
   if (model?.dateUnknown) return safeCopy("usage.overview.undated_history");
   const id = resolveModelId(model);
   if (id === "unknown" || String(model?.name || "").trim().toLowerCase() === "unknown") {
@@ -1037,7 +1043,9 @@ export function buildTopModels(modelBreakdown: any, { limit = 3, copyFn }: AnyRe
       // ranking for the hero, and a zero-token model has no share to show.
       if (!Number.isFinite(tokens) || tokens <= 0) continue;
       totalTokensAll += tokens;
-      const name = resolveModelName(model, safeCopy("shared.placeholder.short"));
+      const name = model?.derived === "official_supplement_estimate" || model?.model === "official_supplement"
+        ? safeCopy("usage.overview.official_supplement_model")
+        : resolveModelName(model, safeCopy("shared.placeholder.short"));
       modelRows.push({ name, tokens });
     }
   }

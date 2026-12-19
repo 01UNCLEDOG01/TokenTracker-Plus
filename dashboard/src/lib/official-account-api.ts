@@ -152,14 +152,32 @@ async function parseResponse(response: Response): Promise<any> {
   return data;
 }
 
-export async function fetchOfficialAccountStatus(): Promise<OfficialAccountPayload> {
+export async function fetchOfficialAccountStatus(
+  range?: { from?: string; to?: string } | null
+): Promise<OfficialAccountPayload> {
   if (!isLocalhostHost()) {
     const error: any = new Error("Local API is unavailable on this host");
     error.status = 404;
     error.code = "LOCAL_API_UNAVAILABLE";
     throw error;
   }
-  const response = await fetch(`/functions/${SLUG}`, {
+  const query = new URLSearchParams();
+  if (range?.from) query.set("from", range.from);
+  if (range?.to) query.set("to", range.to);
+  // Day buckets must use the same timezone as the aggregate the panel is
+  // rendered beside, otherwise the supplement's per-day floor is computed on a
+  // different calendar and the two figures disagree by a few percent.
+  if (range?.from || range?.to) {
+    try {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (zone) query.set("tz", zone);
+      query.set("tz_offset_minutes", String(Math.trunc(-new Date().getTimezoneOffset())));
+    } catch (_) {
+      // Without Intl the server falls back to its own default grouping.
+    }
+  }
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const response = await fetch(`/functions/${SLUG}${suffix}`, {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
@@ -178,7 +196,9 @@ export async function postOfficialAccountAction(
     throw error;
   }
   const authHeaders = await getLocalApiAuthHeaders();
-  const response = await fetch(`/functions/${SLUG}`, {
+  const query = new URLSearchParams();
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  const response = await fetch(`/functions/${SLUG}${suffix}`, {
     method: "POST",
     headers: {
       Accept: "application/json",

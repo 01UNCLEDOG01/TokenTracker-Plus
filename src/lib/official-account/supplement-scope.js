@@ -132,31 +132,50 @@ function hasSupplement(scope, from, to) {
  * own: dropping them would understate the day, and spreading them into other
  * days would invent a date. Token fields that cannot be attributed stay 0.
  */
-function applyDailySupplement(rows, scope, { from = '', to = '' } = {}) {
+function applyDailySupplement(rows, scope, { from = '', to = '', costByDay = null } = {}) {
   const byDay = supplementDaysInRange(scope, from, to);
   if (byDay.size === 0) return Array.isArray(rows) ? rows : [];
   const source = Array.isArray(rows) ? rows : [];
+  const costFor = (day) => {
+    if (!(costByDay instanceof Map)) return null;
+    const value = costByDay.get(day);
+    return Number.isFinite(Number(value)) ? Number(value) : null;
+  };
   const seen = new Set();
   const out = source.map((row) => {
     const day = row && typeof row.day === 'string' ? row.day : null;
     if (!day || !byDay.has(day)) return row;
     seen.add(day);
     const extra = Number(byDay.get(day));
+    const extraCost = costFor(day);
     return {
       ...row,
       total_tokens: toNumber(row.total_tokens) + extra,
       billable_total_tokens: toNumber(row.billable_total_tokens ?? row.total_tokens) + extra,
+      // TT-OAI-V4 W11: the supplement is ordinary CODEX consumption, so its
+      // estimated model value joins the day's spend instead of sitting outside
+      // the money column. `official_supplement_cost_usd` keeps the estimated
+      // part separable for the detail panel and for audit.
+      ...(extraCost !== null
+        ? {
+            total_cost_usd: toNumber(row.total_cost_usd) + extraCost,
+            official_supplement_cost_usd: extraCost,
+            cost_is_estimated: true
+          }
+        : {}),
       official_supplement_tokens: extra
     };
   });
   const appended = [];
   for (const [day, amount] of byDay) {
     if (seen.has(day)) continue;
+    const extraCost = costFor(day);
     appended.push({
       day,
       total_tokens: Number(amount),
       billable_total_tokens: Number(amount),
-      total_cost_usd: 0,
+      total_cost_usd: extraCost === null ? 0 : extraCost,
+      ...(extraCost === null ? {} : { official_supplement_cost_usd: extraCost, cost_is_estimated: true }),
       input_tokens: 0,
       output_tokens: 0,
       cached_input_tokens: 0,
@@ -175,9 +194,18 @@ function applyDailySupplement(rows, scope, { from = '', to = '' } = {}) {
  * Fold the per-month supplement into monthly rows (same contract as the daily
  * version: existing months are raised, official-only months are appended).
  */
-function applyMonthlySupplement(rows, scope, { from = '', to = '' } = {}) {
+function applyMonthlySupplement(rows, scope, { from = '', to = '', costByDay = null } = {}) {
   const byMonth = supplementMonthsInRange(scope, from, to);
   if (byMonth.size === 0) return Array.isArray(rows) ? rows : [];
+  const monthCost = new Map();
+  if (costByDay instanceof Map) {
+    for (const [day, value] of costByDay) {
+      if (from && day < from) continue;
+      if (to && day > to) continue;
+      const month = day.slice(0, 7);
+      monthCost.set(month, (monthCost.get(month) || 0) + toNumber(value));
+    }
+  }
   const source = Array.isArray(rows) ? rows : [];
   const seen = new Set();
   const out = source.map((row) => {
@@ -185,16 +213,25 @@ function applyMonthlySupplement(rows, scope, { from = '', to = '' } = {}) {
     if (!month || !byMonth.has(month)) return row;
     seen.add(month);
     const extra = Number(byMonth.get(month));
+    const extraCost = monthCost.has(month) ? monthCost.get(month) : null;
     return {
       ...row,
       total_tokens: toNumber(row.total_tokens) + extra,
       billable_total_tokens: toNumber(row.billable_total_tokens ?? row.total_tokens) + extra,
+      ...(extraCost !== null
+        ? {
+            total_cost_usd: toNumber(row.total_cost_usd) + extraCost,
+            official_supplement_cost_usd: extraCost,
+            cost_is_estimated: true
+          }
+        : {}),
       official_supplement_tokens: extra
     };
   });
   const appended = [];
   for (const [month, amount] of byMonth) {
     if (seen.has(month)) continue;
+    const extraCost = monthCost.has(month) ? monthCost.get(month) : null;
     appended.push({
       month,
       total_tokens: Number(amount),
@@ -205,7 +242,8 @@ function applyMonthlySupplement(rows, scope, { from = '', to = '' } = {}) {
       cache_creation_input_tokens: 0,
       reasoning_output_tokens: 0,
       conversation_count: 0,
-      total_cost_usd: 0,
+      total_cost_usd: extraCost === null ? 0 : extraCost,
+      ...(extraCost === null ? {} : { official_supplement_cost_usd: extraCost, cost_is_estimated: true }),
       official_supplement_tokens: Number(amount),
       derived: 'official_only'
     });
@@ -222,11 +260,36 @@ function applyMonthlySupplement(rows, scope, { from = '', to = '' } = {}) {
  * be a fabrication. The source total is what the tool share is computed from,
  * which is exactly the number the product must show.
  */
-function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, { source = 'codex' } = {}) {
+function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, { source = 'codex', costUsd = null } = {}) {
   const list = Array.isArray(sources) ? sources : [];
   const amount = supplementTotalInRange(scope, from, to);
   if (amount <= 0n) return list;
   const extra = Number(amount);
+  const extraCost = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : null;
+  // The official ledger reports one daily total for the account, not a model
+  // breakdown, so the estimate is exposed as its own attribution line instead
+  // of being pushed into a real model row. The row carries no invented
+  // input/output/cache split: only tokens, the estimated value and a marker.
+  const supplementModelRow = extraCost === null ? null : {
+    model: 'official_supplement',
+    model_id: 'official_supplement',
+    derived: 'official_supplement_estimate',
+    pricing: { status: 'estimated', source: 'official_supplement_blend', input: null, output: null, cache_read: null, cache_write: null },
+    totals: {
+      total_tokens: extra,
+      billable_total_tokens: extra,
+      input_tokens: 0,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      reasoning_output_tokens: 0,
+      conversation_count: 0,
+      total_cost_usd: extraCost,
+      cost_is_estimated: true
+    },
+    cost_source: 'estimated',
+    cache_observed_hit_rate: null
+  };
   let found = false;
   const patched = list.map((entry) => {
     if (!entry || entry.source !== source) return entry;
@@ -244,11 +307,19 @@ function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, {
         total_tokens: localTokens + extra,
         billable_total_tokens: toNumber(totals.billable_total_tokens ?? totals.total_tokens) + extra,
         local_total_tokens: toNumber(totals.local_total_tokens ?? totals.total_tokens),
-        official_supplement_tokens: extra
+        official_supplement_tokens: extra,
+        ...(extraCost === null
+          ? {}
+          : {
+              total_cost_usd: String((toNumber(totals.total_cost_usd) + extraCost).toFixed(6)),
+              official_supplement_cost_usd: extraCost,
+              cost_is_estimated: true
+            })
       },
       local_total_tokens: toNumber(totals.local_total_tokens ?? totals.total_tokens),
       official_supplement_tokens: extra,
-      official_supplement_only: false
+      official_supplement_only: false,
+      ...(supplementModelRow ? { models: (entry.models || []).concat([supplementModelRow]) } : {})
     };
   });
   if (found) return patched;
@@ -266,10 +337,11 @@ function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, {
       cache_creation_input_tokens: 0,
       reasoning_output_tokens: 0,
       conversation_count: 0,
-      total_cost_usd: '0.000000',
-      official_supplement_tokens: extra
+      total_cost_usd: (extraCost === null ? 0 : extraCost).toFixed(6),
+      official_supplement_tokens: extra,
+      ...(extraCost === null ? {} : { official_supplement_cost_usd: extraCost, cost_is_estimated: true })
     },
-    models: [],
+    models: supplementModelRow ? [supplementModelRow] : [],
     official_supplement_tokens: extra,
     official_supplement_only: true
   });

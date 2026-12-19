@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button } from "../../components";
 import { copy } from "../../../lib/copy";
+import { formatUsdCurrency } from "../../../lib/format";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { TOKEN_FORMAT_MODES } from "../../../lib/token-format.js";
 import {
@@ -280,7 +281,7 @@ function QualityChip({ label, value, tone = "neutral" }) {
   );
 }
 
-export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
+export function CodexOfficialAccountPanel({ provider = null, range = null, className = "" }) {
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -288,13 +289,26 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const [expanded, setExpanded] = useState(false);
   const [acting, setActing] = useState(null);
   const [actionNotice, setActionNotice] = useState(null);
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [settlementForm, setSettlementForm] = useState({
+    model: "",
+    from: "",
+    cache: "",
+    output: "",
+    tier: "auto",
+  });
   const requestSeq = useRef(0);
+
+  const rangeFrom = range?.from || "";
+  const rangeTo = range?.to || "";
 
   const loadStatus = useCallback(async () => {
     const seq = ++requestSeq.current;
     setLoading(true);
     try {
-      const next = await fetchOfficialAccountStatus();
+      const next = await fetchOfficialAccountStatus(
+        rangeFrom || rangeTo ? { from: rangeFrom, to: rangeTo } : null
+      );
       if (seq !== requestSeq.current) return;
       setPayload(next);
       setFailed(false);
@@ -304,7 +318,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [rangeFrom, rangeTo]);
 
   useEffect(() => {
     void loadStatus();
@@ -326,6 +340,54 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
       setActing(null);
     }
   }, []);
+
+  const settlement = payload?.settlement || null;
+  const settlementRange = payload?.supplement_range?.settlement || null;
+  const settlementUnpricedDays = (settlementRange?.unpriced_days
+    || payload?.supplement_range?.unpriced_days
+    || []).length;
+  const settlementRules = Array.isArray(settlement?.rules) ? settlement.rules : [];
+  const settlementScopeKey = settlement?.workspace_scope_key || "";
+
+  const submitSettlement = useCallback(async (action, options = {}) => {
+    setActing(action);
+    setActionNotice(null);
+    try {
+      await postOfficialAccountAction(action, {
+        workspaceScopeKey: settlementScopeKey,
+        ...options,
+      });
+      await loadStatus();
+    } catch (error) {
+      setActionNotice({
+        variant: "error",
+        text: error?.message === "workspace_mismatch"
+          ? copy("official_account.settlement.error.mismatch")
+          : copy("official_account.settlement.error.invalid"),
+      });
+    } finally {
+      setActing(null);
+    }
+  }, [settlementScopeKey, loadStatus]);
+
+  const saveSettlement = useCallback(() => {
+    const rule = { model: settlementForm.model.trim(), from: settlementForm.from };
+    if (settlementForm.cache !== "") rule.cache_rate = Number(settlementForm.cache) / 100;
+    if (settlementForm.output !== "") rule.output_share = Number(settlementForm.output) / 100;
+    if (settlementForm.tier) rule.service_tier = settlementForm.tier;
+    return submitSettlement("settlementSave", { rule });
+  }, [settlementForm, submitSettlement]);
+
+  const pct = (value) => (value == null ? copy("official_account.metric.missing") : (value * 100).toFixed(1));
+  const perMillion = (value) => (value == null ? copy("official_account.metric.missing") : `${formatUsdCurrency(value)}`);
+  // Where the service-tier multiplier came from: the rule the user set, this
+  // workspace's own billed rows, a same-model sample, or plain standard.
+  const settlementTierSourceKey = (source) => {
+    if (source === "service_tier_rule") return "rule";
+    if (source === "workspace_observed") return "workspace";
+    if (source === "same_model_observed") return "sample";
+    return "standard";
+  };
 
   const service = payload?.service || {};
   const enabled = Boolean(service.enabled);
@@ -393,7 +455,51 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     ? payload.supplement
     : null;
   const supplementComputed = supplement?.status === "computed" && supplement?.supplement_tokens != null;
-  const supplementTotal = supplementComputed ? String(supplement.supplement_tokens) : null;
+  const supplementLifetime = supplementComputed ? String(supplement.supplement_tokens) : null;
+  // The ledger's own supplement is a lifetime number. Printing it next to a
+  // one-day total is what made "today" read as 6 B tokens, so any page that
+  // states a window gets the window's supplement from the API and the lifetime
+  // value survives only inside the ledger reconciliation block below.
+  const rangeScoped = Boolean(rangeFrom || rangeTo);
+  const supplementRange = rangeScoped && payload?.supplement_range
+    && payload.supplement_range.tokens != null
+    ? payload.supplement_range
+    : null;
+  const supplementTotal = rangeScoped
+    ? (supplementRange ? String(supplementRange.tokens) : null)
+    : supplementLifetime;
+  const supplementCostUsd = supplementRange && supplementRange.cost_usd != null
+    ? Number(supplementRange.cost_usd)
+    : null;
+  const supplementRangeDays = supplementRange ? Number(supplementRange.days) || 0 : 0;
+  // Light preview for the settlement form. It reuses the price the range already
+  // resolved for the *same* model, so a typed model we have no price for never
+  // shows a made-up figure — it just asks the user to save and let the backend
+  // recalculate.
+  const settlementPreview = (() => {
+    const price = settlementRange?.price;
+    const typedModel = settlementForm.model.trim();
+    if (!price || !typedModel || typedModel !== settlementRange?.model) return null;
+    const cache = settlementForm.cache !== "" ? Number(settlementForm.cache) / 100 : settlementRange.cache_rate;
+    const output = settlementForm.output !== "" ? Number(settlementForm.output) / 100 : settlementRange.output_share;
+    if (!Number.isFinite(cache) || !Number.isFinite(output)) return null;
+    if (cache < 0 || output < 0 || cache > 1 || output > 1 || cache + output > 1) return null;
+    const inputShare = 1 - output;
+    const tier = settlementForm.tier;
+    const multiplier = tier === "standard"
+      ? 1
+      : tier === "priority" ? Math.max(2, Number(settlementRange.multiplier) || 1) : (Number(settlementRange.multiplier) || 1);
+    const ratePerMillion = (
+      inputShare * (1 - cache) * Number(price.input || 0)
+      + inputShare * cache * Number(price.cache_read || 0)
+      + output * Number(price.output || 0)
+    ) * multiplier;
+    const tokens = Number(supplementRange?.tokens) || 0;
+    return {
+      ratePerMillion,
+      amount: tokens > 0 ? (ratePerMillion * tokens) / 1e6 : null,
+    };
+  })();
   const supplementPrecision = supplementComputed && supplement?.precision?.level
     ? String(supplement.precision.level)
     : "";
@@ -426,15 +532,6 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const supplementWorkspaces = Array.isArray(supplement?.other_workspaces) ? supplement.other_workspaces : [];
   // Cumulative total = everything the local ledger measured + the official
   // supplement. Only ever computed from two verified numbers.
-  const combinedTotal = useMemo(() => {
-    if (localTotal == null || supplementTotal == null) return null;
-    try {
-      return (BigInt(localTotal) + BigInt(supplementTotal)).toString();
-    } catch {
-      return null;
-    }
-  }, [localTotal, supplementTotal]);
-
   // --- composition -------------------------------------------------------
   const composition = useMemo(() => {
     if (!localBreakdown || typeof localBreakdown !== "object") return null;
@@ -592,29 +689,13 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
 
       {payload && enabled && (current || fusion) ? (
         <>
-          {/* 1. Default view: three figures only. Usage this machine can never
-              see is already folded into the cumulative number, so the collapsed
-              card answers "how much did I use" without exposing the account
-              proof chain, the source taxonomy or a wide fusion interval. */}
+          {/* 1. Default view: two figures only — the local ledger and the
+              deduplicated official supplement. There is deliberately no
+              pre-summed "local + supplement" number here: the two figures come
+              from different scopes (the page range vs the official account
+              lifetime), and any sum of them was read as a total. The real
+              combined figure lives on the home hero and the statistics pages. */}
           <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("official_account.codex.combined_total")}
-              </div>
-              <div
-                className="mt-0.5 truncate text-[26px] font-semibold leading-none tabular-nums text-oai-black dark:text-white"
-                data-testid="codex-metric-combined"
-                title={combinedTotal ? formatTokensTooltip(String(combinedTotal)) : undefined}
-              >
-                {combinedTotal != null ? fmtCompact(combinedTotal) : copy("official_account.metric.missing")}
-              </div>
-              <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
-                {copy("official_account.codex.combined_hint")}
-              </div>
-            </div>
-
-            <div className="hidden h-11 w-px self-stretch bg-oai-gray-200 dark:bg-oai-gray-700 sm:block" aria-hidden="true" />
-
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
                 {copy("official_account.codex.local_total")}
@@ -647,7 +728,12 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                   : copy("official_account.codex.supplement_unavailable")}
               </div>
               <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
-                {copy("official_account.codex.supplement_hint")}
+                {rangeScoped && supplementRange
+                  ? copy("official_account.codex.supplement_range_hint", {
+                    days: String(supplementRangeDays),
+                    cost: supplementCostUsd != null ? formatUsdCurrency(supplementCostUsd) : copy("official_account.metric.missing"),
+                  })
+                  : copy("official_account.codex.supplement_hint")}
               </div>
             </div>
           </div>
@@ -1014,7 +1100,12 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                     <div>{copy("official_account.codex.supplement_formula", {
                       official: fmt(supplement.official_total_tokens),
                       deducted: fmt(supplementDeducted),
-                      supplement: fmt(supplementTotal),
+                      /* Lifetime on purpose: official/deducted above are lifetime
+                         figures, so the equation must close against the lifetime
+                         supplement. The range-scoped number is rendered
+                         separately ("本区间 N 天") and must never be mixed into
+                         this line. */
+                      supplement: fmt(supplementLifetime),
                     })}</div>
                     {supplementCandidateOverlap != null ? (
                       <div data-testid="codex-supplement-candidate-overlap">
@@ -1112,6 +1203,204 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                 ) : null}
               </div>
 
+              {/* Settlement model: explain and edit how the supplement is priced. */}
+              <div data-testid="codex-settlement">
+                <div className="mb-1 flex flex-wrap items-center gap-x-2 font-medium text-oai-gray-700 dark:text-oai-gray-200">
+                  <span>{copy("official_account.settlement.title")}</span>
+                  <span className="rounded bg-oai-gray-100 px-1.5 py-0.5 text-[10px] font-normal text-oai-gray-600 dark:bg-oai-gray-800 dark:text-oai-gray-300">
+                    {settlement?.mode === "rules"
+                      ? copy("official_account.settlement.mode_rules")
+                      : copy("official_account.settlement.mode_auto")}
+                  </span>
+                  {settlementScopeKey ? (
+                    <button
+                      type="button"
+                      className="ml-auto text-[10px] font-normal text-oai-gray-500 underline-offset-2 hover:underline dark:text-oai-gray-400"
+                      data-testid="codex-settlement-toggle"
+                      onClick={() => setSettlementOpen((v) => !v)}
+                    >
+                      {copy("official_account.settlement.configure")}
+                    </button>
+                  ) : null}
+                </div>
+                {settlementUnpricedDays ? (
+                  <div className="text-oai-amber-600 dark:text-oai-amber-400" data-testid="codex-settlement-unpriced">
+                    {copy("official_account.settlement.unpriced", { days: String(settlementUnpricedDays) })}
+                  </div>
+                ) : null}
+                {settlementRange && !settlementUnpricedDays ? (
+                  settlementRange.model ? (
+                    <div className="tabular-nums text-oai-gray-600 dark:text-oai-gray-300" data-testid="codex-settlement-current">
+                      {copy("official_account.settlement.current_model", {
+                        model: settlementRange.model,
+                        cache: pct(settlementRange.cache_rate),
+                        output: pct(settlementRange.output_share),
+                        rate: perMillion(settlementRange.rate_per_million_usd),
+                      })}
+                    </div>
+                  ) : settlementRange.rate_per_million_usd != null ? (
+                    <div className="tabular-nums text-oai-gray-600 dark:text-oai-gray-300" data-testid="codex-settlement-current">
+                      {copy("official_account.settlement.current_auto", {
+                        rate: perMillion(settlementRange.rate_per_million_usd),
+                      })}
+                    </div>
+                  ) : null
+                ) : null}
+                {settlementRange?.ratios_source ? (
+                  <div className="text-[10px] text-oai-gray-400 dark:text-oai-gray-500" data-testid="codex-settlement-source">
+                    {settlementRange.ratios_source === "manual"
+                      ? copy("official_account.settlement.source.manual")
+                      : settlementRange.ratios_source.indexOf("workspace_blend") !== -1
+                        ? copy("official_account.settlement.source.workspace")
+                        : copy("official_account.settlement.source.sample")}
+                  </div>
+                ) : null}
+                {settlementRange?.multiplier != null ? (
+                  <div className="text-[10px] text-oai-gray-400 dark:text-oai-gray-500" data-testid="codex-settlement-tier-current">
+                    {copy("official_account.settlement.tier_current", {
+                      multiplier: `${settlementRange.multiplier}\u00d7`,
+                      source: copy(`official_account.settlement.tier_source.${settlementTierSourceKey(settlementRange.tier_source)}`),
+                    })}
+                  </div>
+                ) : null}
+                <div className="mt-0.5 text-oai-gray-400 dark:text-oai-gray-500">
+                  {copy("official_account.settlement.hint")}
+                </div>
+                {settlementOpen && settlementScopeKey ? (
+                  <div className="mt-2 space-y-2 rounded-md border border-oai-gray-200 p-2 dark:border-oai-gray-700" data-testid="codex-settlement-form">
+                    <div className="text-oai-gray-400 dark:text-oai-gray-500">
+                      {copy("official_account.settlement.ratios_note")}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <label className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{copy("official_account.settlement.model_label")}</span>
+                        <input
+                          type="text"
+                          list="codex-settlement-models"
+                          className="rounded border border-oai-gray-300 bg-transparent px-1.5 py-0.5 tabular-nums dark:border-oai-gray-600"
+                          data-testid="codex-settlement-model"
+                          value={settlementForm.model}
+                          onChange={(e) => setSettlementForm((f) => ({ ...f, model: e.target.value }))}
+                        />
+                      </label>
+                      <datalist id="codex-settlement-models">
+                        {settlementRules.map((rule) => (
+                          <option key={`opt-${rule.model}`} value={rule.model} />
+                        ))}
+                      </datalist>
+                      <label className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{copy("official_account.settlement.from_label")}</span>
+                        <input
+                          type="date"
+                          className="rounded border border-oai-gray-300 bg-transparent px-1.5 py-0.5 tabular-nums dark:border-oai-gray-600"
+                          data-testid="codex-settlement-from"
+                          value={settlementForm.from}
+                          onChange={(e) => setSettlementForm((f) => ({ ...f, from: e.target.value }))}
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{copy("official_account.settlement.cache_label")}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          placeholder={copy("official_account.settlement.mode_auto")}
+                          className="rounded border border-oai-gray-300 bg-transparent px-1.5 py-0.5 tabular-nums dark:border-oai-gray-600"
+                          data-testid="codex-settlement-cache"
+                          value={settlementForm.cache}
+                          onChange={(e) => setSettlementForm((f) => ({ ...f, cache: e.target.value }))}
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{copy("official_account.settlement.output_label")}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.1"
+                          placeholder={copy("official_account.settlement.mode_auto")}
+                          className="rounded border border-oai-gray-300 bg-transparent px-1.5 py-0.5 tabular-nums dark:border-oai-gray-600"
+                          data-testid="codex-settlement-output"
+                          value={settlementForm.output}
+                          onChange={(e) => setSettlementForm((f) => ({ ...f, output: e.target.value }))}
+                        />
+                      </label>
+                      <label className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-oai-gray-500 dark:text-oai-gray-400">{copy("official_account.settlement.tier_label")}</span>
+                        <select
+                          className="rounded border border-oai-gray-300 bg-transparent px-1.5 py-0.5 dark:border-oai-gray-600"
+                          data-testid="codex-settlement-tier"
+                          value={settlementForm.tier}
+                          onChange={(e) => setSettlementForm((f) => ({ ...f, tier: e.target.value }))}
+                        >
+                          <option value="auto">{copy("official_account.settlement.tier_auto")}</option>
+                          <option value="standard">{copy("official_account.settlement.tier_standard")}</option>
+                          <option value="priority">{copy("official_account.settlement.tier_priority")}</option>
+                        </select>
+                      </label>
+                    </div>
+                    {settlementPreview ? (
+                      <div className="tabular-nums text-oai-gray-500 dark:text-oai-gray-400" data-testid="codex-settlement-preview">
+                        {copy("official_account.settlement.preview", {
+                          rate: perMillion(settlementPreview.ratePerMillion),
+                          amount: settlementPreview.amount != null
+                            ? formatUsdCurrency(settlementPreview.amount)
+                            : copy("official_account.metric.missing"),
+                        })}
+                      </div>
+                    ) : (
+                      <div className="text-oai-gray-400 dark:text-oai-gray-500" data-testid="codex-settlement-preview-hint">
+                        {copy("official_account.settlement.preview_unavailable")}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className="rounded border border-oai-gray-300 px-2 py-0.5 dark:border-oai-gray-600"
+                        data-testid="codex-settlement-save"
+                        disabled={busy || !settlementForm.model.trim() || !settlementForm.from}
+                        onClick={() => void saveSettlement()}
+                      >
+                        {copy("official_account.settlement.save")}
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded border border-oai-gray-300 px-2 py-0.5 dark:border-oai-gray-600"
+                        data-testid="codex-settlement-reset"
+                        disabled={busy}
+                        onClick={() => void submitSettlement("settlementReset")}
+                      >
+                        {copy("official_account.settlement.reset")}
+                      </button>
+                    </div>
+                    {settlementRules.length ? (
+                      <ul className="space-y-0.5" data-testid="codex-settlement-rules">
+                        {settlementRules.map((rule) => (
+                          <li key={rule.id || `${rule.model}-${rule.from}`} className="flex items-center gap-2 tabular-nums">
+                            <span className="min-w-0 truncate">
+                              {rule.model} · {rule.from}
+                              {rule.cache_rate != null ? ` · ${(rule.cache_rate * 100).toFixed(1)}%` : ""}
+                              {rule.output_share != null ? ` / ${(rule.output_share * 100).toFixed(1)}%` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              className="ml-auto text-oai-gray-400 hover:text-oai-red-500"
+                              disabled={busy}
+                              onClick={() => void submitSettlement("settlementDelete", { id: rule.id })}
+                            >
+                              {copy("official_account.settlement.delete_rule")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <div className="text-oai-gray-400 dark:text-oai-gray-500">{copy("official_account.settlement.no_rules")}</div>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
               {/* Fusion result */}
               <div>
                 <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
@@ -1160,3 +1449,5 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
 }
 
 export default CodexOfficialAccountPanel;
+
+

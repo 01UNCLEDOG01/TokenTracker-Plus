@@ -2,20 +2,33 @@
 
 const { buildLocalStatisticsDataContract } = require("../official-account/data-contract");
 const { applyDailySupplement, applyMonthlySupplement } = require("../official-account/supplement-scope");
+const { supplementCostByDay, summarizeSupplementCost } = require("../official-account/supplement-cost");
 
 // TT-OAI-V4 W07: the daily series is the source of the daily table, the trend
 // chart and the week/month roll-ups, so the official supplement has to be
 // folded in here rather than patched into one view. A day that only the
 // official ledger knows about is appended as `official_only` — never spread
 // across neighbouring days, never given an invented session count.
-function supplementMeta(rows, scope) {
+function supplementMeta(rows, scope, costPlan, from = "", to = "") {
   const total = rows.reduce((sum, row) => sum + (row.official_supplement_tokens || 0), 0);
   if (!(total > 0)) return null;
+  const cost = rows.reduce((sum, row) => sum + (row.official_supplement_cost_usd || 0), 0);
+  const summary = costPlan ? summarizeSupplementCost(costPlan, from, to) : null;
   return {
     tokens: total,
     day_basis: scope?.day_basis || "official_utc_day",
     precision: scope?.precision || null,
     source: "official_ledger",
+    // TT-OAI-V4 W11: the estimated model value rides along so the daily table
+    // and the trend can show what the supplement is worth, not just its size.
+    ...(costPlan && costPlan.available
+      ? {
+          cost_usd: Math.round(cost * 1e6) / 1e6,
+          cost_state: "estimated",
+          cost_method: summary ? summary.method : costPlan.method,
+          rate_per_million_usd: summary ? summary.rate_per_million_usd : costPlan.effective_rate_per_million_usd,
+        }
+      : { cost_state: "unavailable", cost_reason: costPlan?.reason || "no_cost_plan" }),
   };
 }
 
@@ -26,15 +39,16 @@ function withOptionalStatisticsContract(url, payload) {
   return payload;
 }
 
-async function handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor }) {
+async function handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor, supplementCostPlanFor }) {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
   const timeZoneContext = getTimeZoneContext(url);
   const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
   const localDaily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
   const supplementScope = typeof officialSupplementScopeFor === "function" ? officialSupplementScopeFor(scope) : null;
-  const daily = applyDailySupplement(localDaily, supplementScope, { from, to });
-  const officialSupplement = supplementMeta(daily, supplementScope);
+  const costPlan = typeof supplementCostPlanFor === "function" ? supplementCostPlanFor({ supplementScope, rows, timeZoneContext }) : null;
+  const daily = applyDailySupplement(localDaily, supplementScope, { from, to, costByDay: supplementCostByDay(costPlan) });
+  const officialSupplement = supplementMeta(daily, supplementScope, costPlan, from, to);
   json(res, withOptionalStatisticsContract(url, {
     from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily,
     // Only present when the supplement actually contributed (see the
@@ -65,6 +79,7 @@ async function handleMonthly({
     foldTraeRowCost,
     computeRowCost,
     officialSupplementScopeFor,
+    supplementCostPlanFor,
   }) {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
@@ -100,8 +115,9 @@ async function handleMonthly({
   }
   const localMonthly = Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month));
   const supplementScope = typeof officialSupplementScopeFor === "function" ? officialSupplementScopeFor(scope) : null;
-  const data = applyMonthlySupplement(localMonthly, supplementScope, { from, to });
-  const officialSupplement = supplementMeta(data, supplementScope);
+  const costPlan = typeof supplementCostPlanFor === "function" ? supplementCostPlanFor({ supplementScope, rows, timeZoneContext }) : null;
+  const data = applyMonthlySupplement(localMonthly, supplementScope, { from, to, costByDay: supplementCostByDay(costPlan) });
+  const officialSupplement = supplementMeta(data, supplementScope, costPlan, from, to);
   json(res, withOptionalStatisticsContract(url, {
     from, to, scope, excluded_sources: excludedSources, data,
     ...(officialSupplement ? { official_supplement: officialSupplement } : {}),
