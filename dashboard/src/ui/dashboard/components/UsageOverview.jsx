@@ -296,6 +296,7 @@ export function UsageOverview({
   summaryFullValue,
   onToggleSummaryFormat,
   summaryLabel,
+  summarySupplementValue = null,
   summaryCostValue,
   onCostInfo,
   fleetData = [],
@@ -606,6 +607,16 @@ export function UsageOverview({
               <SummaryValueSkeleton />
             </div>
           </div>
+          {/* The hero total now includes usage this machine cannot capture.
+              State the official supplement once, right under the number. */}
+          {summarySupplementValue ? (
+            <div
+              className="mt-2 text-[11px] font-medium tabular-nums text-oai-gray-500 dark:text-oai-gray-400"
+              data-testid="summary-official-supplement"
+            >
+              {copy("usage.summary.includes_official_supplement", { tokens: summarySupplementValue })}
+            </div>
+          ) : null}
           {summaryCostValue && (
             <div className="flex items-center justify-center gap-2 mt-4">
               {onCostInfo ? (

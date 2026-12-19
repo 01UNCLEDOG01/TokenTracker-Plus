@@ -87,6 +87,38 @@ describe("UsageOverview", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("states the official supplement under the hero total, and stays silent when there is none", () => {
+    const { unmount } = render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        summarySupplementValue="7.2B"
+        fleetData={[]}
+      />,
+    );
+
+    expect(screen.getByTestId("summary-official-supplement")).toHaveTextContent(
+      copy("usage.summary.includes_official_supplement", { tokens: "7.2B" }),
+    );
+    unmount();
+
+    // Fail-closed supplement (absent) adds nothing to the hero: no fake "0".
+    render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        fleetData={[]}
+      />,
+    );
+    expect(screen.queryByTestId("summary-official-supplement")).toBeNull();
+  });
+
   it("shows the date-unconfirmed history notice only in the all-time total", () => {
     const fleetData = [{
       source: "astudio",

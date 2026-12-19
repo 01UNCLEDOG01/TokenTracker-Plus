@@ -85,6 +85,7 @@
   "identity_card.rank_placeholder": "—",
   "identity_card.streak_value": "{{days}} 天",
   "usage.summary.total": "Token 总数",
+  "usage.summary.includes_official_supplement": "含官方 OpenAI 账本补充 {{tokens}}",
   "usage.summary.toggle_aria": "切换紧凑数字格式",
   "usage.period.day": "日",
   "usage.period.week": "周",

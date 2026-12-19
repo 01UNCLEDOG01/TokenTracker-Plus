@@ -10,6 +10,7 @@ const { PROTOCOL_VERSION } = require('./whitelist');
 const { writeJsonAtomicSync } = require('../atomic-json');
 const { computeFusionPreview, buildOfficialFusionInput } = require('./fusion-input');
 const { FUSION_ALGORITHM_VERSION, computeFusionSet } = require('./fusion');
+const { computeOfficialSupplement } = require('./supplement');
 const { buildFusionDataContract } = require('./data-contract');
 const { trustedNowDate } = require('./non-overlap-evidence');
 
@@ -203,6 +204,15 @@ class OfficialAccountSyncService {
       ? options.localFusionRowsProvider
       : null;
     this._fusionCache = null;
+    // TT-OAI-V4 W02: derived supplement view (official-only usage). Cached
+    // briefly so a page load does not re-derive it per endpoint; the value is
+    // a pure function of (official snapshot, local ledger), so a cache hit and
+    // a recomputation are indistinguishable — repeated syncs can never inflate
+    // the home total.
+    this._supplementView = null;
+    this.supplementTtlMs = Number.isFinite(options.supplementTtlMs) && options.supplementTtlMs >= 0
+      ? options.supplementTtlMs
+      : 60 * 1000;
   }
 
   _loadPreferences() {
@@ -616,6 +626,17 @@ class OfficialAccountSyncService {
     } catch (_) {
       local = { rows: [], source: 'error', rowsByWorkspace: null };
     }
+    // TT-OAI-V4 W02: derive the official-only supplement from the SAME official
+    // view and the SAME local rows the fusion preview just resolved, so the two
+    // numbers can never disagree about what "local" means.
+    this._recordSupplement({
+      view: current,
+      accountAlias,
+      workspaceAlias,
+      localRows: local.rows,
+      localSource: local.source,
+      evaluatedAt
+    });
     const unavailableLocalSources = new Set(['error', 'missing', 'not_configured']);
     if (!this.localFusionRowsProvider || unavailableLocalSources.has(local.source)) {
       // Fail-closed: an unreadable/missing/not-configured local ledger is NOT
@@ -688,8 +709,58 @@ class OfficialAccountSyncService {
     }
   }
 
-  getDashboardPayload({ probeDiscovery = false } = {}) {
-    const evaluatedAt = trustedNowDate(this.now());
+  /**
+   * TT-OAI-V4 W02: record the current official-only supplement.
+   *
+   * A missing/unreadable local ledger is passed through as `null` so the
+   * engine fails closed instead of treating "unknown local usage" as "no local
+   * usage" (which would add the whole official total and double count).
+   */
+  _recordSupplement({ view, accountAlias = null, workspaceAlias = null, localRows = null, localSource = null, evaluatedAt = null } = {}) {
+    const computedAtMs = evaluatedAt instanceof Date ? evaluatedAt.getTime() : this.now();
+    const unavailableLocal = typeof localSource === 'string'
+      && (localSource === 'error' || localSource === 'missing' || localSource === 'not_configured');
+    let supplement;
+    try {
+      const official = view ? buildOfficialFusionInput(view, { accountAlias, workspaceAlias }) : null;
+      supplement = computeOfficialSupplement({
+        official,
+        localRows: unavailableLocal ? null : (Array.isArray(localRows) ? localRows : null)
+      });
+    } catch (_) {
+      supplement = computeOfficialSupplement({ official: null, localRows: null });
+      supplement.reasons = ['supplement_computation_failed'];
+    }
+    this._supplementView = {
+      computed_at_ms: computedAtMs,
+      computed_at: new Date(computedAtMs).toISOString(),
+      workspace_scope_key: supplement.workspace_scope_key || null,
+      supplement
+    };
+    return supplement;
+  }
+
+  /**
+   * Read-only supplement view consumed by the home-total endpoint.
+   * Cached for `supplementTtlMs`; `force` recomputes from live files.
+   */
+  getSupplementView({ force = false } = {}) {
+    const nowMs = this.now();
+    const cached = this._supplementView;
+    if (!force && cached && Number.isFinite(nowMs)
+      && nowMs - cached.computed_at_ms >= 0
+      && nowMs - cached.computed_at_ms < this.supplementTtlMs) {
+      return cached.supplement;
+    }
+    try {
+      this.getDashboardPayload();
+    } catch (_) {
+      return null;
+    }
+    return this._supplementView ? this._supplementView.supplement : null;
+  }
+
+  getDashboardPayload({ probeDiscovery = false } = {}) {    const evaluatedAt = trustedNowDate(this.now());
     if (!evaluatedAt) throw new OfficialAccountError(ERROR_CATEGORIES.UNKNOWN, 'trusted_evaluation_time_invalid');
     const state = this.ledger.loadState();
     if (probeDiscovery && !this._discoveryCache) this._getDiscovery({ force: false });
@@ -747,8 +818,38 @@ class OfficialAccountSyncService {
       })),
       active_workspace_scope_key: current ? current.workspace_scope_key : null,
       fusion,
+      // TT-OAI-V4 W02: official-only supplement (see supplement.js). This is a
+      // derived view: it never adds a fake session/model/device/request/cost
+      // record, and only ONE official workspace may feed the home total —
+      // additional workspaces are listed but explicitly not counted, because a
+      // Team workspace can sit on top of a personal Plus account and their
+      // ledgers cannot be assumed independent.
+      supplement: this._supplementView
+        ? {
+            ...this._supplementView.supplement,
+            included_in_home_total: this._supplementView.supplement.status === 'computed',
+            other_workspaces: rawViews
+              .filter((v) => !current || v.workspaceScopeKey !== current.workspace_scope_key)
+              .map((v) => ({
+                workspace_scope_key: v.workspaceScopeKey,
+                plan_type: v.snapshot && v.snapshot.plan_type ? v.snapshot.plan_type : null,
+                official_total_tokens: v.snapshot && v.snapshot.summary
+                  && (v.snapshot.summary.lifetimeTokens != null || v.snapshot.summary.lifetime_tokens != null)
+                  ? String(v.snapshot.summary.lifetimeTokens != null
+                    ? v.snapshot.summary.lifetimeTokens
+                    : v.snapshot.summary.lifetime_tokens)
+                  : null,
+                counted: false,
+                reason: 'official_workspace_overlap_not_excludable'
+              }))
+          }
+        : null,
       isolation: {
         independent_from_codex_tool_ledger: true,
+        // The RAW official lifetime is still never added to the home total (it
+        // would double count every locally recorded session). Only the derived
+        // `supplement` — official minus locally evidenced overlap — is added,
+        // and `supplement.included_in_home_total` says whether it actually is.
         included_in_home_total: false,
         raw_payload_stored: false,
         auth_tokens_read: false,

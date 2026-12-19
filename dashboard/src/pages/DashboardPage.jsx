@@ -1529,6 +1529,18 @@ export function DashboardPage({
     [summary?.conversation_count],
   );
 
+  // TT-OAI-V4: the hero total already includes the official supplement (the
+  // local API folds it into `total_tokens`), so the caption only has to say how
+  // much of the number came from the official OpenAI ledger. It stays hidden
+  // when the engine is fail-closed (0 / absent), never shown as a fake zero.
+  const summarySupplementValue = useMemo(() => {
+    const raw = summary?.official_supplement_tokens;
+    if (raw === null || raw === undefined) return null;
+    const tokens = Number(raw);
+    if (!Number.isFinite(tokens) || tokens <= 0) return null;
+    return formatTokens(tokens);
+  }, [summary?.official_supplement_tokens]);
+
   const topModels = useMemo(
     () => buildTopModels(modelBreakdown, { limit: 3, copyFn: copy }),
     [modelBreakdown],
@@ -1705,6 +1717,7 @@ export function DashboardPage({
       onToggleSummaryFormat={toggleSummaryFormat}
       summaryTotalTokensRaw={toFiniteNumber(summaryTotalTokens) || 0}
       summaryCostValue={summaryCostValue}
+      summarySupplementValue={summarySupplementValue}
       summaryConversationsValue={summaryConversationsValue}
       rollingUsage={rolling}
       costInfoEnabled={costInfoEnabled}

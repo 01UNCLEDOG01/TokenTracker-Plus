@@ -61,6 +61,7 @@ const { handleMachineId, handleProviderStatus } = require("./local-api/routes");
 const { handleLocalLeaderboard } = require("./local-api/leaderboard");
 const { handleDaily, handleHourly, handleMonthly } = require("./local-api/trends");
 const { buildLocalStatisticsDataContract } = require("./official-account/data-contract");
+const { sumSupplementForRange } = require("./official-account/supplement");
 
 // Opt-in additive contract for existing stats endpoints. Default responses stay
 // byte-for-byte compatible with the frozen E3-D behavioral parity baseline;
@@ -2664,6 +2665,51 @@ function createLocalApiHandler({
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
   const scopedRowsForUrl = (url) => scopedQueueRows(qp, url, { includeJoycode: includeJoycodeRows });
 
+  // TT-OAI-V4 W02: the official-only supplement is the ONLY derived amount the
+  // home total may add. It is derived from the same local rows the fusion
+  // preview reads, counted only for local (never account-aggregate) views, and
+  // only when the request's source scope still contains Codex — otherwise the
+  // supplement would be added to a total that deliberately excludes Codex.
+  function officialSupplementForRequest(url, scope, from, to) {
+    if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
+    const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
+    if (!codexInScope) return null;
+    let supplement = null;
+    try {
+      supplement = officialAccountService.getSupplementView();
+    } catch {
+      return null;
+    }
+    if (!supplement) return null;
+    if (supplement.status !== "computed") {
+      return {
+        available: false,
+        included: false,
+        status: supplement.status,
+        reasons: Array.isArray(supplement.reasons) ? supplement.reasons : [],
+      };
+    }
+    const rangeTokens = sumSupplementForRange(supplement, from || null, to || null);
+    if (rangeTokens === null) return null;
+    return {
+      available: true,
+      included: true,
+      status: supplement.status,
+      tokens: rangeTokens,
+      official_total_tokens: supplement.official_total_tokens,
+      local_overlap_tokens: supplement.local_overlap_tokens,
+      workspace_scope_key: supplement.workspace_scope_key,
+      window: supplement.official_window,
+      precision: supplement.precision,
+      dedupe_rule: supplement.dedupe_rule,
+      formula: supplement.formula,
+      days_with_official: supplement.days_with_official,
+      days_local_exceeds_official: supplement.days_local_exceeds_official,
+      other_workspaces: supplement.other_workspaces || [],
+      reasons: Array.isArray(supplement.reasons) ? supplement.reasons : [],
+    };
+  }
+
   // Session views need the same Qoder credit estimates the usage cards use.
   // The session scanner itself only sees zero-usage transcripts; allocate the
   // queue's Qoder pool at render time so both views tell one story.
@@ -4967,6 +5013,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         totals.cost_is_partial = true;
         totals.conversation_count_unknown = true;
       }
+      // TT-OAI-V4 W02/W03: add the official-only supplement — usage the local
+      // scanner can never see (cloud tasks, other devices, clients such as Dot
+      // that draw on the same ChatGPT allowance) — to the cumulative token
+      // total. The dashboard hero reads `billable_total_tokens`, so the
+      // supplement has to move both counters or the number on screen would
+      // stay local-only. It is deliberately NOT added to cost, conversation
+      // counts, session rows or model breakdowns: those stay pure local
+      // evidence, and the supplement itself never fabricates an event.
+      const officialSupplement = officialSupplementForRequest(url, scope, from, to);
+      if (officialSupplement && officialSupplement.included && Number(officialSupplement.tokens) > 0) {
+        const supplementTokens = Number(officialSupplement.tokens);
+        totals.local_total_tokens = totals.total_tokens;
+        totals.official_supplement_tokens = supplementTokens;
+        totals.total_tokens += supplementTokens;
+        totals.billable_total_tokens = Number(totals.billable_total_tokens || 0) + supplementTokens;
+      }
       const totalCost = totals.total_cost_usd;
 
       const todayParts = getZonedParts(new Date(), timeZoneContext);
@@ -5003,6 +5065,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       json(res, withOptionalStatisticsContract(url, {
         from, to, days: daily.length, scope, excluded_sources: excludedSources,
         totals: { ...totals, total_cost_usd: totalCost.toFixed(6) },
+        // Only surfaced when the supplement actually changed the total: a
+        // missing/unavailable supplement must leave the payload byte-identical
+        // to the pre-V4 response (see official-account-w06-isolation).
+        ...(officialSupplement && officialSupplement.included && BigInt(officialSupplement.tokens) > 0n
+          ? { official_supplement: officialSupplement }
+          : {}),
         ...(undated.total_tokens > 0 ? { undated: { ...undated, total_cost_usd: undated.total_cost_usd.toFixed(6) } } : {}),
         rolling: {
           last_7d: { from: l7fromStr, to: todayStr, active_days: l7.length, totals: l7t },
