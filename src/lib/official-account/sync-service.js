@@ -629,14 +629,20 @@ class OfficialAccountSyncService {
     // TT-OAI-V4 W02: derive the official-only supplement from the SAME official
     // view and the SAME local rows the fusion preview just resolved, so the two
     // numbers can never disagree about what "local" means.
-    this._recordSupplement({
-      view: current,
-      accountAlias,
-      workspaceAlias,
-      localRows: local.rows,
-      localSource: local.source,
-      evaluatedAt
-    });
+    //
+    // The preview builder is also exercised through a bare collaborator stub in
+    // the W10 contract tests, so the recording step must stay optional: a stub
+    // without the writer still has to be able to prove the fail-closed branches.
+    if (typeof this._recordSupplement === 'function') {
+      this._recordSupplement({
+        view: current,
+        accountAlias,
+        workspaceAlias,
+        localRows: local.rows,
+        localSource: local.source,
+        evaluatedAt
+      });
+    }
     const unavailableLocalSources = new Set(['error', 'missing', 'not_configured']);
     if (!this.localFusionRowsProvider || unavailableLocalSources.has(local.source)) {
       // Fail-closed: an unreadable/missing/not-configured local ledger is NOT
