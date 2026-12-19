@@ -717,6 +717,11 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       deducted: "2,751,845,315",
       supplement: "1,343,552,537",
     }));
+    // Same rule for the cumulative trio: local lifetime + lifetime supplement.
+    // Local is 1,500 here; the lifetime supplement is 2,000,000,000, so a
+    // range-scoped 1,343,552,537 would have produced 1,343,554,037 instead.
+    expect(screen.getByTestId("codex-metric-combined").getAttribute("title"))
+      .toContain("2,000,001,500");
   });
 
   it("keeps the lifetime reconciliation intact when no window is given", async () => {

@@ -496,14 +496,18 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
   const supplementWorkspaces = Array.isArray(supplement?.other_workspaces) ? supplement.other_workspaces : [];
   // Cumulative total = everything the local ledger measured + the official
   // supplement. Only ever computed from two verified numbers.
+  // Lifetime on purpose: `localTotal` is the lifetime local ledger, so the
+  // partner number must be the lifetime supplement. Adding a range-scoped
+  // supplement here printed 26.6 B next to a 23.9 B local ledger and a 12.6 B
+  // lifetime supplement; the range value belongs only to the range line.
   const combinedTotal = useMemo(() => {
-    if (localTotal == null || supplementTotal == null) return null;
+    if (localTotal == null || supplementLifetime == null) return null;
     try {
-      return (BigInt(localTotal) + BigInt(supplementTotal)).toString();
+      return (BigInt(localTotal) + BigInt(supplementLifetime)).toString();
     } catch {
       return null;
     }
-  }, [localTotal, supplementTotal]);
+  }, [localTotal, supplementLifetime]);
 
   // --- composition -------------------------------------------------------
   const composition = useMemo(() => {
@@ -1416,4 +1420,5 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 }
 
 export default CodexOfficialAccountPanel;
+
 
