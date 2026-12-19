@@ -17,6 +17,25 @@ export interface SessionPerformance {
   first_response_ms: number | null;
 }
 
+// TT-PRECISION-V1 P03: mirrors src/lib/precision-contract.js. The client must
+// not accept a value the backend cannot produce, and must not narrow `null`.
+export type UsagePrecision =
+  | "exact"
+  | "reported"
+  | "estimated"
+  | "reported_incomplete"
+  | "mixed"
+  | "unavailable"
+  | "unknown";
+
+export type PrecisionComponentKey =
+  | "input"
+  | "output"
+  | "cache_read"
+  | "cache_write"
+  | "reasoning"
+  | "cost";
+
 export interface SessionPricing {
   status: "priced" | "unpriced" | "free";
   source: string | null;
@@ -117,7 +136,10 @@ export interface SessionRow {
   status_source: string | null;
   usage_source: "token-monitor-archive" | "qoder-credit-estimate" | "antigravity-conversation-db" | "kiro-cli-transcript" | null;
   performance_source: "wall-clock" | null;
-  usage_precision: "reported" | "reported_incomplete" | "mixed" | "unavailable" | null;
+  // TT-PRECISION-V1 P03: mirrors the backend enum exactly. `null` is a legacy
+  // row and reads as `unknown` — never as `exact` or `reported`.
+  usage_precision: UsagePrecision | null;
+  usage_precision_by_component?: Partial<Record<PrecisionComponentKey, UsagePrecision>> | null;
   usage_is_incomplete: boolean;
   cost_is_partial: boolean;
   usage_events: number;
