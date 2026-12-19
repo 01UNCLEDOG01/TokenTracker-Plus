@@ -1,7 +1,7 @@
 # W14 · Windows 正式客户端 v1.63.1 验收与对账（私人 Plus 空间）
 
-- 客户端：`D:\TokenTrackerPlus\app`（静默覆盖安装），`serverVersion 1.63.1`，源码 `cf343850b`（构建工作树与该提交一致）。
-- 制品：`TokenTracker-plus-Setup-v1.63.1.exe`，90,157,923 B，SHA256 `889D204FA8FBB8606D009297F19541969A9934D1841EC829DF17FDF012298E20`。
+- 客户端：`D:\TokenTrackerPlus\app`（静默覆盖安装），`serverVersion 1.63.1`，源码 `491edaf1`（含「OpenAI」归属行改名）。
+- 制品：`TokenTracker-plus-Setup-v1.63.1.exe`，90,159,991 B，SHA256 `FF258BDCE88B985DC49F5A727F1D90C99B8DD39F11E805FFA1E442D9BAB175E8`。
 - 空间：官方账本 `2cea…c57d`（私人 Plus），安装标识 `784b…ecef`。
 - 结算规则：`gpt-6.3-astra @ 2026-12-04`、`gpt-6.2-astra @ 2026-12-18`，缓存率/输出占比自动。
 

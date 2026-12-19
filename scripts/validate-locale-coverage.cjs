@@ -60,6 +60,10 @@ const SOURCE_IDENTICAL_KEY_ALLOWLIST = [
   /^sessions[.]storage[.]size$/, // MiB is an international unit symbol.
   /^cloud[.](?:nav|page[.]eyebrow|(?:plan|membership)[.]title)$/,
   /^pet[.]character[.](?:clawd|bot|sprout|byte|ember)$/,
+  // "OpenAI" is a brand name: the usage-attribution row and the heatmap tooltip
+  // row must render identically in zh and zh-TW (2026-12-19, TT-OAI-V4).
+  /^heatmap[.]tooltip[.]official_supplement$/,
+  /^usage[.]overview[.]official_supplement_model$/,
 ];
 
 // Developer-facing product terms stay in English in Chinese UI copy. Scope
