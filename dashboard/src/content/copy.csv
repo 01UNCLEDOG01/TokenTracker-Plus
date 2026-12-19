@@ -116,6 +116,8 @@ dashboard.core_index.collapse_aria,dashboard,DashboardPage,UsagePanel,toggle_ari
 dashboard.core_index.expand_aria,dashboard,DashboardPage,UsagePanel,toggle_aria,Expand model breakdown,,active
 usage.summary.total,ui,UsagePanel,UsagePanel,summary_label_total,Total tokens,,active
 usage.summary.toggle_aria,ui,DashboardPage,UsageOverview,summary_toggle_aria,Toggle compact number format,,active
+usage.summary.includes_official_supplement,ui,DashboardPage,UsageOverview,includes_official_supplement,Includes {{tokens}} from the official OpenAI ledger,,active
+usage.summary.includes_official_supplement_estimated,ui,DashboardPage,UsageOverview,includes_official_supplement_estimated,Includes ~{{tokens}} from the official OpenAI ledger (estimated),,active
 usage.metric.total,ui,UsagePanel,UsagePanel,metric_total,Total,,active
 usage.metric.input,ui,UsagePanel,UsagePanel,metric_input,Input,,active
 usage.metric.output,ui,UsagePanel,UsagePanel,metric_output,Output,,active
@@ -2532,7 +2534,7 @@ official_account.fusion.reason.identity_unverified,dashboard,DashboardPage,Offic
 official_account.fusion.reason.local_ledger_unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_local_ledger_unavailable,"The local ledger is unavailable, so overlap with the official ledger cannot be checked and no fused total is reported.",,active
 official_account.fusion.reason.outside_official_window,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_outside_official_window,"The selected period lies outside the official ledger window, so official data does not apply and only the independent ledgers are shown.",,active
 official_account.fusion.reason.invalid_period,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_invalid_period,"The selected statistics period is invalid, so fusion cannot be computed.",,active
-official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official account × local Codex,,active
+official_account.codex.section_title,dashboard,DashboardPage,CodexOfficialAccountPanel,section_title,OpenAI official usage supplement,,active
 official_account.codex.status.disabled,dashboard,DashboardPage,CodexOfficialAccountPanel,disabled,Official ledger not enabled,,active
 official_account.codex.status.no_data,dashboard,DashboardPage,CodexOfficialAccountPanel,no_data,No official snapshot yet,,active
 official_account.codex.status.independent,dashboard,DashboardPage,CodexOfficialAccountPanel,independent,Independent ledgers,,active
@@ -2596,3 +2598,53 @@ official_account.codex.quality.state_unverified,dashboard,DashboardPage,CodexOff
 official_account.codex.quality.state_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unknown,Unclear,,active
 official_account.codex.quality.coverage_value,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage_value,{{active}} of {{total}} days,,active
 official_account.codex.hold_title,dashboard,DashboardPage,CodexOfficialAccountPanel,hold_title,Kept separate for now,,active
+official_account.codex.combined_total,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_total,Cumulative tokens (locals + official supplement),,active
+official_account.codex.combined_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_hint,Local capture plus official supplement,,active
+official_account.codex.supplement_total,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_total,Official supplement,,active
+official_account.codex.supplement_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_hint,"What the local ledger cannot see: other devices, cloud tasks, Dot",,active
+official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_unavailable,Unavailable,,active
+official_account.codex.official_raw,dashboard,DashboardPage,CodexOfficialAccountPanel,official_raw,Official ledger {{total}},,active
+official_account.codex.details_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,details_hint,"Expand for the raw official total, sources and coverage",,active
+official_account.codex.supplement_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_title,Official supplement,,active
+official_account.codex.supplement_formula,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_formula,Official {{official}} - actual deduction {{deducted}} = supplement {{supplement}},,active
+official_account.codex.supplement_overlap_evidence,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_overlap_evidence,"Candidate overlap {{overlap}}: local usage on the days the official ledger also covers. Evidence only, not part of the subtraction above.",,active
+official_account.codex.supplement_rule,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_rule,"Per-day floor: max(0, official day - local Codex day). The official difference is never assumed to be Dot.",,active
+official_account.codex.supplement_window,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_window,Supplement window {{start}} - {{end}},,active
+official_account.codex.supplement_precision_value,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_precision_value,Precision: {{level}} ({{count}} caveats),,active
+official_account.codex.precision.verified,dashboard,DashboardPage,CodexOfficialAccountPanel,verified,verified,,active
+official_account.codex.precision.conservative,dashboard,DashboardPage,CodexOfficialAccountPanel,conservative,conservative,,active
+official_account.codex.precision.degraded,dashboard,DashboardPage,CodexOfficialAccountPanel,degraded,degraded,,active
+official_account.codex.badge.verified,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_verified,Verified,,active
+official_account.codex.badge.conservative,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_conservative,Conservative estimate,,active
+official_account.codex.badge.degraded,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_degraded,Rough estimate,,active
+official_account.codex.badge.unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,badge_unavailable,Not available,,active
+official_account.codex.supplement_blocked,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_blocked,No supplement added: {{reason}},,active
+official_account.codex.supplement_other_workspaces_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_other_workspaces_title,"Other official workspaces (may overlap, not counted)",,active
+official_account.codex.supplement_other_workspace_row,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_other_workspace_row,{{plan}} - official total {{total}} - {{state}},,active
+official_account.codex.supplement_counted,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_counted,counted,,active
+official_account.codex.supplement_not_counted.official_workspace_overlap_not_excludable,dashboard,DashboardPage,CodexOfficialAccountPanel,official_workspace_overlap_not_excludable,not counted (overlap cannot be excluded),,active
+official_account.codex.supplement_not_counted.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,not counted,,active
+official_account.codex.caveat.official_day_boundary_unverified,dashboard,DashboardPage,CodexOfficialAccountPanel,official_day_boundary_unverified,"The official day boundary is not verified, so daily subtraction can be off by one day.",,active
+official_account.codex.caveat.official_date_alignment_unverified,dashboard,DashboardPage,CodexOfficialAccountPanel,official_date_alignment_unverified,Official and local dates are not proven to use the same timezone.,,active
+official_account.codex.caveat.official_history_window_not_guaranteed,dashboard,DashboardPage,CodexOfficialAccountPanel,official_history_window_not_guaranteed,"The official history window is not guaranteed, so older usage may fall outside it.",,active
+official_account.codex.caveat.official_missing_days_within_window,dashboard,DashboardPage,CodexOfficialAccountPanel,official_missing_days_within_window,"Some days inside the official window have no bucket, so the supplement can only be a lower bound.",,active
+official_account.codex.caveat.official_identity_stability_unverified,dashboard,DashboardPage,CodexOfficialAccountPanel,official_identity_stability_unverified,The official account identity is not verified as stable across snapshots.,,active
+official_account.codex.caveat.official_merge_blocked,dashboard,DashboardPage,CodexOfficialAccountPanel,official_merge_blocked,Identity merge is blocked ({{reason}}).,,active
+official_account.codex.caveat.official_snapshot_stale,dashboard,DashboardPage,CodexOfficialAccountPanel,official_snapshot_stale,"The official snapshot is stale, so recent official usage is missing.",,active
+official_account.codex.caveat.local_exceeds_official_on_some_days,dashboard,DashboardPage,CodexOfficialAccountPanel,local_exceeds_official_on_some_days,On some days local usage exceeds the official total; those days add no supplement.,,active
+official_account.codex.caveat.local_overlap_exceeds_official_total,dashboard,DashboardPage,CodexOfficialAccountPanel,local_overlap_exceeds_official_total,Locally evidenced overlap exceeds the official lifetime total.,,active
+official_account.codex.caveat.local_rows_with_unknown_component_ignored,dashboard,DashboardPage,CodexOfficialAccountPanel,local_rows_with_unknown_component_ignored,Local rows with an unknown component were not treated as overlap.,,active
+official_account.codex.supplement_reason.official_ledger_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,official_ledger_unavailable,no official ledger snapshot,,active
+official_account.codex.supplement_reason.official_trust_state_not_verified,dashboard,DashboardPage,CodexOfficialAccountPanel,official_trust_state_not_verified,official trust state is not verified,,active
+official_account.codex.supplement_reason.official_workspace_identity_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_workspace_identity_missing,official workspace identity is missing,,active
+official_account.codex.supplement_reason.official_window_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_window_missing,official coverage window is missing,,active
+official_account.codex.supplement_reason.official_daily_buckets_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_daily_buckets_missing,official daily buckets are missing,,active
+official_account.codex.supplement_reason.official_lifetime_tokens_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_lifetime_tokens_missing,official lifetime total is missing,,active
+official_account.codex.supplement_reason.official_lifetime_mismatch_daily_sum,dashboard,DashboardPage,CodexOfficialAccountPanel,official_lifetime_mismatch_daily_sum,official lifetime total does not match its daily buckets,,active
+official_account.codex.supplement_reason.official_history_window_guarantee_metadata_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_history_window_guarantee_metadata_missing,history-window guarantee metadata is missing,,active
+official_account.codex.supplement_reason.official_missing_days_metadata_missing,dashboard,DashboardPage,CodexOfficialAccountPanel,official_missing_days_metadata_missing,missing-days metadata is missing,,active
+official_account.codex.supplement_reason.official_revision_pending_confirmation,dashboard,DashboardPage,CodexOfficialAccountPanel,official_revision_pending_confirmation,an official revision is awaiting confirmation,,active
+official_account.codex.supplement_reason.local_ledger_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger_unavailable,"the local ledger is unavailable, so overlap cannot be excluded",,active
+official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,unknown reason ({{code}}),,active
+details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active
+details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,"†",Superscript mark appended to a daily total that includes the official OpenAI supplement,,active

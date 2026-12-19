@@ -301,6 +301,16 @@ export function UsageOverview({
   summaryFullValue,
   onToggleSummaryFormat,
   summaryLabel,
+  summarySupplementValue = null,
+  // TT-OAI-V4 × TT-PRECISION-V1: a supplement that is not `verified` is a
+  // derived estimate, and the caption must not let the hero read as measured.
+  summarySupplementEstimated = false,
+  // Owner UI order (2026-12-19): the dashboard hero shows the cumulative token
+  // number only. Both disclosures below the number stay implemented — the
+  // official-supplement caption and the precision line are still rendered by
+  // default so the component keeps its own contract and tests — but the app
+  // passes `false`, and the same facts live in the CODEX card's details.
+  heroNotes = true,
   summaryCostValue,
   // TT-PRECISION-V1 P03: precision disclosure for the hero total. Never a
   // decoration — it is the only thing that keeps an estimated/partial total
@@ -485,7 +495,9 @@ export function UsageOverview({
   // card in the grid; the former request-only footnote row (issue 948) was
   // removed in the 2026-12-13 credits batch — zero-token sources now carry
   // their bill money or request count on the card sub-line instead.
-  const providers = fleetData.filter((f) => f.models?.length > 0);
+  // W07: a provider with tokens but no model rows (official-only CODEX usage)
+  // must still get its card, otherwise the supplement would vanish from the grid.
+  const providers = fleetData.filter((f) => f.models?.length > 0 || Number(f.totalTokens) > 0);
   // Devin contributes real token counts but its models (swe-2, swe-2-high,
   // compactor) ship without pricing data, so the dollar figure silently
   // under-reports whenever Devin is in view — surface the notice on both the
@@ -499,7 +511,17 @@ export function UsageOverview({
       String(provider?.source || provider?.label || "").trim().toLowerCase() === "kiro",
   );
   const allModels = useMemo(() => buildAllModels(fleetData), [fleetData]);
-  const allUsage = allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
+  // TT-OAI-V4 W07: read the total from the provider rows, not from the merged
+  // model rows. The official supplement raises the CODEX provider total but is
+  // deliberately not given a model, so a model-derived sum would understate the
+  // fleet while the cards and the composition bar above it already used the
+  // raised total.
+  const allUsage = providers.length > 0
+    ? providers.reduce(
+      (sum, provider) => sum + (Number(provider?.usage ?? provider?.totalTokens) || 0),
+      0,
+    )
+    : allModels.reduce((sum, model) => sum + (Number(model.usage) || 0), 0);
   const undatedTokens = allModels.reduce(
     (sum, model) => sum + (Number(model?.dateUnknownTokens) || 0),
     0,
@@ -656,6 +678,21 @@ export function UsageOverview({
               <SummaryValueSkeleton />
             </div>
           </div>
+          {/* The hero total now includes usage this machine cannot capture.
+              State the official supplement once, right under the number. */}
+          {heroNotes && summarySupplementValue ? (
+            <div
+              className="mt-2 text-[11px] font-medium tabular-nums text-oai-gray-500 dark:text-oai-gray-400"
+              data-testid="summary-official-supplement"
+            >
+              {copy(
+                summarySupplementEstimated
+                  ? "usage.summary.includes_official_supplement_estimated"
+                  : "usage.summary.includes_official_supplement",
+                { tokens: summarySupplementValue },
+              )}
+            </div>
+          ) : null}
           {summaryCostValue && (
             <div className="flex items-center justify-center gap-2 mt-4">
               {onCostInfo ? (
@@ -688,7 +725,7 @@ export function UsageOverview({
             unknown or unverified data. P06-E: the split is behind a native
             <details> so a phone tap opens it (no hover dependency), and a
             failed/mismatched split says "unverified" instead of disappearing. */}
-        {precisionNotice ? (
+        {heroNotes && precisionNotice ? (
           <details
             className="-mt-4 mb-6 flex flex-col items-center text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400"
             data-precision-details={precisionNotice.kind}

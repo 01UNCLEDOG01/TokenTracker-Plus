@@ -10,6 +10,13 @@ const { PROTOCOL_VERSION } = require('./whitelist');
 const { writeJsonAtomicSync } = require('../atomic-json');
 const { computeFusionPreview, buildOfficialFusionInput } = require('./fusion-input');
 const { FUSION_ALGORITHM_VERSION, computeFusionSet } = require('./fusion');
+const { computeOfficialSupplement } = require('./supplement');
+const {
+  BINDING_STATUS,
+  buildBinding,
+  evaluateBinding,
+  bindingSummary
+} = require('./binding');
 const { buildFusionDataContract } = require('./data-contract');
 const { trustedNowDate } = require('./non-overlap-evidence');
 
@@ -203,6 +210,15 @@ class OfficialAccountSyncService {
       ? options.localFusionRowsProvider
       : null;
     this._fusionCache = null;
+    // TT-OAI-V4 W02: derived supplement view (official-only usage). Cached
+    // briefly so a page load does not re-derive it per endpoint; the value is
+    // a pure function of (official snapshot, local ledger), so a cache hit and
+    // a recomputation are indistinguishable — repeated syncs can never inflate
+    // the home total.
+    this._supplementView = null;
+    this.supplementTtlMs = Number.isFinite(options.supplementTtlMs) && options.supplementTtlMs >= 0
+      ? options.supplementTtlMs
+      : 60 * 1000;
   }
 
   _loadPreferences() {
@@ -405,6 +421,44 @@ class OfficialAccountSyncService {
     const res = this.adapter.unbindWorkspace(scopeKey);
     this._abortActiveSync();
     return res;
+  }
+
+  /**
+   * TT-OAI-V4 W08: record which official workspace this installation tracks.
+   * The binding is built from the ledger's own identity fingerprint and is
+   * never derived from a plan name, device name or the active pointer.
+   */
+  bindWorkspace(scopeKey, { source = 'api' } = {}) {
+    if (!scopeKey) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'workspaceScopeKey is required');
+    }
+    const heads = this.ledger.listWorkspaces({ includeUnbound: false });
+    if (!heads.some((h) => h.workspace_scope_key === scopeKey)) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Unknown workspace');
+    }
+    const evaluatedAt = trustedNowDate(this.now()) || new Date();
+    const view = this.ledger.getCurrentView(scopeKey, {
+      now: evaluatedAt,
+      staleThresholdMs: this.staleThresholdMs
+    });
+    if (!view) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Workspace has no readable snapshot');
+    }
+    const binding = buildBinding(view, { source, boundAt: evaluatedAt.toISOString() });
+    if (!binding) {
+      throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Workspace identity is not bindable');
+    }
+    const saved = this.ledger.setBoundWorkspace(binding);
+    this._supplementView = null;
+    this._fusionCache = null;
+    return { binding: saved };
+  }
+
+  unbindLedgerBinding() {
+    this.ledger.setBoundWorkspace(null);
+    this._supplementView = null;
+    this._fusionCache = null;
+    return { binding: null };
   }
 
   rebindWorkspace(scopeKey) {
@@ -616,6 +670,23 @@ class OfficialAccountSyncService {
     } catch (_) {
       local = { rows: [], source: 'error', rowsByWorkspace: null };
     }
+    // TT-OAI-V4 W02: derive the official-only supplement from the SAME official
+    // view and the SAME local rows the fusion preview just resolved, so the two
+    // numbers can never disagree about what "local" means.
+    //
+    // The preview builder is also exercised through a bare collaborator stub in
+    // the W10 contract tests, so the recording step must stay optional: a stub
+    // without the writer still has to be able to prove the fail-closed branches.
+    if (typeof this._recordSupplement === 'function') {
+      this._recordSupplement({
+        view: current,
+        accountAlias,
+        workspaceAlias,
+        localRows: local.rows,
+        localSource: local.source,
+        evaluatedAt
+      });
+    }
     const unavailableLocalSources = new Set(['error', 'missing', 'not_configured']);
     if (!this.localFusionRowsProvider || unavailableLocalSources.has(local.source)) {
       // Fail-closed: an unreadable/missing/not-configured local ledger is NOT
@@ -688,8 +759,58 @@ class OfficialAccountSyncService {
     }
   }
 
-  getDashboardPayload({ probeDiscovery = false } = {}) {
-    const evaluatedAt = trustedNowDate(this.now());
+  /**
+   * TT-OAI-V4 W02: record the current official-only supplement.
+   *
+   * A missing/unreadable local ledger is passed through as `null` so the
+   * engine fails closed instead of treating "unknown local usage" as "no local
+   * usage" (which would add the whole official total and double count).
+   */
+  _recordSupplement({ view, accountAlias = null, workspaceAlias = null, localRows = null, localSource = null, evaluatedAt = null } = {}) {
+    const computedAtMs = evaluatedAt instanceof Date ? evaluatedAt.getTime() : this.now();
+    const unavailableLocal = typeof localSource === 'string'
+      && (localSource === 'error' || localSource === 'missing' || localSource === 'not_configured');
+    let supplement;
+    try {
+      const official = view ? buildOfficialFusionInput(view, { accountAlias, workspaceAlias }) : null;
+      supplement = computeOfficialSupplement({
+        official,
+        localRows: unavailableLocal ? null : (Array.isArray(localRows) ? localRows : null)
+      });
+    } catch (_) {
+      supplement = computeOfficialSupplement({ official: null, localRows: null });
+      supplement.reasons = ['supplement_computation_failed'];
+    }
+    this._supplementView = {
+      computed_at_ms: computedAtMs,
+      computed_at: new Date(computedAtMs).toISOString(),
+      workspace_scope_key: supplement.workspace_scope_key || null,
+      supplement
+    };
+    return supplement;
+  }
+
+  /**
+   * Read-only supplement view consumed by the home-total endpoint.
+   * Cached for `supplementTtlMs`; `force` recomputes from live files.
+   */
+  getSupplementView({ force = false } = {}) {
+    const nowMs = this.now();
+    const cached = this._supplementView;
+    if (!force && cached && Number.isFinite(nowMs)
+      && nowMs - cached.computed_at_ms >= 0
+      && nowMs - cached.computed_at_ms < this.supplementTtlMs) {
+      return cached.supplement;
+    }
+    try {
+      this.getDashboardPayload();
+    } catch (_) {
+      return null;
+    }
+    return this._supplementView ? this._supplementView.supplement : null;
+  }
+
+  getDashboardPayload({ probeDiscovery = false } = {}) {    const evaluatedAt = trustedNowDate(this.now());
     if (!evaluatedAt) throw new OfficialAccountError(ERROR_CATEGORIES.UNKNOWN, 'trusted_evaluation_time_invalid');
     const state = this.ledger.loadState();
     if (probeDiscovery && !this._discoveryCache) this._getDiscovery({ force: false });
@@ -704,10 +825,30 @@ class OfficialAccountSyncService {
     const activeKey = state.active_workspace_scope_key
       || (this.adapter && this.adapter._activeWorkspaceKey)
       || null;
-    const current = views.find((v) => v.workspace_scope_key === activeKey) || views[0] || null;
-    const currentRaw = current
-      ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
-      : null;
+    // TT-OAI-V4 W08: the tracked (bound) ledger wins over the active pointer.
+    // An automatic workspace switch only moves `active_workspace_scope_key`; it
+    // must never move the ledger that feeds the supplement.
+    const binding = state.bound_workspace || null;
+    const evaluation = evaluateBinding(binding, rawViews);
+    let current = null;
+    let currentRaw = null;
+    if (evaluation.status === BINDING_STATUS.BOUND) {
+      current = views.find((v) => v.workspace_scope_key === evaluation.workspace_scope_key) || null;
+      currentRaw = rawViews.find((v) => v.workspaceScopeKey === evaluation.workspace_scope_key) || null;
+    } else if (!binding) {
+      // Legacy behaviour when no binding was ever recorded.
+      current = views.find((v) => v.workspace_scope_key === activeKey) || views[0] || null;
+      currentRaw = current
+        ? rawViews.find((v) => v.workspaceScopeKey === current.workspace_scope_key) || null
+        : null;
+    }
+    // A recorded binding that cannot be resolved fails closed: no fusion, no
+    // supplement, and the reason is visible in `binding.status`. Falling back to
+    // another workspace here would silently move the number the owner tracks.
+    if (!current && binding) {
+      this._supplementView = null;
+      this._fusionCache = null;
+    }
     const fusion = this._buildFusionPreview(current, currentRaw, rawViews, evaluatedAt);
     const prefs = this._loadPreferences();
 
@@ -745,10 +886,44 @@ class OfficialAccountSyncService {
         last_success_at: v.last_success_at,
         pending_confirmation: v.revision.pending_confirmation
       })),
-      active_workspace_scope_key: current ? current.workspace_scope_key : null,
+      active_workspace_scope_key: activeKey,
+      // The ledger the supplement/home total actually follow. Equal to the
+      // active workspace only when no binding was recorded.
+      current_workspace_scope_key: current ? current.workspace_scope_key : null,
+      binding: bindingSummary(evaluation, binding),
       fusion,
+      // TT-OAI-V4 W02: official-only supplement (see supplement.js). This is a
+      // derived view: it never adds a fake session/model/device/request/cost
+      // record, and only ONE official workspace may feed the home total —
+      // additional workspaces are listed but explicitly not counted, because a
+      // Team workspace can sit on top of a personal Plus account and their
+      // ledgers cannot be assumed independent.
+      supplement: this._supplementView
+        ? {
+            ...this._supplementView.supplement,
+            included_in_home_total: this._supplementView.supplement.status === 'computed',
+            other_workspaces: rawViews
+              .filter((v) => !current || v.workspaceScopeKey !== current.workspace_scope_key)
+              .map((v) => ({
+                workspace_scope_key: v.workspaceScopeKey,
+                plan_type: v.snapshot && v.snapshot.plan_type ? v.snapshot.plan_type : null,
+                official_total_tokens: v.snapshot && v.snapshot.summary
+                  && (v.snapshot.summary.lifetimeTokens != null || v.snapshot.summary.lifetime_tokens != null)
+                  ? String(v.snapshot.summary.lifetimeTokens != null
+                    ? v.snapshot.summary.lifetimeTokens
+                    : v.snapshot.summary.lifetime_tokens)
+                  : null,
+                counted: false,
+                reason: 'official_workspace_overlap_not_excludable'
+              }))
+          }
+        : null,
       isolation: {
         independent_from_codex_tool_ledger: true,
+        // The RAW official lifetime is still never added to the home total (it
+        // would double count every locally recorded session). Only the derived
+        // `supplement` — official minus locally evidenced overlap — is added,
+        // and `supplement.included_in_home_total` says whether it actually is.
         included_in_home_total: false,
         raw_payload_stored: false,
         auth_tokens_read: false,

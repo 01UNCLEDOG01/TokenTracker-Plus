@@ -1,0 +1,288 @@
+'use strict';
+
+/**
+ * TT-OAI-V4 W07: one derived scope for the official supplement.
+ *
+ * The supplement view (see `supplement.js`) already decides, per UTC day, how
+ * much official usage this machine cannot see. What it did NOT do until W07 is
+ * feed every statistic: only the home lifetime total was raised, so the day /
+ * week / month tabs, the daily table, the heatmap, the tool shares and the
+ * leaderboard all kept reporting local-only numbers. This module turns the
+ * per-day supplement into the single shape every aggregate consumes, so one
+ * page can never disagree with another.
+ *
+ * Rules encoded here (总控 2026-12-19 P0 整改令):
+ *   - a day that only the official ledger knows still counts, but it is marked
+ *     `official_only` — never dressed up as a local session;
+ *   - no invented input/output/cache/reasoning split, no conversation count,
+ *     no cost, no model, no project or device attribution;
+ *   - the supplement joins the CODEX tool bucket, because the official ledger
+ *     measures the same OpenAI account the local Codex collector records;
+ *   - every number is derived from the same per-day map, so range totals and
+ *     their daily rows always add up.
+ */
+
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function toBigInt(value) {
+  if (typeof value === 'bigint') return value;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? BigInt(Math.trunc(value)) : null;
+  }
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return BigInt(value.trim());
+  return null;
+}
+
+function toNumber(value) {
+  return Number(value || 0);
+}
+
+function isDayKey(value) {
+  return typeof value === 'string' && DAY_RE.test(value);
+}
+
+function inRange(day, from, to) {
+  if (from && day < from) return false;
+  if (to && day > to) return false;
+  return true;
+}
+
+/**
+ * Turn a computed supplement view into a queryable scope.
+ *
+ * Returns `null` when there is nothing trustworthy to apply: an unavailable
+ * supplement must leave every statistic byte-identical to the pre-V4 response
+ * rather than silently asserting "zero extra usage".
+ */
+function buildSupplementScope(supplement) {
+  if (!supplement || supplement.status !== 'computed' || !Array.isArray(supplement.days)) return null;
+  const days = new Map();
+  const months = new Map();
+  let total = 0n;
+  for (const row of supplement.days) {
+    if (!row || !isDayKey(row.date)) continue;
+    const amount = toBigInt(row.supplement_tokens);
+    if (amount === null || amount <= 0n) continue;
+    days.set(row.date, (days.get(row.date) || 0n) + amount);
+    const month = row.date.slice(0, 7);
+    months.set(month, (months.get(month) || 0n) + amount);
+    total += amount;
+  }
+  if (days.size === 0) return null;
+  return {
+    days,
+    months,
+    total,
+    from: supplement.official_window?.from || null,
+    to: supplement.official_window?.to || null,
+    precision: supplement.precision || null,
+    workspace_scope_key: supplement.workspace_scope_key || null,
+    // The official ledger buckets by UTC day (its own caveat says the boundary
+    // is unverified), while local rows are keyed by the viewer's time zone.
+    // Saying so here keeps the mismatch visible instead of hiding it.
+    day_basis: 'official_utc_day'
+  };
+}
+
+function supplementTotalInRange(scope, from, to) {
+  if (!scope) return 0n;
+  let total = 0n;
+  for (const [day, amount] of scope.days) {
+    if (inRange(day, from, to)) total += amount;
+  }
+  return total;
+}
+
+function supplementDaysInRange(scope, from, to) {
+  const out = new Map();
+  if (!scope) return out;
+  for (const [day, amount] of scope.days) {
+    if (inRange(day, from, to)) out.set(day, amount);
+  }
+  return out;
+}
+
+function supplementMonthsInRange(scope, from, to) {
+  const out = new Map();
+  if (!scope) return out;
+  const fromMonth = from ? from.slice(0, 7) : null;
+  const toMonth = to ? to.slice(0, 7) : null;
+  for (const [month, amount] of scope.months) {
+    // A month is in range when it overlaps the requested span. Callers that
+    // need exactness (a month view) always pass month-aligned bounds.
+    if (fromMonth && month < fromMonth) continue;
+    if (toMonth && month > toMonth) continue;
+    out.set(month, amount);
+  }
+  return out;
+}
+
+function hasSupplement(scope, from, to) {
+  return supplementTotalInRange(scope, from, to) > 0n;
+}
+
+/**
+ * Fold the per-day supplement into daily rows.
+ *
+ * Existing rows keep every local field and gain
+ *   official_supplement_tokens — the part of this day's total that the official
+ *                                ledger supplied (0 when fully local);
+ *   derived                     — 'official_only' on days with no local row.
+ * Days the official ledger knows but the scanner does not get a row of their
+ * own: dropping them would understate the day, and spreading them into other
+ * days would invent a date. Token fields that cannot be attributed stay 0.
+ */
+function applyDailySupplement(rows, scope, { from = '', to = '' } = {}) {
+  const byDay = supplementDaysInRange(scope, from, to);
+  if (byDay.size === 0) return Array.isArray(rows) ? rows : [];
+  const source = Array.isArray(rows) ? rows : [];
+  const seen = new Set();
+  const out = source.map((row) => {
+    const day = row && typeof row.day === 'string' ? row.day : null;
+    if (!day || !byDay.has(day)) return row;
+    seen.add(day);
+    const extra = Number(byDay.get(day));
+    return {
+      ...row,
+      total_tokens: toNumber(row.total_tokens) + extra,
+      billable_total_tokens: toNumber(row.billable_total_tokens ?? row.total_tokens) + extra,
+      official_supplement_tokens: extra
+    };
+  });
+  const appended = [];
+  for (const [day, amount] of byDay) {
+    if (seen.has(day)) continue;
+    appended.push({
+      day,
+      total_tokens: Number(amount),
+      billable_total_tokens: Number(amount),
+      total_cost_usd: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      reasoning_output_tokens: 0,
+      conversation_count: 0,
+      official_supplement_tokens: Number(amount),
+      derived: 'official_only'
+    });
+  }
+  appended.sort((a, b) => a.day.localeCompare(b.day));
+  return out.concat(appended).sort((a, b) => String(a.day).localeCompare(String(b.day)));
+}
+
+/**
+ * Fold the per-month supplement into monthly rows (same contract as the daily
+ * version: existing months are raised, official-only months are appended).
+ */
+function applyMonthlySupplement(rows, scope, { from = '', to = '' } = {}) {
+  const byMonth = supplementMonthsInRange(scope, from, to);
+  if (byMonth.size === 0) return Array.isArray(rows) ? rows : [];
+  const source = Array.isArray(rows) ? rows : [];
+  const seen = new Set();
+  const out = source.map((row) => {
+    const month = row && typeof row.month === 'string' ? row.month : null;
+    if (!month || !byMonth.has(month)) return row;
+    seen.add(month);
+    const extra = Number(byMonth.get(month));
+    return {
+      ...row,
+      total_tokens: toNumber(row.total_tokens) + extra,
+      billable_total_tokens: toNumber(row.billable_total_tokens ?? row.total_tokens) + extra,
+      official_supplement_tokens: extra
+    };
+  });
+  const appended = [];
+  for (const [month, amount] of byMonth) {
+    if (seen.has(month)) continue;
+    appended.push({
+      month,
+      total_tokens: Number(amount),
+      billable_total_tokens: Number(amount),
+      input_tokens: 0,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      reasoning_output_tokens: 0,
+      conversation_count: 0,
+      total_cost_usd: 0,
+      official_supplement_tokens: Number(amount),
+      derived: 'official_only'
+    });
+  }
+  appended.sort((a, b) => a.month.localeCompare(b.month));
+  return out.concat(appended).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+}
+
+/**
+ * Add the supplement to the CODEX tool bucket of a model-breakdown payload.
+ *
+ * Models are deliberately untouched: the official ledger reports a daily total
+ * for the account, not which model produced it, so inventing a model row would
+ * be a fabrication. The source total is what the tool share is computed from,
+ * which is exactly the number the product must show.
+ */
+function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, { source = 'codex' } = {}) {
+  const list = Array.isArray(sources) ? sources : [];
+  const amount = supplementTotalInRange(scope, from, to);
+  if (amount <= 0n) return list;
+  const extra = Number(amount);
+  let found = false;
+  const patched = list.map((entry) => {
+    if (!entry || entry.source !== source) return entry;
+    found = true;
+    const totals = entry.totals || {};
+    // `local_total_tokens` keeps the pre-supplement number visible: the CODEX
+    // card prints "local ledger" and "official supplement" as two separate
+    // numbers, and without this it would read the merged total as local and
+    // then add the supplement a second time.
+    const localTokens = toNumber(totals.total_tokens);
+    return {
+      ...entry,
+      totals: {
+        ...totals,
+        total_tokens: localTokens + extra,
+        billable_total_tokens: toNumber(totals.billable_total_tokens ?? totals.total_tokens) + extra,
+        local_total_tokens: toNumber(totals.local_total_tokens ?? totals.total_tokens),
+        official_supplement_tokens: extra
+      },
+      local_total_tokens: toNumber(totals.local_total_tokens ?? totals.total_tokens),
+      official_supplement_tokens: extra,
+      official_supplement_only: false
+    };
+  });
+  if (found) return patched;
+  // The account has official usage in this range but this machine recorded no
+  // Codex usage at all. The tool still used tokens, so it must appear.
+  patched.push({
+    source,
+    source_scope: 'supported',
+    totals: {
+      total_tokens: extra,
+      billable_total_tokens: extra,
+      input_tokens: 0,
+      output_tokens: 0,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      reasoning_output_tokens: 0,
+      conversation_count: 0,
+      total_cost_usd: '0.000000',
+      official_supplement_tokens: extra
+    },
+    models: [],
+    official_supplement_tokens: extra,
+    official_supplement_only: true
+  });
+  return patched;
+}
+
+module.exports = {
+  buildSupplementScope,
+  supplementTotalInRange,
+  supplementDaysInRange,
+  supplementMonthsInRange,
+  hasSupplement,
+  applyDailySupplement,
+  applyMonthlySupplement,
+  applySupplementToSources
+};

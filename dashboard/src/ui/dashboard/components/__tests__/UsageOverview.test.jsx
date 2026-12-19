@@ -87,6 +87,93 @@ describe("UsageOverview", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("states the official supplement under the hero total, and stays silent when there is none", () => {
+    const { unmount } = render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        summarySupplementValue="7.2B"
+        fleetData={[]}
+      />,
+    );
+
+    expect(screen.getByTestId("summary-official-supplement")).toHaveTextContent(
+      copy("usage.summary.includes_official_supplement", { tokens: "7.2B" }),
+    );
+    unmount();
+
+    // TT-OAI-V4 × TT-PRECISION-V1: an unverified supplement is a derived
+    // estimate. The caption has to say so, or a number this machine never
+    // measured would read as measured.
+    const estimated = render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        summarySupplementValue="7.2B"
+        summarySupplementEstimated
+        fleetData={[]}
+      />,
+    );
+
+    expect(estimated.getByTestId("summary-official-supplement")).toHaveTextContent(
+      copy("usage.summary.includes_official_supplement_estimated", { tokens: "7.2B" }),
+    );
+    expect(estimated.getByTestId("summary-official-supplement")).toHaveTextContent("~");
+    estimated.unmount();
+
+    // Fail-closed supplement (absent) adds nothing to the hero: no fake "0".
+    render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="178.5B"
+        hasSummary
+        fleetData={[]}
+      />,
+    );
+    expect(screen.queryByTestId("summary-official-supplement")).toBeNull();
+  });
+
+  it("keeps the hero to the bare total when hero notes are turned off", () => {
+    // Owner UI order (2026-12-19): the dashboard shows the cumulative number
+    // only. The supplement and precision disclosures are not replaced by
+    // anything — no placeholder, no substitute label.
+    const { container } = render(
+      <UsageOverview
+        period="total"
+        periods={["total"]}
+        summaryLabel="Total"
+        summaryValue="30.5B"
+        hasSummary
+        summarySupplementValue="11.9B"
+        summarySupplementEstimated
+        summaryPrecision={{
+          precision: "mixed",
+          measured_tokens: 1_000,
+          exact_tokens: 900,
+          reported_tokens: 0,
+          estimated_tokens: 100,
+          unknown_tokens: 0,
+        }}
+        summaryPrecisionFetchState="ok"
+        summaryPrecisionTotalTokens={1_000}
+        heroNotes={false}
+        fleetData={[]}
+      />,
+    );
+
+    expect(screen.queryByTestId("summary-official-supplement")).toBeNull();
+    expect(container.querySelector("[data-precision-details]")).toBeNull();
+    expect(screen.getByText("30.5B")).toBeTruthy();
+  });
+
   it("shows the date-unconfirmed history notice only in the all-time total", () => {
     const fleetData = [{
       source: "astudio",

@@ -1202,4 +1202,31 @@ describe("applyTraeEstimatedCosts", () => {
     expect(model.cacheEstimated).toBeUndefined();
     expect(cn.traeEstimate).toBeUndefined();
   });
+
+  it("carries the pre-supplement CODEX total next to the merged one (TT-OAI-V4 W07)", () => {
+    // The server folds the official supplement into `total_tokens` and reports
+    // the original amount as `local_total_tokens`. The CODEX panel prints both
+    // numbers, so the split has to survive alias merging — otherwise the panel
+    // shows the merged total as "local ledger" and counts the supplement twice.
+    const response = {
+      sources: [
+        {
+          source: "codex",
+          totals: {
+            total_tokens: 9_190_309_116,
+            billable_total_tokens: 9_190_309_116,
+            local_total_tokens: 3_153_741_230,
+            official_supplement_tokens: 6_036_567_886,
+            conversation_count: 0,
+          },
+          models: [{ model_id: "gpt-6.2-sol", name: "gpt-6.2-sol", totals: { total_tokens: 2_646_716_299 } }],
+        },
+      ],
+    };
+    const fleet = buildFleetData(response);
+    const codex: any = fleet.find((f: any) => f.source === "codex");
+    expect(codex?.usage).toBe(9_190_309_116);
+    expect(codex?.localTokens).toBe(3_153_741_230);
+    expect(codex?.officialSupplementTokens).toBe(6_036_567_886);
+  });
 });

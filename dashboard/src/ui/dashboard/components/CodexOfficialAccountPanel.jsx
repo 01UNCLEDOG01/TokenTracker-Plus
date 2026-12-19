@@ -129,6 +129,19 @@ function shareBasisPoints(value, total) {
   return Number((value * 10000n) / total);
 }
 
+// Supplement caveats carry one parameterised form (`official_merge_blocked:<id>`)
+// so the audit line can name the blocking reason without one key per reason.
+function caveatText(key) {
+  const raw = String(key || "");
+  const prefix = "official_merge_blocked:";
+  if (raw.startsWith(prefix)) {
+    return copy("official_account.codex.caveat.official_merge_blocked", {
+      reason: raw.slice(prefix.length),
+    });
+  }
+  return copy(`official_account.codex.caveat.${raw}`);
+}
+
 function formatShare(bp) {
   return `${(bp / 100).toFixed(1)}%`;
 }
@@ -226,30 +239,30 @@ function mapFusionReasons(fusion, current) {
   return keys;
 }
 
-function StatusBadge({ fusion, enabled, current }) {
+/**
+ * The badge answers one question: how trustworthy is the number the card shows
+ * as "official supplement"? It used to report the raw fusion state, which
+ * contradicted the card itself — the supplement is already folded into the home
+ * total while the badge said "fusion blocked". The fusion state and its
+ * technical reasons are still available in the expanded details.
+ */
+function StatusBadge({ fusion, enabled, current, supplementTotal, supplementPrecision }) {
   if (!enabled) {
     return <Badge variant="secondary" size="sm">{copy("official_account.codex.status.disabled")}</Badge>;
   }
   if (!current && !fusion) {
     return <Badge variant="secondary" size="sm">{copy("official_account.codex.status.no_data")}</Badge>;
   }
-  const status = fusion?.status || "";
-  const exact = status === "exact" && fusion?.official_included === true
-    && fusion?.exact_total_tokens !== null && fusion?.exact_total_tokens !== undefined;
-  const range = !exact && fusion?.official_included === true && fusion?.lower_bound_tokens != null && fusion?.upper_bound_tokens != null;
-  let variant = "secondary";
-  let label = copy("official_account.fusion.status.independent");
-  if (exact) {
-    variant = "success";
-    label = copy("official_account.fusion.status.exact");
-  } else if (range) {
-    variant = "info";
-    label = copy("official_account.fusion.status.bounded");
-  } else if (typeof status === "string" && status.startsWith("hold_")) {
-    variant = "warning";
-    label = copy("official_account.fusion.status.hold");
+  if (supplementTotal == null) {
+    return <Badge variant="secondary" size="sm">{copy("official_account.codex.badge.unavailable")}</Badge>;
   }
-  return <Badge variant={variant} size="sm">{label}</Badge>;
+  if (supplementPrecision === "verified") {
+    return <Badge variant="success" size="sm">{copy("official_account.codex.badge.verified")}</Badge>;
+  }
+  if (supplementPrecision === "degraded") {
+    return <Badge variant="warning" size="sm">{copy("official_account.codex.badge.degraded")}</Badge>;
+  }
+  return <Badge variant="info" size="sm">{copy("official_account.codex.badge.conservative")}</Badge>;
 }
 
 function QualityChip({ label, value, tone = "neutral" }) {
@@ -358,13 +371,69 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   // use `fusion.local_total_tokens` (that is all local rows, including
   // OTHER_TOOLS). `provider.usage` is the CODEX provider card's own local
   // usage, so it is the only fallback when source breakdown is unavailable.
+  // `provider.localTokens` is the CODEX total before the official supplement
+  // was folded in (TT-OAI-V4 W07); `provider.usage` already includes it, so it
+  // must never be used as the local ledger number once the supplement is on.
   const localTotal = breakdownTotals.codexTotal != null
     ? breakdownTotals.codexTotal
-    : (provider?.usage != null ? String(provider.usage) : null);
+    : (provider?.localTokens != null
+      ? String(provider.localTokens)
+      : (provider?.usage != null ? String(provider.usage) : null));
   const officialTotal = fusion?.official_total_tokens != null
     ? fusion.official_total_tokens
     : (summary.lifetime_tokens != null ? String(summary.lifetime_tokens) : null);
   const thirdPartyTotal = breakdownTotals.thirdPartyTotal;
+
+  // --- official supplement (V4) -----------------------------------------
+  // Usage the local ledger can never see (other devices, cloud tasks, Dot and
+  // other official surfaces). The engine is fail-closed: `status` is only
+  // "computed" when every guard passed, so a missing supplement renders as
+  // "unavailable" instead of a silent zero.
+  const supplement = payload?.supplement && typeof payload.supplement === "object"
+    ? payload.supplement
+    : null;
+  const supplementComputed = supplement?.status === "computed" && supplement?.supplement_tokens != null;
+  const supplementTotal = supplementComputed ? String(supplement.supplement_tokens) : null;
+  const supplementPrecision = supplementComputed && supplement?.precision?.level
+    ? String(supplement.precision.level)
+    : "";
+  const supplementCaveats = supplementComputed && Array.isArray(supplement?.precision?.caveats)
+    ? supplement.precision.caveats
+    : [];
+  // `local_overlap_tokens` is the *candidate* overlap: the local Codex usage
+  // that falls on days the official ledger also covers. It is an upper bound
+  // for deduplication, not the amount actually subtracted — days where the
+  // local ledger exceeds the official bucket keep their local usage and take a
+  // zero supplement, so the real deduction is the per-day floor sum. The
+  // formula therefore uses `official − supplement` and the candidate overlap is
+  // shown only as separate evidence.
+  const supplementCandidateOverlap = supplementComputed && supplement?.local_overlap_tokens != null
+    ? String(supplement.local_overlap_tokens)
+    : null;
+  const supplementDeducted = useMemo(() => {
+    if (!supplementComputed) return null;
+    const official = supplement?.official_total_tokens;
+    const supplementTokens = supplement?.supplement_tokens;
+    if (official == null || supplementTokens == null) return null;
+    try {
+      const deducted = BigInt(official) - BigInt(supplementTokens);
+      return deducted >= 0n ? deducted.toString() : null;
+    } catch {
+      return null;
+    }
+  }, [supplementComputed, supplement?.official_total_tokens, supplement?.supplement_tokens]);
+  const supplementWindow = supplement?.official_window || {};
+  const supplementWorkspaces = Array.isArray(supplement?.other_workspaces) ? supplement.other_workspaces : [];
+  // Cumulative total = everything the local ledger measured + the official
+  // supplement. Only ever computed from two verified numbers.
+  const combinedTotal = useMemo(() => {
+    if (localTotal == null || supplementTotal == null) return null;
+    try {
+      return (BigInt(localTotal) + BigInt(supplementTotal)).toString();
+    } catch {
+      return null;
+    }
+  }, [localTotal, supplementTotal]);
 
   // --- composition -------------------------------------------------------
   const composition = useMemo(() => {
@@ -456,7 +525,13 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
           {loading && !payload ? (
             <Badge variant="secondary" size="sm">{copy("official_account.card.loading")}</Badge>
           ) : (
-            <StatusBadge fusion={fusion} enabled={enabled} current={current} />
+            <StatusBadge
+              fusion={fusion}
+              enabled={enabled}
+              current={current}
+              supplementTotal={supplementTotal}
+              supplementPrecision={supplementPrecision}
+            />
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -517,28 +592,25 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
 
       {payload && enabled && (current || fusion) ? (
         <>
-          {/* 1. Primary metrics: official lifetime leads, local Codex supports,
-              fusion summarises, third-party stays an auxiliary caption. */}
+          {/* 1. Default view: three figures only. Usage this machine can never
+              see is already folded into the cumulative number, so the collapsed
+              card answers "how much did I use" without exposing the account
+              proof chain, the source taxonomy or a wide fusion interval. */}
           <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-3">
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("official_account.codex.official_total")}
+                {copy("official_account.codex.combined_total")}
               </div>
               <div
                 className="mt-0.5 truncate text-[26px] font-semibold leading-none tabular-nums text-oai-black dark:text-white"
-                data-testid="codex-metric-official"
-                title={officialTotal ? formatTokensTooltip(String(officialTotal)) : undefined}
+                data-testid="codex-metric-combined"
+                title={combinedTotal ? formatTokensTooltip(String(combinedTotal)) : undefined}
               >
-                {fmtCompact(officialTotal)}
+                {combinedTotal != null ? fmtCompact(combinedTotal) : copy("official_account.metric.missing")}
               </div>
-              {coverage.windowStart || coverage.windowEnd ? (
-                <div className="mt-1 text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
-                  {copy("official_account.codex.official_window", {
-                    start: coverage.windowStart || copy("official_account.metric.missing"),
-                    end: coverage.windowEnd || copy("official_account.metric.missing"),
-                  })}
-                </div>
-              ) : null}
+              <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("official_account.codex.combined_hint")}
+              </div>
             </div>
 
             <div className="hidden h-11 w-px self-stretch bg-oai-gray-200 dark:bg-oai-gray-700 sm:block" aria-hidden="true" />
@@ -559,14 +631,51 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
               </div>
             </div>
 
-            <div className="w-full text-[10px] text-oai-gray-400 dark:text-oai-gray-500 sm:ml-auto sm:w-auto sm:text-right">
-              <span>{copy("official_account.codex.third_party")}</span>
-              <span className="ml-1 font-medium tabular-nums text-oai-gray-600 dark:text-oai-gray-300">
-                {thirdPartyTotal != null ? fmtCompact(thirdPartyTotal) : copy("official_account.metric.missing")}
-              </span>
+            <div className="hidden h-11 w-px self-stretch bg-oai-gray-200 dark:bg-oai-gray-700 sm:block" aria-hidden="true" />
+
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                {copy("official_account.codex.supplement_total")}
+              </div>
+              <div
+                className="mt-0.5 truncate text-lg font-semibold leading-none tabular-nums text-oai-gray-800 dark:text-oai-gray-100"
+                data-testid="codex-metric-supplement"
+                title={supplementTotal ? formatTokensTooltip(String(supplementTotal)) : undefined}
+              >
+                {supplementTotal != null
+                  ? fmtCompact(supplementTotal)
+                  : copy("official_account.codex.supplement_unavailable")}
+              </div>
+              <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
+                {copy("official_account.codex.supplement_hint")}
+              </div>
             </div>
           </div>
 
+          {/* 2. One compact evidence line — everything else moved into details. */}
+          <div
+            className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500"
+            data-testid="codex-evidence-caption"
+          >
+            <span className="tabular-nums">{copy("official_account.codex.official_raw", { total: fmtCompact(officialTotal) })}</span>
+            {supplementPrecision ? (
+              <span data-testid="codex-precision" data-level={supplementPrecision}>
+                {copy(`official_account.codex.precision.${supplementPrecision}`)}
+              </span>
+            ) : null}
+            {coverageCounts.total != null ? (
+              <span className="tabular-nums">
+                {copy("official_account.codex.quality.coverage_value", {
+                  active: String(coverageCounts.active ?? 0),
+                  total: String(coverageCounts.total),
+                })}
+              </span>
+            ) : null}
+            <span>{copy("official_account.codex.details_hint")}</span>
+          </div>
+
+          {expanded ? (
+            <>
           {/* 2. Fusion result: interval for bounded, explicit state otherwise. */}
           <div
             className="mt-3 rounded-lg border border-oai-gray-100 bg-oai-gray-50/60 px-3 py-2 dark:border-oai-gray-800 dark:bg-oai-gray-800/40"
@@ -862,7 +971,12 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
               />
             </div>
           </div>
+            </>
+          ) : null}
 
+          {/* Expanded detail stays unchanged apart from the supplement section:
+              the account proof chain, source taxonomy, coverage grid and audit
+              reasons are evidence, not the answer, so they live here. */}
           {expanded ? (
             <div className="mt-3 space-y-3 border-t border-oai-gray-100 pt-3 text-[11px] leading-relaxed text-oai-gray-600 dark:border-oai-gray-800 dark:text-oai-gray-300">
               {/* Official ledger */}
@@ -887,6 +1001,78 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                       : copy("official_account.metric.missing"),
                   })}
                 </div>
+              </div>
+
+              {/* Official supplement: how the derived number was reached, and
+                  what it explicitly does not claim. */}
+              <div data-testid="codex-supplement-detail">
+                <div className="mb-1 font-medium text-oai-gray-700 dark:text-oai-gray-200">
+                  {copy("official_account.codex.supplement_title")}
+                </div>
+                {supplementComputed ? (
+                  <div className="space-y-0.5 tabular-nums">
+                    <div>{copy("official_account.codex.supplement_formula", {
+                      official: fmt(supplement.official_total_tokens),
+                      deducted: fmt(supplementDeducted),
+                      supplement: fmt(supplementTotal),
+                    })}</div>
+                    {supplementCandidateOverlap != null ? (
+                      <div data-testid="codex-supplement-candidate-overlap">
+                        {copy("official_account.codex.supplement_overlap_evidence", {
+                          overlap: fmt(supplementCandidateOverlap),
+                        })}
+                      </div>
+                    ) : null}
+                    <div>{copy("official_account.codex.supplement_rule")}</div>
+                    {supplementWindow.from || supplementWindow.to ? (
+                      <div>{copy("official_account.codex.supplement_window", {
+                        start: supplementWindow.from || copy("official_account.metric.missing"),
+                        end: supplementWindow.to || copy("official_account.metric.missing"),
+                      })}</div>
+                    ) : null}
+                    {supplementPrecision ? (
+                      <div data-testid="codex-supplement-precision" data-level={supplementPrecision}>
+                        {copy("official_account.codex.supplement_precision_value", {
+                          level: copy(`official_account.codex.precision.${supplementPrecision}`),
+                          count: String(supplementCaveats.length),
+                        })}
+                      </div>
+                    ) : null}
+                    {supplementCaveats.length ? (
+                      <ul className="mt-1 list-disc pl-4 text-oai-gray-500 dark:text-oai-gray-400">
+                        {supplementCaveats.map((key) => (
+                          <li key={key}>{caveatText(key)}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="text-oai-gray-500 dark:text-oai-gray-400">
+                    {copy("official_account.codex.supplement_blocked", {
+                      reason: supplement?.reasons && supplement.reasons.length
+                        ? copy(`official_account.codex.supplement_reason.${supplement.reasons[0]}`)
+                        : copy("official_account.metric.missing"),
+                    })}
+                  </div>
+                )}
+                {supplementWorkspaces.length ? (
+                  <div className="mt-1 space-y-0.5" data-testid="codex-other-workspaces">
+                    <div className="font-medium text-oai-gray-700 dark:text-oai-gray-200">
+                      {copy("official_account.codex.supplement_other_workspaces_title")}
+                    </div>
+                    {supplementWorkspaces.map((ws) => (
+                      <div key={ws.workspace_scope_key || "unknown"} className="tabular-nums">
+                        {copy("official_account.codex.supplement_other_workspace_row", {
+                          plan: ws.plan_type || copy("official_account.identity.plan_unknown"),
+                          total: fmt(ws.official_total_tokens),
+                          state: ws.counted
+                            ? copy("official_account.codex.supplement_counted")
+                            : copy(`official_account.codex.supplement_not_counted.${ws.reason || "unknown"}`),
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
 
               {/* Local ledger + full seven-key breakdown */}

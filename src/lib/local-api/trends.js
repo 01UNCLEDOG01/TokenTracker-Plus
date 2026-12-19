@@ -1,6 +1,23 @@
 "use strict";
 
 const { buildLocalStatisticsDataContract } = require("../official-account/data-contract");
+const { applyDailySupplement, applyMonthlySupplement } = require("../official-account/supplement-scope");
+
+// TT-OAI-V4 W07: the daily series is the source of the daily table, the trend
+// chart and the week/month roll-ups, so the official supplement has to be
+// folded in here rather than patched into one view. A day that only the
+// official ledger knows about is appended as `official_only` — never spread
+// across neighbouring days, never given an invented session count.
+function supplementMeta(rows, scope) {
+  const total = rows.reduce((sum, row) => sum + (row.official_supplement_tokens || 0), 0);
+  if (!(total > 0)) return null;
+  return {
+    tokens: total,
+    day_basis: scope?.day_basis || "official_utc_day",
+    precision: scope?.precision || null,
+    source: "official_ledger",
+  };
+}
 
 function withOptionalStatisticsContract(url, payload) {
   if (url.searchParams.get("include_data_contract") === "1") {
@@ -9,13 +26,21 @@ function withOptionalStatisticsContract(url, payload) {
   return payload;
 }
 
-async function handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay }) {
+async function handleDaily({ url, res, json, getTimeZoneContext, scopedRowsForUrl, aggregateByDay, officialSupplementScopeFor }) {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
   const timeZoneContext = getTimeZoneContext(url);
   const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
-  const daily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
-  json(res, withOptionalStatisticsContract(url, { from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily }));
+  const localDaily = (await aggregateByDay(rows, timeZoneContext)).filter((d) => d.day >= from && d.day <= to);
+  const supplementScope = typeof officialSupplementScopeFor === "function" ? officialSupplementScopeFor(scope) : null;
+  const daily = applyDailySupplement(localDaily, supplementScope, { from, to });
+  const officialSupplement = supplementMeta(daily, supplementScope);
+  json(res, withOptionalStatisticsContract(url, {
+    from, to, scope, excluded_sources: excludedSources, trae_estimate_applied: true, data: daily,
+    // Only present when the supplement actually contributed (see the
+    // byte-identical-when-unavailable contract in official-account-w06).
+    ...(officialSupplement ? { official_supplement: officialSupplement } : {}),
+  }));
   return true;
 }
 
@@ -39,6 +64,7 @@ async function handleMonthly({
     rowDayKey,
     foldTraeRowCost,
     computeRowCost,
+    officialSupplementScopeFor,
   }) {
   const from = url.searchParams.get("from") || "";
   const to = url.searchParams.get("to") || "";
@@ -72,7 +98,14 @@ async function handleMonthly({
     const model = row.model || "unknown";
     a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
   }
-  json(res, withOptionalStatisticsContract(url, { from, to, scope, excluded_sources: excludedSources, data: Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month)) }));
+  const localMonthly = Array.from(byMonth.values()).sort((a, b) => a.month.localeCompare(b.month));
+  const supplementScope = typeof officialSupplementScopeFor === "function" ? officialSupplementScopeFor(scope) : null;
+  const data = applyMonthlySupplement(localMonthly, supplementScope, { from, to });
+  const officialSupplement = supplementMeta(data, supplementScope);
+  json(res, withOptionalStatisticsContract(url, {
+    from, to, scope, excluded_sources: excludedSources, data,
+    ...(officialSupplement ? { official_supplement: officialSupplement } : {}),
+  }));
   return true;
 }
 

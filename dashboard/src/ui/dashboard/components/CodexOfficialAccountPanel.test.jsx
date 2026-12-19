@@ -89,13 +89,58 @@ const SPLIT_BREAKDOWN = {
   local_other_tools: "444",
 };
 
-function makePayload({ enabled = true, current = makeCurrent(), fusion = BOUNDED_FUSION, syncInProgress = false } = {}) {
+// TT-OAI-V4: the derived official supplement. The panel shows three figures by
+// default and folds the account proof chain into the details, so the fixture
+// carries the same shapes the engine emits (see src/lib/official-account/supplement.js).
+const SUPPLEMENT = {
+  schema_version: "official-account-supplement/v1",
+  algorithm_version: "official-account-supplement-algorithm/v1",
+  status: "computed",
+  workspace_scope_key: "scope_local_3d331896",
+  official_total_tokens: "4751845315",
+  official_window: { from: "2026-12-04", to: "2026-12-17" },
+  local_overlap_tokens: "1000000",
+  supplement_tokens: "2000000000",
+  days: [],
+  days_with_official: 10,
+  days_local_exceeds_official: 0,
+  excluded_local: { other_account: "0", third_party: "222", other_tools: "0" },
+  precision: {
+    level: "conservative",
+    caveats: [
+      "official_day_boundary_unverified",
+      "official_merge_blocked:workspace_or_member_identity_not_proven",
+    ],
+  },
+  dedupe_rule: "per_day_floor",
+  formula: "sum(max(0, official_day - local_codex_overlap_day))",
+  reasons: [],
+  included_in_home_total: true,
+  other_workspaces: [
+    {
+      workspace_scope_key: "scope_other_9f10",
+      plan_type: "plus",
+      official_total_tokens: "9577219960",
+      counted: false,
+      reason: "official_workspace_overlap_not_excludable",
+    },
+  ],
+};
+
+function makePayload({
+  enabled = true,
+  current = makeCurrent(),
+  fusion = BOUNDED_FUSION,
+  syncInProgress = false,
+  supplement = SUPPLEMENT,
+} = {}) {
   return {
     schema_version: "official-account-dashboard/v1",
     generated_at: "2026-12-18T02:43:31.000Z",
     service: { enabled, sync_in_progress: syncInProgress },
     current,
     fusion,
+    supplement,
   };
 }
 
@@ -105,6 +150,10 @@ function renderPanel(props = {}) {
       <CodexOfficialAccountPanel provider={{ source: "codex", usage: 3124172017 }} {...props} />
     </LocaleProvider>,
   );
+}
+
+function expandDetails() {
+  fireEvent.click(screen.getByRole("button", { name: copy("official_account.codex.expand") }));
 }
 
 function legendByKey(key) {
@@ -130,28 +179,152 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     await waitFor(() => expect(postOfficialAccountAction).toHaveBeenCalledWith("enable", { sync: true }));
   });
 
-  it("keeps the four headline figures identical after the visual rework", async () => {
+  it("keeps the default view to three figures: cumulative, local capture, official supplement", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload({
+      fusion: {
+        ...BOUNDED_FUSION,
+        local_breakdown: {
+          ...BOUNDED_FUSION.local_breakdown,
+          local_codex_first_party_bound: "1000000000",
+          local_codex_third_party: "0",
+          local_codex_proxy_unverified: "0",
+        },
+      },
+    }));
+    renderPanel();
+    await screen.findByText(copy("official_account.codex.section_title"));
+
+    // Local capture 1B + supplement 2B = 3B, and the supplement never hides
+    // inside the local figure (that was the V1-V3 product mismatch).
+    expect(screen.getByTestId("codex-metric-local").textContent).toBe("1B");
+    expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
+    expect(screen.getByTestId("codex-metric-combined").textContent).toBe("3B");
+
+    // Labels are the product's three answers, not the fusion vocabulary.
+    expect(screen.getByText(copy("official_account.codex.combined_total"))).toBeTruthy();
+    expect(screen.getByText(copy("official_account.codex.supplement_total"))).toBeTruthy();
+
+    // The card is titled as a supplement, and the badge states how trustworthy
+    // that supplement is — not whether the raw fusion engine could merge it.
+    expect(screen.queryByText(copy("official_account.fusion.status.bounded"))).toBeNull();
+    expect(screen.getByText(copy("official_account.codex.badge.conservative"))).toBeTruthy();
+
+    // One evidence caption: raw official total, coverage and precision.
+    const caption = screen.getByTestId("codex-evidence-caption");
+    expect(caption.textContent).toContain(copy("official_account.codex.official_raw", { total: "4.8B" }));
+    expect(caption.textContent).toContain(copy("official_account.codex.quality.coverage_value", {
+      active: "10",
+      total: "14",
+    }));
+    expect(screen.getByTestId("codex-precision").getAttribute("data-level")).toBe("conservative");
+    expect(screen.getByTestId("codex-precision").textContent)
+      .toBe(copy("official_account.codex.precision.conservative"));
+  });
+
+  it("moves the fusion interval, composition, coverage grid and quality chips into the details", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
-    // Official lifetime: 4,751,845,315 → 4.8B.
-    expect(screen.getByTestId("codex-metric-official").textContent).toBe("4.8B");
-    // Local Codex total: third-party 1200 + proxy 300 = 1.5K (never fusion.local_total_tokens 18.5B).
-    expect(screen.getByTestId("codex-metric-local").textContent).toBe("1.5K");
-    expect(screen.queryByText("18.5B")).toBeNull();
+    // Nothing wide or dense is allowed in the collapsed card any more.
+    expect(screen.queryByTestId("codex-fusion")).toBeNull();
+    expect(screen.queryByTestId("codex-composition")).toBeNull();
+    expect(screen.queryByTestId("codex-coverage")).toBeNull();
+    expect(screen.queryByTestId("codex-quality")).toBeNull();
+    expect(screen.queryByText(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "2,000,000,000",
+    }))).toBeNull();
 
-    // Fusion bounds are passed through unchanged.
+    expandDetails();
+
+    // Bounds are passed through unchanged once expanded.
     const fusion = screen.getByTestId("codex-fusion");
     expect(within(fusion).getByText("21.4B")).toBeTruthy();
     expect(within(fusion).getByText("23.2B")).toBeTruthy();
     expect(within(fusion).getByText(copy("official_account.codex.unreconciled_value", {
       tokens: "1.8B",
     }))).toBeTruthy();
+    expect(screen.getByTestId("codex-composition")).toBeTruthy();
+    expect(screen.getByTestId("codex-coverage")).toBeTruthy();
+    expect(screen.getByTestId("codex-quality")).toBeTruthy();
+  });
 
-    // Third-party stays an auxiliary figure, not a headline card.
-    expect(screen.getByText(copy("official_account.codex.third_party"))).toBeTruthy();
-    expect(screen.getAllByText("1.5K").length).toBeGreaterThanOrEqual(2);
+  it("explains how the supplement was derived and never overclaims it as Dot usage", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload());
+    renderPanel();
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
+
+    const detail = screen.getByTestId("codex-supplement-detail");
+    expect(within(detail).getByText(copy("official_account.codex.supplement_title"))).toBeTruthy();
+    // The subtraction uses the amount actually deducted (official − supplement),
+    // never the candidate overlap. Using `local_overlap_tokens` here would print
+    // "4,751,845,315 − 1,000,000 = 2,000,000,000", which is arithmetically false.
+    expect(detail.textContent).toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "2,751,845,315",
+      supplement: "2,000,000,000",
+    }));
+    // The per-day floor rule and its precision are stated, not implied.
+    expect(detail.textContent).toContain(copy("official_account.codex.supplement_rule"));
+    expect(within(detail).getByTestId("codex-supplement-precision").getAttribute("data-level")).toBe("conservative");
+    // Parameterised caveat keeps the blocking reason visible.
+    expect(detail.textContent).toContain(copy("official_account.codex.caveat.official_merge_blocked", {
+      reason: "workspace_or_member_identity_not_proven",
+    }));
+
+    // Candidate overlap is evidence only: it is rendered separately and must not
+    // leak back into the subtraction (regression for the v1.63.0 fix).
+    expect(detail.textContent).not.toContain(copy("official_account.codex.supplement_formula", {
+      official: "4,751,845,315",
+      deducted: "1,000,000",
+      supplement: "2,000,000,000",
+    }));
+    expect(within(detail).getByTestId("codex-supplement-candidate-overlap").textContent)
+      .toBe(copy("official_account.codex.supplement_overlap_evidence", { overlap: "1,000,000" }));
+
+    // The second official workspace is listed but explicitly not counted: a
+    // Team ledger sitting on a personal Plus account must never be summed.
+    const workspaces = within(detail).getByTestId("codex-other-workspaces");
+    expect(workspaces.textContent).toContain(copy("official_account.codex.supplement_other_workspace_row", {
+      plan: "plus",
+      total: "9,577,219,960",
+      state: copy("official_account.codex.supplement_not_counted.official_workspace_overlap_not_excludable"),
+    }));
+  });
+
+  it("fails closed: an unavailable supplement shows no number and no combined total", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload({
+      supplement: {
+        ...SUPPLEMENT,
+        status: "unavailable",
+        supplement_tokens: null,
+        official_total_tokens: null,
+        local_overlap_tokens: null,
+        precision: null,
+        reasons: ["local_ledger_unavailable"],
+        included_in_home_total: false,
+        other_workspaces: [],
+      },
+    }));
+    renderPanel();
+    await screen.findByText(copy("official_account.codex.section_title"));
+
+    expect(screen.getByTestId("codex-metric-supplement").textContent)
+      .toBe(copy("official_account.codex.supplement_unavailable"));
+    // No supplement means no cumulative claim: a silent local-only total would
+    // look like a complete answer.
+    expect(screen.getByTestId("codex-metric-combined").textContent)
+      .toBe(copy("official_account.metric.missing"));
+    expect(screen.queryByTestId("codex-precision")).toBeNull();
+
+    expandDetails();
+    expect(screen.getByTestId("codex-supplement-detail").textContent)
+      .toContain(copy("official_account.codex.supplement_blocked", {
+        reason: copy("official_account.codex.supplement_reason.local_ledger_unavailable"),
+      }));
   });
 
   it("renders the six mutually exclusive Codex sources as one composition bar", async () => {
@@ -159,7 +332,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     // Codex total (111 + 222 + 333 = 666) excludes other tools (444).
     expect(screen.getByTestId("codex-metric-local").textContent).toBe("666");
@@ -205,7 +379,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     const legend = legendByKey("local_codex_unknown");
     expect(within(legend).getByText(copy("official_account.codex.breakdown.unknown"))).toBeTruthy();
@@ -222,14 +397,14 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_breakdown: null },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     expect(screen.getByText(copy("official_account.codex.composition_missing"))).toBeTruthy();
     expect(screen.queryByTestId("codex-composition-bar")).toBeNull();
     // Falls back to the CODEX provider card's own usage.
     expect(screen.getByTestId("codex-metric-local").textContent).toBe("3.1B");
 
-    fireEvent.click(screen.getByRole("button", { name: copy("official_account.codex.expand") }));
     expect(screen.getByText(copy("official_account.codex.no_provenance"))).toBeTruthy();
   });
 
@@ -238,7 +413,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_breakdown: null },
     }));
     renderPanel({ provider: null });
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     expect(screen.getByTestId("codex-metric-local").textContent)
       .toBe(copy("official_account.codex.local_total_unknown"));
   });
@@ -246,7 +421,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("draws the bounded interval without pretending the midpoint is exact", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     const interval = screen.getByTestId("codex-fusion-interval");
     const confirmed = interval.querySelector('[data-segment="confirmed"]');
@@ -276,7 +452,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.independent"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
     expect(screen.getByText(copy("official_account.codex.independent_title"))).toBeTruthy();
     expect(screen.getByText(copy("official_account.codex.independent_body"))).toBeTruthy();
     expect(screen.queryByTestId("codex-fusion-interval")).toBeNull();
@@ -295,11 +472,14 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    const fusion = await screen.findByTestId("codex-fusion");
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
+    const fusion = screen.getByTestId("codex-fusion");
     await waitFor(() => expect(within(fusion).getByText(copy("official_account.codex.hold_title"))).toBeTruthy());
     expect(within(fusion).getByText(copy("official_account.fusion.hold_hint"))).toBeTruthy();
-    // The status chip carries the blocked state once; the block explains it.
-    expect(screen.getByText(copy("official_account.fusion.status.hold"))).toBeTruthy();
+    // The chip no longer reports the raw fusion state: it reports how
+    // trustworthy the supplement is. The blocked state lives in the details.
+    expect(screen.getByText(copy("official_account.codex.badge.conservative"))).toBeTruthy();
     expect(within(fusion).queryByText(copy("official_account.codex.independent_title"))).toBeNull();
     expect(screen.queryByTestId("codex-fusion-interval")).toBeNull();
   });
@@ -328,7 +508,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.exact"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     const fusion = screen.getByTestId("codex-fusion");
     expect(within(fusion).getByText(copy("official_account.codex.fusion_exact_label"))).toBeTruthy();
@@ -340,7 +521,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("draws the daily-bucket coverage grid without inventing tokens for missing days", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     const coverage = screen.getByTestId("codex-coverage");
     const cells = Array.from(coverage.querySelectorAll("[data-state]"));
@@ -365,7 +547,8 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       current: makeCurrent({ daily: [], active_observed_days: 0 }),
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
     expect(screen.getByText(copy("official_account.codex.coverage_unavailable"))).toBeTruthy();
     expect(screen.getByTestId("codex-coverage").querySelectorAll("[data-state]")).toHaveLength(0);
   });
@@ -373,7 +556,11 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("summarises account, workspace, timezone, coverage, UNKNOWN and last sync", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+
+    // The audit reasons stay behind the expand toggle.
+    expect(screen.queryByText(copy("official_account.fusion.reason.missing_days"))).toBeNull();
+    expandDetails();
 
     const quality = screen.getByTestId("codex-quality");
     expect(within(quality).getByText(copy("official_account.codex.quality_summary_title"))).toBeTruthy();
@@ -385,8 +572,6 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       active: "10",
       total: "14",
     }));
-    // The audit reasons stay behind the expand toggle.
-    expect(screen.queryByText(copy("official_account.fusion.reason.missing_days"))).toBeNull();
   });
 
   it("keeps every existing detail behind the expand toggle", async () => {
@@ -394,12 +579,14 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
       fusion: { ...BOUNDED_FUSION, local_total_tokens: "1500", local_breakdown: SPLIT_BREAKDOWN },
     }));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
 
     expect(screen.queryByText(copy("official_account.codex.official_ledger"))).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: copy("official_account.codex.expand") }));
+    expect(screen.queryByTestId("codex-supplement-detail")).toBeNull();
+    expandDetails();
 
     expect(screen.getByText(copy("official_account.codex.official_ledger"))).toBeTruthy();
+    expect(screen.getByTestId("codex-supplement-detail")).toBeTruthy();
     expect(screen.getAllByText(copy("official_account.codex.local_ledger")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(copy("official_account.codex.breakdown.bound")).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(copy("official_account.codex.breakdown.other_tools")).length).toBeGreaterThanOrEqual(1);
@@ -414,10 +601,12 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     postOfficialAccountAction.mockRejectedValue(new Error("sync failed"));
     renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
     fireEvent.click(screen.getByRole("button", { name: copy("official_account.action.refresh") }));
     await screen.findByRole("status");
-    expect(screen.getByTestId("codex-metric-official").textContent).toBe("4.8B");
+    // A failed refresh must not silently drop the supplement out of the total.
+    expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
+    expect(screen.getByTestId("codex-metric-combined").textContent).not.toBe(copy("official_account.metric.missing"));
   });
 
   it("shows an unavailable hint when the status request fails", async () => {
@@ -429,13 +618,14 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
   it("stays fluid: no fixed widths, wrapping summaries and truncating long numbers", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload());
     const { container } = renderPanel();
-    await screen.findByText(copy("official_account.fusion.status.bounded"));
+    await screen.findByText(copy("official_account.codex.section_title"));
+    expandDetails();
 
     // jsdom has no layout engine, so the responsive contract is asserted on the
     // class contract that Tailwind applies at narrow and wide breakpoints.
-    const official = screen.getByTestId("codex-metric-official");
-    expect(official.className).toContain("truncate");
-    const metricsRow = official.parentElement.parentElement;
+    const combined = screen.getByTestId("codex-metric-combined");
+    expect(combined.className).toContain("truncate");
+    const metricsRow = combined.parentElement.parentElement;
     expect(metricsRow.className).toContain("flex-wrap");
     expect(screen.getByTestId("codex-composition").className).not.toContain("w-[");
     const legend = screen.getAllByTestId("codex-composition-legend");

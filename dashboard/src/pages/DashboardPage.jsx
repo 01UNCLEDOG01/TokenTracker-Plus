@@ -840,9 +840,23 @@ export function DashboardPage({
     if (row?.missing) return copy("shared.status.unsynced");
     if (key.endsWith("_tokens")) {
       const value = key === "total_tokens" ? getBillableTotal(row) : row?.[key];
+      // TT-OAI-V4 W07: a day whose total carries the official supplement must
+      // say so, otherwise the number reads as if the scanner saw it. The mark is
+      // a tooltip-bearing superscript, not a new column or a redesigned cell.
+      const supplement = Number(row?.official_supplement_tokens || 0);
+      const hasSupplement = Boolean(supplement);
       return (
         <span title={formatTokensTooltip(value)}>
           {formatTokens(value)}
+          {key === "total_tokens" && hasSupplement ? (
+            <sup
+              className="ml-0.5 text-oai-brand cursor-help"
+              title={copy("details.official_supplement_mark")}
+              aria-label={copy("details.official_supplement_mark")}
+            >
+              {copy("details.official_supplement_dagger")}
+            </sup>
+          ) : null}
         </span>
       );
     }
@@ -1537,7 +1551,11 @@ export function DashboardPage({
   // The precision split classifies `total_tokens`; the hero shows the billable
   // figure. Compare against the same quantity the split sums, or a repo whose
   // billable total legitimately differs would read as a permanent mismatch.
-  const precisionTotalTokens = summary?.total_tokens ?? null;
+  // TT-OAI-V4: the split only ever classifies local rows, so the official
+  // supplement (folded into `total_tokens` by the local API) must be excluded
+  // here — otherwise every total that carries a supplement reads as a false
+  // "total_mismatch" against a split that is actually consistent.
+  const precisionTotalTokens = summary?.local_total_tokens ?? summary?.total_tokens ?? null;
   useEffect(() => {
     let cancelled = false;
     setUsagePrecisionFetchState((prev) => (prev === "ok" ? prev : "loading"));
@@ -1577,6 +1595,30 @@ export function DashboardPage({
     () => summary?.conversation_count ?? null,
     [summary?.conversation_count],
   );
+
+  // TT-OAI-V4: the hero total already includes the official supplement (the
+  // local API folds it into `total_tokens`), so the caption only has to say how
+  // much of the number came from the official OpenAI ledger. It stays hidden
+  // when the engine is fail-closed (0 / absent), never shown as a fake zero.
+  const summarySupplementValue = useMemo(() => {
+    const raw = summary?.official_supplement_tokens;
+    if (raw === null || raw === undefined) return null;
+    const tokens = Number(raw);
+    if (!Number.isFinite(tokens) || tokens <= 0) return null;
+    return formatTokens(tokens);
+  }, [summary?.official_supplement_tokens]);
+
+  // TT-OAI-V4 + TT-PRECISION-V1: the precision line speaks about local rows.
+  // As soon as the hero carries a supplement that was not measured on this
+  // machine, the caption has to say so, or the number would read as fully
+  // measured. Only an explicitly `verified` supplement may be called measured.
+  const summarySupplementEstimated = useMemo(() => {
+    const raw = summary?.official_supplement_tokens;
+    if (raw === null || raw === undefined) return false;
+    const tokens = Number(raw);
+    if (!Number.isFinite(tokens) || tokens <= 0) return false;
+    return summary?.official_supplement?.precision !== "verified";
+  }, [summary?.official_supplement_tokens, summary?.official_supplement?.precision]);
 
   const topModels = useMemo(
     () => buildTopModels(modelBreakdown, { limit: 3, copyFn: copy }),
@@ -1754,6 +1796,9 @@ export function DashboardPage({
       onToggleSummaryFormat={toggleSummaryFormat}
       summaryTotalTokensRaw={toFiniteNumber(summaryTotalTokens) || 0}
       summaryCostValue={summaryCostValue}
+      summarySupplementValue={summarySupplementValue}
+      summarySupplementEstimated={summarySupplementEstimated}
+      heroNotes={false}
       summaryPrecision={summaryPrecision}
       summaryPrecisionAccountView={Boolean(accountView)}
       summaryPrecisionFetchState={usagePrecisionFetchState}

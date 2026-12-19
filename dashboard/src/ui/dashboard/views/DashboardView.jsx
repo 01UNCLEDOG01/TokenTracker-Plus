@@ -162,6 +162,9 @@ export function DashboardView(props) {
     onToggleSummaryFormat,
     summaryTotalTokensRaw,
     summaryCostValue,
+    summarySupplementValue,
+    summarySupplementEstimated,
+    heroNotes,
     summaryPrecision,
     summaryPrecisionAccountView,
     summaryPrecisionFetchState,
@@ -347,6 +350,9 @@ export function DashboardView(props) {
               providersLoading={providersLoading}
               onToggleSummaryFormat={hasSummary ? onToggleSummaryFormat : null}
               summaryCostValue={summaryCostValue}
+              summarySupplementValue={summarySupplementValue}
+              summarySupplementEstimated={summarySupplementEstimated}
+              heroNotes={heroNotes}
               summaryPrecision={summaryPrecision}
               summaryPrecisionAccountView={summaryPrecisionAccountView}
               summaryPrecisionFetchState={summaryPrecisionFetchState}
