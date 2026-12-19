@@ -194,14 +194,15 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     renderPanel();
     await screen.findByText(copy("official_account.codex.section_title"));
 
-    // Local capture 1B + supplement 2B = 3B, and the supplement never hides
-    // inside the local figure (that was the V1-V3 product mismatch).
+    // The local ledger and the supplement stay separate figures, each with its
+    // own scope, and the supplement never hides inside the local figure (that
+    // was the V1-V3 product mismatch). The panel deliberately shows no pre-summed
+    // number: the two scopes differ and any sum was read as a total.
     expect(screen.getByTestId("codex-metric-local").textContent).toBe("1B");
     expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
-    expect(screen.getByTestId("codex-metric-combined").textContent).toBe("3B");
+    expect(screen.queryByTestId("codex-metric-combined")).toBeNull();
 
-    // Labels are the product's three answers, not the fusion vocabulary.
-    expect(screen.getByText(copy("official_account.codex.combined_total"))).toBeTruthy();
+    // Labels are the product's answers, not the fusion vocabulary.
     expect(screen.getByText(copy("official_account.codex.supplement_total"))).toBeTruthy();
 
     // The card is titled as a supplement, and the badge states how trustworthy
@@ -295,7 +296,7 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     }));
   });
 
-  it("fails closed: an unavailable supplement shows no number and no combined total", async () => {
+  it("fails closed: an unavailable supplement shows no number and no sum", async () => {
     fetchOfficialAccountStatus.mockResolvedValue(makePayload({
       supplement: {
         ...SUPPLEMENT,
@@ -314,10 +315,9 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 
     expect(screen.getByTestId("codex-metric-supplement").textContent)
       .toBe(copy("official_account.codex.supplement_unavailable"));
-    // No supplement means no cumulative claim: a silent local-only total would
-    // look like a complete answer.
-    expect(screen.getByTestId("codex-metric-combined").textContent)
-      .toBe(copy("official_account.metric.missing"));
+    // No supplement means no total claim: a silent local-only total would look
+    // like a complete answer.
+    expect(screen.queryByTestId("codex-metric-combined")).toBeNull();
     expect(screen.queryByTestId("codex-precision")).toBeNull();
 
     expandDetails();
@@ -606,7 +606,6 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     await screen.findByRole("status");
     // A failed refresh must not silently drop the supplement out of the total.
     expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
-    expect(screen.getByTestId("codex-metric-combined").textContent).not.toBe(copy("official_account.metric.missing"));
   });
 
   it("shows an unavailable hint when the status request fails", async () => {
@@ -623,9 +622,9 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 
     // jsdom has no layout engine, so the responsive contract is asserted on the
     // class contract that Tailwind applies at narrow and wide breakpoints.
-    const combined = screen.getByTestId("codex-metric-combined");
-    expect(combined.className).toContain("truncate");
-    const metricsRow = combined.parentElement.parentElement;
+    const supplement = screen.getByTestId("codex-metric-supplement");
+    expect(supplement.className).toContain("truncate");
+    const metricsRow = supplement.parentElement.parentElement;
     expect(metricsRow.className).toContain("flex-wrap");
     expect(screen.getByTestId("codex-composition").className).not.toContain("w-[");
     const legend = screen.getAllByTestId("codex-composition-legend");
@@ -717,11 +716,7 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       deducted: "2,751,845,315",
       supplement: "1,343,552,537",
     }));
-    // Same rule for the cumulative trio: local lifetime + lifetime supplement.
-    // Local is 1,500 here; the lifetime supplement is 2,000,000,000, so a
-    // range-scoped 1,343,552,537 would have produced 1,343,554,037 instead.
-    expect(screen.getByTestId("codex-metric-combined").getAttribute("title"))
-      .toContain("2,000,001,500");
+
   });
 
   it("keeps the lifetime reconciliation intact when no window is given", async () => {

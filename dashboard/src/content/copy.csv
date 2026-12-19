@@ -2599,7 +2599,7 @@ official_account.codex.quality.state_unverified,dashboard,DashboardPage,CodexOff
 official_account.codex.quality.state_unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_state_unknown,Unclear,,active
 official_account.codex.quality.coverage_value,dashboard,DashboardPage,CodexOfficialAccountPanel,quality_coverage_value,{{active}} of {{total}} days,,active
 official_account.codex.hold_title,dashboard,DashboardPage,CodexOfficialAccountPanel,hold_title,Kept separate for now,,active
-official_account.codex.combined_total,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_total,Cumulative tokens (locals + official supplement),,active
+official_account.codex.combined_total,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_total,Tokens in total (local + official supplement),,active
 official_account.codex.combined_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_hint,Local capture plus official supplement,,active
 official_account.codex.supplement_total,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_total,Official supplement,,active
 official_account.codex.supplement_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_hint,"What the local ledger cannot see: other devices, cloud tasks, Dot",,active

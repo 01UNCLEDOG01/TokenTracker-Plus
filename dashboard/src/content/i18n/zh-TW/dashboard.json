@@ -1250,7 +1250,7 @@
   "official_account.codex.quality.state_unknown": "未知",
   "official_account.codex.quality.coverage_value": "{{active}} / {{total}} 天",
   "official_account.codex.hold_title": "兩本帳暫不合併，分別展示",
-  "official_account.codex.combined_total": "累計 Token（本地 + 官方補充）",
+  "official_account.codex.combined_total": "Token 合計（本地 + 官方補充）",
   "official_account.codex.combined_hint": "本地採集 + 官方補充",
   "official_account.codex.supplement_total": "官方補充",
   "official_account.codex.supplement_hint": "本地採不到的用量：其他裝置、雲端任務、Dot",

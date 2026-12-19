@@ -496,19 +496,6 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
   const supplementWorkspaces = Array.isArray(supplement?.other_workspaces) ? supplement.other_workspaces : [];
   // Cumulative total = everything the local ledger measured + the official
   // supplement. Only ever computed from two verified numbers.
-  // Lifetime on purpose: `localTotal` is the lifetime local ledger, so the
-  // partner number must be the lifetime supplement. Adding a range-scoped
-  // supplement here printed 26.6 B next to a 23.9 B local ledger and a 12.6 B
-  // lifetime supplement; the range value belongs only to the range line.
-  const combinedTotal = useMemo(() => {
-    if (localTotal == null || supplementLifetime == null) return null;
-    try {
-      return (BigInt(localTotal) + BigInt(supplementLifetime)).toString();
-    } catch {
-      return null;
-    }
-  }, [localTotal, supplementLifetime]);
-
   // --- composition -------------------------------------------------------
   const composition = useMemo(() => {
     if (!localBreakdown || typeof localBreakdown !== "object") return null;
@@ -666,29 +653,13 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 
       {payload && enabled && (current || fusion) ? (
         <>
-          {/* 1. Default view: three figures only. Usage this machine can never
-              see is already folded into the cumulative number, so the collapsed
-              card answers "how much did I use" without exposing the account
-              proof chain, the source taxonomy or a wide fusion interval. */}
+          {/* 1. Default view: two figures only — the local ledger and the
+              deduplicated official supplement. There is deliberately no
+              pre-summed "local + supplement" number here: the two figures come
+              from different scopes (the page range vs the official account
+              lifetime), and any sum of them was read as a total. The real
+              combined figure lives on the home hero and the statistics pages. */}
           <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-3">
-            <div className="min-w-0">
-              <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("official_account.codex.combined_total")}
-              </div>
-              <div
-                className="mt-0.5 truncate text-[26px] font-semibold leading-none tabular-nums text-oai-black dark:text-white"
-                data-testid="codex-metric-combined"
-                title={combinedTotal ? formatTokensTooltip(String(combinedTotal)) : undefined}
-              >
-                {combinedTotal != null ? fmtCompact(combinedTotal) : copy("official_account.metric.missing")}
-              </div>
-              <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
-                {copy("official_account.codex.combined_hint")}
-              </div>
-            </div>
-
-            <div className="hidden h-11 w-px self-stretch bg-oai-gray-200 dark:bg-oai-gray-700 sm:block" aria-hidden="true" />
-
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
                 {copy("official_account.codex.local_total")}
