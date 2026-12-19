@@ -637,3 +637,59 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
     expect(container.querySelector('[style*="px"]')).toBeNull();
   });
 });
+
+describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
+  beforeEach(() => {
+    fetchOfficialAccountStatus.mockReset();
+  });
+
+  it("prices and scopes the supplement to the page's own window", async () => {
+    // A one-day page must never print the lifetime supplement (6 B) beside a
+    // one-day total, and the supplement's value has to be visible.
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    const metric = await screen.findByTestId("codex-metric-supplement");
+    expect(metric.getAttribute("title")).toContain("1,343,552,537");
+    expect(metric.getAttribute("title")).not.toContain("6,036,567,886");
+    expect(fetchOfficialAccountStatus).toHaveBeenCalledWith({ from: "2026-12-18", to: "2026-12-18" });
+  });
+
+  it("shows the estimated value with its day count", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue({
+      ...makePayload(),
+      supplement_range: {
+        from: "2026-12-18",
+        to: "2026-12-18",
+        tokens: "1343552537",
+        days: 1,
+        cost_usd: 2144.667313,
+        cost_state: "estimated",
+        cost_method: "same_day_local_blend",
+        rate_per_million_usd: 1.596266,
+      },
+    });
+    renderPanel({ range: { from: "2026-12-18", to: "2026-12-18" } });
+    await screen.findByTestId("codex-metric-supplement");
+    expect(screen.getByText(/This range: 1 day\(s\), est\. \$2,144\.66/)).toBeTruthy();
+  });
+
+  it("keeps the lifetime reconciliation intact when no window is given", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload());
+    renderPanel();
+    const metric = await screen.findByTestId("codex-metric-supplement");
+    expect(metric.getAttribute("title")).toContain("2,000,000,000");
+    expect(fetchOfficialAccountStatus).toHaveBeenCalledWith(null);
+  });
+});

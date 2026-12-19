@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button } from "../../components";
 import { copy } from "../../../lib/copy";
+import { formatUsdCurrency } from "../../../lib/format";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { TOKEN_FORMAT_MODES } from "../../../lib/token-format.js";
 import {
@@ -280,7 +281,7 @@ function QualityChip({ label, value, tone = "neutral" }) {
   );
 }
 
-export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
+export function CodexOfficialAccountPanel({ provider = null, range = null, className = "" }) {
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -290,11 +291,16 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
   const [actionNotice, setActionNotice] = useState(null);
   const requestSeq = useRef(0);
 
+  const rangeFrom = range?.from || "";
+  const rangeTo = range?.to || "";
+
   const loadStatus = useCallback(async () => {
     const seq = ++requestSeq.current;
     setLoading(true);
     try {
-      const next = await fetchOfficialAccountStatus();
+      const next = await fetchOfficialAccountStatus(
+        rangeFrom || rangeTo ? { from: rangeFrom, to: rangeTo } : null
+      );
       if (seq !== requestSeq.current) return;
       setPayload(next);
       setFailed(false);
@@ -304,7 +310,7 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, []);
+  }, [rangeFrom, rangeTo]);
 
   useEffect(() => {
     void loadStatus();
@@ -393,7 +399,23 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
     ? payload.supplement
     : null;
   const supplementComputed = supplement?.status === "computed" && supplement?.supplement_tokens != null;
-  const supplementTotal = supplementComputed ? String(supplement.supplement_tokens) : null;
+  const supplementLifetime = supplementComputed ? String(supplement.supplement_tokens) : null;
+  // The ledger's own supplement is a lifetime number. Printing it next to a
+  // one-day total is what made "today" read as 6 B tokens, so any page that
+  // states a window gets the window's supplement from the API and the lifetime
+  // value survives only inside the ledger reconciliation block below.
+  const rangeScoped = Boolean(rangeFrom || rangeTo);
+  const supplementRange = rangeScoped && payload?.supplement_range
+    && payload.supplement_range.tokens != null
+    ? payload.supplement_range
+    : null;
+  const supplementTotal = rangeScoped
+    ? (supplementRange ? String(supplementRange.tokens) : null)
+    : supplementLifetime;
+  const supplementCostUsd = supplementRange && supplementRange.cost_usd != null
+    ? Number(supplementRange.cost_usd)
+    : null;
+  const supplementRangeDays = supplementRange ? Number(supplementRange.days) || 0 : 0;
   const supplementPrecision = supplementComputed && supplement?.precision?.level
     ? String(supplement.precision.level)
     : "";
@@ -647,7 +669,12 @@ export function CodexOfficialAccountPanel({ provider = null, className = "" }) {
                   : copy("official_account.codex.supplement_unavailable")}
               </div>
               <div className="mt-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500">
-                {copy("official_account.codex.supplement_hint")}
+                {rangeScoped && supplementRange
+                  ? copy("official_account.codex.supplement_range_hint", {
+                    days: String(supplementRangeDays),
+                    cost: supplementCostUsd != null ? formatUsdCurrency(supplementCostUsd) : copy("official_account.metric.missing"),
+                  })
+                  : copy("official_account.codex.supplement_hint")}
               </div>
             </div>
           </div>

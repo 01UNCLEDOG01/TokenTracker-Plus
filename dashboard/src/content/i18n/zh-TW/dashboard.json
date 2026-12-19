@@ -1299,5 +1299,8 @@
   "official_account.codex.supplement_reason.local_ledger_unavailable": "本地帳本不可用，無法排除重疊",
   "official_account.codex.supplement_reason.unknown": "未知原因（{{code}}）",
   "details.official_supplement_dagger": "†",
-  "details.official_supplement_mark": "該日總量含 OpenAI 官方補充（估算）"
+  "details.official_supplement_mark": "該日總量含 OpenAI 官方補充（估算）",
+  "official_account.codex.supplement_range_hint": "本區間 {{days}} 天 · 估算 {{cost}}",
+  "official_account.codex.supplement_range_label": "官方補充（本區間）",
+  "usage.overview.official_supplement_model": "官方補充（估算）"
 }

@@ -1483,7 +1483,7 @@ function ProviderExpandedSection({ provider, color, providerHeading, contextSour
                         {/* Model rows — text line + thin muted bar as visual rhythm */}
                         <ModelUsageRows models={sortedModels} color={color} />
 
-                        {isCodex ? <CodexOfficialAccountPanel provider={provider} /> : null}
+                        {isCodex ? <CodexOfficialAccountPanel provider={provider} range={{ from, to }} /> : null}
                       </div>
   );
 }

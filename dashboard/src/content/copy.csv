@@ -740,6 +740,7 @@ usage.overview.all_models,ui,DashboardPage,UsageOverview,all_models,All models,,
 usage.overview.all_models_note,ui,DashboardPage,UsageOverview,all_models_note,Models with the same name are combined across tools and ranked by total usage.,,active
 usage.overview.all_tools_card_aria,ui,DashboardPage,UsageOverview,all_tools_card_aria,"All tools: {{tokens}} tokens, {{cost}}, {{count}} models. Show combined model ranking",,active
 usage.overview.unknown_model_history,ui,DashboardPage,UsageOverview,unknown_model_history,Historical usage (model unconfirmed),,active
+usage.overview.official_supplement_model,dashboard,DashboardPage,UsageOverview,official_supplement_model,Official supplement (estimated),,active
 usage.overview.undated_history,ui,DashboardPage,UsageOverview,undated_history,Historical usage (date unconfirmed),,active
 usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_history_note,Included only in the all-time total; excluded from day, week, month and custom ranges.,,active
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
@@ -2602,6 +2603,8 @@ official_account.codex.combined_total,dashboard,DashboardPage,CodexOfficialAccou
 official_account.codex.combined_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,combined_hint,Local capture plus official supplement,,active
 official_account.codex.supplement_total,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_total,Official supplement,,active
 official_account.codex.supplement_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_hint,"What the local ledger cannot see: other devices, cloud tasks, Dot",,active
+official_account.codex.supplement_range_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_hint,"This range: {{days}} day(s), est. {{cost}}",,active
+official_account.codex.supplement_range_label,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_label,Official supplement (this range),,active
 official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_unavailable,Unavailable,,active
 official_account.codex.official_raw,dashboard,DashboardPage,CodexOfficialAccountPanel,official_raw,Official ledger {{total}},,active
 official_account.codex.details_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,details_hint,"Expand for the raw official total, sources and coverage",,active
