@@ -1104,8 +1104,8 @@
   "official_account.fusion.exact_value": "去重后可信总量：{{tokens}}",
   "official_account.fusion.range_value": "去重后可信区间：{{lower}} ～ {{upper}}",
   "official_account.fusion.range_hint": "下界保留已确认不会重复的用量；上界额外计入归属未确认的本地 Codex 用量。两者差额即待溯源部分，不虚构模型、设备或会话归属。",
-  "official_account.fusion.official_included": "官方累计已纳入区间计算；首页总量与各统计页暂保持原口径，直到融合口径在全部视图启用。",
-  "official_account.fusion.independent_hint": "当前账户或工作空间尚未满足融合条件，官方账本继续独立展示，不计入首页总量。",
+  "official_account.fusion.official_included": "官方累计已按去重补充量计入首页与各统计页口径。",
+  "official_account.fusion.independent_hint": "工作空间身份尚未完全验证，仅按去重后的补充量计入统计；官方账本保持独立可追溯，不并入本地记录。",
   "official_account.fusion.reason.unverified_overlap": "存在归属未确认的本地 Codex 用量，与官方日桶是否重叠无法逐条证实。",
   "official_account.fusion.reason.revision_pending": "官方账本存在待确认修订，暂不输出精确值。",
   "official_account.fusion.reason.timezone": "官方日桶时区未验证，日期边界可能错位。",
@@ -1299,3 +1299,4 @@
   "official_account.settlement.source.workspace": "比例取本工作空间本机 Codex 混合构成（无同模型样本）",
   "official_account.settlement.source.manual": "比例为手动指定"
 }
+

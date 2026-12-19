@@ -1135,8 +1135,8 @@
   "official_account.fusion.exact_value": "去重後可信總量：{{tokens}}",
   "official_account.fusion.range_value": "去重後可信區間：{{lower}} ～ {{upper}}",
   "official_account.fusion.range_hint": "下界保留已確認不會重複的用量；上界額外計入歸屬未確認的本機 Codex 用量。兩者差額即待溯源部分，不虛構模型、裝置或工作階段歸屬。",
-  "official_account.fusion.official_included": "官方累計已納入區間計算；首頁總量與各統計頁暫維持原口徑，直到融合口徑在全部視圖啟用。",
-  "official_account.fusion.independent_hint": "目前帳戶或工作空間尚未滿足融合條件，官方帳本繼續獨立展示，不計入首頁總量。",
+  "official_account.fusion.official_included": "官方累計已按去重補充量計入首頁與各統計頁口徑。",
+  "official_account.fusion.independent_hint": "工作空間身份尚未完全驗證，僅按去重後的補充量計入統計；官方帳本保持獨立可追溯，不併入本地記錄。",
   "official_account.fusion.reason.unverified_overlap": "存在歸屬未確認的本機 Codex 用量，與官方日桶是否重疊無法逐條證實。",
   "official_account.fusion.reason.revision_pending": "官方帳本存在待確認修訂，暫不輸出精確值。",
   "official_account.fusion.reason.timezone": "官方日桶時區未驗證，日期邊界可能錯位。",
@@ -1330,3 +1330,5 @@
   "official_account.settlement.source.workspace": "比例取本工作空間本機 Codex 混合構成（無同模型樣本）",
   "official_account.settlement.source.manual": "比例為手動指定"
 }
+
+
