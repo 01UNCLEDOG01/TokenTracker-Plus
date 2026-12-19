@@ -197,8 +197,6 @@ export async function postOfficialAccountAction(
   }
   const authHeaders = await getLocalApiAuthHeaders();
   const query = new URLSearchParams();
-  if (range?.from) query.set("from", range.from);
-  if (range?.to) query.set("to", range.to);
   const suffix = query.toString() ? `?${query.toString()}` : "";
   const response = await fetch(`/functions/${SLUG}${suffix}`, {
     method: "POST",
