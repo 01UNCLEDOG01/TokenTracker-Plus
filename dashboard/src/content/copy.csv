@@ -2646,3 +2646,4 @@ official_account.codex.supplement_reason.official_revision_pending_confirmation,
 official_account.codex.supplement_reason.local_ledger_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger_unavailable,"the local ledger is unavailable, so overlap cannot be excluded",,active
 official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,unknown reason ({{code}}),,active
 details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active
+details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,"†",Superscript mark appended to a daily total that includes the official OpenAI supplement,,active

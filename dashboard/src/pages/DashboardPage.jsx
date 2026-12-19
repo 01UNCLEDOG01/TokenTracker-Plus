@@ -844,16 +844,17 @@ export function DashboardPage({
       // say so, otherwise the number reads as if the scanner saw it. The mark is
       // a tooltip-bearing superscript, not a new column or a redesigned cell.
       const supplement = Number(row?.official_supplement_tokens || 0);
+      const hasSupplement = Boolean(supplement);
       return (
         <span title={formatTokensTooltip(value)}>
           {formatTokens(value)}
-          {key === "total_tokens" && supplement > 0 ? (
+          {key === "total_tokens" && hasSupplement ? (
             <sup
               className="ml-0.5 text-oai-brand cursor-help"
               title={copy("details.official_supplement_mark")}
               aria-label={copy("details.official_supplement_mark")}
             >
-              †
+              {copy("details.official_supplement_dagger")}
             </sup>
           ) : null}
         </span>
