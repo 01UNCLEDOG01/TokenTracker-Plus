@@ -19,7 +19,7 @@
  * MUST be mirrored to refresh.ts and src/lib/local-api.js.
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
@@ -1444,7 +1444,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
         ? reportedOrEstimated(row, reportedKey, reported, deps, { checkTotalTokens: false })
-        : computeRowCost(row);
+        : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, reportedKey, reported, deps, { checkTotalTokens: false }) : computeRowCost(row);
     if (day >= heatmapStartDay && day < heatmapEndDay) {
       heatmapByDay.set(day, (heatmapByDay.get(day) || 0) + tokens);
       if (row.model && tokens > 0) {

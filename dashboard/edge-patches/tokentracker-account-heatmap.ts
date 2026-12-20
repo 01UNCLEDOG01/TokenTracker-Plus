@@ -5,7 +5,7 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -157,7 +157,11 @@ const COMPACT_STALE_IF_ERROR_MS = 5 * 60_000;
 const compactCache = new Map<string, { fetchedAt: number; days: CompactDay[] }>();
 const compactInFlight = new Map<string, Promise<CompactDay[]>>();
 
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
+// TT-OAI-V5: OpenAI official-supplement rows carry an estimated model value in
+// total_cost_usd (the official ledger reports only a daily token total, so there
+// is no local rate to recompute from). Only this pricing fold changes; every
+// authoritative-reported coverage gate keeps its original membership.
+const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder", "openai"]);
 
 interface GroupedRow {
   bucket: string;
@@ -1193,7 +1197,7 @@ async function fetchDayCosts(
           ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
           : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
             ? reportedOrEstimated(row, reportedKey, reported, deps, { checkTotalTokens: false })
-            : computeRowCost(row);
+            : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, reportedKey, reported, deps, { checkTotalTokens: false }) : computeRowCost(row);
         byDay.set(day, (byDay.get(day) || 0) + cost);
       }
       dayCostCache.set(cacheKey, { fetchedAt: Date.now(), value: byDay });

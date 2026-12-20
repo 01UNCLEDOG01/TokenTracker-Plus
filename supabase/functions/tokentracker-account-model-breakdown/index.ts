@@ -4,9 +4,13 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
+// TT-OAI-V5: OpenAI official-supplement rows carry an estimated model value in
+// total_cost_usd (the official ledger reports only a daily token total, so there
+// is no local rate to recompute from). Only this pricing fold changes; every
+// authoritative-reported coverage gate keeps its original membership.
+const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder", "openai"]);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1521,7 +1525,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
         ? reportedOrEstimated(row, dimKey, reported, deps)
-        : computeRowCost(row);
+        : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, dimKey, reported, deps) : computeRowCost(row);
   }
 
   const qualityKey = (source: unknown, model: unknown) =>

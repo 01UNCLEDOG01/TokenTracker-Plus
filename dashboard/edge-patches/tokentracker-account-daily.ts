@@ -4,9 +4,13 @@
  */
 import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
+// TT-OAI-V5: OpenAI official-supplement rows carry an estimated model value in
+// total_cost_usd (the official ledger reports only a daily token total, so there
+// is no local rate to recompute from). Only this pricing fold changes; every
+// authoritative-reported coverage gate keeps its original membership.
+const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder", "openai"]);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1391,7 +1395,7 @@ export default async function (req: Request): Promise<Response> {
       ? componentCostForRow(row, evidence, components, deps, { checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
         ? reportedOrEstimated(row, reportedKey, reported, deps, { checkTotalTokens: false })
-        : computeRowCost(row);
+        : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, reportedKey, reported, deps, { checkTotalTokens: false }) : computeRowCost(row);
   }
 
   const data = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
