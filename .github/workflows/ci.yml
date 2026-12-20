@@ -418,7 +418,7 @@ jobs:
             dashboard/package-lock.json
 
       - name: Download bundled Windows Node and built dashboard
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: windows-publish-${{ github.event.pull_request.head.sha || github.sha }}
 
