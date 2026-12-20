@@ -341,7 +341,14 @@ export async function createSupabaseCompatClient(config: SupabaseCompatConfig) {
       async signOut() {
         signedOutLocally = true;
         cachedSession = null;
-        return sb.auth.signOut();
+        // Scope this logout to the device the user is sitting at. supabase-js
+        // defaults to scope:"global", which calls GoTrue's logout and revokes
+        // EVERY session of the account — measured 2026-12-20: one click here
+        // left the other machine on "cloud aggregate unreachable" (the panel's
+        // /auth/v1/user answered 403 session_not_found) about a minute later,
+        // because the global revoke lands asynchronously. "local" revokes only
+        // this session server-side, so the other device keeps working.
+        return sb.auth.signOut({ scope: "local" });
       },
     },
   };
