@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -71,6 +71,11 @@ interface GroupedRow {
 // canonical pricing block + getRowPricing + Trae cache-fold live in
 // tokentracker-account-monthly.ts (and the other edge mirrors);
 // test/edge-pricing-parity.test.js fails loudly on any drift.
+// TT-OAI-V5: OpenAI official-supplement rows are priced from the money the
+// client estimated (a reported component read through reportedCostOrZero), never
+// from this rate-table fold, so `openai` stays out of this set. Only the OpenAI
+// routing changed; every authoritative-reported coverage gate keeps its original
+// membership.
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
 const MODEL_PRICING: Record<string, { input: number; output: number; cache_read: number; cache_write?: number }> = {
@@ -1256,7 +1261,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       ? componentCostForRow(row, evidence, components, deps)
       : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
         ? reportedOrEstimated(row, reportedKey, reported, deps)
-        : computeRowCost(row);
+        : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, reportedKey, reported, deps) : computeRowCost(row);
     const mdl = String(row.model || "unknown");
     bucket.models[mdl] = (bucket.models[mdl] || 0) + tt;
   }

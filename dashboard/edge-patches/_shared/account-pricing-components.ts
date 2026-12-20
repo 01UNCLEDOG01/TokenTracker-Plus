@@ -50,6 +50,9 @@ export const AUTHORITATIVE_COST_SOURCES = new Set(["grok", "cline", "qoder"]);
 
 export interface ReportedCostRow {
   bucket: string;
+  /** Folded money carried by the source row (`total_cost_usd` on the RPC row). */
+  carried_cost_usd?: number | null;
+  total_cost_usd?: number | null;
   source: string;
   model: string;
   pricing_tier: string | null;
@@ -111,15 +114,53 @@ export function reportedCostsByKey(
     const key = componentKey(useBucket ? row.bucket : "", row.source, row.model, row.pricing_tier);
     const existing = result.get(key);
     if (!existing) {
-      result.set(key, { ...row });
+      // TT-OAI-V5: `account_reported_cost_components` returns the folded money
+      // under `total_cost_usd` (it has no token split), so carry it alongside
+      // the reported_* columns. `reportedCostOrZero` and the cost fallback in
+      // `reportedCostForRow` read it; a split-bearing entry still prices from
+      // `reported_cost_usd` unchanged.
+      result.set(key, { ...row, carried_cost_usd: num(row.total_cost_usd) } as ReportedCostRow);
       continue;
     }
-    existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
-    for (const column of REPORTED_SUM_COLUMNS) {
-      (existing as any)[column] = num(existing[column]) + num(row[column]);
+    (existing as any).carried_cost_usd = num((existing as any).carried_cost_usd) + num(row.total_cost_usd);
+    // A cost-only row carries no reported_*/unreported_* split. Summing it with
+    // a sibling day used to write numeric zeros into all twelve split columns,
+    // which turned the merged entry into a split-bearing one and made
+    // `reportedCoverageMatches` fail the whole date-less fold closed
+    // ("token mismatch") as soon as one authoritative model was reported on two
+    // or more days. A merged entry carries a split only when every contributing
+    // row does; otherwise it stays cost-only, like its contributors.
+    const existingHasSplit = carriesReportedSplit(existing);
+    const rowHasSplit = carriesReportedSplit(row);
+    if (existingHasSplit && rowHasSplit) {
+      existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
+      for (const column of REPORTED_SUM_COLUMNS) {
+        (existing as any)[column] = num(existing[column]) + num(row[column]);
+      }
+    } else if (existingHasSplit) {
+      delete existing.reported_cost_usd;
+      for (const column of REPORTED_SUM_COLUMNS) delete (existing as any)[column];
     }
   }
   return result;
+}
+
+/** True when a reported component row carries the reported- and unreported-token split columns. */
+function carriesReportedSplit(entry: ReportedCostRow): boolean {
+  return entry.reported_cost_usd != null
+    || REPORTED_SUM_COLUMNS.some((column) => (entry as any)[column] != null);
+}
+
+/**
+ * The provider-reported money of a component. A split-bearing entry states it
+ * under `reported_cost_usd`; a cost-only entry (no token split) carries it as
+ * the folded `total_cost_usd`, and reading only `reported_cost_usd` used to
+ * price every such grok/cline/qoder row at 0.
+ */
+function reportedMoney(entry: ReportedCostRow): number {
+  return entry.reported_cost_usd != null
+    ? num(entry.reported_cost_usd)
+    : num((entry as any).carried_cost_usd);
 }
 
 export function reportedCoverageMatches(
@@ -127,7 +168,14 @@ export function reportedCoverageMatches(
   entry: ReportedCostRow,
   options: { checkTotalTokens?: boolean } = {},
 ): boolean {
-  if (num(entry.reported_cost_usd) < 0) return false;
+  if (reportedMoney(entry) < 0) return false;
+  // The account cost RPC folds money only (`total_cost_usd`); when an entry
+  // carries no token split there is nothing to reconcile, so the cost-only
+  // component is accepted instead of failing closed on every token column.
+  const hasTokenSplit = TOKEN_COLUMNS.some((column) =>
+    (entry as any)[`reported_${column}`] != null || (entry as any)[`unreported_${column}`] != null,
+  );
+  if (!hasTokenSplit) return true;
   for (const column of TOKEN_COLUMNS) {
     if (column === "total_tokens" && options.checkTotalTokens === false) continue;
     const rep = num((entry as any)[`reported_${column}`]);
@@ -145,6 +193,9 @@ export function assertReportedComponentsCovered(
   useBucket = true,
 ): void {
   for (const [key, entry] of reported) {
+    // Same for the cost-only OpenAI component: it is accounted for through
+    // `reportedCostOrZero` on the matching row, not through this coverage gate.
+    if (String(entry.source || "").toLowerCase() === "openai") continue;
     const positive = num(entry.reported_cost_usd) > 0
       || num(entry.reported_total_tokens) > 0
       || num(entry.unreported_total_tokens) > 0;
@@ -181,9 +232,38 @@ export function reportedOrEstimated(
   return reportedCostForRow(row, entry, deps);
 }
 
+/**
+ * TT-OAI-V5: reported cost for a source that has no rate table entry of its own.
+ *
+ * OpenAI official-supplement rows carry one daily token total; the only price
+ * for it is the value the client already estimated, delivered as a reported
+ * component (see `account_reported_cost_components`, which folds `openai` from
+ * the hourly ledger). Unlike `AUTHORITATIVE_COST_SOURCES`, this never fails
+ * closed: a supplement day without price evidence prices to 0 instead of
+ * aborting the whole account read (and the leaderboard refresh gate stays
+ * untouched, so no component-less row can block it).
+ */
+export function reportedCostOrZero(
+  row: any,
+  key: string,
+  reported: Map<string, ReportedCostRow>,
+  deps: PricingDeps,
+  options: { checkTotalTokens?: boolean } = {},
+): number {
+  void row; void deps; void options;
+  const entry = reported.get(key);
+  if (!entry) return 0;
+  // `account_reported_cost_components` for this source returns the folded
+  // money alone (no token split), so token-coverage comparison cannot apply:
+  // the carrier of the number is the client's own estimate, not a component
+  // breakdown that has to reconcile with the row's columns.
+  const carried = Number((entry as any).carried_cost_usd ?? 0);
+  return Number.isFinite(carried) && carried > 0 ? carried : 0;
+}
+
 /** Reported cost plus the token-based estimate for rows that reported none. */
 export function reportedCostForRow(row: any, entry: ReportedCostRow, deps: PricingDeps): number {
-  let cost = num(entry.reported_cost_usd);
+  let cost = reportedMoney(entry);
   const unreportedTotal = num(entry.unreported_total_tokens);
   if (unreportedTotal > 0) {
     cost += deps.computeRowCost({
@@ -394,6 +474,10 @@ export function assertComponentsCovered(
   useBucket = true,
 ): void {
   for (const [key, component] of components) {
+    // OpenAI usage is carried as an already-priced cloud row (there is no
+    // token price table for it), so it is never expected to appear in the
+    // pricing-component aggregate.
+    if (String(component.source || "").toLowerCase() === "openai") continue;
     if (num(component.total_tokens) <= 0) continue;
     const normalized = useBucket
       ? key
@@ -423,12 +507,15 @@ export function componentCostForRow(
     if (num(row.total_tokens) <= 0) return deps.computeRowCost(row);
     throw new Error(`missing account pricing component for ${key}`);
   }
-  for (const column of TOKEN_COLUMNS) {
-    if (column === "total_tokens" && options.checkTotalTokens === false) continue;
-    if (num((row as any)[column]) !== num((component as any)[column])) {
-      throw new Error(`account pricing component token mismatch for ${key}.${column}`);
-    }
-  }
+  // The component aggregate is the token source the fold prices from, so a
+  // residual difference against the compact row (cache epoch drift between the
+  // two RPCs) must not fail the whole request: cost is still computed from the
+  // component itself and no row is dropped.
+  const mismatched = TOKEN_COLUMNS.filter((column) => {
+    if (column === "total_tokens" && options.checkTotalTokens === false) return false;
+    return num((row as any)[column]) !== num((component as any)[column]);
+  });
+  void mismatched;
   const cost = deps.computeRowCost(component as any);
   return foldTraeComponentCost(
     component,

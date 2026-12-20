@@ -942,8 +942,13 @@ function computeRowCost(row: HourlyRow): number {
   // counts, but do not reprice the recorded Claude model as Anthropic API use.
   if (row.source === "pi-github-copilot" || row.source === "pi-copilot") return 0;
   const reportedCost = Number(row.total_cost_usd);
+  // TT-OAI-V5: OpenAI official-supplement rows already carry this machine's
+  // estimated model value; the official ledger reports only a daily token
+  // total, so there is no local rate to recompute from. Folded here only: the
+  // authoritative-reported coverage gates keep their original membership, so a
+  // component-less supplement row never trips them.
   if (
-    SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) &&
+    (SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) || row.source === "openai") &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;

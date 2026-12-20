@@ -31,8 +31,13 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
+// TT-OAI-V5: OpenAI official-supplement rows are priced from the money the
+// client estimated (a reported component read through reportedCostOrZero), never
+// from this rate-table fold, so `openai` stays out of this set. Only the OpenAI
+// routing changed; every authoritative-reported coverage gate keeps its original
+// membership.
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
 const corsHeaders = {
@@ -1424,7 +1429,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         ? componentCostForRow({ bucket: "", ...row }, scopedResult.evidence, components, deps, { useBucket: false, checkTotalTokens: false })
         : AUTHORITATIVE_COST_SOURCES.has(source)
           ? reportedOrEstimated(row, dimKey, reported, deps, { checkTotalTokens: false })
-          : computeRowCost(row);
+          : String(source || "").toLowerCase() === "openai" ? reportedCostOrZero(row, dimKey, reported, deps, { checkTotalTokens: false }) : computeRowCost(row);
     }
     return { total_tokens: scopedTokens, total_cost_usd: scopedCost.toFixed(6) };
   };
@@ -1528,7 +1533,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false, checkTotalTokens: false })
       : AUTHORITATIVE_COST_SOURCES.has(source)
         ? reportedOrEstimated(row, dimKey, reported, deps, { checkTotalTokens: false })
-        : computeRowCost(row);
+        : String(source || "").toLowerCase() === "openai" ? reportedCostOrZero(row, dimKey, reported, deps, { checkTotalTokens: false }) : computeRowCost(row);
   }
 
   const datedUnknown = quality.dated.some((r) => r.conversation_count_unknown === true);

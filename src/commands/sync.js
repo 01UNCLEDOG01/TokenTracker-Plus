@@ -4297,6 +4297,49 @@ async function cmdSync(argv, context = {}) {
       } catch (astudioError) {
         console.error(`[astudio] cloud persistence failed (non-fatal): ${astudioError?.message || astudioError}`);
       }
+      // TT-OAI-V5: the OpenAI official supplement is ordinary usage. Until now
+      // it lived only in local files, so the cloud account aggregate (and every
+      // cloud view built on it: model grid, daily/heatmap, leaderboard) could
+      // never show an OpenAI entry. Land it as normal dated rows carrying the
+      // already-estimated model value, so the cloud reuses this machine's
+      // number instead of repricing a model name it has no rate for.
+      try {
+        const { buildSupplementScope } = require("../lib/official-account/supplement-scope");
+        const { OfficialAccountSyncService } = require("../lib/official-account/sync-service");
+        const { createLocalLedgerFusionRowsProvider } = require("../lib/official-account/fusion-input");
+        const {
+          buildSupplementCostPlan,
+          loadCostEvidenceRows,
+          persistOpenAiSupplementCloudRows,
+        } = require("../lib/sync/openai-supplement-cloud");
+        const officialAccountDataDir = path.join(trackerDir, "official-account");
+        const officialService = new OfficialAccountSyncService({
+          dataDir: officialAccountDataDir,
+          localFusionRowsProvider: createLocalLedgerFusionRowsProvider(queuePath, {
+            provenanceDir: officialAccountDataDir,
+          }),
+        });
+        const supplementScope = buildSupplementScope(officialService.getSupplementView({ force: true }));
+        if (supplementScope) {
+          const evidenceRows = await loadCostEvidenceRows(queuePath);
+          const timeZoneContext = {
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+            offsetMinutes: null,
+          };
+          const costPlan = buildSupplementCostPlan({ supplementScope, rows: evidenceRows, timeZoneContext });
+          const persistedOpenAi = await persistOpenAiSupplementCloudRows({
+            queuePath,
+            statePath: path.join(trackerDir, "official-supplement-cloud-state.json"),
+            supplementScope,
+            costPlan,
+          });
+          if (persistedOpenAi.appended > 0 || persistedOpenAi.removed > 0) {
+            console.log(`[openai] queued ${persistedOpenAi.appended} official-supplement rows (days ${persistedOpenAi.days}, tokens ${persistedOpenAi.tokens}, est $${persistedOpenAi.cost_usd}, unpriced ${persistedOpenAi.unpriced}, removed ${persistedOpenAi.removed})`);
+          }
+        }
+      } catch (openaiError) {
+        console.error(`[openai] official supplement cloud persistence failed (non-fatal): ${openaiError?.message || openaiError}`);
+      }
       await compactPendingQueue({ queuePath, offset: Number(state.offset || 0) });
       uploadAttempted = true;
       // Mirror the machine identity into the purge-surviving seed file so a
