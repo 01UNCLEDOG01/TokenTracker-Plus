@@ -101,11 +101,12 @@ interface GroupedRow {
 // canonical pricing block + getRowPricing + Trae cache-fold live in
 // tokentracker-account-monthly.ts (and the other edge mirrors);
 // test/edge-pricing-parity.test.js fails loudly on any drift.
-// TT-OAI-V5: OpenAI official-supplement rows carry an estimated model value in
-// total_cost_usd (the official ledger reports only a daily token total, so there
-// is no local rate to recompute from). Only this pricing fold changes; every
-// authoritative-reported coverage gate keeps its original membership.
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder", "openai"]);
+// TT-OAI-V5: OpenAI official-supplement rows are priced from the money the
+// client estimated (a reported component read through reportedCostOrZero), never
+// from this rate-table fold, so `openai` stays out of this set. Only the OpenAI
+// routing changed; every authoritative-reported coverage gate keeps its original
+// membership.
+const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
 const MODEL_PRICING: Record<string, { input: number; output: number; cache_read: number; cache_write?: number }> = {
   // ── Anthropic Claude ──

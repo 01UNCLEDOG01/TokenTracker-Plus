@@ -6,11 +6,12 @@ import { createClient } from "npm:@insforge/sdk";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "./cloud/access.ts";
 import { fetchAccountPricingComponents, componentsByDim, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "./_shared/account-pricing-components.ts";
 
-// TT-OAI-V5: OpenAI official-supplement rows carry an estimated model value in
-// total_cost_usd (the official ledger reports only a daily token total, so there
-// is no local rate to recompute from). Only this pricing fold changes; every
-// authoritative-reported coverage gate keeps its original membership.
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder", "openai"]);
+// TT-OAI-V5: OpenAI official-supplement rows are priced from the money the
+// client estimated (a reported component read through reportedCostOrZero), never
+// from this rate-table fold, so `openai` stays out of this set. Only the OpenAI
+// routing changed; every authoritative-reported coverage gate keeps its original
+// membership.
+const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",

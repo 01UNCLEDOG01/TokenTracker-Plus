@@ -143,8 +143,12 @@ test('W06-F: existing production stats files are untouched by the official accou
       assert.equal(re.test(text), false, `${file} must not reference existing stats/production data (${re})`);
     }
   }
-  // New service is wired only in the local server entry, not in installers,
-  // sync CLI commands, or background entry points.
+  // New service is wired only in the local server entry, not in installers or
+  // background entry points. TT-OAI-V5 (owner ruling 2026-12-20) additionally
+  // wires it into the sync CLI so the OpenAI supplement is uploaded as an
+  // ordinary cloud row: OpenAI now counts in the full site total, while the
+  // local dashboard isolation payload keeps `included_in_home_total = false`
+  // and never writes the tracker queue.
   const srcRoot = path.join(root, 'src');
   const references = [];
   const walk = (dir) => {
@@ -158,5 +162,5 @@ test('W06-F: existing production stats files are untouched by the official accou
     }
   };
   walk(srcRoot);
-  assert.deepEqual(references.sort(), ['src/commands/serve.js', 'src/lib/official-account/sync-service.js']);
+  assert.deepEqual(references.sort(), ['src/commands/serve.js', 'src/commands/sync.js', 'src/lib/official-account/sync-service.js']);
 });

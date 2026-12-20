@@ -4311,7 +4311,7 @@ async function cmdSync(argv, context = {}) {
           buildSupplementCostPlan,
           loadCostEvidenceRows,
           persistOpenAiSupplementCloudRows,
-        } = require("../lib/official-account/supplement-cloud-sync");
+        } = require("../lib/sync/openai-supplement-cloud");
         const officialAccountDataDir = path.join(trackerDir, "official-account");
         const officialService = new OfficialAccountSyncService({
           dataDir: officialAccountDataDir,

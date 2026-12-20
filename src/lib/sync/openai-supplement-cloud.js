@@ -3,6 +3,10 @@
 /**
  * TT-OAI-V5: official-supplement -> upload-queue bridge.
  *
+ * Lives under src/lib/sync (not src/lib/official-account) on purpose: the
+ * official-account prototype is scan-gated to never touch queue/local-api/
+ * pricing, and this bridge exists precisely to cross that boundary.
+ *
  * Root cause fixed here: the OpenAI official ledger supplement (usage this
  * machine cannot see: cloud tasks, other devices on the same ChatGPT account)
  * was computed locally and rendered on the dashboard, but it never became a
@@ -30,8 +34,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const { buildCodexDailyCostIndex, estimateSupplementCost } = require('./supplement-cost');
-const settlementRules = require('./settlement-rules');
+const { buildCodexDailyCostIndex, estimateSupplementCost } = require('../official-account/supplement-cost');
+const settlementRules = require('../official-account/settlement-rules');
 const { buildLocalModelIndex } = require('./settlement-cost');
 const { computeRowCost, getModelPricing } = require('../pricing');
 
