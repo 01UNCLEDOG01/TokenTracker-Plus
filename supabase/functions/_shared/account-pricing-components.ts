@@ -116,18 +116,51 @@ export function reportedCostsByKey(
     if (!existing) {
       // TT-OAI-V5: `account_reported_cost_components` returns the folded money
       // under `total_cost_usd` (it has no token split), so carry it alongside
-      // the reported_* columns. Only `reportedCostOrZero` reads it; every
-      // authoritative-source path keeps reading `reported_cost_usd` unchanged.
+      // the reported_* columns. `reportedCostOrZero` and the cost fallback in
+      // `reportedCostForRow` read it; a split-bearing entry still prices from
+      // `reported_cost_usd` unchanged.
       result.set(key, { ...row, carried_cost_usd: num(row.total_cost_usd) } as ReportedCostRow);
       continue;
     }
     (existing as any).carried_cost_usd = num((existing as any).carried_cost_usd) + num(row.total_cost_usd);
-    existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
-    for (const column of REPORTED_SUM_COLUMNS) {
-      (existing as any)[column] = num(existing[column]) + num(row[column]);
+    // A cost-only row carries no reported_*/unreported_* split. Summing it with
+    // a sibling day used to write numeric zeros into all twelve split columns,
+    // which turned the merged entry into a split-bearing one and made
+    // `reportedCoverageMatches` fail the whole date-less fold closed
+    // ("token mismatch") as soon as one authoritative model was reported on two
+    // or more days. A merged entry carries a split only when every contributing
+    // row does; otherwise it stays cost-only, like its contributors.
+    const existingHasSplit = carriesReportedSplit(existing);
+    const rowHasSplit = carriesReportedSplit(row);
+    if (existingHasSplit && rowHasSplit) {
+      existing.reported_cost_usd = num(existing.reported_cost_usd) + num(row.reported_cost_usd);
+      for (const column of REPORTED_SUM_COLUMNS) {
+        (existing as any)[column] = num(existing[column]) + num(row[column]);
+      }
+    } else if (existingHasSplit) {
+      delete existing.reported_cost_usd;
+      for (const column of REPORTED_SUM_COLUMNS) delete (existing as any)[column];
     }
   }
   return result;
+}
+
+/** True when a reported component row carries the reported- and unreported-token split columns. */
+function carriesReportedSplit(entry: ReportedCostRow): boolean {
+  return entry.reported_cost_usd != null
+    || REPORTED_SUM_COLUMNS.some((column) => (entry as any)[column] != null);
+}
+
+/**
+ * The provider-reported money of a component. A split-bearing entry states it
+ * under `reported_cost_usd`; a cost-only entry (no token split) carries it as
+ * the folded `total_cost_usd`, and reading only `reported_cost_usd` used to
+ * price every such grok/cline/qoder row at 0.
+ */
+function reportedMoney(entry: ReportedCostRow): number {
+  return entry.reported_cost_usd != null
+    ? num(entry.reported_cost_usd)
+    : num((entry as any).carried_cost_usd);
 }
 
 export function reportedCoverageMatches(
@@ -135,7 +168,7 @@ export function reportedCoverageMatches(
   entry: ReportedCostRow,
   options: { checkTotalTokens?: boolean } = {},
 ): boolean {
-  if (num(entry.reported_cost_usd) < 0) return false;
+  if (reportedMoney(entry) < 0) return false;
   // The account cost RPC folds money only (`total_cost_usd`); when an entry
   // carries no token split there is nothing to reconcile, so the cost-only
   // component is accepted instead of failing closed on every token column.
@@ -230,7 +263,7 @@ export function reportedCostOrZero(
 
 /** Reported cost plus the token-based estimate for rows that reported none. */
 export function reportedCostForRow(row: any, entry: ReportedCostRow, deps: PricingDeps): number {
-  let cost = num(entry.reported_cost_usd);
+  let cost = reportedMoney(entry);
   const unreportedTotal = num(entry.unreported_total_tokens);
   if (unreportedTotal > 0) {
     cost += deps.computeRowCost({

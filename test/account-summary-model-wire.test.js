@@ -63,7 +63,7 @@ const fixture = {
   },
 };
 
-function loadEdge(endpoint, data, { legacy = false, mutation } = {}) {
+function loadEdge(endpoint, data, { legacy = false, mutation, reported = [] } = {}) {
   let source = fs.readFileSync(path.join(edgeDir, `tokentracker-account-${endpoint}.ts`), "utf8");
   source = source.replace('import { createClient } from "npm:@insforge/sdk";', "const createClient = __createClient;");
   // Keep the real guard helper in this VM; the transport fixture represents
@@ -104,7 +104,8 @@ function loadEdge(endpoint, data, { legacy = false, mutation } = {}) {
       rpc: async (name, args) => {
         if (name === "cloud_account_access") return { data: { ok: true, available_from: null }, error: null };
         if (name === "leaderboard_read_version_token") return { data: { epoch: "wire-epoch", read_seq: 1 }, error: null };
-        if (name === "account_trae_pricing_components" || name === "account_reported_cost_components") return { data: [], error: null };
+        if (name === "account_trae_pricing_components") return { data: [], error: null };
+        if (name === "account_reported_cost_components") return { data: reported, error: null };
         calls.push({ name, args }); return { data, error: null };
       },
     } }),
@@ -235,4 +236,110 @@ test("summary/model wire migration only adds invoker wrappers with exact compact
     assert.match(sql, new RegExp(`REVOKE EXECUTE ON FUNCTION public\\.account_${endpoint}_wire[^;]+FROM PUBLIC, anon, authenticated;`));
     assert.match(sql, new RegExp(`GRANT EXECUTE ON FUNCTION public\\.account_${endpoint}_wire[^;]+TO project_admin;`));
   }
+});
+
+// ── Reported cost components across the date-less fold ──────────────────────────
+// `account_reported_cost_components` may answer with money-only rows: the folded
+// cost under `total_cost_usd` and no reported_*/unreported_* token split. summary
+// and model-breakdown drop the date dimension, so one authoritative model reported
+// on two or more days merges two such rows under a single key. On 2026-12-20 that
+// merge wrote zeros into the split columns and took both hosted endpoints down
+// with "account reported cost component token mismatch" for every range holding
+// two such days.
+const qoderKey = { source: "qoder", model: "qfmodel", pricing_tier: "peak" };
+const splitColumns = ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"]
+  .flatMap((token) => [`reported_${token}`, `unreported_${token}`]);
+const costOnlyReported = [
+  { bucket: "2026-10-30", ...qoderKey, total_cost_usd: "1.500000" },
+  { bucket: "2026-10-31", ...qoderKey, total_cost_usd: "2.250000" },
+];
+const splitReported = (dayTwoInput) => [
+  { bucket: "2026-10-30", ...qoderKey, total_cost_usd: "1.500000", reported_cost_usd: "1.500000",
+    reported_total_tokens: 500, reported_input_tokens: 600, reported_output_tokens: 50,
+    unreported_total_tokens: 0, unreported_input_tokens: 0, unreported_output_tokens: 0 },
+  { bucket: "2026-10-31", ...qoderKey, total_cost_usd: "2.250000", reported_cost_usd: "2.250000",
+    reported_total_tokens: 600, reported_input_tokens: dayTwoInput, reported_output_tokens: 50,
+    unreported_total_tokens: 0, unreported_input_tokens: 0, unreported_output_tokens: 0 },
+];
+const foldFixture = (endpoint) => endpoint === "summary"
+  ? {
+      cost_dims: [["qoder", "qfmodel", "peak", 1000, 100, 0, 0, 0, 0]],
+      day_rollup: [["2026-10-30", 500, 1], ["2026-10-31", 600, 1]],
+      range_totals: Object.fromEntries(totalKeys.map((key) => [key, { total_tokens: 1100, input_tokens: 1000, output_tokens: 100, conversation_count: 2, active_days: 2 }[key] || 0])),
+    }
+  : [["qoder", "qfmodel", "peak", 1100, 1000, 100, 0, 0, 0, 0]];
+const foldRequest = () => new Request("https://test.invalid/?from=2026-10-30&to=2026-10-31&tz_offset_minutes=480", { headers: { Authorization: authorization() } });
+const foldCost = (endpoint, body) => endpoint === "summary"
+  ? body.totals.total_cost_usd
+  : body.sources.find((source) => source.source === "qoder").totals.total_cost_usd;
+
+for (const endpoint of ["summary", "model-breakdown"]) {
+  test(`${endpoint} serves a money-only reported component spanning two days and prices its full money`, async () => {
+    const edge = loadEdge(endpoint, foldFixture(endpoint), { reported: costOnlyReported });
+    const response = await edge.default(foldRequest());
+    assert.equal(response.status, 200);
+    const body = JSON.parse(await response.text());
+    assert.equal(foldCost(endpoint, body), "3.750000", "both days' reported money, not a dropped 0");
+    if (endpoint === "summary") assert.equal(body.totals.total_tokens, 1100);
+    else assert.equal(body.sources.find((source) => source.source === "qoder").totals.total_tokens, 1100);
+  });
+
+  test(`${endpoint} still merges split-bearing reported components and still fails a real token mismatch closed`, async () => {
+    const covered = loadEdge(endpoint, foldFixture(endpoint), { reported: splitReported(400) });
+    const ok = await covered.default(foldRequest());
+    assert.equal(ok.status, 200);
+    assert.equal(foldCost(endpoint, JSON.parse(await ok.text())), "3.750000");
+
+    const broken = loadEdge(endpoint, foldFixture(endpoint), { reported: splitReported(300) });
+    await assert.rejects(broken.default(foldRequest()), /token mismatch for \u001fqoder\u001fqfmodel\u001fpeak/,
+      "a split that does not reconcile is a real inconsistency and keeps failing closed");
+  });
+}
+
+function loadShared() {
+  const sharedCode = transformSync(
+    fs.readFileSync(path.join(edgeDir, "_shared/account-pricing-components.ts"), "utf8"),
+    { loader: "ts", format: "cjs", target: "es2022" },
+  ).code;
+  const sharedMod = { exports: {} };
+  vm.runInNewContext(sharedCode, { module: sharedMod, exports: sharedMod.exports });
+  return sharedMod.exports;
+}
+
+test("a merged reported entry carries a token split only when every contributing day does", () => {
+  const shared = loadShared();
+  const key = shared.componentKey("", qoderKey.source, qoderKey.model, qoderKey.pricing_tier);
+  const deps = { computeRowCost: () => 0, getRowPricing: () => ({}) };
+  const row = { total_tokens: 0, input_tokens: 1000, output_tokens: 100 };
+
+  const costOnly = shared.reportedCostsByKey(costOnlyReported, false);
+  assert.equal(costOnly.size, 1, "two days of one model fold into one entry");
+  const merged = costOnly.get(key);
+  assert.equal(merged.carried_cost_usd, 3.75);
+  assert.equal(merged.reported_cost_usd, undefined);
+  for (const column of splitColumns) {
+    assert.equal(merged[column], undefined, `${column} must not be invented as a split`);
+  }
+  assert.equal(shared.reportedOrEstimated(row, key, costOnly, deps, { checkTotalTokens: false }), 3.75);
+
+  const split = shared.reportedCostsByKey(splitReported(400), false).get(key);
+  assert.equal(split.reported_cost_usd, 3.75);
+  assert.equal(split.reported_input_tokens, 1000, "split columns keep summing when every day reports them");
+
+  // Whichever day carries the split, a money-only contributor keeps the merged entry money-only.
+  for (const rows of [[splitReported(400)[0], costOnlyReported[1]], [costOnlyReported[0], splitReported(400)[1]]]) {
+    const mixed = shared.reportedCostsByKey(rows, false).get(key);
+    assert.equal(mixed.reported_input_tokens, undefined, "a money-only day keeps the merged entry money-only");
+    assert.equal(mixed.unreported_output_tokens, undefined);
+    assert.equal(mixed.carried_cost_usd, 3.75);
+    assert.equal(shared.reportedOrEstimated(row, key, new Map([[key, mixed]]), deps, { checkTotalTokens: false }), 3.75);
+  }
+
+  assert.throws(() => shared.reportedOrEstimated(row, key, shared.reportedCostsByKey(splitReported(300), false), deps, { checkTotalTokens: false }),
+    /token mismatch/);
+  // A split-bearing entry is priced from `reported_cost_usd`; the carried money is never added on top.
+  assert.equal(shared.reportedCostForRow(row, { ...split, carried_cost_usd: 99 }, deps), 3.75);
+  // Whichever column carries it, negative reported money is never accepted.
+  const negative = shared.reportedCostsByKey([{ ...costOnlyReported[0], total_cost_usd: "-1.000000" }], false);
+  assert.throws(() => shared.reportedOrEstimated(row, key, negative, deps, { checkTotalTokens: false }), /token mismatch/);
 });
