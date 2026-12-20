@@ -215,4 +215,31 @@ describe("Supabase frontend adapter and provider detection", () => {
     expect(events).toContain("SIGNED_OUT");
     unsub();
   });
+
+  it("logs out only this device instead of revoking every device's session", async () => {
+    window.__TOKENTRACKER_RUNTIME_CONFIG__ = {
+      baseUrl: "https://myproj.supabase.co",
+      anonKey: "sb_publishable_abc123_XYZ",
+      cloudProvider: "supabase",
+    } as any;
+    let resolveSignOut: (value: any) => void = () => {};
+    sbMock.auth.signOut.mockImplementation(
+      () => new Promise((resolve) => { resolveSignOut = resolve; }),
+    );
+    sbMock.auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+
+    const cfg = await import("./insforge-config");
+    const client: any = await cfg.ensureInsforgeClient();
+    const pending = client.auth.signOut();
+
+    // 2026-12-20 incident: the UI froze for about a minute because signOut
+    // waited on GoTrue's global revoke, and that revoke then knocked the other
+    // machine offline. The session must be gone locally before the network
+    // call settles, and the call must ask for scope "local".
+    expect(client.tokenManager.getAccessToken()).toBeNull();
+    expect(sbMock.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+
+    resolveSignOut({ error: null });
+    await expect(pending).resolves.toEqual({ error: null });
+  });
 });

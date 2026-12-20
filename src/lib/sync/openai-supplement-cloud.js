@@ -36,7 +36,11 @@ const path = require('node:path');
 
 const { buildCodexDailyCostIndex, estimateSupplementCost } = require('../official-account/supplement-cost');
 const settlementRules = require('../official-account/settlement-rules');
-const { buildLocalModelIndex } = require('./settlement-cost');
+// `buildLocalModelIndex` lives in the official-account settlement module; the
+// `./settlement-cost` path this file used to require never existed, so every
+// sync died with MODULE_NOT_FOUND before a single OpenAI supplement row could
+// reach the upload queue (found 2026-12-21 while auditing the Windows device).
+const { buildLocalModelIndex } = require('../official-account/settlement-cost');
 const { computeRowCost, getModelPricing } = require('../pricing');
 
 const SOURCE = 'openai';
