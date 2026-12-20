@@ -4,7 +4,7 @@
  */
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudReadAccess, cloudFailure, cloudHistoryFailure } from "../_shared/cloud/access.ts";
-import { fetchAccountPricingComponents, componentsByKey, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
+import { fetchAccountPricingComponents, componentsByKey, componentsInRange, componentCostForRow, readTraeEvidenceRows, AUTHORITATIVE_COST_SOURCES, fetchAccountReportedCosts, reportedCostsByKey, reportedOrEstimated, reportedCostOrZero, componentKey, assertComponentsCovered, assertReportedComponentsCovered, runConsistentAccountRead } from "../_shared/account-pricing-components.ts";
 
 // TT-OAI-V5: OpenAI official-supplement rows are priced from the money the
 // client estimated (a reported component read through reportedCostOrZero), never
@@ -1236,8 +1236,14 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   const rangeStart = startDate.toISOString();
   const rangeEnd = endDate.toISOString();
 
-  const componentTo = new Date(`${to}T00:00:00Z`);
-  componentTo.setUTCDate(componentTo.getUTCDate() + 1);
+  // Both pricing RPCs scan the SAME widened window the compact rows use, then
+  // `componentsInRange` trims to the requested local days. The old narrow
+  // window (`from T00:00Z .. to+1 T00:00Z`) missed a +480 caller's early-morning
+  // hours (from-1 T16:00Z .. from T00:00Z): the compact rows counted them but
+  // the components/reported did not, so coverage gates failed the request
+  // closed as soon as the database RPC answered with the token split
+  // (manifest step 53); on the money-only shape it silently under-priced
+  // those hours instead.
   let readBundle: {
     compact: CompactDaily;
     evidence: TraeEvidenceState;
@@ -1248,16 +1254,16 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
       const compact = await fetchCompactDaily(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
       const evidence = await fetchTraeEvidence(client, userId, epoch);
-      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+      const components = componentsByKey(componentsInRange(await fetchAccountPricingComponents(client, {
         userId, deviceId: requestedDeviceId,
-        fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
+        fromIso: rangeStart, toIso: rangeEnd,
         trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
-      }));
-      const reported = reportedCostsByKey(await fetchAccountReportedCosts(client, {
+      }), from, to));
+      const reported = reportedCostsByKey(componentsInRange(await fetchAccountReportedCosts(client, {
         userId, deviceId: requestedDeviceId,
-        fromIso: `${from}T00:00:00Z`, toIso: componentTo.toISOString(),
+        fromIso: rangeStart, toIso: rangeEnd,
         trunc: "day", tz, offsetMinutes: tzOffsetMinutes,
-      }), true);
+      }), from, to), true);
       return { compact, evidence, components, reported };
     }));
   } catch (e) {

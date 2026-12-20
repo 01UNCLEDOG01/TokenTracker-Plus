@@ -262,8 +262,13 @@ export function reportedCostOrZero(
   // folded money alone (no token split), so token-coverage comparison cannot
   // apply: the carrier of the number is the client's own estimate, not a
   // component breakdown that has to reconcile with the row's columns.
+  // `carried_cost_usd` is derived from `total_cost_usd` at fetch time; the
+  // cluster/unowned payload RPC (step 50 wire) states the same money directly
+  // under `reported_cost_usd`, so read it there too.
   const carried = Number((entry as any).carried_cost_usd ?? 0);
-  return Number.isFinite(carried) && carried > 0 ? carried : 0;
+  const stated = num(entry.reported_cost_usd);
+  const money = Math.max(carried, stated);
+  return Number.isFinite(money) && money > 0 ? money : 0;
 }
 
 /** Reported cost plus the token-based estimate for rows that reported none. */

@@ -240,12 +240,15 @@ test("summary/model wire migration only adds invoker wrappers with exact compact
 
 // ── Reported cost components across the date-less fold ──────────────────────────
 // `account_reported_cost_components` may answer with money-only rows: the folded
-// cost under `total_cost_usd` and no reported_*/unreported_* token split. summary
-// and model-breakdown drop the date dimension, so one authoritative model reported
-// on two or more days merges two such rows under a single key. On 2026-12-20 that
-// merge wrote zeros into the split columns and took both hosted endpoints down
-// with "account reported cost component token mismatch" for every range holding
-// two such days.
+// cost under `total_cost_usd` and no reported_*/unreported_* token split. The
+// OpenAI official supplement is money-only by contract, and a database still on
+// the older money-only RPC shape answers that way for every source (manifest
+// step 53 restores the token split for grok/cline/qoder). summary and
+// model-breakdown drop the date dimension, so one authoritative model reported
+// on two or more days merges two such rows under a single key. On 2026-12-20
+// that merge wrote zeros into the split columns and took both hosted endpoints
+// down with "account reported cost component token mismatch" for every range
+// holding two such days.
 const qoderKey = { source: "qoder", model: "qfmodel", pricing_tier: "peak" };
 const splitColumns = ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens"]
   .flatMap((token) => [`reported_${token}`, `unreported_${token}`]);
@@ -342,4 +345,50 @@ test("a merged reported entry carries a token split only when every contributing
   // Whichever column carries it, negative reported money is never accepted.
   const negative = shared.reportedCostsByKey([{ ...costOnlyReported[0], total_cost_usd: "-1.000000" }], false);
   assert.throws(() => shared.reportedOrEstimated(row, key, negative, deps, { checkTotalTokens: false }), /token mismatch/);
+});
+
+test("the coverage gate counts a money-only component's carried money; OpenAI stays outside it", () => {
+  const shared = loadShared();
+  const key = shared.componentKey("", qoderKey.source, qoderKey.model, qoderKey.pricing_tier);
+  const reported = shared.reportedCostsByKey(costOnlyReported, false);
+  // A money-only authoritative component without a main row would drop its
+  // real reported money silently; the gate must fail closed for it too.
+  assert.throws(() => shared.assertReportedComponentsCovered(new Set(), reported, false),
+    /missing authoritative reported component/);
+  assert.doesNotThrow(() => shared.assertReportedComponentsCovered(new Set([key]), reported, false));
+
+  const openaiKey = shared.componentKey("", "openai", "OpenAI", "peak");
+  const openai = shared.reportedCostsByKey([{ bucket: "2026-10-30", source: "openai", model: "OpenAI", pricing_tier: "peak", total_cost_usd: "7.250000" }], false);
+  // The supplement is accounted for through reportedCostOrZero on its matching row, not through this gate.
+  assert.doesNotThrow(() => shared.assertReportedComponentsCovered(new Set(), openai, false));
+  assert.equal(shared.reportedCostOrZero({}, openaiKey, openai, {}), 7.25);
+});
+
+// The wire of step 53: a split-bearing authoritative row also repeats its
+// reported money under `total_cost_usd`. It must price once, from the split.
+test("a split-bearing row that also carries total_cost_usd prices from its reported cost only", () => {
+  const shared = loadShared();
+  const key = shared.componentKey("", qoderKey.source, qoderKey.model, qoderKey.pricing_tier);
+  const deps = { computeRowCost: () => 0, getRowPricing: () => ({}) };
+  const row = { total_tokens: 0, input_tokens: 1000, output_tokens: 100 };
+  const reported = shared.reportedCostsByKey(splitReported(400), false);
+  assert.equal(reported.get(key).carried_cost_usd, 3.75);
+  assert.equal(shared.reportedOrEstimated(row, key, reported, deps, { checkTotalTokens: false }), 3.75,
+    "the money repeated under total_cost_usd is not added to reported_cost_usd");
+});
+
+// A token residual between a TRAE compact row and its pricing component (cache
+// epoch drift between the two RPCs) must not fail the request: the cost comes
+// from the component, and no row is dropped.
+test("a TRAE token residual between the compact row and its pricing component never fails the read", () => {
+  const shared = loadShared();
+  const row = { bucket: "2026-10-30", source: "trae-cn", model: "deepseek-v4.1-flash", pricing_tier: "peak",
+    total_tokens: 900, input_tokens: 900, output_tokens: 0, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0 };
+  const component = { ...row, total_tokens: 1000, input_tokens: 1000, fold_class: "measured",
+    cache_observed_input_tokens: 1000, eligible_fold_input_tokens: 1000, total_cost_usd: 0.5 };
+  const priced = [];
+  const deps = { computeRowCost: (r) => { priced.push(r.input_tokens); return Number(r.input_tokens) * 0.001; }, getRowPricing: () => ({}) };
+  const cost = shared.componentCostForRow(row, {}, shared.componentsByKey([component]), deps);
+  assert.equal(cost, 1, "priced from the component's 1000 tokens, not the row's 900");
+  assert.deepEqual(priced, [1000]);
 });

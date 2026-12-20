@@ -42,6 +42,7 @@ npx --yes supabase functions deploy --remote=<your-ref> --use-api --no-verify-jw
 > **全新安装与既有环境升级入口区分**：
 > - **全新 Supabase 实例**：使用 `npm run supabase:build` 生成的全新初始化产物（如 `supabase/migrations/20261209000000_tokentracker_init.sql`、`20261209000100_*`、`20261209000700_*` 等）并通过 `supabase db push` 部署；该初始化产物与已经应用的历史增量迁移文件（`supabase/migrations/` 下后续按时间戳提交的增量迁移）严格区分，冻结的 `20261209000000_tokentracker_init.sql` 仅在 step 39/41 保留历史 CRLF 校验兼容。
 > - **既有已安装环境升级**：只应用尚未执行的新增增量迁移文件，**严禁**对已有环境重复执行历史全量初始化 SQL；`node scripts/self-host/reconcile-ledger.cjs` 仅用于其明确支持的历史漏登记步骤（step 36–38）补账，不作为通用升级工具。自部署 InsForge 入口为 `scripts/self-host/install.cjs`。可使用 `npm run check:edge-generated` 与 `npm run check:migrations-generated` 验证生成一致性。
+> - **既有 Supabase 实例跟进自部署清单的新步骤**：清单 `scripts/self-host/manifest.cjs` 新增步骤后，`npm run supabase:build` 只把该步骤的安装块（`DO $install$ … END $install$;`）并入冻结的初始化文件，已有步骤的字节不变。初始化文件已登记在 `supabase_migrations.schema_migrations`，`supabase db push` 不会重放它，所以升级时**只执行新步骤的安装块**：从 `supabase/migrations/20261209000000_tokentracker_init.sql` 取出该步骤的 `DO $install$` 块，在 Dashboard SQL Editor 执行，或 `npx --yes supabase db query --remote=<your-ref> --yes -f <step>.sql`。安装块自带幂等判断（该步骤已登记则跳过）和校验和登记（`public.tokentracker_self_host_installations`），已登记步骤的校验和不一致会直接报错，不会悄悄改写。
 
 ---
 
