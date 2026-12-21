@@ -114,11 +114,12 @@ export function reportedCostsByKey(
     const key = componentKey(useBucket ? row.bucket : "", row.source, row.model, row.pricing_tier);
     const existing = result.get(key);
     if (!existing) {
-      // TT-OAI-V5: `account_reported_cost_components` returns the folded money
-      // under `total_cost_usd` (it has no token split), so carry it alongside
-      // the reported_* columns. `reportedCostOrZero` and the cost fallback in
-      // `reportedCostForRow` read it; a split-bearing entry still prices from
-      // `reported_cost_usd` unchanged.
+      // TT-OAI-V5: an OpenAI official-supplement row arrives money-only (the
+      // folded client estimate under `total_cost_usd`, no token split), and an
+      // authoritative row repeats its reported money under the same column
+      // (manifest step 53). Carry it alongside the reported_* columns.
+      // `reportedCostOrZero` and the cost fallback in `reportedCostForRow`
+      // read it; a split-bearing entry still prices from `reported_cost_usd`.
       result.set(key, { ...row, carried_cost_usd: num(row.total_cost_usd) } as ReportedCostRow);
       continue;
     }
@@ -196,7 +197,11 @@ export function assertReportedComponentsCovered(
     // Same for the cost-only OpenAI component: it is accounted for through
     // `reportedCostOrZero` on the matching row, not through this coverage gate.
     if (String(entry.source || "").toLowerCase() === "openai") continue;
+    // A money-only entry (a database still on the money-only RPC shape) states
+    // its money as carried cost; without that column the gate would be skipped
+    // for every such component instead of protecting its main row.
     const positive = num(entry.reported_cost_usd) > 0
+      || num((entry as any).carried_cost_usd) > 0
       || num(entry.reported_total_tokens) > 0
       || num(entry.unreported_total_tokens) > 0;
     if (!positive) continue;
@@ -253,12 +258,17 @@ export function reportedCostOrZero(
   void row; void deps; void options;
   const entry = reported.get(key);
   if (!entry) return 0;
-  // `account_reported_cost_components` for this source returns the folded
-  // money alone (no token split), so token-coverage comparison cannot apply:
-  // the carrier of the number is the client's own estimate, not a component
-  // breakdown that has to reconcile with the row's columns.
+  // For the OpenAI supplement `account_reported_cost_components` returns the
+  // folded money alone (no token split), so token-coverage comparison cannot
+  // apply: the carrier of the number is the client's own estimate, not a
+  // component breakdown that has to reconcile with the row's columns.
+  // `carried_cost_usd` is derived from `total_cost_usd` at fetch time; the
+  // cluster/unowned payload RPC (step 50 wire) states the same money directly
+  // under `reported_cost_usd`, so read it there too.
   const carried = Number((entry as any).carried_cost_usd ?? 0);
-  return Number.isFinite(carried) && carried > 0 ? carried : 0;
+  const stated = num(entry.reported_cost_usd);
+  const money = Math.max(carried, stated);
+  return Number.isFinite(money) && money > 0 ? money : 0;
 }
 
 /** Reported cost plus the token-based estimate for rows that reported none. */

@@ -248,6 +248,13 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // quality table, store undated AStudio history separately (all-time only),
     // and expose canonical quality metadata to the account edges.
     {id:"52-astudio-cloud-sync",sql:read("migrations/20261218120000_astudio-cloud-sync.sql")},
+    // TT-OAI-V5 follow-up (KI-087): the hosted account_reported_cost_components
+    // was switched outside the migration chain to the step-42 money-only shape
+    // plus `openai`, which broke the step-48 token split and the account reads.
+    // One reviewed definition: authoritative sources keep the reported /
+    // unreported token split, the OpenAI official supplement stays money-only.
+    // Signature and return type are unchanged, so it replaces in place.
+    {id:"53-account-reported-cost-openai",sql:read("migrations/20261220120000_account-reported-cost-openai.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

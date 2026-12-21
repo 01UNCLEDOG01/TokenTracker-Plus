@@ -1216,11 +1216,16 @@ export default async function (req: Request): Promise<Response> {
     ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
       const rows = await fetchGroupedRows(client, userId, requestedDeviceId, rangeStart, rangeEnd, "hour", tzCtx.timeZone, tzCtx.offsetMinutes, epoch);
       const evidence = await fetchTraeEvidence(client, userId, epoch);
-      const components = componentsByKey(await fetchAccountPricingComponents(client, {
+      const components = componentsByKey((await fetchAccountPricingComponents(client, {
         userId, deviceId: requestedDeviceId,
         fromIso: rangeStart, toIso: rangeEnd,
         trunc: "hour", tz: tzCtx.timeZone, offsetMinutes: tzCtx.offsetMinutes,
-      }));
+        // The 3-day UTC window must be trimmed to the requested local day:
+        // the reported filter below keeps only that day's rows, so a TRAE
+        // component from a neighbouring day otherwise fails the coverage gate
+        // for a row that was never part of this view (2026-12-20 hosted
+        // 500s on every day holding a prior-day trae-cn row).
+      })).filter((row) => row.bucket.slice(0, 10) === day));
       const reported = reportedCostsByKey((await fetchAccountReportedCosts(client, {
         userId, deviceId: requestedDeviceId,
         fromIso: rangeStart, toIso: rangeEnd,

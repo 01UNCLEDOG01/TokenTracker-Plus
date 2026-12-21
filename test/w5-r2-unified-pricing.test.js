@@ -306,3 +306,95 @@ test("R04 RED/GREEN: mixed reported and unreported rows in one authoritative dim
   assert.ok(Math.abs(Number(res.data.totals.total_cost_usd) - expected) < 1e-6,
     `mixed reported cost ${res.data.totals.total_cost_usd} != ${expected}`);
 });
+
+// ── KI-087 window regressions (2026-12-20 review + hosted evidence) ─────────────
+// Daily widened its UTC window (±1 day) for the compact rows but called the two
+// pricing RPCs with a narrow `from T00:00Z .. to+1 T00:00Z` window, so a +480
+// caller's early-morning hours entered the token totals but not the pricing
+// components: with the step-53 token split the coverage gates fail closed
+// (500), and on the money-only shape those hours were silently under-priced.
+// Hourly trimmed its reported rows to the requested day but not its TRAE
+// pricing components, so one trae-cn row on a neighbouring day 500'd every
+// hourly read of the other day (hosted log evidence: three 500s on
+// 2026-12-10 / 2026-11-20 / 2026-10-30).
+test("daily window regression: qoder at 01:00 local (+480) prices and covers like 12:00 local", async () => {
+  const { owner, device } = await seed(instance);
+  // Days chosen inside the fixture's 90-day hourly read window (hosted
+  // `hourly` history starts 89 days back from today).
+  const from = "2026-12-20", to = "2026-12-20";
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,'2026-12-19T17:00:00Z','qoder','qfmodel',1000,0,0,0,0,1000,1000,1,1.5,0,0,0),
+            ($1,$2,'2026-12-20T04:00:00Z','qoder','qfmodel',1000,0,0,0,0,1000,1000,1,0,0,0,0)`,
+    [owner, device]);
+  const res = await instance.request("tokentracker-account-daily", undefined, owner,
+    { from, to, tz_offset_minutes: 480 });
+  assert.equal(res.response.status, 200, JSON.stringify(res.data));
+  const day = res.data.data.find((row) => row.day === from);
+  assert.ok(day, `the early-morning local hours must land on ${from}: ${JSON.stringify(res.data)}`);
+  // One dim (day 12-20, qoder/qfmodel/peak, 2000 tokens): $1.50 reported money
+  // for the 01:00 row + token estimate for the 1000 unreported tokens only.
+  const expected = 1.5 + computeRowCost({
+    model: "qfmodel", source: "qoder",
+    input_tokens: 1000, cached_input_tokens: 0, cache_creation_input_tokens: 0,
+    output_tokens: 0, reasoning_output_tokens: 0,
+  });
+  assert.ok(Math.abs(Number(day.total_cost_usd) - expected) < 1e-6,
+    `daily ${day.total_cost_usd} != ${expected}`);
+  const summary = await instance.request("tokentracker-account-summary", undefined, owner,
+    { from, to, tz_offset_minutes: 480 });
+  assert.equal(summary.response.status, 200);
+  assert.ok(Math.abs(Number(summary.data.totals.total_cost_usd) - expected) < 1e-6,
+    `summary ${summary.data.totals.total_cost_usd} != ${expected} (endpoints must agree)`);
+});
+
+test("daily window regression: an authoritative row the day after `to` never fails the request", async () => {
+  const { owner, device } = await seed(instance);
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,'2026-12-19T02:00:00Z','claude','claude-sonnet',1000,0,0,0,0,1000,1000,1,0,0,0,0),
+            ($1,$2,'2026-12-20T17:00:00Z','qoder','qfmodel',1000,0,0,0,0,1000,1000,1,1.5,0,0,0)`,
+    [owner, device]);
+  // 2026-12-20T17:00Z is 2026-12-21 01:00 at +480 — outside the requested
+  // range, so the compact rows (bucket filter) never see it while the widened
+  // pricing RPC window does. The coverage gate must not fail the request over
+  // the component whose main row was filtered away, and the in-range day
+  // keeps its plain priced row.
+  const res = await instance.request("tokentracker-account-daily", undefined, owner,
+    { from: "2026-12-19", to: "2026-12-20", tz_offset_minutes: 480 });
+  assert.equal(res.response.status, 200, JSON.stringify(res.data));
+  assert.deepEqual(res.data.data.map((row) => row.day), ["2026-12-19"]);
+  const day = res.data.data[0];
+  assert.equal(Number(day.total_tokens), 1000);
+  // The in-range claude row prices through the same pricing chain the edge
+  // uses — the reference must go through the model matcher exactly like the
+  // handler does (claude-sonnet normalises to claude-3-5-sonnet in the table).
+  const expectedDay = computeRowCost({
+    model: "claude-3-5-sonnet", source: "claude",
+    input_tokens: 1000, cached_input_tokens: 0, cache_creation_input_tokens: 0,
+    output_tokens: 0, reasoning_output_tokens: 0,
+  });
+  assert.ok(Math.abs(Number(day.total_cost_usd) - expectedDay) < 1e-9,
+    `day cost ${day.total_cost_usd} != ${expectedDay}`);
+});
+
+test("hourly window regression: a trae-cn row on the neighbouring day must not 500 the other day", async () => {
+  const { owner, device } = await seed(instance);
+  await insertHourly(instance, owner, device, "2026-12-20T04:00:00Z", { input: 1000, observed: 1000 });
+  const first = await instance.request("tokentracker-account-hourly", undefined, owner,
+    { day: "2026-12-20", tz: "UTC" });
+  assert.equal(first.response.status, 200, JSON.stringify(first.data));
+  await insertHourly(instance, owner, device, "2026-12-21T04:00:00Z", { input: 1000, observed: 0 });
+  const second = await instance.request("tokentracker-account-hourly", undefined, owner,
+    { day: "2026-12-20", tz: "UTC" });
+  assert.equal(second.response.status, 200, JSON.stringify(second.data));
+  const cost = second.data.data.reduce((sum, row) => sum + Number(row.total_cost_usd), 0);
+  const expected = reference([pricedRowAt("2026-12-20T04:00:00Z", { input: 1000, observed: 1000 })]);
+  assert.ok(Math.abs(cost - expected) < 1e-6, `hourly ${cost} != ${expected} (neighbouring day adds nothing)`);
+});
