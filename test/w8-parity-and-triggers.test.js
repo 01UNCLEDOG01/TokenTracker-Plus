@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
-const { createHash, randomUUID } = require("node:crypto");
+const { randomUUID } = require("node:crypto");
 const { spawn, spawnSync } = require("node:child_process");
 const { once } = require("node:events");
 const { PGlite } = require("@electric-sql/pglite");
@@ -23,7 +23,9 @@ const { computeRowCost, foldTraeRowCost, __setTraeFoldStateForTest } = require("
 const ROOT = path.resolve(__dirname, "..");
 const BACKEND = path.join(ROOT, "scripts/self-host/local-backend.cjs");
 const MODEL = "deepseek-v4.1-flash";
-const digest = (sql) => createHash("sha256").update(sql).digest("hex");
+// 台账 checksum 唯一定义在 install.cjs（CRLF 归一后再摘要），这里复用同一实现，
+// 避免工作树 CRLF 时把校验契约误判成迁移漂移。
+const { digest } = require("../scripts/self-host/install.cjs");
 
 function utcDayOffset(days) {
   const d = new Date();

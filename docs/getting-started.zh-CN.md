@@ -4,8 +4,8 @@
 
 ## 一、安装（Windows / macOS）
 
-1. 打开 [Releases 页面](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases)，下载已发布最新版的 `TokenTracker-Setup.exe`；旧版可能带版本号。
-2. 双击安装。安装向导会显示目录，可按需选择，不需要管理员权限。
+1. 打开 [Releases 页面](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases)，下载最新版 Release 里的 `TokenTracker-plus-Setup-<版本>.exe`（资产名自带版本号，照 Releases 页面上的名字下即可）。
+2. 双击安装。安装向导会显示目录，可按需选择，不需要管理员权限。安装包当前**未做代码签名**，若系统弹出「Windows 已保护你的电脑」，先用 Release 里的 `SHA256SUMS-<版本>.txt` 核对 SHA256，再点「更多信息 → 仍要运行」。
 3. 装完勾选启动，任务栏右下角会出现托盘图标；从托盘打开内嵌仪表盘。
 
 就这么多。安装包自带完整的运行时：**不需要装 Node、不需要注册账号、不需要填 API Key、不连接任何云服务**。

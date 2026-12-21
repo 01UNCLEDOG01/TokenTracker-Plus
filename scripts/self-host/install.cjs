@@ -98,4 +98,8 @@ async function main() {
   console.log(`Wrote self-host ${migration?"platform migration":"standalone transaction"} SQL to ${target}`);
 }
 if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1});
-module.exports={buildSql,buildMigrationSql,install,HISTORICAL_SELF_HOST_CRLF_CHECKSUMS,normalizeLineEndings,acceptedChecksumsForStep};
+// digest 一并导出：安装台账里的 checksum 就是它算出来的（CRLF 归一后再摘要）。
+// 以前测试各自 createHash("sha256").update(sql)，在工作树行尾为 CRLF 的机器上
+// （.gitattributes 声明 eol=lf，但旧检出/工具写入的副本不受 git 约束）会算出与
+// 台账不同的值，于是把「台账校验契约」误报成迁移漂移。
+module.exports={buildSql,buildMigrationSql,install,digest,HISTORICAL_SELF_HOST_CRLF_CHECKSUMS,normalizeLineEndings,acceptedChecksumsForStep};

@@ -6,13 +6,15 @@
 //   F:     tampered installed checksum rejected without replay
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createHash, randomUUID } = require("node:crypto");
+const { randomUUID } = require("node:crypto");
 const { fixture, platform } = require("./helpers/self-host-fixture.cjs");
-const { install } = require("../scripts/self-host/install.cjs");
+const { install, digest } = require("../scripts/self-host/install.cjs");
 const { steps } = require("../scripts/self-host/manifest.cjs");
 const { reconcileLegacySteps } = require("../scripts/self-host/reconcile-ledger.cjs");
 
-const digest = (sql) => createHash("sha256").update(sql).digest("hex");
+// 台账 checksum 的唯一定义在 install.cjs（先归一 CRLF 再 sha256）。这里直接复用，
+// 不再各算一遍：工作树行尾是 CRLF 时，裸 createHash(sql) 与台账值不等，会把
+// 「校验契约」误判成 36/37/38 迁移漂移。
 
 test("W6-E A/B/E & F: fresh install, repeat install, idempotent ledger and checksum tampering", async (t) => {
   const instance = await fixture();

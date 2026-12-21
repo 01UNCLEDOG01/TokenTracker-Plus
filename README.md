@@ -26,7 +26,7 @@
 
 > **环境要求**：源码运行需要 Node.js **20+**；SQLite 数据源（opencode/zcode/loomy/trae 等）另需 Node.js **22.5+**（走内置 `node:sqlite`）或系统装有 `sqlite3` 命令。Windows 安装包自带 Node 与 .NET 运行时，只需 Windows 10/11 与 WebView2 Runtime；macOS 安装包自带 Node 运行时（通用二进制，Apple silicon 与 Intel 皆可），只需 macOS 13+；只有自行构建桌面端才需要 .NET 8 SDK（Windows）或 完整 Xcode（macOS，仅 Command Line Tools 不够）。
 
-**Windows / macOS 用户免构建**：直接到 [Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) 下载安装即可——Windows 下载 `TokenTracker-Setup.exe`，macOS 下载 `TokenTracker-plus-1.26.0.dmg` 拖进「应用程序」（通用二进制）——安装包内置 Node 运行时，无需账号、无需 API Key、不连任何云服务。第一次使用建议先读《[普通用户上手指南](./docs/getting-started.zh-CN.md)》。
+**Windows / macOS 用户免构建**：直接到 [Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) 下载安装即可——Windows 下载 `TokenTracker-plus-Setup-<版本>.exe`、macOS 下载 `TokenTracker-plus-<版本>.dmg` 拖进「应用程序」（通用二进制；版本号以 Releases 页最新一条为准，不写死）——Windows 安装包当前**未做代码签名**，首次运行可能出现「Windows 已保护你的电脑」，请先用 Release 附带的 `SHA256SUMS-<版本>.txt` 核对 SHA256 再放行；macOS 包为 ad-hoc 签名，首次打开需在「系统设置 → 隐私与安全性」放行——安装包内置 Node 运行时，无需账号、无需 API Key、不连任何云服务。第一次使用建议先读《[普通用户上手指南](./docs/getting-started.zh-CN.md)》。
 
 > 💡 **关于 Windows Defender / SmartScreen 提示**：本软件为个人开源作品，尚未购买企业数字签名证书，初次安装时 Windows SmartScreen 可能会提示「已保护你的电脑（未知发布者）」。此为正常安全机制，点击「更多信息」→「仍要运行」即可完成安装；代码 100% 开源，数据 100% 留在本机，请放心使用。
 > 🍎 **macOS 原生客户端（1.26.0 起为 TT-Plus 自己的版本）**：保留原生 SwiftUI 菜单栏形态（通用二进制，Apple silicon / Intel 皆可），界面 6 语言（简中 / 繁中 / 英 / 日 / 韩 / 德）；**本地优先**——不连接云端，也没有账号 / 登录 / OAuth 界面；页面菜单覆盖 13 个 fork 页面并支持 `tokentracker://open?path=` 深链，桌面宠物内置 7 个形象（含庚戌 / 猫也）；「检查更新」只读本仓库 Releases（资产名 `TokenTracker-plus-<版本>.dmg`）。WidgetKit 桌面小组件随包发布（4 个：汇总 / 热力图 / 顶级模型 / 限额；ad-hoc 签名 + 沙箱，无需 App Group）；桌面额度浮窗与限额页 37 个 provider 的窗口口径已随本版本包含。
