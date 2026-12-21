@@ -83,7 +83,7 @@
 | **Qoder** | Modelos e créditos detalhados nas versões internacional e China |
 | **DeepSeek Harness** | Descompressão zstd multi-frame e cálculo de fluxo tok/s em tempo real |
 | **QuWork** | Coletor desktop independente (`source=quwork`): reutiliza o núcleo do parser de sessões DSH e lê `~/.qurwork-desktop-dsh/.dsh/sessions`; aceita `QUWORK_DSH_HOME` / `TOKENTRACKER_QUWORK_HOME`; créditos e cobrança real permanecem desconhecidos (não expostos oficialmente) |
-| **TRAE CN** (ByteDance) | Arquitetura de análise mesclada por requisição com drill-down de sessões; acerto de cache estimado (o cliente parou de gravar campos de cache após 2026-09). Sessões da edição regular continuam reportando tokens; sessões da **Beta** não têm tokens na conta oficial — apenas cobrança por créditos (exibidos como créditos e valor em ¥, sem entrar no total de custo) |
+| **TRAE CN** (ByteDance) | Arquitetura de análise mesclada por requisição com drill-down de sessões; acerto de cache estimado (o cliente parou de gravar campos de cache após 2026-09). Sessões cuja conta oficial traz apenas créditos (sem tokens) aparecem como cartão de créditos (exibidos como créditos e valor em ¥, sem entrar no total de custo) |
 | **TRAE** (internacional) | Análise por requisição com cache exato; cópias deduplicadas por id de requisição |
 
 **Extensões de fontes de cota/conta (este fork, 37 fontes no total):**
