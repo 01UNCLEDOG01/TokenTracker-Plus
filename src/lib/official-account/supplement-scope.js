@@ -68,10 +68,20 @@ function buildSupplementScope(supplement) {
   for (const row of supplement.days) {
     if (!row || !isDayKey(row.date)) continue;
     const amount = toBigInt(row.supplement_tokens);
-    if (amount === null || amount <= 0n) continue;
+    if (amount === null) continue;
+    // P0 review finding (2026-12-21): a day where this device's local overlap
+    // already covers the full official bucket has supplement 0, but its overlap
+    // is still part of the SPACE denominator (`official − Σ overlaps`). Keep
+    // the operands for every official day so the uploader can emit a zero-token
+    // operand row; only positive-supplement days enter `days`/`months`/`total`.
+    const official = toBigInt(row.official_tokens) || 0n;
+    const overlap = toBigInt(row.local_overlap_tokens) || 0n;
+    if (official > 0n || overlap > 0n) {
+      officialDays.set(row.date, (officialDays.get(row.date) || 0n) + official);
+      overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + overlap);
+    }
+    if (amount <= 0n) continue;
     days.set(row.date, (days.get(row.date) || 0n) + amount);
-    officialDays.set(row.date, (officialDays.get(row.date) || 0n) + (toBigInt(row.official_tokens) || 0n));
-    overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + (toBigInt(row.local_overlap_tokens) || 0n));
     const month = row.date.slice(0, 7);
     months.set(month, (months.get(month) || 0n) + amount);
     total += amount;

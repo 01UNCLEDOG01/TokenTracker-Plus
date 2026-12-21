@@ -6,6 +6,7 @@ const fs = require("node:fs");
 
 const { resolveTrackerPaths } = require("../lib/tracker-paths");
 const { aggregateWrapped, formatCompact } = require("../lib/wrapped-aggregator");
+const { isOfficialSupplementRow } = require("../lib/source-metadata");
 
 async function readQueueRows(queuePath) {
   if (!fs.existsSync(queuePath)) return [];
@@ -14,7 +15,13 @@ async function readQueueRows(queuePath) {
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line));
+      // P0 OpenAI double-count (2026-12-21): the `source='openai'` rows are the
+      // official-supplement upload projection, not usage collected on this
+      // machine — the same rule the /functions/tokentracker-wrapped endpoint
+      // applies through scopedQueueRows(). Without it the CLI counted the whole
+      // supplement again on top of the local rows.
+      const row = JSON.parse(line);
+      if (!isOfficialSupplementRow(row)) rows.push(row);
     } catch (_e) {
       // skip malformed line — production queues sometimes hold a partial
       // tail row mid-write that becomes valid on the next read.
