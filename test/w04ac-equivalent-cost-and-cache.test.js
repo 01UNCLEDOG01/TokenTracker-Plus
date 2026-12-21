@@ -126,3 +126,23 @@ test("W04-C: LeaderboardProfileModal & CodexOfficialAccountPanel respect display
   const lb = readFileSync(path.join(__dirname, "..", "dashboard/src/pages/LeaderboardPage.jsx"), "utf8");
   assert.doesNotMatch(lb, /Based on estimated API pricing, not actual billing/);
 });
+
+test("W04-A/C: custom pricing contracts preserved (routed-model-pricing & settlement-rules)", () => {
+  const sessionAnalytics = readFileSync(path.join(__dirname, "..", "src/lib/session-analytics.js"), "utf8");
+  assert.match(sessionAnalytics, /routed-model-pricing/);
+  const settlementRules = require("../src/lib/official-account/settlement-rules");
+  assert.equal(typeof settlementRules.listRules, "function");
+  const suppCloud = readFileSync(path.join(__dirname, "..", "src/lib/sync/openai-supplement-cloud.js"), "utf8");
+  assert.match(suppCloud, /settlementRules\.listRules/);
+});
+
+test("W04-C: unknown-cache vs measured-zero vs measured logic never drops trae-cn tokens", () => {
+  const localApi = readFileSync(path.join(__dirname, "..", "src/lib/local-api.js"), "utf8");
+  const edgeMb = readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-account-model-breakdown.ts"), "utf8");
+  for (const [name, src] of [["local-api.js", localApi], ["account-model-breakdown.ts", edgeMb]]) {
+    assert.match(src, /cacheStatus = "measured"/, `${name} missing measured branch`);
+    assert.match(src, /cacheStatus = "measured_zero"/, `${name} missing measured_zero branch`);
+    assert.match(src, /"unknown"/, `${name} missing unknown branch`);
+    assert.match(src, /cost_is_partial = true/, `${name} missing partial flag for unknown cache`);
+  }
+});

@@ -197,3 +197,49 @@ test("W04-B: refresh and reader edge functions contain snapshot_id and source no
   assert.match(reader, /tokentracker_leaderboard_publish_watermarks/);
   assert.match(reader, /snapshot_id:\s*pageSnapshotId/);
 });
+
+test("W04-B: multi-page pagination & me pinning stay bound to one snapshot_id with all 21 columns", async () => {
+  const { prependMeRowToPage, LEADERBOARD_TOKEN_COLUMN_KEYS } = await import("../dashboard/src/lib/leaderboard-ui.js");
+  const u1 = await seedPublicUser();
+  const u2 = await seedPublicUser();
+  const u3 = await seedPublicUser();
+  const tok = (await db.query("SELECT public.leaderboard_read_version_token(true) AS t")).rows[0].t;
+  const genId = randomUUID();
+  const genAt = "2026-12-21T16:00:00Z";
+  await db.query(
+    `INSERT INTO public.tokentracker_leaderboard_snapshot_staging(
+      generation_id, is_device_row, period, from_day, to_day, user_id, device_id, device_label,
+      rank, display_name, total_tokens, estimated_cost_usd, gpt_tokens, trae_cn_tokens, other_tokens, is_public, generated_at
+    ) VALUES
+      ($1, false, 'total', '1970-01-01', '2026-12-21', $2, '', '', 1, 'U1', 9000, 9, 9000, 0, 0, true, $5),
+      ($1, false, 'total', '1970-01-01', '2026-12-21', $3, '', '', 2, 'U2', 5000, 5, 0, 5000, 0, true, $5),
+      ($1, false, 'total', '1970-01-01', '2026-12-21', $4, '', '', 3, 'U3', 2000, 2, 1000, 1000, 0, true, $5)`,
+    [genId, u1, u2, u3, genAt],
+  );
+  const pub = (await db.query(
+    "SELECT public.leaderboard_publish_snapshot_generation($1, 'total', '1970-01-01'::date, '2026-12-21'::date, $2::timestamptz, 3, 0, $3, $4, ARRAY[]::uuid[]) AS r",
+    [genId, genAt, tok.epoch, tok.read_seq],
+  )).rows[0].r;
+  assert.equal(pub.published, true);
+
+  const page1 = (await db.query(
+    "SELECT public.leaderboard_public_page('total', '1970-01-01'::date, '2026-12-21'::date, 2, 0, ARRAY[]::uuid[], NULL) AS p",
+  )).rows[0].p;
+  const page2 = (await db.query(
+    "SELECT public.leaderboard_public_page('total', '1970-01-01'::date, '2026-12-21'::date, 2, 2, ARRAY[]::uuid[], NULL) AS p",
+  )).rows[0].p;
+  assert.equal(page1.snapshot_id, genId);
+  assert.equal(page2.snapshot_id, genId);
+  assert.equal(page1.entries.length, 2);
+  assert.equal(page2.entries.length, 1);
+
+  const meRow = { rank: 3, user_id: u3, total_tokens: "2000", gpt_tokens: "1000", trae_cn_tokens: "1000", other_tokens: "0" };
+  const pinned = prependMeRowToPage({ entries: page1.entries, me: meRow, meLabel: "Me" });
+  assert.equal(pinned.length, 3);
+  assert.equal(pinned[0].is_me, true);
+  assert.equal(pinned[0].trae_cn_tokens, "1000");
+  assert.equal(pinned[0].gpt_tokens, "1000");
+  for (const key of LEADERBOARD_TOKEN_COLUMN_KEYS) {
+    assert.ok(Object.prototype.hasOwnProperty.call(pinned[0], key), `pinned me row missing ${key}`);
+  }
+});

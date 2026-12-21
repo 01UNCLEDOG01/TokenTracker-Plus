@@ -458,3 +458,46 @@ test("R3: refresh_tokentracker_device_identity merges legacy device under 6-colu
   assert.equal(Number(rowA.total_tokens), 800, "newer observed_at on SPACE_A wins");
   assert.equal(Number(rowB.total_tokens), 300, "SPACE_B from legacy device is preserved");
 });
+
+test("R3 MEDIUM-1: device moved from sandbox (revoked) to live (active) does not leak into sandbox; permanently revoked device keeps overlap", async () => {
+  const userId = await makeAccount();
+  await db.query(
+    `INSERT INTO public.tokentracker_cloud_policy (environment, phase, launch_at)
+     VALUES ('live', 'active', clock_timestamp()) ON CONFLICT (environment) DO NOTHING`,
+  );
+  // Device A stays in sandbox; Device B starts in sandbox then gets revoked and moved to live; Device C is permanently revoked in sandbox.
+  const devA = await issueDevice(userId);
+  const devB = await issueDevice(userId);
+  const devC = await issueDevice(userId);
+
+  await ingest(devC.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T09:00:00Z" }),
+  ]);
+  await ingest(devB.tokenHash, [
+    openAiRow({ tokens: 700, cost: 7, space: SPACE_A, official: 1000, overlap: 300, observedAt: "2026-12-21T09:30:00Z" }),
+  ]);
+
+  // Permanently revoke devC's sandbox token (no active token in any other env).
+  await db.query("UPDATE public.tokentracker_device_tokens SET revoked_at = clock_timestamp() WHERE token_hash = $1", [devC.tokenHash]);
+  // Revoke devB's sandbox token and issue an active live token for the SAME device_id.
+  await db.query("UPDATE public.tokentracker_device_tokens SET revoked_at = clock_timestamp() WHERE token_hash = $1", [devB.tokenHash]);
+  const movedLiveTok = `tok-moved-live-${randomUUID()}`;
+  await db.query(
+    `INSERT INTO public.tokentracker_device_tokens (user_id, device_id, token_hash, cloud_environment)
+     VALUES ($1, $2, $3, 'live')`,
+    [userId, devB.deviceId, movedLiveTok],
+  );
+
+  // Device A ingests in sandbox: should deduct devA(100) + permanently revoked devC(200) = 300, NOT moved devB(300)!
+  // Keeper is devC (largest overlap 200 > 100), so space total = 700 and devB stays 0.
+  await ingest(devA.tokenHash, [
+    openAiRow({ tokens: 900, cost: 9, space: SPACE_A, official: 1000, overlap: 100, observedAt: "2026-12-21T10:00:00Z" }),
+  ]);
+  const rows = await openAiState(userId);
+  const sandboxSum = Number(byDevice(rows, devA.deviceId).total_tokens) + Number(byDevice(rows, devC.deviceId).total_tokens);
+  assert.equal(sandboxSum, 700, "1000 - (100 devA + 200 revoked devC) = 700; moved devB excluded from sandbox");
+  assert.equal(Number(byDevice(rows, devC.deviceId).total_tokens), 700, "permanently revoked devC retains larger overlap keeper slot");
+  assert.equal(Number(byDevice(rows, devA.deviceId).total_tokens), 0);
+  // devB moved to live was excluded from sandbox recompute (prior row 500 untouched by sandbox, owned by live recompute).
+  assert.equal(Number(byDevice(rows, devB.deviceId).total_tokens), 500, "moved devB must not be zeroed by sandbox recompute");
+});

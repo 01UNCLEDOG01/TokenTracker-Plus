@@ -241,6 +241,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
      ORDER BY t.official_observed_at DESC NULLS LAST, t.updated_at DESC,
               t.device_id ASC, t.hour_start ASC, t.model ASC
@@ -264,6 +271,13 @@ BEGIN
             WHERE dt.user_id = v_token.user_id
               AND dt.device_id = t.device_id
               AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
          )
        ORDER BY t.official_observed_at DESC NULLS LAST, t.updated_at DESC,
                 t.device_id ASC, t.hour_start ASC, t.model ASC
@@ -287,6 +301,13 @@ BEGIN
             WHERE dt.user_id = v_token.user_id
               AND dt.device_id = t.device_id
               AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
          );
       v_space_cost := round(v_space_supp::numeric * COALESCE(v_rate,0) / 1000000, 6);
     END IF;
@@ -305,6 +326,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
      GROUP BY t.device_id
      ORDER BY SUM(COALESCE(t.official_overlap_tokens,0)) DESC, t.device_id ASC
@@ -336,6 +364,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
        AND (v_keeper IS NULL OR NOT (t.device_id=v_keeper AND t.hour_start=v_keeper_hour AND t.model=v_keeper_model));
 

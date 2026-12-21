@@ -18796,7 +18796,7 @@ END $install$;
 
 DO $install$ DECLARE v_checksum text; BEGIN
   SELECT checksum INTO v_checksum FROM public.tokentracker_self_host_installations WHERE step = '57-openai-supplement-ledger-v3';
-  IF FOUND AND v_checksum <> 'de858b3f766b7e842692d15aa3a535248b215cfa56dd5fea5214e29c883d4bd9' THEN
+  IF FOUND AND v_checksum <> 'fe62cea82575bbdcee54603f8b54cefaddc1b17ca9ab4d8ed334acd190e87a23' THEN
     RAISE EXCEPTION 'Installed step has changed: %', '57-openai-supplement-ledger-v3';
   END IF;
   IF NOT FOUND THEN
@@ -19043,6 +19043,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
      ORDER BY t.official_observed_at DESC NULLS LAST, t.updated_at DESC,
               t.device_id ASC, t.hour_start ASC, t.model ASC
@@ -19066,6 +19073,13 @@ BEGIN
             WHERE dt.user_id = v_token.user_id
               AND dt.device_id = t.device_id
               AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
          )
        ORDER BY t.official_observed_at DESC NULLS LAST, t.updated_at DESC,
                 t.device_id ASC, t.hour_start ASC, t.model ASC
@@ -19089,6 +19103,13 @@ BEGIN
             WHERE dt.user_id = v_token.user_id
               AND dt.device_id = t.device_id
               AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
          );
       v_space_cost := round(v_space_supp::numeric * COALESCE(v_rate,0) / 1000000, 6);
     END IF;
@@ -19107,6 +19128,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
      GROUP BY t.device_id
      ORDER BY SUM(COALESCE(t.official_overlap_tokens,0)) DESC, t.device_id ASC
@@ -19138,6 +19166,13 @@ BEGIN
           WHERE dt.user_id = v_token.user_id
             AND dt.device_id = t.device_id
             AND dt.cloud_environment = p_environment
+            AND (dt.revoked_at IS NULL OR NOT EXISTS (
+              SELECT 1 FROM public.tokentracker_device_tokens dt_other
+               WHERE dt_other.user_id = dt.user_id
+                 AND dt_other.device_id = dt.device_id
+                 AND dt_other.revoked_at IS NULL
+                 AND dt_other.cloud_environment <> p_environment
+            ))
        )
        AND (v_keeper IS NULL OR NOT (t.device_id=v_keeper AND t.hour_start=v_keeper_hour AND t.model=v_keeper_model));
 
@@ -19442,7 +19477,7 @@ END $patch_archive$;
 
 NOTIFY pgrst, ''reload schema'';
 ';
-    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('57-openai-supplement-ledger-v3', 'de858b3f766b7e842692d15aa3a535248b215cfa56dd5fea5214e29c883d4bd9');
+    INSERT INTO public.tokentracker_self_host_installations(step, checksum) VALUES ('57-openai-supplement-ledger-v3', 'fe62cea82575bbdcee54603f8b54cefaddc1b17ca9ab4d8ed334acd190e87a23');
   END IF;
 END $install$;
 
