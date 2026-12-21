@@ -244,7 +244,7 @@ The repo supports **60 AI coding tools** (from `SUPPORTED_PROVIDERS` in `src/com
 | **Qoder** | Model refinement & credit balance reconciliation |
 | **DeepSeek Harness** | Multi-frame zstd decompression & live tok/s |
 | **QuWork** | Dedicated desktop collector (`source=quwork`): reuses the DSH session parser core and reads `~/.qurwork-desktop-dsh/.dsh/sessions`; supports `QUWORK_DSH_HOME` / `TOKENTRACKER_QUWORK_HOME` overrides; credits and real charges remain unknown (not publicly exposed) |
-| **TRAE CN** | Per-request parsing of the merged architecture & session drill-down; cache hit is estimated (the client stopped writing cache fields after 2026-09). Regular-edition sessions still report tokens; **Beta** sessions carry no tokens in the official bill — credits billing only (shown as credits and ¥ amount, excluded from cost totals) |
+| **TRAE CN** | Per-request parsing of the merged architecture & session drill-down; cache hit is estimated (the client stopped writing cache fields after 2026-09). Sessions whose official bill reports credits only (no tokens) are shown as credits (credits and ¥ amount, excluded from cost totals) |
 | **TRAE** (Intl) | Per-request parsing with exact cache; copies deduplicated by request id |
 
 **Quota & account source extensions (this fork, 37 sources in total):**
