@@ -392,7 +392,7 @@ async function persistOpenAiSupplementCloudRows({ queuePath, statePath, suppleme
     const day = row.hour_start.slice(0, 10);
     const digest = rowDigest(row);
     nextDays[day] = stateEntryFor(row);
-    if (row.total_cost_usd === 0) unpriced += 1;
+    if (row.total_tokens > 0 && row.total_cost_usd === 0) unpriced += 1;
     const prev = previous.days[day];
     if (prev && prev.digest === digest) {
       unchanged += 1;

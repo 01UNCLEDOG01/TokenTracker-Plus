@@ -66,6 +66,20 @@ test("zero-supplement day with overlap keeps operands and emits a zero-token ope
   assert.equal(positive.official_overlap_tokens, 400);
 });
 
+test("an all-overlap window (supplement 0 on every day) still yields operand rows", () => {
+  const scope = buildSupplementScope(view([
+    { date: "2026-12-10", official: 1000, overlap: 1000 },
+    { date: "2026-12-11", official: 500, overlap: 500 },
+  ]));
+  assert.ok(scope, "operand-only scope must not be dropped as null");
+  assert.equal(scope.days.size, 0);
+  assert.equal(scope.total, 0n);
+  const rows = buildOpenAiSupplementRows({ supplementScope: scope, costPlan: null });
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.total_tokens === 0 && r.total_cost_usd === 0));
+  assert.deepEqual(rows.map((r) => r.official_overlap_tokens), [1000, 500]);
+});
+
 test("persist emits the operand row once, then tombstones it with its last operands", async () => {
   const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-p0-operands-"));
   try {

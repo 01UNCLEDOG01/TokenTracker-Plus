@@ -86,7 +86,11 @@ function buildSupplementScope(supplement) {
     months.set(month, (months.get(month) || 0n) + amount);
     total += amount;
   }
-  if (days.size === 0) return null;
+  // Operand-only scopes (every official day fully overlapped locally, so the
+  // supplement is 0 everywhere) still return a scope with empty `days` so the
+  // uploader can send the overlap operands; only a scope with neither
+  // supplement nor operands is "nothing to apply".
+  if (days.size === 0 && officialDays.size === 0) return null;
   return {
     days,
     months,
