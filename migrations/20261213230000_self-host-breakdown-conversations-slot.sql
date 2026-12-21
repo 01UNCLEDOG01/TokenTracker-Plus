@@ -6,8 +6,8 @@
 -- been silently zero on request counts since the compact wire dropped the
 -- `conversations` column (the grouped layer always carried it; the compact
 -- re-aggregation read only token/cost slots). Slot 12 restores it. The UI
--- still hides the count on credit-only rows (TRAE CN Beta sessions don't
--- report tokens — a wrong number is worse than none); that gate lives in
+-- still hides the count on credit-only rows (credit-billed TRAE CN sessions
+-- don't report tokens — a wrong number is worse than none); that gate lives in
 -- the dashboard, not here: the data ships regardless.
 --
 -- Compatibility: the wire packer trims trailing zeros and both decoders

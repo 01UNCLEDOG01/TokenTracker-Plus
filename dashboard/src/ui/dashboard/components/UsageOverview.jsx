@@ -860,7 +860,7 @@ export function UsageOverview({
                 // over-reach. The ONE exception: a zero-token bill-credits
                 // card (TRAE CN money) reads "N models" — its money shows in
                 // the per-model rows below, and its official session counts
-                // are unreliable (Beta sessions don't report tokens), so
+                // are unreliable (credit-billed sessions don't report tokens), so
                 // credits never re-surface on a card.
                 const rawProviderCost = formatCost(provider.usd, currency, rate);
                 const providerCost = provider?.costPartial && rawProviderCost
