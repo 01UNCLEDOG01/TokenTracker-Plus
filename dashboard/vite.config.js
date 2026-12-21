@@ -593,14 +593,35 @@ async function handleLocalApi(req, res, url) {
       const raw = fs.readFileSync(QUEUE_PATH, "utf8");
       const lines = raw.split("\n").filter(line => line.trim());
       const parsed = lines.map(line => JSON.parse(line));
+      // W03-D: `source='openai'` rows are the official-supplement upload
+      // projection, never local consumption — drop them and append the
+      // ledger-derived supplement once as codex/OpenAI rows (same semantics as
+      // the desktop local-api endpoints).
+      const localParsed = parsed.filter((row) => String(row?.source || "").trim().toLowerCase() !== "openai");
       // Deduplicate: each sync appends cumulative totals per bucket, so for
       // each (source, model, hour_start) keep only the latest (last) entry.
       const seen = new Map();
-      for (const row of parsed) {
+      for (const row of localParsed) {
         const key = `${row.source || ""}|${row.model || ""}|${row.hour_start || ""}`;
         seen.set(key, normalizeQueueRow(row));
       }
-      return Array.from(seen.values());
+      const rows = Array.from(seen.values());
+      try {
+        const { buildSupplementScope, officialSupplementRowsForWrapped } = __viteRequire("../src/lib/official-account/supplement-scope.js");
+        const { OfficialAccountSyncService } = __viteRequire("../src/lib/official-account/sync-service.js");
+        const { createLocalLedgerFusionRowsProvider } = __viteRequire("../src/lib/official-account/fusion-input.js");
+        const dataDir = path.dirname(QUEUE_PATH);
+        const officialAccountDataDir = path.join(dataDir, "official-account");
+        const service = new OfficialAccountSyncService({
+          dataDir: officialAccountDataDir,
+          localFusionRowsProvider: createLocalLedgerFusionRowsProvider(QUEUE_PATH, { provenanceDir: officialAccountDataDir }),
+        });
+        const scope = buildSupplementScope(service.getSupplementView({ force: true }));
+        rows.push(...officialSupplementRowsForWrapped(scope));
+      } catch (supplementError) {
+        console.warn("[localDataApi] official supplement mock unavailable:", supplementError?.message || supplementError);
+      }
+      return rows;
     } catch (error) {
       console.warn("[localDataApi] Failed to read queue.jsonl:", error.message);
       return [];

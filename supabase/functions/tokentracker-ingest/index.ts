@@ -295,6 +295,16 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         return json({ error: `Invalid ${key}` }, 400);
       }
     }
+    if (b?.official_record_state != null && !["active", "tombstone"].includes(String(b.official_record_state))) {
+      return json({ error: "Invalid official_record_state" }, 400);
+    }
+    if (b?.official_rate_usd_per_million != null) {
+      const v = Number(b.official_rate_usd_per_million);
+      if (!Number.isFinite(v) || v < 0) return json({ error: "Invalid official_rate_usd_per_million" }, 400);
+    }
+    if (b?.official_observed_at != null && !Number.isFinite(Date.parse(String(b.official_observed_at)))) {
+      return json({ error: "Invalid official_observed_at" }, 400);
+    }
   }
   const mappedRows = buckets.map((b: Record<string, unknown>) => ({
     user_id: userId,
@@ -319,6 +329,15 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       : null,
     official_overlap_tokens: String(b.source || "").trim().toLowerCase() === "openai" && b.official_overlap_tokens != null
       ? Number(b.official_overlap_tokens)
+      : null,
+    official_record_state: String(b.source || "").trim().toLowerCase() === "openai" && b.official_record_state === "tombstone"
+      ? "tombstone"
+      : "active",
+    official_rate_usd_per_million: String(b.source || "").trim().toLowerCase() === "openai" && b.official_rate_usd_per_million != null
+      ? Number(b.official_rate_usd_per_million)
+      : null,
+    official_observed_at: String(b.source || "").trim().toLowerCase() === "openai" && b.official_observed_at != null
+      ? String(b.official_observed_at)
       : null,
     // The CLI queue rows name this field `conversation_count`; older upload
     // paths sent `conversations`. Reading only `conversations` zeroed the

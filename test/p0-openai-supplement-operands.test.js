@@ -80,7 +80,7 @@ test("an all-overlap window (supplement 0 on every day) still yields operand row
   assert.deepEqual(rows.map((r) => r.official_overlap_tokens), [1000, 500]);
 });
 
-test("persist emits the operand row once, then tombstones it with its last operands", async () => {
+test("persist emits the operand row once, then revokes it with an operand-free tombstone", async () => {
   const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-p0-operands-"));
   try {
     const queuePath = path.join(tmp, "queue.jsonl");
@@ -100,28 +100,49 @@ test("persist emits the operand row once, then tombstones it with its last opera
     assert.equal(r2.appended, 0);
     assert.equal(r2.unchanged, 2);
 
-    // The zero-supplement day disappears from the scope → tombstone must carry
-    // the operands it had (official 1000 / overlap 1000), not 0/0.
+    // The zero-supplement day disappears from the scope → W03-A tombstone
+    // revokes THIS DEVICE's record only: no official bucket, no overlap
+    // operands, space hash kept so the cloud recomputes the space-day.
     const second = buildSupplementScope(view([
       { date: "2026-12-11", official: 1000, overlap: 400 },
     ]));
     const r3 = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: second, costPlan: null });
     assert.equal(r3.removed, 1);
     const lines3 = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
-    const tomb = lines3.find((r) => r.hour_start.startsWith("2026-12-10") && r.total_tokens === 0);
-    assert.equal(tomb.official_day_tokens, 1000);
-    assert.equal(tomb.official_overlap_tokens, 1000);
+    const tomb = lines3.filter((r) => r.hour_start.startsWith("2026-12-10")).at(-1);
+    assert.equal(tomb.official_record_state, "tombstone");
+    assert.equal(tomb.official_day_tokens, null, "tombstone makes no official-bucket claim");
+    assert.equal(tomb.official_overlap_tokens, null, "tombstone removes this device's overlap operand");
     assert.equal(tomb.official_space_hash, SPACE);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("tracker wrapped CLI skips the openai upload projection row", () => {
+test("W03-D: tracker wrapped CLI excludes the upload projection and appends the supplement once under codex", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "src", "commands", "wrapped.js"), "utf8");
   assert.match(src, /isOfficialSupplementRow\(row\)/);
   assert.match(src, /if \(!isOfficialSupplementRow\(row\)\) rows\.push\(row\)/);
+  assert.match(src, /officialSupplementRowsForWrapped/);
+  assert.match(src, /officialSupplementRows\(queuePath\)/);
   // And the dashboard endpoint keeps the same rule through scopedQueueRows.
   const localApi = fs.readFileSync(path.join(__dirname, "..", "src", "lib", "local-api.js"), "utf8");
   assert.match(localApi, /filter\(\(row\) => !isOfficialSupplementRow\(row\)\)/);
+});
+test("W03-C: active rows carry the priced unit rate + snapshot observation time; cloud applies them linearly", () => {
+  const scope = buildSupplementScope({
+    ...view([{ date: "2026-12-11", official: 1000, overlap: 400 }]),
+    observed_at: "2026-12-21T10:00:00.000Z",
+  });
+  const costPlan = {
+    available: true,
+    by_day: new Map([["2026-12-11", { usd: 0.329, rate_per_million_usd: 548.053, method: "settlement_model" }]]),
+  };
+  const rows = buildOpenAiSupplementRows({ supplementScope: scope, costPlan });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].official_rate_usd_per_million, 548.053);
+  assert.equal(rows[0].official_observed_at, "2026-12-21T10:00:00.000Z");
+  assert.equal(rows[0].official_record_state, "active");
+  assert.equal(rows[0].official_day_tokens, 1000);
+  assert.equal(rows[0].official_overlap_tokens, 400);
 });

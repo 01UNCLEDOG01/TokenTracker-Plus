@@ -86,6 +86,7 @@ const {
   applyDailySupplement,
   applyMonthlySupplement,
   applySupplementToSources,
+  officialSupplementRowsForWrapped,
 } = require("./official-account/supplement-scope");
 // TT-OAI-V4 W11 (P0 口径纠偏): the supplement is ordinary Codex consumption, so
 // it has to carry a value as well as a token count. The estimator derives one
@@ -5555,8 +5556,25 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const year = yearParam ? Number(yearParam) : null;
       const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
       const { aggregateWrapped } = require("./wrapped-aggregator");
-      const summary = aggregateWrapped(rows, year ? { year } : {});
-      json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...summary });
+      // W03-D: the official supplement is normal CODEX consumption and belongs
+      // in Wrapped exactly once; local `openai` projection rows are excluded by
+      // scopedRowsForUrl, so append the ledger-derived supplement rows here.
+      const wrappedSupplementScope = officialSupplementScopeFor(scope);
+      let wrappedRows = rows;
+      let wrappedSupplementMeta = null;
+      if (wrappedSupplementScope && wrappedSupplementScope.days instanceof Map && wrappedSupplementScope.days.size > 0) {
+        const timeZoneContext = getTimeZoneContext(url);
+        wrappedSupplementScope.costPlan = officialSupplementCostPlan({ supplementScope: wrappedSupplementScope, rows, timeZoneContext });
+        const supplementRows = officialSupplementRowsForWrapped(wrappedSupplementScope);
+        wrappedRows = rows.concat(supplementRows);
+        wrappedSupplementMeta = {
+          tokens: supplementRows.reduce((sum, r) => sum + (Number(r.total_tokens) || 0), 0),
+          days: supplementRows.length,
+          included_in: "codex",
+        };
+      }
+      const summary = aggregateWrapped(wrappedRows, year ? { year } : {});
+      json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...(wrappedSupplementMeta ? { official_supplement: wrappedSupplementMeta } : {}), ...summary });
       return true;
     }
 

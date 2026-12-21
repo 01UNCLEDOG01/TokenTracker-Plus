@@ -131,6 +131,11 @@ function normalizeOfficial(official) {
     windowEnd: official.window_end || (daily.length ? daily[daily.length - 1].date : null),
     stale: official.stale === true,
     pendingRevision: Boolean(official.revision && official.revision.pending_confirmation),
+    // W03-A: when this official snapshot was captured; tells the cloud which
+    // revision of a space-day official bucket is newer (revised down/up/withdrawn).
+    capturedAt: typeof official.captured_at === 'string' && official.captured_at.trim()
+      ? official.captured_at.trim()
+      : null,
     daily,
     lifetime
   };
@@ -289,6 +294,7 @@ function computeOfficialSupplement({ official = null, localRows = null } = {}) {
     status: 'computed',
     workspace_scope_key: normalized.workspaceScopeKey,
     observed_scope_hash: normalized.observedScopeHash,
+    observed_at: normalized.capturedAt || null,
     account_alias: normalized.accountAlias,
     plan_type: normalized.planType,
     official_total_tokens: normalized.lifetime.toString(),

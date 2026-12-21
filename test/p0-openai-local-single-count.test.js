@@ -214,3 +214,19 @@ test("the official-supplement predicate is narrow: only source=openai", () => {
   assert.equal(isOfficialSupplementRow({ source: "codex" }), false);
   assert.equal(isOfficialSupplementRow(null), false);
 });
+test("W03-D: wrapped endpoint includes the official supplement once under codex, never as a separate openai source", async () => {
+  const day = dayKey(2);
+  const { handler, tmp } = await makeHandler({ day });
+  try {
+    const wrapped = await callEndpoint(handler, `/functions/tokentracker-wrapped?year=${day.slice(0, 4)}`);
+    // (ambient sources may exist in the shared queue; the codex bucket is the contract)
+    const codex = (wrapped.top.sources || []).find((s) => s.source === "codex");
+    assert.ok(codex, "codex source present in wrapped");
+    assert.equal(codex.tokens, LOCAL_CODEX + SUPP);
+    assert.equal((wrapped.top.sources || []).some((s) => String(s.source).toLowerCase() === "openai"), false,
+      "upload projection must not surface as a separate source");
+    assert.equal(wrapped.official_supplement.tokens, SUPP);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

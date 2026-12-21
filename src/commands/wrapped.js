@@ -7,6 +7,40 @@ const fs = require("node:fs");
 const { resolveTrackerPaths } = require("../lib/tracker-paths");
 const { aggregateWrapped, formatCompact } = require("../lib/wrapped-aggregator");
 const { isOfficialSupplementRow } = require("../lib/source-metadata");
+const { buildSupplementScope, officialSupplementRowsForWrapped } = require("../lib/official-account/supplement-scope");
+
+/**
+ * W03-D: the official supplement is normal CODEX consumption. The CLI must
+ * count it exactly once, same as the dashboard endpoints: local queue rows
+ * exclude the `openai` upload projection, then the supplement scope derived
+ * from the official ledger is appended as `codex`/`OpenAI` rows. Returning
+ * "both sides omitted it" was consistent but wrong.
+ */
+async function officialSupplementRows(queuePath) {
+  try {
+    const { OfficialAccountSyncService } = require("../lib/official-account/sync-service");
+    const { createLocalLedgerFusionRowsProvider } = require("../lib/official-account/fusion-input");
+    const { buildSupplementCostPlan, loadCostEvidenceRows } = require("../lib/sync/openai-supplement-cloud");
+    const officialAccountDataDir = path.join(path.dirname(queuePath), "official-account");
+    const service = new OfficialAccountSyncService({
+      dataDir: officialAccountDataDir,
+      localFusionRowsProvider: createLocalLedgerFusionRowsProvider(queuePath, { provenanceDir: officialAccountDataDir }),
+    });
+    const scope = buildSupplementScope(service.getSupplementView({ force: true }));
+    if (!scope) return [];
+    try {
+      const evidence = await loadCostEvidenceRows(queuePath);
+      scope.costPlan = buildSupplementCostPlan({
+        supplementScope: scope,
+        rows: evidence,
+        timeZoneContext: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || null },
+      });
+    } catch (_e) { /* tokens still count when cost evidence is unavailable */ }
+    return officialSupplementRowsForWrapped(scope);
+  } catch (_e) {
+    return [];
+  }
+}
 
 async function readQueueRows(queuePath) {
   if (!fs.existsSync(queuePath)) return [];
@@ -133,6 +167,7 @@ async function cmdWrapped(argv = []) {
   const queuePath = path.join(trackerDir, "queue.jsonl");
 
   const rows = await readQueueRows(queuePath);
+  rows.push(...(await officialSupplementRows(queuePath)));
   if (rows.length === 0) {
     if (opts.json) {
       process.stdout.write(JSON.stringify({ error: "no data" }, null, 2) + "\n");

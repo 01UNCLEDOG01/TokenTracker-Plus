@@ -102,6 +102,9 @@ function buildSupplementScope(supplement) {
     precision: supplement.precision || null,
     workspace_scope_key: supplement.workspace_scope_key || null,
     observed_scope_hash: supplement.observed_scope_hash || null,
+    observed_at: typeof supplement.observed_at === 'string' && supplement.observed_at.trim()
+      ? supplement.observed_at.trim()
+      : null,
     // The official ledger buckets by UTC day (its own caveat says the boundary
     // is unverified), while local rows are keyed by the viewer's time zone.
     // Saying so here keeps the mismatch visible instead of hiding it.
@@ -373,8 +376,44 @@ function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, {
   return patched;
 }
 
+/**
+ * W03-D: rows for Wrapped/统计入口. The official supplement is normal CODEX
+ * consumption (owner ruling), so each supplement day joins the `codex` source
+ * under the `OpenAI` model exactly once — local queue projection rows
+ * (`source='openai'`) are filtered out and never used as input.
+ */
+function officialSupplementRowsForWrapped(scope) {
+  if (!scope || !(scope.days instanceof Map)) return [];
+  const costPlan = scope.costPlan;
+  const byDay = costPlan && costPlan.available && costPlan.by_day instanceof Map ? costPlan.by_day : new Map();
+  const out = [];
+  for (const [day, amount] of scope.days) {
+    const tokens = toNumber(amount);
+    if (!(tokens > 0)) continue;
+    const entry = byDay.get(day);
+    const cost = entry && entry.usd != null ? toNumber(entry.usd) : 0;
+    out.push({
+      source: 'codex',
+      model: 'OpenAI',
+      hour_start: `${day}T00:00:00.000Z`,
+      input_tokens: tokens,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: 0,
+      reasoning_output_tokens: 0,
+      total_tokens: tokens,
+      billable_total_tokens: tokens,
+      total_cost_usd: cost,
+      conversation_count: 0,
+      official_supplement: true,
+    });
+  }
+  return out;
+}
+
 module.exports = {
   buildSupplementScope,
+  officialSupplementRowsForWrapped,
   supplementTotalInRange,
   supplementDaysInRange,
   supplementMonthsInRange,

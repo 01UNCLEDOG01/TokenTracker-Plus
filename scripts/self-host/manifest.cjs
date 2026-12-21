@@ -268,6 +268,12 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // ingest recomputes the supplement once per (space, day) instead of
     // summing one residual per device.
     {id:"55-openai-supplement-space-dedupe",sql:read("migrations/20261222090000_self-host-openai-supplement-space-dedupe.sql")},
+    // W03-A/B/C: supersedes the step-55 draft (never applied to production) with
+    // independent semantics: device tombstone != official withdrawal != zero;
+    // per (space, UTC day) recompute; primary key carries official_space_hash so
+    // one device can hold two workspaces on one day; linear authoritative unit
+    // rate replaces the old proportional cost cap.
+    {id:"56-openai-supplement-ledger-v2",sql:read("migrations/20261222100000_self-host-openai-supplement-ledger-v2.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

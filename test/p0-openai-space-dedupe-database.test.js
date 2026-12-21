@@ -1,22 +1,22 @@
 "use strict";
 
 /**
- * TT-OAI-V5 P0 (2026-12-21): OpenAI official-supplement space dedupe — cloud ingest.
+ * TT-OAI-V5 R3 W03-A/B/C (2026-12-21): OpenAI official-supplement space/day
+ * ledger semantics — real PGlite execution of the generated install ledger.
  *
- * The official supplement is ACCOUNT/SPACE-level official usage (one ChatGPT
- * workspace daily bucket). Before this rule every device bound to a workspace
- * uploaded its own residual (official_day − its own overlap), so two devices on
- * the same workspace summed into official counted twice while neither residual
- * deducted the other device's overlap.
- *
- * manifest step 55 adds the space fingerprint + ledger operands to
- * tokentracker_hourly and makes cloud_ingest_usage recompute
- *     supplement = GREATEST(0, official_day − Σ_devices overlap)
- * once per (space, hour, model): the uploading device keeps the amount, every
- * other device copy of the same space-day is zeroed (metadata kept), distinct
- * spaces are never merged and legacy rows without a fingerprint are untouched.
- *
- * Runs the real generated install ledger in PGlite.
+ * Semantics under test:
+ *   - official bucket is SPACE-DAY level, authenticated by the newest ACTIVE
+ *     snapshot (observed_at), never by a tombstone;
+ *   - per-device record state: active | tombstone (revokes that device only);
+ *   - NULL official bucket (unknown), explicit 0 (withdrawn/zero) and tombstone
+ *     are distinct;
+ *   - recompute is per (space, UTC day), not per (hour, model);
+ *   - the primary key carries official_space_hash: one device can hold two
+ *     workspaces on one day without overwriting one another;
+ *   - cost = round(space_supplement * authoritative_rate_per_million / 1e6, 6),
+ *     no old-cost scaling/cap heuristic;
+ *   - different TokenTracker accounts, different spaces and legacy rows without
+ *     a fingerprint are never merged.
  */
 
 const assert = require("node:assert/strict");
@@ -27,6 +27,8 @@ const { buildSupabaseMigrationSql } = require("../scripts/supabase/build-migrati
 
 const SPACE_A = "cfbe4dbca6a2e64c";
 const SPACE_B = "e0c821ed82ddfbc1";
+const RATE = 10000; // $10 / 1M tokens → readable costs
+const OBS = "2026-12-21T10:00:00.000Z";
 let db;
 
 before(async () => {
@@ -67,11 +69,24 @@ async function issueDevice(userId) {
   return { tokenHash, deviceId: issued.rows[0].r.device_id };
 }
 
-function openAiRow({ day = "2026-12-18", tokens, cost, space = null, official = null, overlap = 0 }) {
+function openAiRow({
+  day = "2026-12-18",
+  hour = `${day}T00:00:00Z`,
+  tokens = 0,
+  cost = 0,
+  space = null,
+  official = null,
+  overlap = 0,
+  rate = RATE,
+  observedAt = OBS,
+  state = "active",
+  source = "openai",
+  model = "OpenAI",
+} = {}) {
   return {
-    hour_start: `${day}T00:00:00Z`,
-    source: "openai",
-    model: "OpenAI",
+    hour_start: hour,
+    source,
+    model,
     input_tokens: tokens,
     cached_input_tokens: 0,
     cache_creation_input_tokens: 0,
@@ -85,8 +100,15 @@ function openAiRow({ day = "2026-12-18", tokens, cost, space = null, official = 
       official_space_hash: space,
       official_day_tokens: official,
       official_overlap_tokens: overlap,
+      official_record_state: state,
+      official_rate_usd_per_million: rate,
+      official_observed_at: observedAt,
     } : {}),
   };
+}
+
+function tombstoneRow({ day = "2026-12-18", space }) {
+  return openAiRow({ day, space, state: "tombstone", official: null, overlap: null, rate: null, observedAt: null });
 }
 
 async function ingest(tokenHash, rows) {
@@ -98,55 +120,46 @@ async function ingest(tokenHash, rows) {
   return res.rows[0].r;
 }
 
-async function openAiState(userId) {
+async function openAiState(userId, day = "2026-12-18") {
   const res = await db.query(
     `SELECT device_id, total_tokens::bigint AS total_tokens, total_cost_usd::numeric AS total_cost_usd,
             official_space_hash, official_day_tokens::bigint AS official_day_tokens,
-            official_overlap_tokens::bigint AS official_overlap_tokens
+            official_overlap_tokens::bigint AS official_overlap_tokens,
+            official_record_state, official_rate_usd_per_million, hour_start, model
        FROM public.tokentracker_hourly
-      WHERE user_id=$1 AND source='openai' AND hour_start='2026-12-18T00:00:00Z'
-      ORDER BY device_id`,
-    [userId],
+      WHERE user_id=$1 AND lower(btrim(source))='openai'
+        AND hour_start >= $2::date AND hour_start < $2::date + interval '1 day'
+      ORDER BY official_space_hash, device_id, hour_start, model`,
+    [userId, day],
   );
   return res.rows;
 }
 
 const sumTokens = (rows) => rows.reduce((s, r) => s + Number(r.total_tokens), 0);
 const sumCost = (rows) => rows.reduce((s, r) => s + Number(r.total_cost_usd), 0);
+const byDevice = (rows, id) => rows.find((r) => r.device_id === id);
 
-test("two devices on the SAME space: official counted once, both overlaps deducted once", async () => {
+test("two devices on the SAME space: official counted once, both overlaps deducted once, cost from authoritative rate", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
   const b = await issueDevice(userId);
 
-  // Device A: official 1000 − its overlap 200 = 800
   await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
-  let rows = await openAiState(userId);
-  assert.equal(sumTokens(rows), 800);
+  assert.equal(sumTokens(await openAiState(userId)), 800);
 
-  // Device B (same workspace, same day): official 1000 − its overlap 100 = 900 locally
   await ingest(b.tokenHash, [openAiRow({ tokens: 900, cost: 9, space: SPACE_A, official: 1000, overlap: 100 })]);
-  rows = await openAiState(userId);
-  // Cloud truth: 1000 − (200 + 100) = 700, carried by exactly one row.
-  assert.equal(sumTokens(rows), 700, "official supplement counted once for the space (not 800+900)");
-  assert.equal(rows.length, 2, "both device rows exist; the non-owner copy is zeroed, not deleted");
-  const owner = rows.find((r) => r.device_id === b.deviceId);
-  const superseded = rows.find((r) => r.device_id === a.deviceId);
-  assert.equal(Number(owner.total_tokens), 700);
-  assert.equal(Number(superseded.total_tokens), 0);
-  // Cost follows the token ratio: 17 × 700/1700 = 7.
+  const rows = await openAiState(userId);
+  assert.equal(sumTokens(rows), 700, "1000 − (200 + 100), counted once");
+  assert.equal(rows.length, 2);
+  // Keeper = larger overlap device (A); cost = 700 * 10000 / 1e6 = 7 (linear rate, NOT old cost scaling).
   assert.equal(sumCost(rows), 7);
-  // Metadata survives on the zeroed row so a third device can still sum overlaps.
-  assert.equal(superseded.official_space_hash, SPACE_A);
-  assert.equal(Number(superseded.official_overlap_tokens), 200);
-  assert.equal(ownersOf(rows, SPACE_A).length, 2);
+  assert.equal(Number(byDevice(rows, a.deviceId).total_tokens), 700);
+  assert.equal(Number(byDevice(rows, b.deviceId).total_tokens), 0);
+  assert.equal(byDevice(rows, b.deviceId).official_space_hash, SPACE_A);
+  assert.equal(Number(byDevice(rows, b.deviceId).official_overlap_tokens), 100, "zeroed row keeps its operand");
 });
 
-function ownersOf(rows, space) {
-  return rows.filter((r) => r.official_space_hash === space);
-}
-
-test("a third device on the same space keeps the formula: official − Σ all three overlaps", async () => {
+test("third device keeps official − Σ all overlaps and still exactly one owner", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
   const b = await issueDevice(userId);
@@ -155,65 +168,139 @@ test("a third device on the same space keeps the formula: official − Σ all th
   await ingest(b.tokenHash, [openAiRow({ tokens: 900, cost: 9, space: SPACE_A, official: 1000, overlap: 100 })]);
   await ingest(c.tokenHash, [openAiRow({ tokens: 950, cost: 9.5, space: SPACE_A, official: 1000, overlap: 50 })]);
   const rows = await openAiState(userId);
-  assert.equal(sumTokens(rows), 650, "1000 − (200+100+50)");
-  assert.equal(1, rows.filter((r) => Number(r.total_tokens) > 0).length, "exactly one row owns the supplement");
+  assert.equal(sumTokens(rows), 650);
+  assert.equal(rows.filter((r) => Number(r.total_tokens) > 0).length, 1);
+  assert.equal(Number(byDevice(rows, a.deviceId).total_tokens), 650);
 });
 
-test("different spaces (personal Plus vs Business Team) are never merged or deduped", async () => {
+test("different spaces are independent; one device bound to TWO spaces same day owns two rows", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 }),
+    openAiRow({ tokens: 500, cost: 5, space: SPACE_B, official: 500, overlap: 0 }),
+  ]);
+  let rows = await openAiState(userId);
+  assert.equal(rows.length, 2, "PK includes official_space_hash: no overwrite");
+  assert.equal(sumTokens(rows), 1300);
+  assert.equal(sumCost(rows), 13);
+  const b = await issueDevice(userId);
+  await ingest(b.tokenHash, [openAiRow({ tokens: 400, cost: 4, space: SPACE_B, official: 500, overlap: 100 })]);
+  rows = await openAiState(userId);
+  const spaceA = rows.filter((r) => r.official_space_hash === SPACE_A);
+  const spaceB = rows.filter((r) => r.official_space_hash === SPACE_B);
+  assert.equal(sumTokens(spaceA), 800);
+  // 500 − (0 + 100) = 400, owned by B (larger overlap).
+  assert.equal(sumTokens(spaceB), 400);
+  assert.equal(sumTokens(rows), 1200);
+});
+
+test("W03-A: tombstone revokes THIS DEVICE only — remaining device keeps official − its overlap", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
   const b = await issueDevice(userId);
   await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
-  await ingest(b.tokenHash, [openAiRow({ tokens: 500, cost: 5, space: SPACE_B, official: 500, overlap: 0 })]);
+  await ingest(b.tokenHash, [openAiRow({ tokens: 900, cost: 9, space: SPACE_A, official: 1000, overlap: 100 })]);
+  // B revokes its record (e.g. signed out of this workspace): 1000 − 200 = 800.
+  await ingest(b.tokenHash, [tombstoneRow({ space: SPACE_A })]);
   const rows = await openAiState(userId);
-  assert.equal(rows.length, 2);
-  assert.equal(sumTokens(rows), 1300, "two independent workspaces keep their own official numbers");
-  assert.equal(rows.find((r) => r.device_id === a.deviceId).official_space_hash, SPACE_A);
-  assert.equal(rows.find((r) => r.device_id === b.deviceId).official_space_hash, SPACE_B);
+  assert.equal(sumTokens(rows), 800, "tombstone must not resurrect old residual nor zero the space");
+  assert.equal(Number(byDevice(rows, a.deviceId).total_tokens), 800);
+  assert.equal(Number(byDevice(rows, b.deviceId).total_tokens), 0);
+  assert.equal(byDevice(rows, b.deviceId).official_record_state, "tombstone");
+  assert.equal(byDevice(rows, b.deviceId).official_day_tokens, null);
+  assert.equal(byDevice(rows, b.deviceId).official_overlap_tokens, null);
 });
 
-test("repeat sync of a revised snapshot replaces the space value instead of stacking", async () => {
+test("W03-A: withdrawn positive day stays 0 (tombstone is not an official claim)", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
-  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 100 })]);
-  await ingest(a.tokenHash, [openAiRow({ tokens: 900, cost: 9, space: SPACE_A, official: 1000, overlap: 100 })]);
-  let rows = await openAiState(userId);
-  assert.equal(rows.length, 1, "same device + day stays one row");
-  assert.equal(Number(rows[0].total_tokens), 900);
-
-  // Official day grows: 1200 − 100 = 1100; cost scales with the single row (ratio 1).
-  await ingest(a.tokenHash, [openAiRow({ tokens: 1100, cost: 11, space: SPACE_A, official: 1200, overlap: 100 })]);
-  rows = await openAiState(userId);
-  assert.equal(Number(rows[0].total_tokens), 1100);
-  assert.equal(Number(rows[0].total_cost_usd), 11);
-});
-
-test("a day whose local overlap now exceeds official becomes 0 and stays 0", async () => {
-  const userId = await makeAccount();
-  const a = await issueDevice(userId);
-  await ingest(a.tokenHash, [openAiRow({ tokens: 500, cost: 5, space: SPACE_A, official: 600, overlap: 100 })]);
-  // Tombstone emitted when the day disappears from the supplement.
-  await ingest(a.tokenHash, [openAiRow({ tokens: 0, cost: 0, space: SPACE_A, official: 0, overlap: 0 })]);
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
+  await ingest(a.tokenHash, [tombstoneRow({ space: SPACE_A })]);
   const rows = await openAiState(userId);
   assert.equal(sumTokens(rows), 0);
   assert.equal(sumCost(rows), 0);
+  assert.equal(rows[0].official_record_state, "tombstone");
 });
 
-test("legacy rows without a space fingerprint are left untouched (no value-based dedupe)", async () => {
+test("W03-A/B: explicit zero official bucket withdraws; NULL bucket is unknown and cannot zero a valid day", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:00:00Z" })]);
+  // Explicit zero with newer observation → withdrawn → 0.
+  await ingest(a.tokenHash, [openAiRow({ tokens: 0, cost: 0, space: SPACE_A, official: 0, overlap: 200, observedAt: "2026-12-21T11:00:00Z" })]);
+  let rows = await openAiState(userId);
+  assert.equal(sumTokens(rows), 0);
+  assert.equal(Number(rows[0].official_day_tokens), 0);
+  // NULL bucket (unknown) with even newer timestamp carries no authority.
+  await ingest(a.tokenHash, [openAiRow({ tokens: 0, cost: 0, space: SPACE_A, official: null, overlap: 200, observedAt: "2026-12-21T12:00:00Z" })]);
+  rows = await openAiState(userId);
+  assert.equal(sumTokens(rows), 0, "NULL bucket does not override the explicit 0 authority");
+  assert.equal(rows[0].official_day_tokens, null);
+});
+
+test("W03-A/C: newest observed_at wins across devices; stale reconnect cannot revert a revision; cost is linear not capped", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
   const b = await issueDevice(userId);
-  // Pre-upgrade row: same day, same tokens/cost, no fingerprint.
-  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8 })]);
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:00:00Z", rate: 10000 })]);
+  // Revision up: official 3000 observed 11:00, rate 500 → supp = 3000 − (200+100) = 2700, cost = 2700*500/1e6 = 1.35
+  await ingest(b.tokenHash, [openAiRow({ tokens: 2900, cost: 1.45, space: SPACE_A, official: 3000, overlap: 100, observedAt: "2026-12-21T11:00:00Z", rate: 500 })]);
   let rows = await openAiState(userId);
-  assert.equal(sumTokens(rows), 800);
-  assert.equal(rows[0].official_space_hash, null);
-
-  // A space-aware row on another device must not zero the legacy row: the
-  // legacy row cannot be attributed to a space without guessing from values.
-  await ingest(b.tokenHash, [openAiRow({ tokens: 500, cost: 5, space: SPACE_B, official: 500, overlap: 0 })]);
+  assert.equal(sumTokens(rows), 2700);
+  assert.equal(sumCost(rows), 1.35, "cost follows revised space supplement × authoritative rate; not capped by old $8");
+  // A reconnects with stale snapshot (10:00, official 1000): must NOT revert the 11:00 revision.
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:00:00Z", rate: 10000 })]);
   rows = await openAiState(userId);
-  const legacy = rows.find((r) => r.device_id === a.deviceId);
-  assert.equal(Number(legacy.total_tokens), 800, "legacy row untouched");
-  assert.equal(rows.find((r) => r.device_id === b.deviceId).official_space_hash, SPACE_B);
+  assert.equal(sumTokens(rows), 2700, "stale observed_at cannot override newer official bucket");
+  assert.equal(sumCost(rows), 1.35);
+});
+
+test("W03-B: same space-day written under two hours/models is recomputed ONCE per day, never per hour/model", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  const b = await issueDevice(userId);
+  await ingest(a.tokenHash, [openAiRow({ hour: "2026-12-18T05:00:00Z", tokens: 300, cost: 3, space: SPACE_A, official: 1000, overlap: 200 })]);
+  await ingest(b.tokenHash, [openAiRow({ hour: "2026-12-18T09:00:00Z", model: "openai-legacy", tokens: 400, cost: 4, space: SPACE_A, official: 1000, overlap: 100 })]);
+  const rows = await openAiState(userId);
+  assert.equal(rows.length, 2);
+  assert.equal(sumTokens(rows), 700, "1000 − 300 once for the UTC day, not 700 twice");
+  assert.equal(sumCost(rows), 7);
+});
+
+test("W03-B: duplicate rows inside one batch, out-of-order/tombstone mix and source normalization are deterministic", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 100, cost: 1, space: SPACE_A.toUpperCase(), official: 1000, overlap: 100 }),
+    openAiRow({ tokens: 800, cost: 8, space: ` ${SPACE_A} `, official: 1000, overlap: 200, source: " OpenAI " }),
+    tombstoneRow({ space: SPACE_A }),
+  ]);
+  const rows = await openAiState(userId);
+  assert.equal(rows.length, 1, "same normalized key dedupes inside one batch");
+  assert.equal(rows[0].official_space_hash, SPACE_A.toLowerCase());
+  assert.equal(rows[0].official_record_state, "active", "active beats tombstone in one batch");
+  assert.equal(sumTokens(rows), 800);
+  assert.equal(Number(rows[0].official_overlap_tokens), 200);
+});
+
+test("W03-B boundary: another TokenTracker account is never deduped; legacy fingerprintless rows untouched", async () => {
+  const u1 = await makeAccount();
+  const u2 = await makeAccount();
+  const a = await issueDevice(u1);
+  const b = await issueDevice(u2);
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
+  await ingest(b.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
+  assert.equal(sumTokens(await openAiState(u1)), 800);
+  assert.equal(sumTokens(await openAiState(u2)), 800);
+
+  const u3 = await makeAccount();
+  const c = await issueDevice(u3);
+  const d = await issueDevice(u3);
+  await ingest(c.tokenHash, [openAiRow({ tokens: 800, cost: 8 })]);
+  await ingest(d.tokenHash, [openAiRow({ tokens: 500, cost: 5, space: SPACE_B, official: 500, overlap: 0 })]);
+  const rows = await openAiState(u3);
+  const legacy = byDevice(rows, c.deviceId);
+  assert.equal(Number(legacy.total_tokens), 800);
+  assert.equal(legacy.official_space_hash, "");
 });
