@@ -32,6 +32,10 @@ function isTraeCnUsageEnabled(env = process.env) {
   return normalized === "1" || normalized === "true";
 }
 const TRAE_CN_APP_DIR = "TRAE SOLO CN";
+// Windows has more than one CN app-data layout on disk. These are literal
+// directory names used for matching, so they must stay verbatim; the array is
+// exported to keep tests free of duplicated string literals.
+const TRAE_CN_WIN_CANDIDATE_DIR_NAMES = ["Trae CN", "Trae CN - Beta"];
 const TRAE_CN_AUTH_KEY = "iCubeAuthInfo://icube.cloudide";
 
 const TRAE_CN_USAGE_URL = "https://api.trae.cn/trae/api/v1/pay/query_user_usage_group_by_session";
@@ -166,17 +170,16 @@ function resolveTraeCnHome({
     candidates = [legacyRoot];
   } else if (platform === "win32") {
     // Windows keeps app data under the roaming profile, mirroring the macOS
-    // Application Support layout. Prefer active Trae CN, then Beta, then SOLO.
+    // Application Support layout. Prefer the active install, then the alternate
+    // CN layout, then the legacy SOLO root.
     const appData =
       typeof env.APPDATA === "string" && env.APPDATA.trim()
         ? env.APPDATA.trim()
         : path.join(home, "AppData", "Roaming");
     legacyRoot = path.join(appData, TRAE_CN_APP_DIR);
-    candidates = [
-      path.join(appData, "Trae CN"),
-      path.join(appData, "Trae CN - Beta"),
-      legacyRoot,
-    ];
+    candidates = TRAE_CN_WIN_CANDIDATE_DIR_NAMES.map((dir) =>
+      path.join(appData, dir),
+    ).concat([legacyRoot]);
   } else {
     // No verified CN Work app-data layout on other platforms yet.
     return null;
@@ -641,6 +644,7 @@ module.exports = {
   TRAE_CN_USAGE_ENV,
   isTraeCnUsageEnabled,
   TRAE_CN_APP_DIR,
+  TRAE_CN_WIN_CANDIDATE_DIR_NAMES,
   TRAE_CN_AUTH_KEY,
   TRAE_CN_USAGE_URL,
   TRAE_CN_USAGE_TYPE,
