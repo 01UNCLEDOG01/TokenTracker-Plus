@@ -81,7 +81,7 @@ test("ingest preserves a reported Cursor Grok Bot amount only for the same snaps
         billable_total_tokens bigint,total_cost_usd numeric,conversations integer,
         cache_observed_input_tokens bigint
       )
-      ON CONFLICT(user_id,device_id,hour_start,source,model,official_space_hash) DO UPDATE SET
+      ON CONFLICT(user_id,device_id,hour_start,source,model) DO UPDATE SET
         input_tokens=excluded.input_tokens,
         cached_input_tokens=excluded.cached_input_tokens,
         cache_creation_input_tokens=excluded.cache_creation_input_tokens,
