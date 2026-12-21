@@ -451,7 +451,10 @@ export function foldTraeComponentCost(
   if (!(foldEligible > 0)) return cost;
   const model = String(row?.model || "");
   const editionState = evidence?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -461,7 +464,7 @@ export function foldTraeComponentCost(
   const pricing = deps.getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   const fresh = Number(row?.input_tokens) || 0;
   if (!(fresh > 0)) return cost;

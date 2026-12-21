@@ -574,10 +574,43 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
         }
+        const observedHitRate = observedHitOf(m.model_id);
+        const inputSide = (Number(m.totals.input_tokens) || 0)
+          + (Number(m.totals.cached_input_tokens) || 0)
+          + (Number(m.totals.cache_creation_input_tokens) || 0);
+        const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
+        const cachedVol = Number(m.totals.cached_input_tokens) || 0;
+        const isTraeFamily = s.source === "trae" || s.source === "trae-cn";
+        let cacheStatus = "measured";
+        if (cachedVol > 0) {
+          cacheStatus = "measured";
+        } else if (observedVol > 0) {
+          cacheStatus = "measured_zero";
+        } else if (isTraeFamily && inputSide > 0) {
+          cacheStatus = observedHitRate != null ? "estimated" : "unknown";
+        } else if (inputSide > 0 && cachedVol === 0) {
+          cacheStatus = "measured_zero";
+        }
+        let costBasis = "equivalent_list";
+        if (m.cost_source === "provider_reported") {
+          costBasis = "reported";
+        } else if (m.pricing?.status === "unpriced") {
+          costBasis = "unpriced";
+        } else if (cacheStatus === "estimated") {
+          costBasis = "equivalent_folded";
+        } else if (cacheStatus === "unknown") {
+          costBasis = "equivalent_ceiling_cache_unknown";
+          if (Number(m.totals.total_tokens) > 0) {
+            m.totals.cost_is_partial = true;
+            s.totals.cost_is_partial = true;
+          }
+        }
         return {
           ...m,
           speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
-          cache_observed_hit_rate: observedHitOf(m.model_id),
+          cache_observed_hit_rate: observedHitRate,
+          cache_status: cacheStatus,
+          cost_basis: costBasis,
           totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
         };
       })
@@ -936,7 +969,10 @@ function foldTraeRowCost(row, cost) {
   // fielded history; without it, the edition's recognized rate (median across
   // that edition's fielded models). Never the other edition's pool.
   const editionState = traeFoldMap()?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -946,7 +982,7 @@ function foldTraeRowCost(row, cost) {
   const pricing = getModelPricingInfo(model, { source: row.source });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   // Fold ONLY the unmeasured input-side volume, at the row's OWN effective
   // input price: derive it from the row (cost minus the cost of everything

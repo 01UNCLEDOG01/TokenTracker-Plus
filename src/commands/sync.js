@@ -4319,7 +4319,9 @@ async function cmdSync(argv, context = {}) {
             provenanceDir: officialAccountDataDir,
           }),
         });
-        const supplementScope = buildSupplementScope(officialService.getSupplementView({ force: true }));
+        const supplementView = officialService.getSupplementView({ force: true });
+        const supplementScope = buildSupplementScope(supplementView);
+        const openAiStatePath = path.join(trackerDir, "official-supplement-cloud-state.json");
         if (supplementScope) {
           const evidenceRows = await loadCostEvidenceRows(queuePath);
           const timeZoneContext = {
@@ -4329,12 +4331,37 @@ async function cmdSync(argv, context = {}) {
           const costPlan = buildSupplementCostPlan({ supplementScope, rows: evidenceRows, timeZoneContext });
           const persistedOpenAi = await persistOpenAiSupplementCloudRows({
             queuePath,
-            statePath: path.join(trackerDir, "official-supplement-cloud-state.json"),
+            statePath: openAiStatePath,
             supplementScope,
             costPlan,
           });
           if (persistedOpenAi.appended > 0 || persistedOpenAi.removed > 0) {
             console.log(`[openai] queued ${persistedOpenAi.appended} official-supplement rows (days ${persistedOpenAi.days}, tokens ${persistedOpenAi.tokens}, est $${persistedOpenAi.cost_usd}, unpriced ${persistedOpenAi.unpriced}, removed ${persistedOpenAi.removed})`);
+          }
+        } else {
+          // Emit device-scoped tombstones only when collection is explicitly
+          // disabled or unbound — never on transient read/computation failures.
+          const reasons = Array.isArray(supplementView?.reasons) ? supplementView.reasons : [];
+          const transientFailure = !supplementView || reasons.some((reason) =>
+            reason === "local_ledger_unavailable"
+            || reason === "supplement_computation_failed"
+            || reason === "official_revision_pending_confirmation"
+          );
+          const isExplicitlyCleared = !transientFailure && (
+            officialService.isEnabled() === false
+            || reasons.includes("official_workspace_identity_missing")
+          );
+          if (isExplicitlyCleared) {
+            const persistedOpenAi = await persistOpenAiSupplementCloudRows({
+              queuePath,
+              statePath: openAiStatePath,
+              supplementScope: null,
+              costPlan: null,
+              explicitlyCleared: true,
+            });
+            if (persistedOpenAi.removed > 0) {
+              console.log(`[openai] queued ${persistedOpenAi.removed} official-supplement tombstone rows`);
+            }
           }
         }
       } catch (openaiError) {

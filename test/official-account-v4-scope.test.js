@@ -42,7 +42,14 @@ function supplement(days, overrides = {}) {
 test('an unavailable supplement yields no scope, so nothing is applied', () => {
   assert.equal(buildSupplementScope(null), null);
   assert.equal(buildSupplementScope({ status: 'unavailable', days: [] }), null);
-  assert.equal(buildSupplementScope(supplement([{ date: '2026-01-01', tokens: 0 }])), null);
+  assert.equal(buildSupplementScope({ status: 'computed', workspace_scope_key: 'ws-1', days: [] }), null);
+  // Explicit-0 official day (R3/W03-A) carries no positive local supplement
+  // (`days.size === 0`, `total === 0n`) while retaining `officialDays` so the
+  // cloud uploader can send the explicit-0 withdrawal.
+  const explicitZero = buildSupplementScope(supplement([{ date: '2026-01-01', tokens: 0 }]));
+  assert.equal(explicitZero.days.size, 0);
+  assert.equal(explicitZero.total, 0n);
+  assert.equal(explicitZero.officialDays.get('2026-01-01'), 0n);
 });
 
 test('range totals come from the same per-day map', () => {

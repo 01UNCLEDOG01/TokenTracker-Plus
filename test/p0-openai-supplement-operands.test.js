@@ -146,3 +146,150 @@ test("W03-C: active rows carry the priced unit rate + snapshot observation time;
   assert.equal(rows[0].official_day_tokens, 1000);
   assert.equal(rows[0].official_overlap_tokens, 400);
 });
+
+test("R3: v1 -> v2 state upgrade retires legacy day-only entry cleanly when space-scoped row appears", async () => {
+  const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-r3-v1-"));
+  try {
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const statePath = path.join(tmp, "state.json");
+    await fs.promises.writeFile(statePath, JSON.stringify({
+      version: 1,
+      days: {
+        "2026-12-10": "legacy-digest-no-space",
+        "2026-12-09": { digest: "legacy-digest-old-day", spaceHash: null },
+      },
+    }), "utf8");
+    const scope = buildSupplementScope({
+      ...view([{ date: "2026-12-10", official: 1000, overlap: 400 }]),
+      observed_at: "2026-12-21T10:00:00.000Z",
+    });
+    const res = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: scope, costPlan: null });
+    assert.equal(res.appended, 1);
+    assert.equal(res.removed, 1, "only legacy day no longer present emits a retirement row");
+    const lines = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 2);
+    assert.equal(lines.some((r) => r.hour_start.startsWith("2026-12-10") && r.official_record_state === "tombstone"), false);
+    const active = lines.find((r) => r.hour_start.startsWith("2026-12-10"));
+    assert.equal(active.official_space_hash, SPACE);
+    assert.equal(active.official_record_state, "active");
+    const nextState = JSON.parse(await fs.promises.readFile(statePath, "utf8"));
+    assert.equal(nextState.version, 2);
+    assert.ok(nextState.entries[`2026-12-10|${SPACE}`]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("R3: same-day space switch S1 -> S2 emits monotonic tombstone for S1 and active row for S2", async () => {
+  const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-r3-switch-"));
+  const SPACE_2 = "e0c821ed82ddfbc1";
+  try {
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const statePath = path.join(tmp, "state.json");
+    const s1 = buildSupplementScope({
+      ...view([{ date: "2026-12-18", official: 1000, overlap: 200 }]),
+      observed_scope_hash: SPACE,
+      observed_at: "2026-12-21T10:00:00.000Z",
+    });
+    await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: s1, costPlan: null });
+    const s2 = buildSupplementScope({
+      ...view([{ date: "2026-12-18", official: 500, overlap: 100 }]),
+      observed_scope_hash: SPACE_2,
+      observed_at: "2026-12-21T10:00:00.000Z",
+    });
+    const r2 = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: s2, costPlan: null });
+    assert.equal(r2.appended, 1);
+    assert.equal(r2.removed, 1);
+    const lines = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    const s2Active = lines.find((r) => r.official_space_hash === SPACE_2 && r.official_record_state === "active");
+    const s1Tomb = lines.find((r) => r.official_space_hash === SPACE && r.official_record_state === "tombstone");
+    assert.ok(s2Active);
+    assert.equal(s2Active.total_tokens, 400);
+    assert.ok(s1Tomb);
+    assert.ok(Date.parse(s1Tomb.official_observed_at) > Date.parse("2026-12-21T10:00:00.000Z"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("R3: explicit-0 withdrawal emits active zero-token row; explicitlyCleared emits tombstones only when true", async () => {
+  const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-r3-clear-"));
+  try {
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const statePath = path.join(tmp, "state.json");
+    const explicitZero = buildSupplementScope({
+      ...view([{ date: "2026-12-18", official: 0, overlap: 0 }]),
+      observed_at: "2026-12-21T10:00:00.000Z",
+    });
+    assert.ok(explicitZero);
+    assert.equal(explicitZero.officialDays.get("2026-12-18"), 0n);
+    const r1 = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: explicitZero, costPlan: null });
+    assert.equal(r1.appended, 1);
+    let lines = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines[0].official_record_state, "active");
+    assert.equal(lines[0].official_day_tokens, 0);
+    assert.equal(lines[0].total_tokens, 0);
+
+    // Transient failure (supplementScope: null, explicitlyCleared: false) emits nothing.
+    const rTransient = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: null, costPlan: null, explicitlyCleared: false });
+    assert.equal(rTransient.removed, 0);
+    lines = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 1);
+
+    // Explicit unbind/disable emits a monotonic tombstone.
+    const rCleared = await persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope: null, costPlan: null, explicitlyCleared: true });
+    assert.equal(rCleared.removed, 1);
+    lines = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(lines.length, 2);
+    assert.equal(lines[1].official_record_state, "tombstone");
+    assert.equal(lines[1].official_space_hash, SPACE);
+    assert.ok(Date.parse(lines[1].official_observed_at) > Date.parse("2026-12-21T10:00:00.000Z"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("R3: upload-queue compactPendingQueue & queue-upload readQueueBatch preserve spaces and monotonic order", async () => {
+  const { compactPendingQueue } = require("../src/lib/upload-queue");
+  const { readQueueBatch } = require("../src/lib/sync/queue-upload");
+  const SPACE_2 = "e0c821ed82ddfbc1";
+  const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-r3-queue-"));
+  try {
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const rows = [
+      // S1: newer downward revision arrives BEFORE stale larger snapshot.
+      { source: "openai", model: "OpenAI", hour_start: "2026-12-18T00:00:00.000Z", total_tokens: 100, official_space_hash: SPACE, official_record_state: "active", official_observed_at: "2026-12-21T11:00:00.000Z" },
+      { source: "openai", model: "OpenAI", hour_start: "2026-12-18T00:00:00.000Z", total_tokens: 900, official_space_hash: SPACE, official_record_state: "active", official_observed_at: "2026-12-21T10:00:00.000Z" },
+      // S2: newer tombstone followed by stale active retry.
+      { source: "openai", model: "OpenAI", hour_start: "2026-12-18T00:00:00.000Z", total_tokens: 0, official_space_hash: SPACE_2, official_record_state: "tombstone", official_observed_at: "2026-12-21T12:00:00.000Z" },
+      { source: "openai", model: "OpenAI", hour_start: "2026-12-18T00:00:00.000Z", total_tokens: 500, official_space_hash: SPACE_2, official_record_state: "active", official_observed_at: "2026-12-21T11:30:00.000Z" },
+    ];
+    await fs.promises.writeFile(queuePath, `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
+
+    const batch = await readQueueBatch(queuePath, 0, 50);
+    assert.equal(batch.buckets.length, 2, "distinct spaces must not collide in readQueueBatch");
+    const b1 = batch.buckets.find((r) => r.official_space_hash === SPACE);
+    const b2 = batch.buckets.find((r) => r.official_space_hash === SPACE_2);
+    assert.equal(b1.total_tokens, 100);
+    assert.equal(b2.official_record_state, "tombstone");
+
+    const compacted = await compactPendingQueue({ queuePath, offset: 0, minPendingBytes: 1 });
+    assert.equal(compacted.compacted, true);
+    assert.equal(compacted.removedRecords, 2);
+    const kept = (await fs.promises.readFile(queuePath, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(kept.length, 2);
+    assert.equal(kept.find((r) => r.official_space_hash === SPACE).total_tokens, 100);
+    assert.equal(kept.find((r) => r.official_space_hash === SPACE_2).official_record_state, "tombstone");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("R3: tokentracker-ingest edge patch keys openai by space hash and dedupes monotonically", () => {
+  const ingestSrc = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-ingest.ts"), "utf8");
+  const genIngest = fs.readFileSync(path.join(__dirname, "..", "supabase/functions/tokentracker-ingest/index.ts"), "utf8");
+  for (const src of [ingestSrc, genIngest]) {
+    assert.match(src, /\$\{r\.hour_start\}\|openai\|\$\{r\.model\}\|\$\{r\.official_space_hash \?\? ""\}/);
+    assert.match(src, /!Number\.isFinite\(prevMs\) \|\| \(Number\.isFinite\(nextMs\) && nextMs >= prevMs\)/);
+  }
+});

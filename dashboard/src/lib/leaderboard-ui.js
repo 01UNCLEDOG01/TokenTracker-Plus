@@ -54,11 +54,43 @@ export function getPaginationFlags({ page, totalPages }) {
   return { canPrev, canNext, safePage, safeTotal };
 }
 
+// Kept dependency-free so Node ESM unit tests can import leaderboard-ui.js directly
+// without resolving extensionless browser helpers (e.g. ./cn). Parity with
+// leaderboard-columns.js is asserted by test/w04b-leaderboard-snapshot-consistency.test.js.
+export const LEADERBOARD_TOKEN_COLUMN_KEYS = [
+  "gpt_tokens",
+  "claude_tokens",
+  "gemini_tokens",
+  "cursor_tokens",
+  "kiro_tokens",
+  "copilot_tokens",
+  "kimi_tokens",
+  "opencode_tokens",
+  "openclaw_tokens",
+  "hermes_tokens",
+  "zcode_tokens",
+  "dsh_tokens",
+  "trae_cn_tokens",
+  "workbuddy_tokens",
+  "workbuddy_ai_tokens",
+  "antigravity_tokens",
+  "qoder_tokens",
+  "qoder_cn_tokens",
+  "codearts_tokens",
+  "agent2api_tokens",
+  "other_tokens",
+];
+
 export function prependMeRowToPage({ entries, me, meLabel }) {
   const rows = Array.isArray(entries) ? entries : [];
   const meRank = me && typeof me.rank === "number" ? me.rank : null;
   if (!meRank) return rows;
   if (rows.some((e) => Boolean(e?.is_me))) return rows;
+
+  const tokenCols = {};
+  for (const key of LEADERBOARD_TOKEN_COLUMN_KEYS) {
+    tokenCols[key] = me?.[key] ?? "0";
+  }
 
   const pinnedRow = {
     rank: meRank,
@@ -69,17 +101,7 @@ export function prependMeRowToPage({ entries, me, meLabel }) {
     avatar_url: me?.avatar_url ?? null,
     github_url: null,
     is_public: false,
-    gpt_tokens: me?.gpt_tokens ?? "0",
-    claude_tokens: me?.claude_tokens ?? "0",
-    gemini_tokens: me?.gemini_tokens ?? "0",
-    cursor_tokens: me?.cursor_tokens ?? "0",
-    opencode_tokens: me?.opencode_tokens ?? "0",
-    openclaw_tokens: me?.openclaw_tokens ?? "0",
-    hermes_tokens: me?.hermes_tokens ?? "0",
-    kiro_tokens: me?.kiro_tokens ?? "0",
-    copilot_tokens: me?.copilot_tokens ?? "0",
-    kimi_tokens: me?.kimi_tokens ?? "0",
-    other_tokens: me?.other_tokens ?? "0",
+    ...tokenCols,
     total_tokens: me?.total_tokens ?? "0",
     estimated_cost_usd: me?.estimated_cost_usd ?? null,
     badges: Array.isArray(me?.badges) ? me.badges : [],

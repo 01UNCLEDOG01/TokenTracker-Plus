@@ -3,6 +3,7 @@ import { Badge, Button } from "../../components";
 import { copy } from "../../../lib/copy";
 import { formatUsdCurrency } from "../../../lib/format";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
+import { useCurrency } from "../../../hooks/useCurrency.js";
 import { TOKEN_FORMAT_MODES } from "../../../lib/token-format.js";
 import {
   fetchOfficialAccountStatus,
@@ -283,6 +284,11 @@ function QualityChip({ label, value, tone = "neutral" }) {
 
 export function CodexOfficialAccountPanel({ provider = null, range = null, className = "" }) {
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
+  const { currency, rate } = useCurrency();
+  const formatMoney = useCallback(
+    (value) => formatUsdCurrency(value, { currency, rate }),
+    [currency, rate],
+  );
   const [payload, setPayload] = useState(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -379,7 +385,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
   }, [settlementForm, submitSettlement]);
 
   const pct = (value) => (value == null ? copy("official_account.metric.missing") : (value * 100).toFixed(1));
-  const perMillion = (value) => (value == null ? copy("official_account.metric.missing") : `${formatUsdCurrency(value)}`);
+  const perMillion = (value) => (value == null ? copy("official_account.metric.missing") : `${formatMoney(value)}`);
   // Where the service-tier multiplier came from: the rule the user set, this
   // workspace's own billed rows, a same-model sample, or plain standard.
   const settlementTierSourceKey = (source) => {
@@ -731,7 +737,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                 {rangeScoped && supplementRange
                   ? copy("official_account.codex.supplement_range_hint", {
                     days: String(supplementRangeDays),
-                    cost: supplementCostUsd != null ? formatUsdCurrency(supplementCostUsd) : copy("official_account.metric.missing"),
+                    cost: supplementCostUsd != null ? formatMoney(supplementCostUsd) : copy("official_account.metric.missing"),
                   })
                   : copy("official_account.codex.supplement_hint")}
               </div>
@@ -1345,7 +1351,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                         {copy("official_account.settlement.preview", {
                           rate: perMillion(settlementPreview.ratePerMillion),
                           amount: settlementPreview.amount != null
-                            ? formatUsdCurrency(settlementPreview.amount)
+                            ? formatMoney(settlementPreview.amount)
                             : copy("official_account.metric.missing"),
                         })}
                       </div>

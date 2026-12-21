@@ -274,6 +274,14 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // one device can hold two workspaces on one day; linear authoritative unit
     // rate replaces the old proportional cost cap.
     {id:"56-openai-supplement-ledger-v2",sql:read("migrations/20261222100000_self-host-openai-supplement-ledger-v2.sql")},
+    // TT-PLUS v1.63.3 R3: monotonic observed_at dedupe (no MAX-token drop of
+    // downward revisions or tombstones), environment-scoped space-day recompute,
+    // rate fallback, and 6-column PK compatibility for legacy device merge /
+    // archive restore.
+    {id:"57-openai-supplement-ledger-v3",sql:read("migrations/20261222110000_self-host-openai-supplement-ledger-v3.sql")},
+    // TT-PLUS v1.63.3 W04-B & W04-A: immutable snapshot_id, atomic total-window
+    // swap, single-snapshot reads, and underscore-normalized pricing tier.
+    {id:"58-leaderboard-snapshot-consistency",sql:read("migrations/20261222120000_leaderboard-snapshot-consistency-and-pricing-tier.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

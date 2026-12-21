@@ -107,8 +107,8 @@ function openAiRow({
   };
 }
 
-function tombstoneRow({ day = "2026-12-18", space }) {
-  return openAiRow({ day, space, state: "tombstone", official: null, overlap: null, rate: null, observedAt: null });
+function tombstoneRow({ day = "2026-12-18", space, observedAt = "2026-12-21T15:00:00.000Z" }) {
+  return openAiRow({ day, space, state: "tombstone", official: null, overlap: null, rate: null, observedAt });
 }
 
 async function ingest(tokenHash, rows) {
@@ -268,20 +268,84 @@ test("W03-B: same space-day written under two hours/models is recomputed ONCE pe
   assert.equal(sumCost(rows), 7);
 });
 
-test("W03-B: duplicate rows inside one batch, out-of-order/tombstone mix and source normalization are deterministic", async () => {
+test("R3/W03-B: duplicate rows inside one batch pick newest observed_at (tie: later ordinal), never MAX-token or active-beats-tombstone", async () => {
   const userId = await makeAccount();
   const a = await issueDevice(userId);
+  // Case 1: downward revision with newer observed_at wins over larger stale row.
   await ingest(a.tokenHash, [
-    openAiRow({ tokens: 100, cost: 1, space: SPACE_A.toUpperCase(), official: 1000, overlap: 100 }),
-    openAiRow({ tokens: 800, cost: 8, space: ` ${SPACE_A} `, official: 1000, overlap: 200, source: " OpenAI " }),
-    tombstoneRow({ space: SPACE_A }),
+    openAiRow({ tokens: 800, cost: 8, space: ` ${SPACE_A} `, official: 1000, overlap: 200, source: " OpenAI ", observedAt: "2026-12-21T10:00:00Z" }),
+    openAiRow({ tokens: 100, cost: 1, space: SPACE_A.toUpperCase(), official: 200, overlap: 100, observedAt: "2026-12-21T11:00:00Z" }),
   ]);
-  const rows = await openAiState(userId);
+  let rows = await openAiState(userId);
   assert.equal(rows.length, 1, "same normalized key dedupes inside one batch");
   assert.equal(rows[0].official_space_hash, SPACE_A.toLowerCase());
-  assert.equal(rows[0].official_record_state, "active", "active beats tombstone in one batch");
-  assert.equal(sumTokens(rows), 800);
-  assert.equal(Number(rows[0].official_overlap_tokens), 200);
+  assert.equal(rows[0].official_record_state, "active");
+  assert.equal(sumTokens(rows), 100, "downward revision must NOT be dropped by MAX total_tokens");
+  assert.equal(Number(rows[0].official_overlap_tokens), 100);
+
+  // Case 2: newer tombstone in same batch beats older active row.
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T12:00:00Z" }),
+    openAiRow({ day: "2026-12-18", space: SPACE_A, state: "tombstone", official: null, overlap: null, rate: null, observedAt: "2026-12-21T13:00:00Z" }),
+  ]);
+  rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "tombstone", "newer tombstone must beat older active row in same batch");
+  assert.equal(sumTokens(rows), 0);
+
+  // Case 3: older active row arriving in a later batch MUST NOT overwrite newer tombstone.
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 999, cost: 9.99, space: SPACE_A, official: 1200, overlap: 200, observedAt: "2026-12-21T12:30:00Z" }),
+  ]);
+  rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "tombstone", "older active must NOT overwrite newer tombstone across batches");
+  assert.equal(sumTokens(rows), 0);
+});
+
+test("R3: environment isolation keeps sandbox and live OpenAI recomputes separate", async () => {
+  const userId = await makeAccount();
+  const liveDev = await issueDevice(userId);
+  const sandboxDev = await issueDevice(userId);
+  // Register liveDev under 'live' environment (sandboxDev is already under 'sandbox').
+  await db.query(
+    `INSERT INTO public.tokentracker_cloud_policy (environment, phase, launch_at)
+     VALUES ('live', 'active', clock_timestamp()) ON CONFLICT (environment) DO NOTHING`,
+  );
+  const liveTok = `tok-live-${randomUUID()}`;
+  const liveIssued = await db.query(
+    "SELECT cloud_issue_device_token($1, 'live', $2, 'web', $3, $4::text[], $5, $6, false, NULL) AS r",
+    [userId, `Live-${randomUUID().slice(0, 6)}`, `machine-live-${randomUUID()}`, ["Live"], randomUUID(), liveTok],
+  );
+  assert.equal(liveIssued.rows[0].r.ok, true);
+  const liveDeviceId = liveIssued.rows[0].r.device_id;
+
+  await ingest(sandboxDev.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:00:00Z" }),
+  ]);
+  const liveRes = await db.query(
+    "SELECT public.cloud_ingest_usage($1, 'live', $2::jsonb, '[]'::jsonb, NULL) AS r",
+    [liveTok, JSON.stringify([openAiRow({ tokens: 500, cost: 5, space: SPACE_A, official: 600, overlap: 100, observedAt: "2026-12-21T11:00:00Z" })])],
+  );
+  assert.equal(liveRes.rows[0].r.ok, true);
+  const rows = await openAiState(userId);
+  assert.equal(Number(byDevice(rows, sandboxDev.deviceId).total_tokens), 800, "sandbox row must not be zeroed by live upload");
+  assert.equal(Number(byDevice(rows, liveDeviceId).total_tokens), 500, "live row must not deduct sandbox overlap");
+  assert.ok(liveDev.deviceId);
+});
+
+test("R3: operand-only newer bucket with NULL rate preserves newest non-NULL rate in space-day", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  const b = await issueDevice(userId);
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, rate: 10000, observedAt: "2026-12-21T10:00:00Z" }),
+  ]);
+  await ingest(b.tokenHash, [
+    openAiRow({ tokens: 0, cost: 0, space: SPACE_A, official: 1200, overlap: 100, rate: null, observedAt: "2026-12-21T11:00:00Z" }),
+  ]);
+  const rows = await openAiState(userId);
+  // supplement = 1200 - (200 + 100) = 900; rate fallback = 10000 → cost = 9.00
+  assert.equal(sumTokens(rows), 900);
+  assert.equal(sumCost(rows), 9);
 });
 
 test("W03-B boundary: another TokenTracker account is never deduped; legacy fingerprintless rows untouched", async () => {
@@ -303,4 +367,94 @@ test("W03-B boundary: another TokenTracker account is never deduped; legacy fing
   const legacy = byDevice(rows, c.deviceId);
   assert.equal(Number(legacy.total_tokens), 800);
   assert.equal(legacy.official_space_hash, "");
+});
+
+test("R3: newer active re-bind beats older tombstone across batches", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:00:00Z" }),
+  ]);
+  await ingest(a.tokenHash, [
+    openAiRow({ day: "2026-12-18", space: SPACE_A, state: "tombstone", official: null, overlap: null, rate: null, observedAt: "2026-12-21T11:00:00Z" }),
+  ]);
+  let rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "tombstone");
+  assert.equal(sumTokens(rows), 0);
+
+  // Stale active retry must NOT overwrite tombstone.
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T10:30:00Z" }),
+  ]);
+  rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "tombstone");
+  assert.equal(sumTokens(rows), 0);
+
+  // Newer active re-bind DOES restore active state cleanly.
+  await ingest(a.tokenHash, [
+    openAiRow({ tokens: 600, cost: 6, space: SPACE_A, official: 900, overlap: 300, observedAt: "2026-12-21T12:00:00Z" }),
+  ]);
+  rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "active");
+  assert.equal(sumTokens(rows), 600);
+
+  // Unstamped tombstone (official_observed_at: null) must NOT overwrite a newer
+  // stamped active re-bind (HIGH-5: strict JS/Edge/SQL parity).
+  await ingest(a.tokenHash, [
+    tombstoneRow({ space: SPACE_A, observedAt: null }),
+  ]);
+  rows = await openAiState(userId);
+  assert.equal(rows[0].official_record_state, "active", "unstamped tombstone must not override stamped active row");
+  assert.equal(sumTokens(rows), 600);
+});
+
+test("R3: refresh_tokentracker_device_identity merges legacy device under 6-column PK preserving distinct spaces", async () => {
+  const userId = await makeAccount();
+  const machineId = `machine-merge-${randomUUID()}`;
+  const label = `MergeDev-${randomUUID().slice(0, 6)}`;
+  const canonTok = `tok-canon-${randomUUID()}`;
+  const issuedCanon = await db.query(
+    "SELECT cloud_issue_device_token($1, 'sandbox', $2, 'windows', $3, $4::text[], $5, $6, false, NULL) AS r",
+    [userId, `${label}-canon`, machineId, [`${label}-canon`], randomUUID(), canonTok],
+  );
+  assert.equal(issuedCanon.rows[0].r.ok, true);
+  const canonId = issuedCanon.rows[0].r.device_id;
+
+  // Create a legacy (machine_id IS NULL) device with the same name/platform.
+  const legacyId = randomUUID();
+  await db.query(
+    `INSERT INTO public.tokentracker_devices (id, user_id, device_name, default_device_name, platform, machine_id)
+     VALUES ($1, $2, $3, $3, 'windows', NULL)`,
+    [legacyId, userId, label],
+  );
+  // Seed legacy device with SPACE_A (older) and SPACE_B (unique to legacy).
+  await db.query(
+    `INSERT INTO public.tokentracker_hourly (
+       user_id, device_id, hour_start, source, model, official_space_hash,
+       input_tokens, cached_input_tokens, cache_creation_input_tokens, output_tokens, reasoning_output_tokens,
+       total_tokens, billable_total_tokens, conversations, total_cost_usd,
+       official_day_tokens, official_overlap_tokens, official_record_state, official_observed_at
+     ) VALUES
+       ($1, $2, '2026-12-18T00:00:00Z', 'openai', 'OpenAI', $3, 500, 0, 0, 0, 0, 500, 500, 0, 5, 1000, 500, 'active', '2026-12-21T09:00:00Z'),
+       ($1, $2, '2026-12-18T00:00:00Z', 'openai', 'OpenAI', $4, 300, 0, 0, 0, 0, 300, 300, 0, 3, 300, 0, 'active', '2026-12-21T09:00:00Z')`,
+    [userId, legacyId, SPACE_A, SPACE_B],
+  );
+  // Seed canonical device with SPACE_A (newer).
+  await ingest(canonTok, [
+    openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200, observedAt: "2026-12-21T11:00:00Z" }),
+  ]);
+
+  const merged = await db.query(
+    "SELECT public.refresh_tokentracker_device_identity($1, $2, $3, 'windows') AS ok",
+    [userId, canonId, label],
+  );
+  assert.equal(merged.rows[0].ok, true);
+
+  const rows = await openAiState(userId);
+  assert.equal(rows.length, 2, "distinct spaces must both survive 6-column PK merge");
+  assert.ok(rows.every((r) => r.device_id === canonId));
+  const rowA = rows.find((r) => r.official_space_hash === SPACE_A);
+  const rowB = rows.find((r) => r.official_space_hash === SPACE_B);
+  assert.equal(Number(rowA.total_tokens), 800, "newer observed_at on SPACE_A wins");
+  assert.equal(Number(rowB.total_tokens), 300, "SPACE_B from legacy device is preserved");
 });

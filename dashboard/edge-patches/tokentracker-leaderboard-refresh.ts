@@ -328,6 +328,12 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // cached). Kimi Code records the alias as bare "k3" (kimi-code/k3), hence
   // the separate "k3" exact key below. Not yet in LiteLLM.
   "kimi-k3": { input: 3, output: 15, cache_read: 0.3 },
+  "kimi-k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "kimi-k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
   "k3": { input: 3, output: 15, cache_read: 0.3 },
   // Kimi desktop (Electron) reports internal runtime ids, not official API ids
   // (mirrored from src/lib/pricing/curated-overrides.json, 2026-10-16):
@@ -615,6 +621,7 @@ const SOURCE_EXACT_PRICING = {
 };
 
 function getModelPricing(model: string, source = "") {
+  const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
 
   // GPT-6.3 Astra accepts reasoning/Fast decorations; unknown variants stay unpriced.
@@ -831,6 +838,8 @@ function getModelPricing(model: string, source = "") {
   // of the $0.20/$0.50 MTok fast-tier rate (15x / 30x overestimate).
   if (lower.includes("grok-4-1-fast")) return MODEL_PRICING["grok-4-1-fast-non-reasoning"];
   if (lower.includes("grok-4")) return MODEL_PRICING["grok-4"];
+  if (lower.includes("kimi-k3.1-pro-highspeed") || lower.includes("k3.1-pro-highspeed") || lower.includes("k3.1pro-highspeed")) return MODEL_PRICING["kimi-k3.1-pro-highspeed"];
+  if (lower.includes("kimi-k3.1-pro") || lower.includes("k3.1-pro") || lower.includes("k3.1pro")) return MODEL_PRICING["kimi-k3.1-pro"];
   if (lower.includes("kimi-k3")) return MODEL_PRICING["kimi-k3"];
   // Bare "k3" alias from Kimi Code (or provider-prefixed "*/k3"); the exact
   // key above only catches the unprefixed form.
@@ -897,7 +906,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("step-3.7-flash")) return MODEL_PRICING["step-3.7-flash"];
   if (lower.includes("step-3.5-flash")) return MODEL_PRICING["step-3.5-flash"];
   if (lower.includes("stepfun")) return MODEL_PRICING["step-3.7-flash"];
-  if (lower === "auto") return MODEL_PRICING["composer-1"];
+  if (lower === "auto") return sourceKey === "cursor" ? MODEL_PRICING["composer-1"] : ZERO_PRICING;
   return ZERO_PRICING;
 }
 
@@ -954,7 +963,7 @@ function computeRowCost(row: HourlyRow): number {
   if (row.source === "lmstudio") return 0;
   // Pi's GitHub Copilot provider is subscription-backed. Keep its token
   // counts, but do not reprice the recorded Claude model as Anthropic API use.
-  if (row.source === "pi-github-copilot" || row.source === "pi-copilot") return 0;
+  if (row.source === "pi-github-copilot" || row.source === "pi-copilot" || row.source === "prime-agent-github-copilot" || row.source === "prime-agent-copilot") return 0;
   const reportedCost = Number(row.total_cost_usd);
   // TT-OAI-V5: OpenAI official-supplement rows already carry this machine's
   // estimated model value; the official ledger reports only a daily token
@@ -962,7 +971,7 @@ function computeRowCost(row: HourlyRow): number {
   // authoritative-reported coverage gates keep their original membership, so a
   // component-less supplement row never trips them.
   if (
-    (SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) || row.source === "openai") &&
+    (SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) || row.source === "openai" || (row.source === "cursor" && /^grok-bot-/i.test(String(row.model || "")))) &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;
@@ -984,7 +993,7 @@ function computeRowCost(row: HourlyRow): number {
   // where reasoning is NOT guaranteed to be folded into output_tokens.
   // Must stay in lockstep with src/lib/pricing/index.js:computeRowCost.
   const reasoningIncludedInOutput =
-    row.source === "codex" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
+    row.source === "codex" || row.source === "trae-cn" || row.source === "autoclaw" || row.source === "cola" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
     row.source === "cline" || row.source === "omo" || row.source === "muse";
   const reasoningCost = reasoningIncludedInOutput
     ? 0
@@ -1001,8 +1010,17 @@ function computeRowCost(row: HourlyRow): number {
 
 
 /** source -> snapshot column name */
+function normalizeLeaderboardSource(raw: unknown): string {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "trae_cn") return "trae-cn";
+  if (s === "qoder_cn") return "qoder-cn";
+  if (s === "workbuddy_ai") return "workbuddy-ai";
+  return s;
+}
+
 const SOURCE_COLUMN_MAP: Record<string, string> = {
   codex: "gpt_tokens",
+  openai: "gpt_tokens",
   claude: "claude_tokens",
   gemini: "gemini_tokens",
   cursor: "cursor_tokens",
@@ -1054,7 +1072,10 @@ function foldTraeRowCost(row: HourlyRow, cost: number, evidence: TraeEvidenceSta
   const unmeasured = Math.min(inputSide - observed, Number(row?.input_tokens) || 0);
   if (!(unmeasured > 0)) return cost;
   const editionState = evidence?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -1064,7 +1085,7 @@ function foldTraeRowCost(row: HourlyRow, cost: number, evidence: TraeEvidenceSta
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   const fresh = Number(row?.input_tokens) || 0;
   if (!(fresh > 0)) return cost;
@@ -1089,7 +1110,10 @@ function foldTraeComponentCost(
   if (!(eligible > 0)) return cost;
   const model = String(row?.model || "");
   const editionState = evidence?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -1099,7 +1123,7 @@ function foldTraeComponentCost(
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   const fresh = Number(row?.input_tokens) || 0;
   if (!(fresh > 0)) return cost;
@@ -2050,13 +2074,14 @@ export default async function (req: Request): Promise<Response> {
         aggMap.set(row.user_id, agg);
       }
       const tokens = Number(row.total_tokens) || 0;
-      const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
+      const sourceLower = normalizeLeaderboardSource(row.source);
+      const col = SOURCE_COLUMN_MAP[sourceLower] ?? "other_tokens";
       (agg as unknown as Record<string, number>)[col] += tokens;
       agg.total_tokens += tokens;
       // W5: TRAE-family rows use the per-component folded cost. A missing
       // component (e.g. a historical rollup row with no hourly source) falls
       // back to the conservative base estimate and is counted in the log.
-      const isTrae = row.source === "trae" || row.source === "trae-cn";
+      const isTrae = sourceLower === "trae" || sourceLower === "trae-cn";
       const componentKey = pricingComponentKeys(row).account;
       if (isTrae) seenAccountComponents.add(componentKey);
       const component = componentCosts.account.get(componentKey);
@@ -2064,7 +2089,6 @@ export default async function (req: Request): Promise<Response> {
         traeMissingComponents += 1;
       }
       const reportedEntry = reportedCosts.account.get(componentKey);
-      const sourceLower = String(row.source || "").toLowerCase();
       const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower);
       // W01-B: the OpenAI supplement is priced from the reported component's
       // money (the account rollup dropped the row's carried total_cost_usd).
@@ -2655,20 +2679,22 @@ export default async function (req: Request): Promise<Response> {
         }
         if (row.device_name > entry.deviceName) entry.deviceName = row.device_name;
         const tokens = Number(row.total_tokens) || 0;
-        const col = SOURCE_COLUMN_MAP[row.source] ?? "other_tokens";
+        const sourceLower = normalizeLeaderboardSource(row.source);
+        const col = SOURCE_COLUMN_MAP[sourceLower] ?? "other_tokens";
         (entry.agg as unknown as Record<string, number>)[col] += tokens;
         entry.agg.total_tokens += tokens;
-        const isTrae = row.source === "trae" || row.source === "trae-cn";
+        const isTrae = sourceLower === "trae" || sourceLower === "trae-cn";
         const componentKey = pricingComponentKeys(row, row.device_id).device;
         const component = componentKey ? componentCosts.device.get(componentKey) : undefined;
         if (isTrae && (!component || !coverageMatches(row, component))) {
           traeMissingComponents += 1;
         }
         const reportedEntry = componentKey ? reportedCosts.device.get(componentKey) : undefined;
-        const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(String(row.source || "").toLowerCase());
+        const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower);
+        const supplement = SUPPLEMENT_COST_SOURCES.has(sourceLower);
         entry.agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
           ? component.cost
-          : authoritative && reportedEntry
+          : (authoritative || supplement) && reportedEntry
             ? reportedCostForRow(row, reportedEntry, { computeRowCost, getRowPricing })
             : computeRowCost(row);
       }

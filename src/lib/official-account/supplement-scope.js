@@ -72,12 +72,16 @@ function buildSupplementScope(supplement) {
     // P0 review finding (2026-12-21): a day where this device's local overlap
     // already covers the full official bucket has supplement 0, but its overlap
     // is still part of the SPACE denominator (`official − Σ overlaps`). Keep
-    // the operands for every official day so the uploader can emit a zero-token
-    // operand row; only positive-supplement days enter `days`/`months`/`total`.
-    const official = toBigInt(row.official_tokens) || 0n;
+    // the operands for every official day — including an explicit 0 withdrawal —
+    // so the uploader emits the authoritative explicit-0 active row instead of
+    // turning it into a device tombstone; only positive-supplement days enter
+    // `days`/`months`/`total`.
+    const official = toBigInt(row.official_tokens);
     const overlap = toBigInt(row.local_overlap_tokens) || 0n;
-    if (official > 0n || overlap > 0n) {
+    if (official !== null && official >= 0n) {
       officialDays.set(row.date, (officialDays.get(row.date) || 0n) + official);
+      overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + overlap);
+    } else if (overlap > 0n) {
       overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + overlap);
     }
     if (amount <= 0n) continue;

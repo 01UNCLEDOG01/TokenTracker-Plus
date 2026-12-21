@@ -1081,7 +1081,6 @@
     "antigravity-orchestrator-argon": "gemini-4-argon",
     "orchestrator": "gemini-4-argon",
     "orchestrator-argon": "gemini-4-argon",
-    "auto": "composer-1",
     "ox-alpha": "glm-5.3-flash",
     "x-preview-f-free": "glm-5.3-flash",
     "qwen-3.7-plus": "qwen3.7-plus",

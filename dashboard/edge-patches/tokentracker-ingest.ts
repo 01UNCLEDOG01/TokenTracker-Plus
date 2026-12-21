@@ -310,7 +310,9 @@ export default async function (req: Request): Promise<Response> {
     user_id: userId,
     device_id: deviceId,
     hour_start: b.hour_start,
-    source: b.source || "unknown",
+    source: String(b.source || "").trim().toLowerCase() === "openai"
+      ? "openai"
+      : (typeof b.source === "string" && b.source.trim() ? b.source.trim() : "unknown"),
     model: b.model || "unknown",
     input_tokens: b.input_tokens || 0,
     cached_input_tokens: b.cached_input_tokens || 0,
@@ -363,25 +365,36 @@ export default async function (req: Request): Promise<Response> {
     cost_is_partial: b.cost_is_partial === true,
   }));
 
-  // Dedupe within the batch by (hour_start, source, model), keeping the row
-  // with the largest total_tokens. The CLI's queue.jsonl is append-only and
-  // re-emits the same logical bucket multiple times as a session fills out
-  // (each emission carries the cumulative running total, so MAX wins). Two
-  // rows sharing the conflict key in one upsert make Postgres throw
-  // "ON CONFLICT DO UPDATE command cannot affect row a second time" and
-  // reject the entire batch — which stalled all clients until this dedupe.
-  // Bill-money tie-break (2026-12-13): the zero-token era re-emits buckets
-  // whose total_tokens stays 0 while credits land; a strict > on tokens alone
-  // kept the FIRST (credit-less) row forever, so the credits card would never
-  // fill in. Equal tokens → the larger credits (running total) wins.
+  // Dedupe within the batch by logical row identity.
+  // For `source='openai'` rows, the identity includes normalized
+  // `official_space_hash` and newer `official_observed_at` wins (equal or
+  // unstamped later revisions win) so downward revisions, explicit zeroes and
+  // newer tombstones are NEVER dropped by a MAX-token rule.
+  // For all other cumulative sources, MAX total_tokens (tie-break by credits)
+  // keeps the running snapshot intact.
   const dedupedMap = new Map<string, typeof mappedRows[number]>();
   for (const r of mappedRows) {
-    const key = `${r.hour_start}|${r.source}|${r.model}`;
+    const normSource = String(r.source || "").trim().toLowerCase();
+    const isOpenAi = normSource === "openai";
+    const key = isOpenAi
+      ? `${r.hour_start}|openai|${r.model}|${r.official_space_hash ?? ""}`
+      : `${r.hour_start}|${r.source}|${r.model}`;
     const prev = dedupedMap.get(key);
+    if (!prev) {
+      dedupedMap.set(key, r);
+      continue;
+    }
+    if (isOpenAi) {
+      const nextMs = r.official_observed_at ? Date.parse(r.official_observed_at) : NaN;
+      const prevMs = prev.official_observed_at ? Date.parse(prev.official_observed_at) : NaN;
+      if (!Number.isFinite(prevMs) || (Number.isFinite(nextMs) && nextMs >= prevMs)) {
+        dedupedMap.set(key, r);
+      }
+      continue;
+    }
     const rTokens = Number(r.total_tokens) || 0;
-    const prevTokens = Number(prev?.total_tokens) || 0;
+    const prevTokens = Number(prev.total_tokens) || 0;
     if (
-      !prev ||
       rTokens > prevTokens ||
       (rTokens === prevTokens && (Number(r.credits) || 0) > (Number(prev.credits) || 0))
     ) {
