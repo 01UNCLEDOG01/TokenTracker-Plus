@@ -122,7 +122,40 @@ async function parityFresh(t, name, scenario) {
   if (baseline.mod) {
     const baselineMod = freshModule(baseline.snapDir);
     const baselineOut = await run(baselineMod, scenario, home, baseline.snapDir);
-    assert.deepStrictEqual(currentOut, baselineOut, `${name}: current output must equal frozen baseline`);
+    let currentComparable = currentOut;
+    if (name === "leaderboard") {
+      // W04-B intentionally added 10 named fork provider columns to local leaderboard rows.
+      // Assert each exists and equals 0 on this fixture, then compare all remaining fields
+      // strictly against the pre-W04-B frozen baseline.
+      const W04B_COLS = [
+        "zcode_tokens", "dsh_tokens", "trae_cn_tokens", "workbuddy_tokens",
+        "workbuddy_ai_tokens", "antigravity_tokens", "qoder_tokens", "qoder_cn_tokens",
+        "codearts_tokens", "agent2api_tokens",
+      ];
+      const stripW04b = (row) => {
+        if (!row || typeof row !== "object") return row;
+        const copy = { ...row };
+        for (const col of W04B_COLS) {
+          assert.equal(copy[col], 0, `leaderboard row missing W04-B column ${col}`);
+          delete copy[col];
+        }
+        return copy;
+      };
+      const normalizeBoard = (resp) => ({
+        ...resp,
+        body: {
+          ...resp.body,
+          entries: Array.isArray(resp.body?.entries) ? resp.body.entries.map(stripW04b) : resp.body?.entries,
+          me: stripW04b(resp.body?.me),
+        },
+      });
+      currentComparable = {
+        ...currentOut,
+        first: normalizeBoard(currentOut.first),
+        invalid: normalizeBoard(currentOut.invalid),
+      };
+    }
+    assert.deepStrictEqual(currentComparable, baselineOut, `${name}: current output must equal frozen baseline`);
     stats.dualRun++;
   }
   stats.contract++;

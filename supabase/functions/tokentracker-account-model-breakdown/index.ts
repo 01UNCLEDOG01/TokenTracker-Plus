@@ -1165,7 +1165,7 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
   if (src === "pi-github-copilot" || src === "pi-copilot" || src === "prime-agent-github-copilot" || src === "prime-agent-copilot" || src === "lmstudio") return 0;
   const reportedCost = Number(row.total_cost_usd);
   if (
-    (SOURCES_WITH_AUTHORITATIVE_COST.has(src) || (src === "cursor" && /^grok-bot-/i.test(String(model || "")))) &&
+    (SOURCES_WITH_AUTHORITATIVE_COST.has(src) || (src === "cursor" && /^grok-bot-/i.test(mdl))) &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;
