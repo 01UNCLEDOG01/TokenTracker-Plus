@@ -104,7 +104,7 @@
 
 > **環境要件**：ソースから実行するには Node.js **20+** が必要です。SQLite データソース（opencode/zcode/loomy/trae など）は、Node.js **22.5+**（組み込みの `node:sqlite` を利用）または `sqlite3` コマンドの導入が別途必要です。Windows インストーラーには Node を同梱しています。macOS 向けユニバーサルインストーラーも Node を同梱し、macOS 13+ の Apple silicon / Intel Mac で動作します。
 
-**Windows / macOS はビルド不要**：[Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) からダウンロードしてインストールするだけです。Windows は `TokenTracker-Setup.exe`、macOS は `TokenTracker-plus-1.26.0.dmg` を「アプリケーション」へドラッグ。初めての方は[はじめてのガイド](./docs/getting-started.zh-CN.md)（中国語）へ。macOS 版は未署名のため、初回起動に「開発元を検証できません」と出たら右クリック →「開く」、または `xattr -cr /Applications/TokenTracker-plus.app` を実行してから開いてください。
+**Windows / macOS はビルド不要**：[Releases](https://github.com/01UNCLEDOG01/TokenTracker-Plus/releases) からダウンロードしてインストールするだけです。Windows は `TokenTracker-plus-Setup-<バージョン>.exe`、macOS は `TokenTracker-plus-<バージョン>.dmg` を「アプリケーション」へドラッグ。初めての方は[はじめてのガイド](./docs/getting-started.zh-CN.md)（中国語）へ。macOS 版は未署名のため、初回起動に「開発元を検証できません」と出たら右クリック →「開く」、または `xattr -cr /Applications/TokenTracker-plus.app` を実行してから開いてください。 Windows 版インストーラーは未署名のため「Windows によって PC が保護されました」が出る場合があります。Release の `SHA256SUMS-<バージョン>.txt` で SHA256 を確認してから許可してください。
 
 > 🍎 **macOS ネイティブクライアント（1.26.0 から TT-Plus 自前のビルド）**：ネイティブ SwiftUI のメニューバー形式を維持（ユニバーサルバイナリ、Apple silicon / Intel 対応）、UI は 6 言語（簡体字 / 繁体字 / 英 / 日 / 韓 / 独）。**ローカルファースト**で、クラウドアカウント・サインイン・OAuth の画面はありません。ページメニューが 13 の fork ページをカバーし `tokentracker://open?path=` ディープリンクに対応、デスクトップペットは 7 体（庚戌 / 猫也 を含む）。アップデート確認は本リポジトリの Releases のみを参照します（アセット名 `TokenTracker-plus-<version>.dmg`）。WidgetKit ウィジェットも同梱します（サマリー / ヒートマップ / トップモデル / リミットの 4 種。ad-hoc 署名 + サンドボックス、App Group 不要）。デスクトップのクォータウィンドウと 37 プロバイダー分の limits カバーは本バージョンに含まれます。
 

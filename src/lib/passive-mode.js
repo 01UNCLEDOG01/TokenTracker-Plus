@@ -46,7 +46,17 @@ const { expandHome } = require("./scan-roots");
  *                                        "config dir not found")
  */
 
-function dirHasFile(dir, predicate) {
+// Hard cap on how deep dirHasFile may recurse below the provider root it is
+// given. The original intent (see the note inside the loop) was "at most 1
+// level", but the recursion below was unbounded: any provider whose log dir
+// holds a large tree with no early predicate hit (e.g. ~/.gemini with tens of
+// thousands of nested entries) turned `tracker status` into a synchronous
+// full-tree walk — 40s+ of pure CPU with no output before it ever printed
+// anything. Bound it at exactly the documented depth instead of walking the
+// whole tree.
+const DIR_HAS_FILE_MAX_DEPTH = 1;
+
+function dirHasFile(dir, predicate, depth = 0) {
   if (!dir || !fs.existsSync(dir)) return false;
   let entries;
   try {
@@ -59,9 +69,9 @@ function dirHasFile(dir, predicate) {
     // Let the predicate accept either a file OR a directory name (so
     // "sessions" or "tmp" as a bare subdirectory still counts).
     if (!predicate || predicate(full, entry.name, entry.isDirectory())) return true;
-    if (entry.isDirectory()) {
+    if (entry.isDirectory() && depth < DIR_HAS_FILE_MAX_DEPTH) {
       // Shallow recurse — at most 1 level (covers projects/<name>/*.jsonl)
-      if (dirHasFile(full, predicate)) return true;
+      if (dirHasFile(full, predicate, depth + 1)) return true;
     }
   }
   return false;
