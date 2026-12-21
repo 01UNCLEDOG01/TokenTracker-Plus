@@ -98,6 +98,15 @@ function normalizeOfficial(official) {
     : toBigInt(official.lifetime_tokens);
   return {
     workspaceScopeKey: official.workspace_scope_key || null,
+    // P0 OpenAI double-count (2026-12-21): non-personal space fingerprint
+    // (16 hex chars, derived from the observed workspace alias + backend origin;
+    // identical across installs of one space, unlike the installation-bound
+    // workspace_scope_key). It lets the cloud dedupe the account/space-level
+    // supplement across devices WITHOUT trusting date/model/token equality.
+    observedScopeHash: typeof official.observed_scope_hash === 'string'
+      && /^[0-9a-f]{8,64}$/i.test(official.observed_scope_hash.trim())
+      ? official.observed_scope_hash.trim().toLowerCase()
+      : null,
     accountAlias: official.account_alias || null,
     trustState: official.trust_state || null,
     timezoneStatus: official.timezone_status || 'unknown',
@@ -279,6 +288,7 @@ function computeOfficialSupplement({ official = null, localRows = null } = {}) {
     algorithm_version: SUPPLEMENT_ALGORITHM_VERSION,
     status: 'computed',
     workspace_scope_key: normalized.workspaceScopeKey,
+    observed_scope_hash: normalized.observedScopeHash,
     account_alias: normalized.accountAlias,
     plan_type: normalized.planType,
     official_total_tokens: normalized.lifetime.toString(),

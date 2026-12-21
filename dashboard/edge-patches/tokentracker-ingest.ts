@@ -275,6 +275,27 @@ export default async function (req: Request): Promise<Response> {
       }
     }
   }
+  // P0 OpenAI double-count (2026-12-21): official-supplement rows may carry a
+  // non-personal space fingerprint plus the official-ledger operands (official
+  // day bucket, this device's local overlap). Only `source='openai'` rows may
+  // carry them; the fingerprint is an opaque lowercase hex id (no workspace
+  // name / account / token), so fail closed on anything else.
+  for (const b of buckets) {
+    if (String(b?.source || "").trim().toLowerCase() !== "openai") continue;
+    if (b?.official_space_hash != null) {
+      const h = typeof b.official_space_hash === "string" ? b.official_space_hash.trim().toLowerCase() : "";
+      if (!/^[0-9a-f]{8,64}$/.test(h)) {
+        return json({ error: "Invalid official_space_hash" }, 400);
+      }
+    }
+    for (const key of ["official_day_tokens", "official_overlap_tokens"] as const) {
+      if (b?.[key] == null) continue;
+      const v = Number(b[key]);
+      if (!Number.isSafeInteger(v) || v < 0) {
+        return json({ error: `Invalid ${key}` }, 400);
+      }
+    }
+  }
   const mappedRows = buckets.map((b: Record<string, unknown>) => ({
     user_id: userId,
     device_id: deviceId,
@@ -289,6 +310,16 @@ export default async function (req: Request): Promise<Response> {
     total_tokens: b.total_tokens || 0,
     billable_total_tokens: b.billable_total_tokens || 0,
     total_cost_usd: Number(b.total_cost_usd) || 0,
+    // Absent for every non-supplement row → NULL columns.
+    official_space_hash: String(b.source || "").trim().toLowerCase() === "openai" && typeof b.official_space_hash === "string"
+      ? b.official_space_hash.trim().toLowerCase()
+      : null,
+    official_day_tokens: String(b.source || "").trim().toLowerCase() === "openai" && b.official_day_tokens != null
+      ? Number(b.official_day_tokens)
+      : null,
+    official_overlap_tokens: String(b.source || "").trim().toLowerCase() === "openai" && b.official_overlap_tokens != null
+      ? Number(b.official_overlap_tokens)
+      : null,
     // The CLI queue rows name this field `conversation_count`; older upload
     // paths sent `conversations`. Reading only `conversations` zeroed the
     // column for every CLI upload since 2026-04-18 — accept both.

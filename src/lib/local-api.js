@@ -16,6 +16,7 @@ const { DEFAULT_BASE_URL, resolveRuntimeConfig, assertInsforgeRuntime, normalize
 const {
   filterRowsByUsageScope,
   getSourceScope,
+  isOfficialSupplementRow,
   listExcludedSources,
   normalizeUsageScope,
 } = require("./source-metadata");
@@ -665,8 +666,10 @@ async function computeProjectUsageEntries({ projectRows, timeZoneContext, from, 
   // totally empty. This path used to also exist for the non-empty case
   // and produce wrong numbers; keep it only as the empty fallback.
   if (entries.length === 0 && projectRows.length === 0) {
+    // Same P0 rule as scopedQueueRows: the OpenAI supplement upload projection
+    // is account-level official data, never a local project's usage.
     entries = await aggregateEntries(
-      await readQueueData(qp),
+      (await readQueueData(qp)).filter((row) => !isOfficialSupplementRow(row)),
       (row) => row.source || "unknown",
       // Synthetic source-only row: leave project_ref empty rather than
       // fabricating `https://${src}.ai`, which resolves to unrelated
@@ -1283,7 +1286,15 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
   // itself lives inside the memo, so a fan-out pays one queue validation
   // instead of one per endpoint. See the signature-memo note above.
   return scopedRowsReadMemo(queueFileSignature(queuePath), `${scope}|${includeJoycode}`, async () => {
-    const allRows = await readQueueData(queuePath);
+    // P0 OpenAI double-count (2026-12-21): `source='openai'` rows in the queue
+    // are the cloud upload projection of the official-account supplement, not
+    // usage collected on this device. Every local endpoint already adds the
+    // same supplement from the official ledger overlay; leaving these rows in
+    // the local aggregation counted the whole supplement twice (2026-12-18
+    // Windows heatmap: 59.7亿 with two identical OpenAI 26.8亿 entries).
+    // Drop them here so the ledger overlay is the ONE local path; the rows
+    // stay in queue.jsonl untouched for the uploader to drain to the cloud.
+    const allRows = (await readQueueData(queuePath)).filter((row) => !isOfficialSupplementRow(row));
     // Qoder CN stopped storing token counts locally in 2026-07; its estimated
     // per-day rows (see qoder-cn-estimate.js) are merged here so every usage
     // endpoint — summary, daily, hourly, heatmap, model breakdown — counts the

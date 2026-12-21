@@ -262,6 +262,12 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // authoritative sources so the account path reads the same reported money
     // the device path already carries. Only the p_sources list changes.
     {id:"54-leaderboard-reported-cost-openai",sql:read("migrations/20261221170000_leaderboard-reported-cost-openai.sql")},
+    // TT-OAI-V5 P0 (2026-12-21): OpenAI official-supplement space dedupe. The
+    // supplement is account/space-level official usage; hourly rows now carry
+    // the non-personal space fingerprint + official day/overlap operands and
+    // ingest recomputes the supplement once per (space, day) instead of
+    // summing one residual per device.
+    {id:"55-openai-supplement-space-dedupe",sql:read("migrations/20261222090000_self-host-openai-supplement-space-dedupe.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

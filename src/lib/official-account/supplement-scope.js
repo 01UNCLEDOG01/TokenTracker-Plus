@@ -58,12 +58,20 @@ function buildSupplementScope(supplement) {
   if (!supplement || supplement.status !== 'computed' || !Array.isArray(supplement.days)) return null;
   const days = new Map();
   const months = new Map();
+  // P0 OpenAI double-count (2026-12-21): the cloud upload row carries the space
+  // fingerprint plus the two official-ledger operands (official day bucket and
+  // this device's local overlap) so the cloud can recompute the supplement per
+  // SPACE (official − Σ overlaps) instead of trusting the per-device residual.
+  const officialDays = new Map();
+  const overlapDays = new Map();
   let total = 0n;
   for (const row of supplement.days) {
     if (!row || !isDayKey(row.date)) continue;
     const amount = toBigInt(row.supplement_tokens);
     if (amount === null || amount <= 0n) continue;
     days.set(row.date, (days.get(row.date) || 0n) + amount);
+    officialDays.set(row.date, (officialDays.get(row.date) || 0n) + (toBigInt(row.official_tokens) || 0n));
+    overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + (toBigInt(row.local_overlap_tokens) || 0n));
     const month = row.date.slice(0, 7);
     months.set(month, (months.get(month) || 0n) + amount);
     total += amount;
@@ -72,11 +80,14 @@ function buildSupplementScope(supplement) {
   return {
     days,
     months,
+    officialDays,
+    overlapDays,
     total,
     from: supplement.official_window?.from || null,
     to: supplement.official_window?.to || null,
     precision: supplement.precision || null,
     workspace_scope_key: supplement.workspace_scope_key || null,
+    observed_scope_hash: supplement.observed_scope_hash || null,
     // The official ledger buckets by UTC day (its own caveat says the boundary
     // is unverified), while local rows are keyed by the viewer's time zone.
     // Saying so here keeps the mismatch visible instead of hiding it.

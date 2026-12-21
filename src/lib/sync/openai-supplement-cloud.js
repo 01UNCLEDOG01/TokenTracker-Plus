@@ -187,11 +187,24 @@ function buildSupplementCostPlan({ supplementScope, rows, timeZoneContext } = {}
   });
 }
 
-/** The OpenAI row a supplement day turns into. */
-function buildOpenAiSupplementRow(day, tokens, costUsd) {
+/**
+ * The OpenAI row a supplement day turns into.
+ *
+ * `meta` (P0 OpenAI double-count, 2026-12-21) carries the non-personal space
+ * fingerprint (`spaceHash`, the ledger's observed_scope_hash) and the two
+ * official-ledger operands for the day: the official day bucket and this
+ * device's local overlap. The cloud uses them to recompute the supplement per
+ * SPACE (official − Σ device overlaps) so two devices bound to the same space
+ * can never both count the account-level official number. Omitting `meta`
+ * keeps the legacy row shape (tests / callers that only need tokens + cost).
+ */
+function buildOpenAiSupplementRow(day, tokens, costUsd, meta = null) {
   const total = Number(tokens) || 0;
   if (!(total > 0)) return null;
   const cost = Number(costUsd);
+  const spaceHash = meta && typeof meta.spaceHash === 'string' && /^[0-9a-f]{8,64}$/i.test(meta.spaceHash.trim())
+    ? meta.spaceHash.trim().toLowerCase()
+    : null;
   return {
     source: SOURCE,
     model: MODEL,
@@ -205,6 +218,25 @@ function buildOpenAiSupplementRow(day, tokens, costUsd) {
     billable_total_tokens: total,
     total_cost_usd: Number.isFinite(cost) && cost > 0 ? round6(cost) : 0,
     conversation_count: 0,
+    ...(spaceHash ? {
+      official_space_hash: spaceHash,
+      official_day_tokens: Math.max(0, Math.trunc(Number(meta.officialDayTokens) || 0)),
+      official_overlap_tokens: Math.max(0, Math.trunc(Number(meta.overlapTokens) || 0)),
+    } : {}),
+  };
+}
+
+function supplementMetaForDay(supplementScope, day) {
+  const spaceHash = supplementScope && typeof supplementScope.observed_scope_hash === 'string'
+    ? supplementScope.observed_scope_hash
+    : null;
+  if (!spaceHash) return null;
+  const official = supplementScope.officialDays instanceof Map ? supplementScope.officialDays.get(day) : null;
+  const overlap = supplementScope.overlapDays instanceof Map ? supplementScope.overlapDays.get(day) : null;
+  return {
+    spaceHash,
+    officialDayTokens: official != null ? official : null,
+    overlapTokens: overlap != null ? overlap : 0,
   };
 }
 
@@ -216,7 +248,7 @@ function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
   for (const [day, tokens] of supplementScope.days) {
     const entry = byDay.get(day);
     const cost = entry && entry.usd != null ? entry.usd : 0;
-    const row = buildOpenAiSupplementRow(day, tokens, cost);
+    const row = buildOpenAiSupplementRow(day, tokens, cost, supplementMetaForDay(supplementScope, day));
     if (row) out.push(row);
   }
   out.sort((a, b) => (a.hour_start < b.hour_start ? -1 : 1));
@@ -225,7 +257,7 @@ function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
 
 function rowDigest(row) {
   return crypto.createHash('sha256')
-    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}`)
+    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}|${row.official_space_hash || ''}|${row.official_day_tokens ?? ''}|${row.official_overlap_tokens ?? ''}`)
     .digest('hex');
 }
 
@@ -254,8 +286,8 @@ async function appendQueueRecords(queuePath, records) {
   await fs.appendFile(queuePath, payload, 'utf8');
 }
 
-function tombstoneFor(day) {
-  return buildOpenAiSupplementRow(day, 0, 0) || {
+function tombstoneFor(day, meta = null) {
+  const base = buildOpenAiSupplementRow(day, 0, 0) || {
     source: SOURCE,
     model: MODEL,
     hour_start: `${day}T00:00:00.000Z`,
@@ -269,6 +301,19 @@ function tombstoneFor(day) {
     total_cost_usd: 0,
     conversation_count: 0,
   };
+  const spaceHash = meta && typeof meta.spaceHash === 'string' && /^[0-9a-f]{8,64}$/i.test(meta.spaceHash.trim())
+    ? meta.spaceHash.trim().toLowerCase()
+    : null;
+  // Carry the same space/day operands so the cloud recomputes 0 (official −
+  // Σ overlaps ≤ 0) instead of resurrecting a previous device residual.
+  return spaceHash
+    ? {
+      ...base,
+      official_space_hash: spaceHash,
+      official_day_tokens: Math.max(0, Math.trunc(Number(meta.officialDayTokens) || 0)),
+      official_overlap_tokens: Math.max(0, Math.trunc(Number(meta.overlapTokens) || 0)),
+    }
+    : base;
 }
 
 /**
@@ -304,7 +349,7 @@ async function persistOpenAiSupplementCloudRows({ queuePath, statePath, suppleme
   }
   for (const day of Object.keys(previous.days)) {
     if (Object.prototype.hasOwnProperty.call(nextDigests, day)) continue;
-    records.push(tombstoneFor(day));
+    records.push(tombstoneFor(day, supplementMetaForDay(supplementScope, day)));
     removed += 1;
   }
 
