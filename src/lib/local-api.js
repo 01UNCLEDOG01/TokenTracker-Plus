@@ -8,6 +8,10 @@ const { setImmediate: yieldToRequests } = require("node:timers/promises");
 const { createAsyncQueueReader } = require("./async-queue-reader");
 const { iterateQueueLines, UPLOAD_INFLIGHT_FILE } = require("./upload-queue");
 const { applyAccountViewPendingOverlay } = require("./account-pending-overlay");
+// TT-OAI-V5 R3 W01-A: the TRAE double-count guard now lives in one module so
+// the upload chain (sync → loadCostEvidenceRows) and this panel chain execute
+// the exact same rule instead of drifting copies.
+const { applyTraeDoubleCountGuard } = require("./cost-evidence");
 const { DEFAULT_BASE_URL, resolveRuntimeConfig, assertInsforgeRuntime, normalizeInstanceBaseUrl, clearDeviceIdentity, resetInstanceState } = require("./runtime-config");
 const {
   filterRowsByUsageScope,
@@ -1301,28 +1305,7 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
     // 的小时保留。J2900 聚合 SQL 的同名守卫见
     // migrations/20261120200000_self-host-trae-span-guard.sql（canonical
     // aggregation.sql 按 681be413 冻结在 step 04 字节，守卫只进迁移 step）。
-    const traeCnHoursByModel = new Map(); // lower(model) -> Set(hourMs)
-    for (const row of allRows) {
-      if (String(row?.source || "").toLowerCase() !== "trae-cn") continue;
-      if (!(Number(row?.total_tokens) > 0)) continue;
-      const key = String(row?.model || "").toLowerCase();
-      const hourMs = Date.parse(row.hour_start);
-      if (!Number.isFinite(hourMs)) continue;
-      if (!traeCnHoursByModel.has(key)) traeCnHoursByModel.set(key, new Set());
-      traeCnHoursByModel.get(key).add(hourMs);
-    }
-    const dedupedRows = traeCnHoursByModel.size
-      ? allRows.filter((row) => {
-          if (String(row?.source || "").toLowerCase() !== "trae") return true;
-          if (!(Number(row?.total_tokens) > 0)) return true;
-          const key = String(row?.model || "").toLowerCase();
-          const hours = traeCnHoursByModel.get(key);
-          if (!hours) return true;
-          const hourMs = Date.parse(row.hour_start);
-          if (!Number.isFinite(hourMs)) return true;
-          return !(hours.has(hourMs) || hours.has(hourMs + 1_800_000));
-        })
-      : allRows;
+    const dedupedRows = applyTraeDoubleCountGuard(allRows);
     // Antigravity's native generation ledger is authoritative at every time
     // granularity. External daily caches must not replace its measured buckets.
     // JoyCode keeps provider-reported task totals outside the queue; derive them

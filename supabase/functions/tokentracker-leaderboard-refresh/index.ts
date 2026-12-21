@@ -7,6 +7,20 @@ import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/i
 import { readTraeEvidenceRowsForUsers, reportedCostForRow, type ReportedCostRow } from "../_shared/account-pricing-components.ts";
 
 const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline", "qoder"]);
+// TT-OAI-V5 R3 W01-B (P0): OpenAI official-supplement rows carry their settled
+// USD under tokentracker_hourly.total_cost_usd. The device path
+// (leaderboard_usage_compact_by_device) hands that money to computeRowCost, but
+// the account rollup RPCs (leaderboard_usage_grouped /
+// leaderboard_usage_grouped_total_shard) never project the column, so the
+// compact wire's money slot is null for account rows and the sentinel model
+// "OpenAI" (no rate-table entry) billed at $0 — the account row fell
+// $16,052.09 short of its own device rows on 2026-12-21. The account path
+// therefore reads the same money from leaderboard_reported_cost_components
+// (which folds `openai` beside the authoritative sources). Deliberately NOT
+// part of SOURCES_WITH_AUTHORITATIVE_COST: the fail-closed coverage gates stay
+// on grok/cline/qoder, so a supplement day without price evidence cannot block
+// a whole refresh.
+const SUPPLEMENT_COST_SOURCES = new Set(["openai"]);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -2016,7 +2030,12 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         traeMissingComponents += 1;
       }
       const reportedEntry = reportedCosts.account.get(componentKey);
-      const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(String(row.source || "").toLowerCase());
+      const sourceLower = String(row.source || "").toLowerCase();
+      const authoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower);
+      // W01-B: the OpenAI supplement is priced from the reported component's
+      // money (the account rollup dropped the row's carried total_cost_usd).
+      // Never fail-closed: a supplement day without a component prices to 0.
+      const supplement = SUPPLEMENT_COST_SOURCES.has(sourceLower);
       if (authoritative) {
         seenAccountReported.add(componentKey);
         if ((rowHasPositiveTokens(row) && (!reportedEntry || !reportedCoverageMatches(row, reportedEntry)))
@@ -2026,7 +2045,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }
       agg.estimated_cost_usd += isTrae && component && coverageMatches(row, component)
         ? component.cost
-        : authoritative && reportedEntry
+        : (authoritative || supplement) && reportedEntry
           ? reportedCostForRow(row, reportedEntry, { computeRowCost, getRowPricing })
           : computeRowCost(row);
     }
@@ -2080,6 +2099,10 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     }
 
     for (const [key, entry] of reportedCosts.account) {
+      // W01-B: the OpenAI supplement is priced per matching grouped row and is
+      // never a fail-closed gate; an unmatched supplement component must not
+      // block the whole account aggregate.
+      if (SUPPLEMENT_COST_SOURCES.has(String(entry.source || "").toLowerCase())) continue;
       const positive = Number(entry.reported_cost_usd || 0) > 0
         || Number(entry.reported_total_tokens || 0) > 0
         || Number(entry.unreported_total_tokens || 0) > 0;
@@ -2365,6 +2388,9 @@ async function __supabaseHandler(req: Request): Promise<Response> {
         if (Number(component.total_tokens) > 0 && !seenDeviceKeys.has(key)) deviceCoverageFailure += 1;
       }
       for (const [key, entry] of reportedCosts.device) {
+        // W01-B: the OpenAI supplement never enters the fail-closed device gate
+        // (the device path already prices it from its carried hourly money).
+        if (SUPPLEMENT_COST_SOURCES.has(String(entry.source || "").toLowerCase())) continue;
         const positive = Number(entry.reported_cost_usd || 0) > 0
           || Number(entry.reported_total_tokens || 0) > 0
           || Number(entry.unreported_total_tokens || 0) > 0;
