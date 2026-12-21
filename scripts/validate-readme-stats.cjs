@@ -79,7 +79,7 @@ for (const { file, lang } of readmes) {
     console.error(`[README-GATE] ❌ ${file} does not describe ${actualLimitCount} quota/balance sources`);
     hasErrors = true;
   }
-  for (const feature of ['Artificial Analysis', 'AIHOT', 'Cursor', 'OpenCode', 'WorkBuddy', 'Standard / Fast / Ultrafast', 'A–Z', '.ttbackup', 'TokenTracker-Setup.exe']) {
+  for (const feature of ['Artificial Analysis', 'AIHOT', 'Cursor', 'OpenCode', 'WorkBuddy', 'Standard / Fast / Ultrafast', 'A–Z', '.ttbackup', 'TokenTracker-plus-Setup']) {
     if (!content.includes(feature)) {
       console.error(`[README-GATE] ❌ ${file} is missing current feature: ${feature}`);
       hasErrors = true;

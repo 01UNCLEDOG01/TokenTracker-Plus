@@ -12,6 +12,8 @@
 - **修复装机定价表与源码不同源**：`app` 安装树与 `~/.tokentracker/tracker/app` 运行副本里的 `model-debuts.json` 仍是 10 月的旧版本（27,714 B），源码已是 28,304 B。旧表会让本地面板在云端数据到达前先按旧价格算出高价（即 2026-11-13 spark-x2.6 事故的同型风险），现已把两棵运行副本同步为源码版本，价表镜像门禁恢复通过。
 - **修正自建迁移台账的校验契约（测试契约错误，不是迁移漂移）**：`w6` / `w8` 两个测试自己用裸 `sha256(sql)` 算台账摘要，而安装器写入台账的摘要先做 CRLF 归一。工作树行尾为 CRLF 的机器上（`.gitattributes` 声明 `eol=lf`，但旧检出副本不受 git 约束）两者不等，于是把「校验契约不一致」误报成 `Installed step has changed: 36-trae-cn-bill-credits`。现两个测试统一复用安装器导出的 `digest`，未改动任何已执行迁移的 SQL 内容。
 - **修正下载入口与签名状态说明**：六语 README 与上手指南原先写死 Windows 资产名 `TokenTracker-Setup.exe` 和 macOS 资产名 `TokenTracker-plus-1.26.0.dmg`，与 Release 实际资产名不符。现统一改为「以 Releases 页最新一条为准」的版本占位写法，并如实写明 Windows 安装包当前**未做代码签名**（可能触发 SmartScreen）、校验方式是 Release 附带的 `SHA256SUMS-<版本>.txt`。
+- **同步 README 门禁的资产名判据**：`scripts/validate-readme-stats.cjs` 里仍把 `TokenTracker-Setup.exe` 当成必须出现的「当前功能」字面量，而 Release 实际资产名已是 `TokenTracker-plus-Setup-<版本>.exe`（v1.63.2 实测）。文档按上一条改成版本占位后，该门禁反而在六语 README 上各报一条 missing feature，使 `validate:fast` 与 CI 的 dashboard job 变红。判据改为版本无关的 `TokenTracker-plus-Setup` 前缀，`validate:fast` 恢复 11 项全绿。
+
 ## [1.63.1] - 2026-12-19
 
 - **TT-OAI-V4 P0｜官方补充量按正常消费计入统计与金额**：去重后的官方补充量不再只是独立展示的「额外数据」，而是 CODEX 的正常用量——`CODEX 实际用量 = 本地 CODEX 用量 + 去重后的官方补充量`，全站实际用量同理应用。官方补充的来源属性只用于追溯、精度说明与去重，不改变它属于正常消费的定性。
