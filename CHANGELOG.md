@@ -6,8 +6,11 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
-## [未发布 · 1.63.3 候选] - 2026-12-21
+## [1.63.3] - 2026-12-22
 
+- **OpenAI 官方补充量跨设备同空间单计与账本语义升级**：新增 `official_space_hash` 空间指纹与六列主键，按 `(space, UTC day)` 独立计算 `max(0, 官方当日 − Σ设备重叠)`；同批与跨批改为按 `official_observed_at` 单调决胜，不再用 MAX-token 或 `active > tombstone` 吞噬下调修订与撤回；严格区分显式 `0` 撤回、设备墓碑与 `NULL`；`official_ledger_unavailable` 不再误发清空墓碑；补充量同步进入排行榜账号行、`wrapped` 及全站实际消费总量，并按 `cloud_environment` 严格隔离 `sandbox` / `live`。
+- **等效成本口径、Auto 路由隔离与缓存未知态**：移除全局 `auto -> composer-1` 别名并严格限定 `cursor` 来源，未解析的 `auto`/`Auto` 不再借用 Cursor 价格或落入 `openrouter/auto ($0)`；对齐 `kimi-k3.1-pro` / `kimi-k3.1-pro-highspeed` 价表与 `trae-cn`/`autoclaw`/`cola` 推理免双计；补齐 `cache_observed_input_tokens` 透传与未知缓存 `cost_is_partial` 标记，不丢弃 Token、不伪造零成本；统一前端等效成本文案并加固 `account_view_fallback` 防污染缓存守卫。
+- **排行榜不可变快照一致性与来源规范化**：快照表新增 `snapshot_id uuid` 与原子切换机制，清理陈旧 `period='total'` 多窗口，确保账号行、设备行、分页与 `me` 读取同一快照；规范化 `trae_cn`/`qoder_cn`/`workbuddy_ai` 等来源别名并补齐 10 个具名来源列，消除 `trae_cn_tokens` 与 `other_tokens` 错归桶。
 - **修复 `tracker status` 挂起（真实缺陷）**：被动模式检测里的目录探测函数注释写着「只下探一层」，实现却是不设边界的全树递归。当 provider 日志目录是一棵大树（例如 `~/.gemini` 这种几万个条目的目录）又迟迟命不中判定条件时，`tracker status` 会同步走完整棵树——实测空夹具下 45 秒仍未输出、CPU 满载（42.88s/45s）。改为按文档语义硬限一层后，同一命令 9.7 秒正常退出（退出码 0、输出 7945 B）。
 - **修复装机定价表与源码不同源**：`app` 安装树与 `~/.tokentracker/tracker/app` 运行副本里的 `model-debuts.json` 仍是 10 月的旧版本（27,714 B），源码已是 28,304 B。旧表会让本地面板在云端数据到达前先按旧价格算出高价（即 2026-11-13 spark-x2.6 事故的同型风险），现已把两棵运行副本同步为源码版本，价表镜像门禁恢复通过。
 - **修正自建迁移台账的校验契约（测试契约错误，不是迁移漂移）**：`w6` / `w8` 两个测试自己用裸 `sha256(sql)` 算台账摘要，而安装器写入台账的摘要先做 CRLF 归一。工作树行尾为 CRLF 的机器上（`.gitattributes` 声明 `eol=lf`，但旧检出副本不受 git 约束）两者不等，于是把「校验契约不一致」误报成 `Installed step has changed: 36-trae-cn-bill-credits`。现两个测试统一复用安装器导出的 `digest`，未改动任何已执行迁移的 SQL 内容。
