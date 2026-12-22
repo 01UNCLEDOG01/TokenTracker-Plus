@@ -69,11 +69,17 @@ function snapshotKey(bytes) {
     const parsedObserved = typeof row.official_observed_at === "string" && row.official_observed_at.trim()
       ? Date.parse(row.official_observed_at.trim())
       : NaN;
+    const retireVal = row.official_retire_legacy_tokens == null ? null : Number(row.official_retire_legacy_tokens);
+    const hasLegacyRetire = row.official_record_state !== "tombstone"
+      && (typeof row.official_retire_legacy_tokens === "number"
+        || (typeof row.official_retire_legacy_tokens === "string" && /^\d+$/.test(row.official_retire_legacy_tokens.trim())))
+      && Number.isSafeInteger(retireVal) && retireVal >= 0;
     return {
       key: JSON.stringify(["hourly", source, model, row.hour_start, spaceHash]),
       verifiedMs: null,
       observedMs: Number.isFinite(parsedObserved) ? parsedObserved : null,
       isOpenAi: true,
+      hasLegacyRetire,
     };
   }
   return { key: JSON.stringify(["hourly", source, model, row.hour_start]), verifiedMs: null, observedMs: null, isOpenAi: false };
@@ -97,12 +103,19 @@ async function compactPendingQueue({ queuePath, offset = 0, minPendingBytes = BA
       if (boundary[0] !== 10) return unchanged;
     }
     const latest = new Map();
+    const preservedLegacyRetireStarts = new Set();
     let removedRecords = 0;
     for await (const line of iterateQueueLines(input, offset, before.size)) {
       const snapshot = line.complete ? snapshotKey(line.bytes) : null;
       if (snapshot == null) continue;
       const previous = latest.get(snapshot.key);
-      if (previous) removedRecords += 1;
+      if (previous) {
+        if (snapshot.isOpenAi && previous.hasLegacyRetire && !snapshot.hasLegacyRetire) {
+          preservedLegacyRetireStarts.add(previous.start);
+        } else {
+          removedRecords += 1;
+        }
+      }
       // Account truth uses a strictly newer fetch stamp; equal stamps retain
       // the first observation, even after a replay or local clock rollback.
       // OpenAI official-supplement rows carry `official_observed_at`: never let
@@ -115,7 +128,12 @@ async function compactPendingQueue({ queuePath, offset = 0, minPendingBytes = BA
             : snapshot.observedMs !== null && snapshot.observedMs >= previous.observedMs)
           : (snapshot.verifiedMs === null || snapshot.verifiedMs > previous.verifiedMs));
       if (shouldReplace) {
-        latest.set(snapshot.key, { start: line.start, verifiedMs: snapshot.verifiedMs, observedMs: snapshot.observedMs });
+        latest.set(snapshot.key, {
+          start: line.start,
+          verifiedMs: snapshot.verifiedMs,
+          observedMs: snapshot.observedMs,
+          hasLegacyRetire: snapshot.hasLegacyRetire,
+        });
       }
     }
     if (!removedRecords) return unchanged;
@@ -133,7 +151,11 @@ async function compactPendingQueue({ queuePath, offset = 0, minPendingBytes = BA
     let pendingBytesAfter = 0;
     for await (const line of iterateQueueLines(input, offset, before.size)) {
       const snapshot = line.complete ? snapshotKey(line.bytes) : null;
-      if (snapshot != null && latest.get(snapshot.key).start !== line.start) continue;
+      if (
+        snapshot != null
+        && latest.get(snapshot.key).start !== line.start
+        && !preservedLegacyRetireStarts.has(line.start)
+      ) continue;
       await output.writeFile(line.bytes);
       pendingBytesAfter += line.bytes.length;
     }

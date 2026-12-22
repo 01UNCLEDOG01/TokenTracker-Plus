@@ -576,6 +576,11 @@ class OfficialAccountSyncService {
         identity_stability: snapshot.identity && snapshot.identity.identity_stability
           ? snapshot.identity.identity_stability
           : 'unverified',
+        observed_scope_hash: snapshot.identity
+          && typeof snapshot.identity.observed_scope_hash === 'string'
+          && /^[0-9a-f]{8,64}$/i.test(snapshot.identity.observed_scope_hash.trim())
+          ? snapshot.identity.observed_scope_hash.trim().toLowerCase()
+          : null,
         merge_eligible: false,
         merge_blocked_reason: snapshot.identity && snapshot.identity.merge_blocked_reason
           ? snapshot.identity.merge_blocked_reason

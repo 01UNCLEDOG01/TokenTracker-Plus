@@ -362,6 +362,95 @@ function rowDigest(row) {
     .digest('hex');
 }
 
+function v1LegacyDigest(row) {
+  return crypto.createHash('sha256')
+    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}`)
+    .digest('hex');
+}
+
+function v2BlankDigest(row) {
+  return crypto.createHash('sha256')
+    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}||||||active`)
+    .digest('hex');
+}
+
+async function loadLatestLegacyOpenAiRows(queuePath) {
+  const byDay = new Map();
+  const { iterateQueueLines } = require('../upload-queue');
+  let handle;
+  try {
+    handle = await fs.open(queuePath, 'r');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return byDay;
+    throw err;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size === 0) return byDay;
+    for await (const line of iterateQueueLines(handle, 0, st.size)) {
+      if (!line.complete) continue;
+      const text = line.bytes.toString('utf8');
+      if (!text.includes('"openai"') || !text.trim()) continue;
+      let rec;
+      try { rec = JSON.parse(text); } catch { continue; }
+      if (!rec || typeof rec !== 'object' || Object.hasOwn(rec, 'kind')) continue;
+      if (String(rec.source || '').trim().toLowerCase() !== SOURCE) continue;
+      if (normalizeSpaceHash(rec.official_space_hash)) continue;
+      if (typeof rec.hour_start !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(rec.hour_start)) continue;
+      byDay.set(rec.hour_start.slice(0, 10), rec);
+    }
+  } finally {
+    await handle.close();
+  }
+  return byDay;
+}
+
+function resolveLegacyRetirementTokens({
+  prev,
+  row,
+  legacyQueueRow,
+  soleWorkspaceOnDevice,
+  otherWorkspaceProof = null,
+}) {
+  if (!prev || !prev.legacy || prev.spaceHash) return null;
+  if ((row && row.official_record_state) === 'tombstone') return null;
+  if (!normalizeSpaceHash(row && row.official_space_hash)) return null;
+  if (!normalizeObservedAt(row && row.official_observed_at)) return null;
+  const rowTokens = Number(row.total_tokens);
+  if (!Number.isSafeInteger(rowTokens) || rowTokens < 0) return null;
+  const p1Match = prev.digest === v1LegacyDigest(row) || prev.digest === v2BlankDigest(row);
+  // Path A: single-workspace device (P1, P2, P3 all apply).
+  if (soleWorkspaceOnDevice === true) {
+    if (p1Match) return rowTokens;
+    if (legacyQueueRow) {
+      const qTokens = Number(legacyQueueRow.total_tokens);
+      const qMatchesDigest = prev.digest === v1LegacyDigest(legacyQueueRow) || prev.digest === v2BlankDigest(legacyQueueRow);
+      if (qMatchesDigest && Number.isSafeInteger(qTokens) && qTokens >= 0) {
+        if (rowTokens > 0 && qTokens === rowTokens) return qTokens;
+        return qTokens;
+      }
+    }
+    return null;
+  }
+  // Path B: multi-space device — strictly require ALL 4 proofs:
+  //   1) positive token count (never retire 0-token rows across multi-space)
+  //   2) exact P1 digest match (v1 or v2 blank-hash)
+  //   3) otherWorkspaceProof.readable === true (all other workspaces cleanly read)
+  //   4) no other workspace has official or supplement tokens equal to rowTokens on this day
+  if (soleWorkspaceOnDevice === false) {
+    if (!(rowTokens > 0)) return null;
+    if (!p1Match) return null;
+    if (!otherWorkspaceProof || otherWorkspaceProof.readable !== true) return null;
+    const day = typeof row.hour_start === 'string' ? row.hour_start.slice(0, 10) : '';
+    const collidingSet = otherWorkspaceProof.tokensByDay instanceof Map
+      ? otherWorkspaceProof.tokensByDay.get(day)
+      : null;
+    if (collidingSet && collidingSet.has(rowTokens)) return null;
+    return rowTokens;
+  }
+  return null;
+}
+
 function stateKeyFor(day, spaceHash) {
   const norm = normalizeSpaceHash(spaceHash) || '';
   return `${day}|${norm}`;
@@ -395,6 +484,7 @@ async function readState(statePath) {
           day,
           spaceHash,
           observedAt: normalizeObservedAt(entry.observedAt),
+          legacy: !spaceHash,
         };
       }
       return { version: wasVersion, entries };
@@ -496,6 +586,8 @@ async function persistOpenAiSupplementCloudRows({
   supplementScope,
   costPlan,
   explicitlyCleared = false,
+  soleWorkspaceOnDevice = null,
+  otherWorkspaceProof = null,
 } = {}) {
   if (!queuePath || !statePath) throw new Error('queuePath and statePath are required');
   if (!supplementScope && !explicitlyCleared) {
@@ -503,6 +595,9 @@ async function persistOpenAiSupplementCloudRows({
   }
   const rows = supplementScope ? buildOpenAiSupplementRows({ supplementScope, costPlan }) : [];
   const previous = await readState(statePath);
+  const hasLegacyEntries = soleWorkspaceOnDevice === true
+    && Object.values(previous.entries).some((e) => e && e.legacy && !e.spaceHash);
+  const legacyQueueRows = hasLegacyEntries ? await loadLatestLegacyOpenAiRows(queuePath) : new Map();
   const records = [];
   let appended = 0;
   let unchanged = 0;
@@ -511,16 +606,31 @@ async function persistOpenAiSupplementCloudRows({
 
   const nextEntries = {};
   const activeDaysWithSpace = new Set();
+  const retiredLegacyDays = new Set();
   for (const row of rows) {
     const day = row.hour_start.slice(0, 10);
     const spaceHash = normalizeSpaceHash(row.official_space_hash);
-    if (spaceHash) activeDaysWithSpace.add(day);
+    if (spaceHash) {
+      activeDaysWithSpace.add(day);
+      const legacyPrev = previous.entries[stateKeyFor(day, null)];
+      const retireTokens = resolveLegacyRetirementTokens({
+        prev: legacyPrev,
+        row,
+        legacyQueueRow: legacyQueueRows.get(day) || null,
+        soleWorkspaceOnDevice,
+        otherWorkspaceProof,
+      });
+      if (retireTokens !== null) {
+        row.official_retire_legacy_tokens = retireTokens;
+        retiredLegacyDays.add(day);
+      }
+    }
     const key = stateKeyFor(day, spaceHash);
     const digest = rowDigest(row);
     nextEntries[key] = stateEntryFor(row);
     if (row.total_tokens > 0 && row.total_cost_usd === 0) unpriced += 1;
     const prev = previous.entries[key];
-    if (prev && prev.digest === digest) {
+    if (prev && prev.digest === digest && row.official_retire_legacy_tokens == null) {
       unchanged += 1;
       continue;
     }
@@ -530,11 +640,20 @@ async function persistOpenAiSupplementCloudRows({
   for (const [key, prev] of Object.entries(previous.entries)) {
     if (Object.prototype.hasOwnProperty.call(nextEntries, key)) continue;
     const day = prev.day || key.split('|')[0];
-    // Upgrading a legacy v1 entry that had no spaceHash: if the same day now
-    // emits a space-scoped row, do NOT send a tombstone targeting the new space
-    // or a bare zero row; retire only the legacy entry cleanly.
-    if (prev.legacy && !prev.spaceHash && activeDaysWithSpace.has(day)) {
-      continue;
+    // Upgrading a legacy entry that had no spaceHash:
+    //   - If a proven retirement token proof was attached to the space-scoped row,
+    //     let the server retire the legacy blank-hash row cleanly.
+    //   - Otherwise, if the same day now has a space-scoped row or this device holds
+    //     multiple workspaces, KEEP the legacy entry intact without emitting an
+    //     unproven tombstone (never destroy history or cross-retire another space).
+    if (prev.legacy && !prev.spaceHash) {
+      if (retiredLegacyDays.has(day)) {
+        continue;
+      }
+      if (!explicitlyCleared && (activeDaysWithSpace.has(day) || soleWorkspaceOnDevice === false)) {
+        nextEntries[key] = prev;
+        continue;
+      }
     }
     const observedAt = nextMonotonicObservedAt(
       prev.observedAt,

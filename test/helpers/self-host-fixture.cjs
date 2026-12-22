@@ -67,7 +67,13 @@ async function platform() {
   return db;
 }
 async function fixture(options={}) {
-  let db;
+  let db=null;
+  let directory=null;
+  let server=null;
+  let serverListening=false;
+  const originalFetch=globalThis.fetch;
+  const previousDeno=globalThis.Deno;
+  try {
   if(options&&options.withArchive) {
     db=await platform();
     const allSteps=manifestSteps();
@@ -80,9 +86,12 @@ async function fixture(options={}) {
   } else {
     db=await getBaseInstalledDbDump();
   }
-  const directory=await fs.mkdtemp(path.join(os.tmpdir(),"tokentracker-self-host-"));
+  directory=await fs.mkdtemp(path.join(os.tmpdir(),"tokentracker-self-host-"));
   const manifest=await materializeBuiltFunctions(directory);
-  const sdk=path.join(path.dirname(require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]})),"index.mjs");
+  const resolveSdk=typeof options.resolveSdk==="function"
+    ? options.resolveSdk
+    : ()=>require.resolve("@insforge/sdk",{paths:[path.join(root,"dashboard")]});
+  const sdk=path.join(path.dirname(resolveSdk()),"index.mjs");
   const handlers={};
   // W5-R1: mount the real refresh handler and the two real public read
   // handlers. They are edge functions in production, not private functions,
@@ -162,7 +171,7 @@ async function fixture(options={}) {
     clearRequests(){requestLog.length=0;},
   };
 
-  const originalFetch=globalThis.fetch;const previousDeno=globalThis.Deno;
+
   const secret="isolated-self-host-fixture-"+randomUUID();let base;
   const token=(sub,role="authenticated",exp=Math.floor(Date.now()/1000)+3600)=>{
     const header=Buffer.from(JSON.stringify({alg:"HS256"})).toString("base64url");
@@ -172,7 +181,7 @@ async function fixture(options={}) {
   const env={INSFORGE_SERVICE_ROLE_KEY:token(randomUUID(),"project_admin"),ANON_KEY:token(randomUUID(),"anon"),
     JWT_SECRET:secret,TOKENTRACKER_CLOUD_ENVIRONMENT:"live",TOKENTRACKER_DASHBOARD_URL:"https://private.example.test"};
   const serverCredential=env.INSFORGE_SERVICE_ROLE_KEY;
-  const server=http.createServer(async(req,res)=>{
+  server=http.createServer(async(req,res)=>{
     let raw="";for await(const chunk of req)raw+=chunk;
     const url=new URL(req.url,base);
     const params=Object.fromEntries(url.searchParams);
@@ -282,7 +291,7 @@ async function fixture(options={}) {
       out.status===406?send(406,out.body):send(out.status,out.body);
     } catch(error){if(process.env.TOKENTRACKER_SELF_HOST_FIXTURE_DEBUG)console.error(error.message);send(500,{code:error.code||"SELF_HOST_SQL",message:error.message});}
   });
-  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));base="http://127.0.0.1:"+server.address().port;env.INSFORGE_BASE_URL=base;
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));serverListening=true;base="http://127.0.0.1:"+server.address().port;env.INSFORGE_BASE_URL=base;
   globalThis.Deno={env:{get:key=>env[key]}};
   // Compile/mount the real edge handlers AFTER Deno.env exists.
   await compileHandler("tokentracker-leaderboard-refresh",path.join(root,"dashboard/edge-patches/tokentracker-leaderboard-refresh.ts"));
@@ -330,5 +339,13 @@ async function fixture(options={}) {
     close:async()=>{globalThis.fetch=originalFetch;if(previousDeno===undefined)delete globalThis.Deno;else globalThis.Deno=previousDeno;
       await new Promise(resolve=>server.close(resolve));await db.close();await fs.rm(directory,{recursive:true,force:true});},
   };
+  } catch (error) {
+    globalThis.fetch=originalFetch;
+    if(previousDeno===undefined)delete globalThis.Deno;else globalThis.Deno=previousDeno;
+    if(server&&serverListening)await new Promise(resolve=>server.close(()=>resolve()));
+    if(db)await db.close().catch(()=>{});
+    if(directory)await fs.rm(directory,{recursive:true,force:true}).catch(()=>{});
+    throw error;
+  }
 }
 module.exports={platform,fixture};

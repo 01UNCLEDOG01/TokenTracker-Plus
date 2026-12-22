@@ -411,7 +411,18 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
         const shouldSet = !prev
           || !Number.isFinite(prevMs)
           || (Number.isFinite(nextMs) && nextMs >= prevMs);
-        if (shouldSet) bucketMap.set(mapKey, bucket);
+        if (shouldSet) {
+          if (
+            bucket.official_record_state !== "tombstone"
+            && bucket.official_retire_legacy_tokens == null
+            && prev
+            && prev.official_record_state !== "tombstone"
+            && prev.official_retire_legacy_tokens != null
+          ) {
+            bucket = { ...bucket, official_retire_legacy_tokens: prev.official_retire_legacy_tokens };
+          }
+          bucketMap.set(mapKey, bucket);
+        }
       } else {
         bucketMap.set(`${source}|${model}|${hourStart}`, bucket);
       }
