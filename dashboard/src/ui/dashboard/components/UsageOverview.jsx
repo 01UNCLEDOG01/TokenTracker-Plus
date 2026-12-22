@@ -1314,8 +1314,18 @@ function QuWorkPricingNotice() {
 function TraePricingNotice({ estimate = null, variant = "intl" }) {
   const { currency, rate } = useCurrency();
   const isCn = variant === "cn";
+  const hasEstimate = Boolean(
+    estimate &&
+      (estimate.covered > 0 || (Number.isFinite(estimate.estimatedCost) && estimate.estimatedCost > 0)),
+  );
   let estimateLine = null;
-  if (estimate && Number.isFinite(estimate.estimatedCost) && estimate.estimatedCost > 0) {
+  if (
+    hasEstimate &&
+    Number.isFinite(estimate.estimatedCost) &&
+    estimate.estimatedCost > 0 &&
+    Number.isFinite(estimate.ceilingCost) &&
+    estimate.ceilingCost > 0
+  ) {
     estimateLine = copy("usage.overview.trae_estimate_line", {
       estimated: formatCost(estimate.estimatedCost, currency, rate),
       high: formatCost(estimate.ceilingCost, currency, rate),
@@ -1325,17 +1335,17 @@ function TraePricingNotice({ estimate = null, variant = "intl" }) {
   return (
     <div>
       <p className="mb-1 text-[11px] leading-snug text-oai-gray-600 dark:text-oai-gray-300 tabular-nums">
-        {estimateLine
+        {hasEstimate
           ? copy(isCn ? "usage.overview.trae_cn_notice_title" : "usage.overview.trae_notice_title")
           : copy(isCn
               ? "usage.overview.trae_cn_notice_title_unestimated"
               : "usage.overview.trae_notice_title_unestimated")}
       </p>
       <p className="mb-3 text-[10px] leading-snug text-oai-gray-400 dark:text-oai-gray-500">
-        {estimateLine
+        {hasEstimate
           ? copy(isCn ? "usage.overview.trae_cn_notice_body" : "usage.overview.trae_notice_body")
-          : // No estimate ran (no same-model peer evidence this period): saying
-            // "cache is estimated" would contradict the measured-0% card.
+          : // No estimate ran (no unmeasured cache estimate applied this period):
+            // saying "cache is estimated" would contradict the measured card.
             copy(isCn
               ? "usage.overview.trae_cn_notice_body_unestimated"
               : "usage.overview.trae_notice_body_unestimated")}

@@ -1658,6 +1658,18 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     }
   }
 
+  const observedHitOf = (sourceLower: string, model: string): number | null => {
+    const byModel = evidence?.[sourceLower]?.byModel;
+    if (!byModel) return null;
+    const modelKey = model.toLowerCase().replace(/_/g, "-");
+    const acc = byModel[model]
+      || byModel[modelKey]
+      || Object.entries(byModel).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
+    return acc && acc.volume > 0 && acc.hits > 0
+      ? Math.round((acc.hits / acc.volume) * 1000) / 10
+      : null;
+  };
+
   const sources = Array.from(bySource.values()).map((s) => {
     const models = Array.from(s.models.values())
       .map((m) => {
@@ -1671,8 +1683,12 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           + (Number(m.totals.cache_creation_input_tokens) || 0);
         const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
         const cachedVol = Number(m.totals.cached_input_tokens) || 0;
-        const isTraeFamily = s.source === "trae" || s.source === "trae-cn";
         const sourceLower = String(s.source || "").toLowerCase();
+        const isTraeFamily = sourceLower === "trae" || sourceLower === "trae-cn";
+        const observedHitRate = isTraeFamily ? observedHitOf(sourceLower, m.model) : null;
+        const hasCachePricing = Number(pricing?.input) > 0
+          && Number.isFinite(Number(pricing?.cache_read))
+          && Number(pricing?.cache_read) >= 0;
         const isAuthoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower)
           || (sourceLower === "cursor" && /^grok-bot-/i.test(String(m.model || "")));
         let cacheStatus = "measured";
@@ -1681,13 +1697,15 @@ async function handleAccountRequest(req: Request): Promise<Response> {
         } else if (observedVol > 0) {
           cacheStatus = "measured_zero";
         } else if (isTraeFamily && inputSide > 0) {
-          cacheStatus = "unknown";
+          cacheStatus = hasCachePricing ? "estimated" : "unknown";
         } else if (inputSide > 0 && cachedVol === 0) {
           cacheStatus = "measured_zero";
         }
         let costBasis = isAuthoritative ? "reported" : "equivalent_list";
         if (!isAuthoritative && pricing.status === "unpriced") {
           costBasis = "unpriced";
+        } else if (!isAuthoritative && cacheStatus === "estimated") {
+          costBasis = "equivalent_folded";
         } else if (!isAuthoritative && cacheStatus === "unknown") {
           costBasis = "equivalent_ceiling_cache_unknown";
           if (Number(m.totals.total_tokens) > 0) {
@@ -1701,6 +1719,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           ...(m.date_unknown ? { date_unknown: true } : {}),
           pricing,
           cost_source: isAuthoritative ? "provider_reported" : "model_pricing",
+          cache_observed_hit_rate: observedHitRate,
           cache_status: cacheStatus,
           cost_basis: costBasis,
           totals: { ...m.totals, total_cost_usd: m.totalCostUsd.toFixed(6) },

@@ -559,10 +559,17 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
   // so the evidence could never age past the day v2 shipped. It now shares
   // traeFoldMap's 5-minute snapshot: same bucket accumulation, same edition
   // scoping (the trae-cn pool), one loader instead of two.
-  const observedHitsByModel = traeFoldMap()?.["trae-cn"]?.byModel || {};
-  const observedHitOf = (modelId) => {
-    const acc = observedHitsByModel[modelId];
-    return acc && acc.volume > 0
+  const foldState = traeFoldMap();
+  const observedHitOf = (source, modelId) => {
+    const sourceLower = String(source || "").toLowerCase();
+    const byModel = foldState?.[sourceLower]?.byModel;
+    if (!byModel) return null;
+    const model = String(modelId || "");
+    const modelKey = model.toLowerCase().replace(/_/g, "-");
+    const acc = byModel[model]
+      || byModel[modelKey]
+      || Object.entries(byModel).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
+    return acc && acc.volume > 0 && acc.hits > 0
       ? Math.round((acc.hits / acc.volume) * 1000) / 10
       : null;
   };
@@ -574,20 +581,24 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
         }
-        const observedHitRate = observedHitOf(m.model_id);
+        const sourceLower = String(s.source || "").toLowerCase();
+        const isTraeFamily = sourceLower === "trae" || sourceLower === "trae-cn";
+        const observedHitRate = isTraeFamily ? observedHitOf(sourceLower, m.model_id) : null;
         const inputSide = (Number(m.totals.input_tokens) || 0)
           + (Number(m.totals.cached_input_tokens) || 0)
           + (Number(m.totals.cache_creation_input_tokens) || 0);
         const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
         const cachedVol = Number(m.totals.cached_input_tokens) || 0;
-        const isTraeFamily = s.source === "trae" || s.source === "trae-cn";
+        const hasCachePricing = Number(m.pricing?.input) > 0
+          && Number.isFinite(Number(m.pricing?.cache_read))
+          && Number(m.pricing?.cache_read) >= 0;
         let cacheStatus = "measured";
         if (cachedVol > 0) {
           cacheStatus = "measured";
         } else if (observedVol > 0) {
           cacheStatus = "measured_zero";
         } else if (isTraeFamily && inputSide > 0) {
-          cacheStatus = observedHitRate != null ? "estimated" : "unknown";
+          cacheStatus = (observedHitRate != null || hasCachePricing) ? "estimated" : "unknown";
         } else if (inputSide > 0 && cachedVol === 0) {
           cacheStatus = "measured_zero";
         }

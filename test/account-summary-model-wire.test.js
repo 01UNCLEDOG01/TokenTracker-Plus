@@ -392,3 +392,53 @@ test("a TRAE token residual between the compact row and its pricing component ne
   assert.equal(cost, 1, "priced from the component's 1000 tokens, not the row's 900");
   assert.deepEqual(priced, [1000]);
 });
+
+// Two-tier TRAE cache fold in shared account-pricing-components.ts (owner ruling 2026-12-22):
+// own-model measured evidence wins verbatim; without it, fall back straight to
+// the 90% community norm (never the edition median or the uncached ceiling).
+test("foldTraeComponentCost applies the two-tier rule (own model evidence, else 90% community fallback)", () => {
+  const shared = loadShared();
+  const kimiPricing = { input: 2, output: 10, cache_read: 0.2, cache_write: 2 };
+  const deps = {
+    getRowPricing: () => kimiPricing,
+    computeRowCost: (r) => (
+      (Number(r.input_tokens) || 0) * kimiPricing.input +
+      (Number(r.output_tokens) || 0) * kimiPricing.output +
+      (Number(r.cached_input_tokens) || 0) * kimiPricing.cache_read
+    ) / 1_000_000,
+  };
+  const row = {
+    bucket: "2026-12-22", source: "trae-cn", model: "kimi-k3.1-pro", pricing_tier: "peak",
+    total_tokens: 1_000_000, input_tokens: 1_000_000, output_tokens: 0,
+    cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+  };
+  const component = {
+    ...row, fold_class: "unmeasured",
+    cache_observed_input_tokens: 0, eligible_fold_input_tokens: 1_000_000, total_cost_usd: 0,
+  };
+  const ceiling = 2; // 1M * $2/M
+  const discount = 0.2 / 2; // 0.1
+
+  // 1) Empty evidence -> 90% community norm (foldFactor = 0.1 + 0.9*0.1 = 0.19)
+  const emptyCost = shared.foldTraeComponentCost(row, ceiling, {}, 1_000_000, deps);
+  assert.ok(Math.abs(emptyCost - ceiling * 0.19) < 1e-9, `empty evidence ${emptyCost} != ${ceiling * 0.19}`);
+  const viaComponentEmpty = shared.componentCostForRow(row, {}, shared.componentsByKey([component]), deps);
+  assert.ok(Math.abs(viaComponentEmpty - ceiling * 0.19) < 1e-9,
+    `componentCostForRow empty evidence ${viaComponentEmpty} != ${ceiling * 0.19}`);
+
+  // 2) Edition recognizedRate for another model is ignored for unseen model (still 90%)
+  const otherModelEvidence = {
+    "trae-cn": { byModel: { "deepseek-v4.1-flash": { hits: 20, volume: 100 } }, recognizedRate: 0.2 },
+  };
+  const unseenCost = shared.foldTraeComponentCost(row, ceiling, otherModelEvidence, 1_000_000, deps);
+  assert.ok(Math.abs(unseenCost - ceiling * 0.19) < 1e-9,
+    `unseen model must ignore edition recognizedRate: ${unseenCost} != ${ceiling * 0.19}`);
+
+  // 3) Own-model evidence wins verbatim (84% -> foldFactor = 0.16 + 0.84*0.1 = 0.244)
+  const ownEvidence = {
+    "trae-cn": { byModel: { "kimi-k3.1-pro": { hits: 84, volume: 100 } }, recognizedRate: 0.5 },
+  };
+  const expectedOwn = ceiling * ((1 - 0.84) + 0.84 * discount);
+  const ownCost = shared.foldTraeComponentCost(row, ceiling, ownEvidence, 1_000_000, deps);
+  assert.ok(Math.abs(ownCost - expectedOwn) < 1e-9, `own evidence ${ownCost} != ${expectedOwn}`);
+});

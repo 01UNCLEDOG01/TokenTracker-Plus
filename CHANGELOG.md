@@ -6,6 +6,13 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.63.6] - 2026-12-22
+
+- **Cloud account TRAE cache fold unified to two-tier 90% norm**: Updated the shared cloud pricing helper (`account-pricing-components.ts`) so `foldTraeComponentCost` uses the same two-tier rule as local pricing (own model measured hit rate when available, otherwise 90% community norm), fixing unfolded uncached list-price totals on account views and leaderboard profiles for accounts without prior TRAE cache history.
+- **Model breakdown metadata aligned**: `local-api.js` and `tokentracker-account-model-breakdown` now emit edition-scoped `cache_observed_hit_rate` and mark folded TRAE rows with published cache pricing as `estimated` / `equivalent_folded` (keeping `equivalent_ceiling_cache_unknown` only for models without cache pricing).
+- **Dashboard server-folded cache stats & notices fixed**: Switched `applyTraeEstimatedCacheStats` to the same two-tier rule (removing official price-ratio and edition-median fallbacks that displayed 10% for `kimi-k3.1-pro` and 26% for TRAE CN), populated `traeEstimate` so estimated notices and `(est.)` labels display consistently without fabricating a `$0.00` ceiling line, updated six-language copy, and stopped doubling `cache_observed_input_tokens` during alias merging.
+- **TRAE parser coercion guard**: `trae-db.js` and `trae-requests.js` now reject `null`, booleans, and empty/whitespace strings before numeric conversion so missing cache-read fields are never coerced to `0`.
+
 ## [1.63.5] - 2026-12-22
 
 - **P0-A｜修复 OpenAI 官方空间指纹与观察时间透传**：`sync-service.js` `_buildView()` 校验并透传 `identity.observed_scope_hash`（绝不以 `workspace_scope_key` 或设备身份替代）与 `official_observed_at`，确保跨设备同空间产出一致指纹、不同空间保持隔离。

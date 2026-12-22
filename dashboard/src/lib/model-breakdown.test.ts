@@ -993,11 +993,11 @@ describe("applyTraeEstimatedCosts", () => {
     expect(cn.cacheReusedTokens).toBeCloseTo(volume * 0.952, 0);
   });
 
-  it("falls back to the official cache price ratio for models with no measured or peer evidence", () => {
-    // Owner ruling 2026-11-07: "用官方或主流的缓存率来兜底" — a server-folded
-    // payload where the unused model (glm-5.2, ratio 0.186) has no self rate
-    // and no peer still gets its cache column estimated from the official
-    // pricing, instead of showing a 0 cache read.
+  it("falls back to the community 90% norm (never the price ratio) for models with no measured evidence", () => {
+    // Two-tier rule (owner ruling 2026-12-22): official cache_read/input is a
+    // price ratio only, never a hit rate. A server-folded payload where
+    // glm-5.2 (price ratio 0.26/1.4 = 18.6%) has no self evidence must use
+    // the 90% community norm and populate traeEstimate.
     const payload = {
       trae_estimate_applied: true,
       sources: [
@@ -1019,20 +1019,25 @@ describe("applyTraeEstimatedCosts", () => {
     const cn = fleet.find((f: any) => f.source === "trae-cn");
     if (!cn) throw new Error("expected a TRAE CN provider");
     const model = cn.models[0];
-    const volume = 12_400_000; // input + 0 measured cache
-    // No cached tokens measured and no observed signal: ratio = 0.186.
-    expect(model.tokens.cached).toBeCloseTo(volume * (0.26 / 1.4), 5);
+    const volume = 12_400_000;
+    expect(model.tokens.cached).toBeCloseTo(volume * 0.9, 5);
+    expect(model.tokens.input).toBeCloseTo(volume * 0.1, 5);
     expect(model.cacheEstimated).toBe(true);
-    expect(model.cacheHitRate).toBe(19);
-    expect(cn.cacheHitRate).toBe(19);
-    expect(cn.cacheReusedTokens).toBeCloseTo(volume * (0.26 / 1.4), 5);
+    expect(model.cacheHitRate).toBe(90);
+    expect(cn.cacheHitRate).toBe(90);
+    expect(cn.cacheReusedTokens).toBeCloseTo(volume * 0.9, 5);
+    expect(cn.traeEstimate).toEqual({
+      estimatedCost: 9.43,
+      ceilingCost: null,
+      medianHitRate: 90,
+      covered: 1,
+      serverFolded: true,
+    });
   });
 
-  it("uses the card's own measured median for models with no cache pricing at all", () => {
-    // Total-view shape: free/unpriced models (browser_use_subagent and friends)
-    // carry no cache-read price and no fielded history, so the official-price
-    // fallback cannot fire and the cache column used to stay 0 even though the
-    // card has a measured median from its sibling fielded models.
+  it("uses the 90% community norm (not another model's self rate) for models with no evidence", () => {
+    // Two-tier rule: browser_use_subagent has no own evidence so it uses the
+    // 90% community norm, while deepseek-v4.1-flash keeps its own 96% rate.
     const payload = {
       trae_estimate_applied: true,
       sources: [
@@ -1061,11 +1066,93 @@ describe("applyTraeEstimatedCosts", () => {
     const cn = fleet.find((f: any) => f.source === "trae-cn");
     if (!cn) throw new Error("expected a TRAE CN provider");
     const free = cn.models.find((m: any) => m.name === "browser_use_subagent");
-    if (!free) throw new Error("expected the free model row");
+    const ds = cn.models.find((m: any) => m.name === "deepseek-v4.1-flash");
+    if (!free || !ds) throw new Error("expected both model rows");
     expect(free.cacheEstimated).toBe(true);
-    expect(free.tokens.cached).toBeCloseTo(1_000_000 * 0.96, 0);
-    expect(free.tokens.input).toBeCloseTo(1_000_000 * 0.04, 0);
-    expect(free.cacheHitRate).toBe(96);
+    expect(free.tokens.cached).toBeCloseTo(1_000_000 * 0.9, 0);
+    expect(free.tokens.input).toBeCloseTo(1_000_000 * 0.1, 0);
+    expect(free.cacheHitRate).toBe(90);
+    expect(ds.cacheHitRate).toBe(96);
+    expect(cn.traeEstimate?.serverFolded).toBe(true);
+    expect(cn.traeEstimate?.covered).toBe(2);
+  });
+
+  it("reproduces the screenshot scenario: kimi-k3.1-pro uses 90% (not 10% price ratio) and trae-cn uses 90% (not 26%)", () => {
+    const payload = {
+      trae_estimate_applied: true,
+      sources: [
+        {
+          source: "trae-cn",
+          totals: { total_cost_usd: 58, input_tokens: 140_360_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, conversation_count: 924, cache_observed_input_tokens: 0 },
+          models: [
+            {
+              model_id: "kimi-k3.1-pro",
+              name: "kimi-k3.1-pro",
+              pricing: { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+              totals: { total_cost_usd: 50, input_tokens: 114_660_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 463_000, conversation_count: 706, cache_observed_input_tokens: 0 },
+            },
+            {
+              model_id: "deepseek-v4.1-flash",
+              name: "deepseek-v4.1-flash",
+              pricing: { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 },
+              totals: { total_cost_usd: 8, input_tokens: 25_700_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, conversation_count: 218, cache_observed_input_tokens: 0 },
+            },
+          ],
+        },
+        {
+          source: "workbuddy",
+          totals: { total_cost_usd: 1, input_tokens: 900_000, cached_input_tokens: 90_874_000, cache_creation_input_tokens: 0, conversation_count: 100 },
+          models: [
+            {
+              model_id: "deepseek-v4.1-flash",
+              name: "deepseek-v4.1-flash",
+              totals: { total_cost_usd: 1, input_tokens: 900_000, cached_input_tokens: 90_874_000, cache_creation_input_tokens: 0, conversation_count: 100 },
+            },
+          ],
+        },
+      ],
+    };
+    const fleet = applyTraeEstimatedCosts(buildFleetData(payload));
+    const cn = fleet.find((f: any) => f.source === "trae-cn");
+    if (!cn) throw new Error("expected a TRAE CN provider");
+    const kimi = cn.models.find((m: any) => m.name === "kimi-k3.1-pro");
+    const ds = cn.models.find((m: any) => m.name === "deepseek-v4.1-flash");
+    expect(kimi.cacheHitRate).toBe(90);
+    expect(kimi.tokens.cached).toBeCloseTo(114_660_000 * 0.9, 0);
+    expect(ds.cacheHitRate).toBe(90);
+    expect(cn.cacheHitRate).toBe(90);
+    expect(cn.traeEstimate).toEqual({
+      estimatedCost: 58,
+      ceilingCost: null,
+      medianHitRate: 90,
+      covered: 2,
+      serverFolded: true,
+    });
+    // Calling again is idempotent.
+    applyTraeEstimatedCosts(fleet);
+    expect(cn.cacheHitRate).toBe(90);
+  });
+
+  it("does not double cache_observed_input_tokens when merging alias sources", () => {
+    const payload = {
+      sources: [
+        {
+          source: "trae-cn",
+          totals: { total_cost_usd: 1, input_tokens: 1_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, cache_observed_input_tokens: 400_000 },
+          models: [
+            {
+              model_id: "kimi-k3.1-pro",
+              name: "kimi-k3.1-pro",
+              totals: { total_cost_usd: 1, input_tokens: 1_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, cache_observed_input_tokens: 400_000 },
+            },
+          ],
+        },
+      ],
+    };
+    const fleet = buildFleetData(payload);
+    const cn = fleet.find((f: any) => f.source === "trae-cn");
+    if (!cn) throw new Error("expected a TRAE CN provider");
+    expect(cn.models[0].tokens.cacheObservedInput).toBe(400_000);
   });
 
   it("folds a pre-v5 sprinkle (no observed signal) via the sibling/peer evidence", () => {

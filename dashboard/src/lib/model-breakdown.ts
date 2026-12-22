@@ -83,10 +83,10 @@ const TOKEN_TOTAL_KEYS = [
   // Not a token measure, but it rides the same totals plumbing so alias
   // merging keeps request-only providers intact (issue 948).
   "conversation_count",
-  // Cache-coverage signal (TRAE CN request ledger): must survive alias
-  // merging for the estimate gate — without it a hit-rate-derived ratio would
-  // stand in for real coverage (owner ruling 2026-11-07).
-  "cache_observed_input_tokens",
+  // Cache-coverage signal (TRAE CN request ledger) is intentionally NOT in
+  // TOKEN_TOTAL_KEYS: mergeSourcesByAlias accumulates it solely via
+  // mergeObservedSignal so a signal-less merge resets to null instead of
+  // doubling the observed count (owner ruling 2026-11-07).
   // TRAE CN bill money (credits_float / cost_money_float, 2026-12-13): the
   // official usage API stopped reporting session tokens and switched to a
   // credits/¥ bill. Display metrics for the credits card only — they never
@@ -467,37 +467,15 @@ function normalizeIntervalModelName(name: any) {
 
 /**
  * Rewrite the TRAE-family cache statistics for a server-folded payload so the
- * card's hit rate and cached-token columns reflect the estimate, not TRAE's
- * dry-spell blend (owner ruling: the cached quantity must be estimated).
- * Evidence per model — the model's own fielded rate (cacheObservedHitRate),
- * else the recognized median via the peer pool, else left as measured; costs
- * are NEVER touched here (the server already folded them).
+ * card's hit rate and cached-token columns reflect the SAME two-tier rule the
+ * server fold used (owner ruling 2026-12-22):
+ *   1) the model's own fielded rate (cacheObservedHitRate), when present;
+ *   2) otherwise the community norm (COMMUNITY_CACHE_HIT_RATE_PCT = 90%).
+ * Official cache_read/input is a price ratio only, never a hit rate, and
+ * edition medians / sibling pools / external peers are not used here.
+ * Costs are NEVER touched here (the server already folded them).
  */
 function applyTraeEstimatedCacheStats(providers: any[]) {
-  const peers: any[] = Array.isArray(providers) ? providers : [];
-  // 站主裁定 2026-11-20：姊妹 TRAE 版本计入证据池（合并后两版本载同一批
-  // 会话，姊妹的实测命中率=这批行本身的实测率）；自己的近零 sprinkle 仍排除。
-  const TRAE_EDITIONS = new Set(["trae", "trae-cn"]);
-  const externalRates = new Map();
-  const siblingRates = new Map(); // edition -> (model -> [rates])
-  for (const peer of peers) {
-    const peerSource = String(peer?.source || peer?.label || "").trim().toLowerCase();
-    const isTraeEdition = TRAE_EDITIONS.has(peerSource);
-    for (const model of Array.isArray(peer?.models) ? peer.models : []) {
-      if (model?.cacheHitRate == null) continue;
-      const name = normalizeIntervalModelName(model.name || model.id);
-      if (!name) continue;
-      if (isTraeEdition) {
-        if (!siblingRates.has(peerSource)) siblingRates.set(peerSource, new Map());
-        const pool = siblingRates.get(peerSource);
-        if (!pool.has(name)) pool.set(name, []);
-        pool.get(name).push(Number(model.cacheHitRate));
-      } else {
-        if (!externalRates.has(name)) externalRates.set(name, []);
-        externalRates.get(name).push(Number(model.cacheHitRate));
-      }
-    }
-  }
   const median = (values: number[]) => {
     const sorted = [...values].sort((a, b) => a - b);
     const mid = Math.floor(sorted.length / 2);
@@ -506,23 +484,12 @@ function applyTraeEstimatedCacheStats(providers: any[]) {
   for (const provider of providers) {
     const source = String(provider?.source || provider?.label || "").trim().toLowerCase();
     if (source !== "trae" && source !== "trae-cn") continue;
-    const siblingEdition = source === "trae" ? "trae-cn" : "trae";
-    // Same-tool measured floor: the median hit rate across THIS card's own
-    // fielded models. This is the hit rate the server's cost fold uses for
-    // models with no fielded history ("recognized rate"); it is a HIT RATE,
-    // unlike the official cache-read price ratio (a price discount). It keeps
-    // free/unpriced models from showing a 0 cache column once the card has any
-    // fielded history at all.
-    const toolRates: number[] = [];
-    for (const model of Array.isArray(provider?.models) ? provider.models : []) {
-      const r = Number(model?.tokens?.cacheObservedHitRate);
-      if (Number.isFinite(r) && r > 0) toolRates.push(Math.min(Math.max(r / 100, 0), 1));
-    }
-    const toolRate = toolRates.length ? median(toolRates) : null;
+    if (provider?.traeEstimate) continue;
     let estReused = 0;
     let estFresh = 0;
     let estCC = 0;
     let estimated = false;
+    const coveredRates: number[] = [];
     for (const model of Array.isArray(provider?.models) ? provider.models : []) {
       const t = model?.tokens || {};
       const input = Math.max(0, Number(t.input) || 0);
@@ -540,29 +507,19 @@ function applyTraeEstimatedCacheStats(providers: any[]) {
       const measured = coverage != null
         ? coverage >= TRAE_MEASURED_COVERAGE_MIN
         : (cached + cc > 0 && (cached + cc) / Math.max(inputSide, 1) >= 0.05);
-      const selfRate = Number(t.cacheObservedHitRate);
-      // Evidence chain: own fielded rate -> sibling edition's measured rate
-      // (post-merge the sibling carries the same sessions — 站主裁定
-      // 2026-11-20) -> external peer median -> same-tool measured median ->
-      // official cache-read price ratio (a conservative last resort when the
-      // card has no fielded history at all).
-      const siblingPool = siblingRates.get(siblingEdition)?.get(normalizeIntervalModelName(model.name || model.id));
-      const rates = externalRates.get(normalizeIntervalModelName(model.name || model.id));
-      const h = measured
-        ? null
-        : (Number.isFinite(selfRate) && selfRate > 0
-            ? Math.min(Math.max(selfRate / 100, 0), 1)
-            : siblingPool && siblingPool.length
-              ? Math.min(Math.max(median(siblingPool) / 100, 0), 1)
-              : rates && rates.length
-                ? Math.min(Math.max(median(rates) / 100, 0), 1)
-                : (toolRate ?? cacheDiscountFor(model) ?? null));
-      if (h == null) {
+      if (measured || !(inputSide > 0)) {
         estReused += cached;
         estFresh += input;
         estCC += cc;
         continue;
       }
+      const selfRate = Number(t.cacheObservedHitRate);
+      // Two-tier rule (owner ruling 2026-12-22): own fielded rate when present,
+      // otherwise community norm 90%. Never substitute cacheDiscountFor(model)
+      // (a price ratio) or an edition/peer median.
+      const h = Number.isFinite(selfRate) && selfRate > 0
+        ? Math.min(Math.max(selfRate / 100, 0), 1)
+        : COMMUNITY_CACHE_HIT_RATE_PCT / 100;
       const volume = input + cached;
       estReused += volume * h;
       estFresh += volume * (1 - h);
@@ -570,6 +527,7 @@ function applyTraeEstimatedCacheStats(providers: any[]) {
       model.tokens = { ...t, input: volume * (1 - h), cached: volume * h };
       model.cacheHitRate = Math.round(h * 100);
       model.cacheEstimated = true;
+      coveredRates.push(h * 100);
       estimated = true;
     }
     const estInputSide = estFresh + estReused + estCC;
@@ -578,6 +536,15 @@ function applyTraeEstimatedCacheStats(providers: any[]) {
     provider.cacheInputTokens = estInputSide;
     provider.cacheHitRate =
       estReused > 0 ? Math.round((estReused / estInputSide) * 100) : null;
+    provider.traeEstimate = {
+      estimatedCost: Number.isFinite(Number(provider.usd)) ? Number(provider.usd) : 0,
+      ceilingCost: null,
+      medianHitRate: coveredRates.length
+        ? Math.min(Math.max(median(coveredRates), 0), 100)
+        : null,
+      covered: coveredRates.length,
+      serverFolded: true,
+    };
   }
 }
 

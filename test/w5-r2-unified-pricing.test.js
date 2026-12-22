@@ -398,3 +398,64 @@ test("hourly window regression: a trae-cn row on the neighbouring day must not 5
   const expected = reference([pricedRowAt("2026-12-20T04:00:00Z", { input: 1000, observed: 1000 })]);
   assert.ok(Math.abs(cost - expected) < 1e-6, `hourly ${cost} != ${expected} (neighbouring day adds nothing)`);
 });
+
+test("two-tier community fallback: empty evidence folds kimi-k3.1-pro consistently across all account endpoints & leaderboard profile", async () => {
+  const owner = await instance.user();
+  const device = await issueDevice(instance, owner, "no-evidence-trae-cn");
+  const dates = { from: "2026-12-20", to: "2026-12-22" };
+  // Both NULL (legacy/missing) and 0 (unmeasured) cache_observed_input_tokens must fold at 90%.
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_hourly
+     (user_id,device_id,hour_start,source,model,input_tokens,cached_input_tokens,
+      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
+      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
+     VALUES ($1,$2,'2026-12-21T02:00:00Z','trae-cn','kimi-k3.1-pro',1000000,0,0,100000,0,1100000,1100000,1,0,NULL,0,0),
+            ($1,$2,'2026-12-22T02:00:00Z','trae-cn','kimi-k3.1-pro',1000000,0,0,100000,0,1100000,1100000,1,0,0,0,0)`,
+    [owner, device],
+  );
+  __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0, edition: "trae-cn" });
+  const expected = reference([
+    { source: "trae-cn", model: "kimi-k3.1-pro", hour_start: "2026-12-21T02:00:00Z", input_tokens: 1_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0, cache_observed_input_tokens: null },
+    { source: "trae-cn", model: "kimi-k3.1-pro", hour_start: "2026-12-22T02:00:00Z", input_tokens: 1_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0, cache_observed_input_tokens: 0 },
+  ]);
+  const ceiling = 2 * ((1_000_000 * 2 + 100_000 * 10) / 1_000_000);
+  assert.ok(expected < ceiling * 0.5, `expected ${expected} must be folded well below ceiling ${ceiling}`);
+
+  for (const slug of [
+    "tokentracker-account-summary",
+    "tokentracker-account-model-breakdown",
+    "tokentracker-account-daily",
+    "tokentracker-account-monthly",
+    "tokentracker-account-heatmap",
+  ]) {
+    const res = await instance.request(slug, undefined, owner, dates);
+    assert.equal(res.response.status, 200, `${slug}: ${JSON.stringify(res.data)}`);
+    assert.ok(Math.abs(amountFrom(slug, res.data) - expected) < 1e-6,
+      `${slug}: ${amountFrom(slug, res.data)} != ${expected}`);
+    if (slug === "tokentracker-account-model-breakdown") {
+      const m = res.data.sources[0].models[0];
+      assert.equal(m.cache_observed_hit_rate, null);
+      assert.equal(m.cache_status, "estimated");
+      assert.equal(m.cost_basis, "equivalent_folded");
+    }
+  }
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
+     ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
+  const profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
+    { period: "month", user_id: owner });
+  assert.equal(profile.response.status, 200, JSON.stringify(profile.data));
+  assert.ok(Math.abs(Number(profile.data.totals.estimated_cost_usd) - expected) < 1e-6,
+    `leaderboard profile: ${profile.data.totals.estimated_cost_usd} != ${expected}`);
+
+  // When evidence is present for the model, model-breakdown emits cache_observed_hit_rate.
+  await instance.db.query(
+    `INSERT INTO public.tokentracker_account_trae_evidence (user_id,edition,model,hits,volume)
+     VALUES ($1,'trae-cn','kimi-k3.1-pro',952,1000)
+     ON CONFLICT (user_id,edition,model) DO UPDATE SET hits=EXCLUDED.hits, volume=EXCLUDED.volume`,
+    [owner],
+  );
+  const mbWithEvidence = await instance.request("tokentracker-account-model-breakdown", undefined, owner, dates);
+  assert.equal(mbWithEvidence.response.status, 200, JSON.stringify(mbWithEvidence.data));
+  assert.equal(mbWithEvidence.data.sources[0].models[0].cache_observed_hit_rate, 95.2);
+});

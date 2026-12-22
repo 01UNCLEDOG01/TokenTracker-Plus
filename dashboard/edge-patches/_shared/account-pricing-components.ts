@@ -455,12 +455,14 @@ export function foldTraeComponentCost(
   const acc = editionState?.byModel?.[model]
     || editionState?.byModel?.[modelKey]
     || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
-  const h = acc && acc.volume > 0
+  // Two-tier fallback (owner ruling 2026-12-22): measured hit rate for this
+  // user/edition/model when present, otherwise community norm 90%. Matches
+  // src/lib/local-api.js:foldTraeRowCost and tokentracker-leaderboard-refresh.ts:resolveTraeHitRate.
+  const COMMUNITY_CACHE_HIT_RATE_FALLBACK = 0.9;
+  const measuredRate = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
-    : (editionState && editionState.recognizedRate > 0
-        ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
-        : 0);
-  if (!(h > 0)) return cost;
+    : 0;
+  const h = measuredRate > 0 ? measuredRate : COMMUNITY_CACHE_HIT_RATE_FALLBACK;
   const pricing = deps.getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);

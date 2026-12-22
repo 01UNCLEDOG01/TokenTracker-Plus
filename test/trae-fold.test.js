@@ -329,3 +329,34 @@ test("adversarial: only two tiers — the model's own measurement, otherwise the
   assert.ok(Math.abs(measured - weakExpected) < 1e-9,
     `own measurement must win: ${measured} vs ${weakExpected}`);
 });
+
+test("TRAE request parsers reject null, empty strings, whitespace, and booleans instead of coercing to 0", () => {
+  const { extractRequestUsageFields } = require("../src/lib/trae-db");
+  const { exactSplit } = require("../src/lib/trae-requests");
+  for (const missing of [undefined, null, "", "   ", false, true]) {
+    const extra = {
+      exact_prompt_tokens_v1: "80",
+      exact_output_tokens_v1: "20",
+      exact_cache_read_input_tokens_v1: missing,
+      exact_reasoning_tokens_v1: missing,
+    };
+    const dbSplit = extractRequestUsageFields(extra, 100);
+    assert.ok(dbSplit, `expected valid split for missing=${String(missing)}`);
+    assert.equal(dbSplit.cacheRead, null, `trae-db coerced ${String(missing)} to ${dbSplit.cacheRead}`);
+    assert.equal(dbSplit.reasoning, null, `trae-db coerced ${String(missing)} to ${dbSplit.reasoning}`);
+    if (typeof exactSplit === "function") {
+      const reqSplit = exactSplit(extra, 100);
+      assert.ok(reqSplit);
+      assert.equal(reqSplit.cacheRead, null);
+      assert.equal(reqSplit.reasoning, null);
+    }
+  }
+  const explicitZero = extractRequestUsageFields({
+    exact_prompt_tokens_v1: "80",
+    exact_output_tokens_v1: "20",
+    exact_cache_read_input_tokens_v1: "0",
+    exact_reasoning_tokens_v1: 0,
+  }, 100);
+  assert.equal(explicitZero.cacheRead, 0);
+  assert.equal(explicitZero.reasoning, 0);
+});

@@ -216,6 +216,8 @@ function normalizeRequestPath(extra) {
 // wrong split. JSON stores these as strings, so everything goes through
 // Number() first.
 function exactRequestInt(value, { max = null } = {}) {
+  if (value == null || typeof value === "boolean") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const n = Number(value);
   if (!Number.isSafeInteger(n) || n < 0) return null;
   if (max !== null && n > max) return null;

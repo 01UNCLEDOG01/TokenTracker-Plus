@@ -1004,12 +1004,45 @@ describe("UsageOverview", () => {
       await user.click(screen.getByRole("button", { name: /TRAE:/i }));
     });
     // Expanded: the notice must name the median hit rate (95%) — en phrases it
-    // "median 95% cache hit", zh "命中率中位数 95%", so allow "%" and whitespace.
+    // "a 95% cache hit rate", zh "缓存命中率 95%", so allow "%" and whitespace.
     expect(
-      screen.getAllByText((_, el) => /(命中率)[\s%]*95|95[%]\s*(measured cache hit rate|命中率)/.test(el.textContent || "")).length,
+      screen.getAllByText((_, el) => /(命中率)[\s%]*95|95[%]\s*(?:measured\s+)?cache hit rate/.test(el.textContent || "")).length,
     ).toBeGreaterThan(0);
     // The folded model row is explicitly marked as an estimate.
     expect(screen.getAllByText(/（估算）|\(est\.\)/).length).toBeGreaterThan(0);
+  });
+
+  it("shows the estimated notice and est hit-rate label on server-folded trae-cn payloads without fabricating a ceiling line", async () => {
+    const props = { period: "month", periods: [], summaryLabel: "Total", summaryValue: "100" };
+    const rawResponse = {
+      trae_estimate_applied: true,
+      pricing: { pricing_mode: "usd" },
+      sources: [
+        {
+          source: "trae-cn",
+          totals: { total_cost_usd: 50, input_tokens: 100_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, conversation_count: 100, cache_observed_input_tokens: 0 },
+          models: [
+            {
+              model_id: "kimi-k3.1-pro",
+              name: "kimi-k3.1-pro",
+              pricing: { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+              totals: { total_cost_usd: 50, input_tokens: 100_000_000, cached_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, conversation_count: 100, cache_observed_input_tokens: 0 },
+            },
+          ],
+        },
+      ],
+    };
+    const fleetData = applyTraeEstimatedCosts(buildFleetData(rawResponse));
+    render(<UsageOverview {...props} fleetData={fleetData} />);
+    const user = userEvent.setup();
+    await act(async () => {
+      await user.click(screen.getByRole("button", { name: /TRAE CN:/i }));
+    });
+    expect(screen.getByText(copy("usage.overview.trae_cn_notice_title"))).toBeVisible();
+    expect(screen.getByText(copy("usage.overview.trae_cn_notice_body"))).toBeVisible();
+    expect(screen.queryByText(copy("usage.overview.trae_cn_notice_body_unestimated"))).toBeNull();
+    expect(screen.getByText(copy("usage.overview.cache_hit_rate_label_est"))).toBeVisible();
+    expect(screen.queryByText(/\$0\.00/)).toBeNull();
   });
 
   it("renders the Codex speed-tier block when the model carries observed subsets", async () => {

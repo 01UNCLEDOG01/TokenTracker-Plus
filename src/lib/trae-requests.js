@@ -43,6 +43,8 @@ function bucketStartOf(value) {
 }
 
 function safeInt(value) {
+  if (value == null || typeof value === "boolean") return null;
+  if (typeof value === "string" && value.trim() === "") return null;
   const n = Number(value);
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
