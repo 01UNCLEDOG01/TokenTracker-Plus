@@ -401,15 +401,17 @@ const traeRow=(tokens,extra={})=>({hour_start:"2026-10-01T12:00:00Z",source:"tra
   reasoning_output_tokens:0,total_tokens:tokens,billable_total_tokens:tokens,total_cost_usd:0,
   conversation_count:1,cache_observed_input_tokens:0,...extra});
 
-test("trae-cn folds with uploaded evidence and stays at the ceiling without it",async()=>{
+test("trae-cn folds with uploaded evidence and uses the 90% community norm without it",async()=>{
   const owner=await instance.user();const device=await issue(owner,"Trae host");
   const Q="from=2026-10-01&to=2026-10-01&tz=UTC";
   // 3B unreported-input tokens at kimi-k2.7-code (0.95 in / 0.19 cache read):
-  // ceiling = $2,850. The store keeps the row's coverage signal verbatim.
+  // ceiling = $2,850. Without uploaded evidence, the two-tier rule (owner
+  // ruling 2026-12-22) falls back to the 90% community norm:
+  // 2850 × ((1−0.9) + 0.9×(0.19/0.95)) = 2850 × 0.28 = $798.
   assert.equal((await upload(device.token,[traeRow(3_000_000_000)])).response.status,200);
-  const ceiling=await instance.request("tokentracker-account-summary?"+Q,undefined,owner);
-  assert.equal(ceiling.response.status,200,ceiling.data.error);
-  assert.equal(Number(ceiling.data.totals.total_cost_usd),2850);
+  const fallback=await instance.request("tokentracker-account-summary?"+Q,undefined,owner);
+  assert.equal(fallback.response.status,200,fallback.data.error);
+  assert.equal(Number(fallback.data.totals.total_cost_usd),798);
   // The same batch also carries the edition's measured pool: 84% hits on the
   // same model. Folded = ceiling × ((1−h) + h×(cache_read/input)) = 2850 × 0.328.
   const withEvidence=await instance.request("tokentracker-ingest",{
