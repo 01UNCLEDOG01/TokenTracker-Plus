@@ -456,6 +456,11 @@ const UNKNOWN_CACHE_DISCOUNT: Record<string, number> = {
 // takes over with its estimate absorbing the sprinkle.
 const TRAE_MEASURED_COVERAGE_MIN = 0.5;
 
+// 命中率两级口径（站主裁定 2026-12-22，与榜单/账号页同源）：有证据就用证据，
+// 无证据就用社区常态中位数 90%。没有证据的模型不再停在顶格牌价——那正是把
+// 积分制来源的包月额度算成天价的根源。官方 cache_read/input 仍是价格比，不是命中率。
+const COMMUNITY_CACHE_HIT_RATE_PCT = 90;
+
 function normalizeIntervalModelName(name: any) {
   return String(name || "").trim().toLowerCase();
 }
@@ -668,6 +673,13 @@ function computeTraeFold(provider: any, fleetData: any) {
       discount == null
         ? null
         : hitRatesByModel.get(normalizeIntervalModelName(model.name || model.id));
+    if (discount == null || !(discount > 0)) {
+      // Measured truth, or no published cache price to turn a hit rate into
+      // money: keep the reported figure. Nothing is fabricated.
+      estimatedCost += modelCost;
+      perModel.push({ model, originalCost: modelCost, foldedCost: modelCost, hitRate: null });
+      continue;
+    }
     // Other TRAE-card models also observe the model (TRAE CN): they count as
     // peer evidence even though the card itself reports no cache fields.
     // Owner ruling 2026-11-07, evidence priority: the model's OWN fielded
@@ -678,9 +690,13 @@ function computeTraeFold(provider: any, fleetData: any) {
     // measured rate also joins the pool (站主裁定 2026-11-20 — post-merge
     // the editions carry the same sessions).
     const selfRate = Number(t.cacheObservedHitRate);
+    // Evidence: the model's own fielded rate, else the same model's measured
+    // rate at another card (real evidence about this model), else the community
+    // norm. A model with no evidence is quoted at 90%, never left at the
+    // uncached ceiling (站主裁定 2026-12-22).
     const hitRate = Number.isFinite(selfRate) && selfRate > 0
       ? selfRate
-      : rates && rates.length ? median(rates) : null;
+      : rates && rates.length ? median(rates) : COMMUNITY_CACHE_HIT_RATE_PCT;
     if (hitRate == null || !Number.isFinite(hitRate) || hitRate <= 0) {
       estimatedCost += modelCost;
       perModel.push({ model, originalCost: modelCost, foldedCost: modelCost, hitRate: null });
@@ -710,10 +726,13 @@ function computeTraeFold(provider: any, fleetData: any) {
 }
 
 /**
- * Aggregate interval view over the fold (lower = estimated, upper = ceiling).
- * Kept for callers/tests that want the interval shape; the UI now prices via
- * applyTraeEstimatedCosts instead. Safe to call on already-estimated fleet
- * data: a mutated provider short-circuits to its stored estimate.
+ * Aggregate view over the fold. There is no longer a ceiling-shaped upper
+ * bound: since 站主裁定 2026-12-22 every model with published cache pricing is
+ * quoted, either at its own evidence or at the community 90% rate, so the
+ * reported figure IS the estimate (low == high). The shape is kept for legacy
+ * callers/tests; the UI prices via applyTraeEstimatedCosts. Models with no
+ * cache price cannot be folded and keep their reported figure, so a provider
+ * made only of those returns null.
  */
 export function buildTraeCostInterval(provider: any, fleetData: any) {
   const isTrae = String(provider?.source || provider?.label || "").trim().toLowerCase() === "trae";
@@ -722,19 +741,19 @@ export function buildTraeCostInterval(provider: any, fleetData: any) {
     const e = provider.traeEstimate;
     return {
       low: e.estimatedCost,
-      high: e.ceilingCost,
+      high: e.estimatedCost,
       peerSources: e.covered,
       medianHitRate: e.medianHitRate,
     };
   }
   if (!Array.isArray(provider?.models) || !provider.models.length) return null;
   const fold = computeTraeFold(provider, fleetData);
-  if (fold.ceilingCost <= 0 || fold.estimatedCost >= fold.ceilingCost || fold.covered === 0) {
+  if (fold.ceilingCost <= 0 || fold.covered === 0) {
     return null;
   }
   return {
     low: fold.estimatedCost,
-    high: fold.ceilingCost,
+    high: fold.estimatedCost,
     peerSources: fold.covered,
     medianHitRate: fold.medianHitRate,
   };

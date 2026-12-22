@@ -662,17 +662,22 @@ describe("buildTraeCostInterval", () => {
     // 站主裁定 2026-11-20: the sibling trae-cn edition now counts as peer
     // evidence (post-merge the editions carry the same sessions) — median of
     // [80, 90, 94] = 90 ->
-    // low = 16.2 * ((1 - 0.9) + 0.9 * (0.006/0.3))
-    expect(interval.high).toBeCloseTo(16.2, 5);
+    // quote = 16.2 * ((1 - 0.9) + 0.9 * (0.006/0.3))
+    // 站主裁定 2026-12-22: the ceiling is no longer shown as an upper bound —
+    // the quote IS the estimate (high == low).
+    expect(interval.high).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
     expect(interval.low).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
-    expect(interval.low).toBeLessThan(interval.high);
-    // The median hit rate that produced the lower bound: median of [80,90,94].
+    expect(interval.low).toBeCloseTo(interval.high, 9);
+    // The median hit rate that produced the quote: median of [80,90,94].
     expect(interval.medianHitRate).toBe(90);
   });
 
-  it("returns null when no other source observed the model (no fabricated floor)", () => {
+  it("quotes the community 90% rate when no other source observed the model", () => {
     const lonely = buildTraeCostInterval(traeCard, [traeCard]);
-    expect(lonely).toBeNull();
+    if (!lonely) throw new Error("no evidence must still quote the community rate, not keep the ceiling");
+    expect(lonely.low).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
+    expect(lonely.high).toBeCloseTo(lonely.low, 9);
+    expect(lonely.low).toBeLessThan(16.2);
   });
 
   it("treats a peer that reports cache reads without uncached input as unknown evidence (no degenerate 100%)", () => {
@@ -704,7 +709,12 @@ describe("buildTraeCostInterval", () => {
     expect(peer?.cacheHitRate).toBeNull();
     const traeProvider = fleet.find((f: any) => String(f.source).toLowerCase() === "trae");
     if (!traeProvider) throw new Error("expected a TRAE provider in the fleet");
-    expect(buildTraeCostInterval(traeProvider, fleet)).toBeNull();
+    // The peer is not evidence (its 100% would be an artifact), so the quote
+    // falls to the community 90% rate instead of the ceiling.
+    const quoted = buildTraeCostInterval(traeProvider, fleet);
+    if (!quoted) throw new Error("expected the community-rate quote");
+    expect(quoted.low).toBeCloseTo(10 * (0.1 + 0.9 * 0.02), 5);
+    expect(quoted.high).toBeCloseTo(quoted.low, 9);
   });
 
   it("builds an interval through the real buildFleetData path (per-model cacheHitRate attached)", () => {
@@ -741,9 +751,9 @@ describe("buildTraeCostInterval", () => {
     expect(peerModel?.cacheHitRate).toBe(90);
     const interval = buildTraeCostInterval(traeProvider, fleet);
     if (!interval) throw new Error("expected an interval via the real buildFleetData path");
-    expect(interval.high).toBeCloseTo(16.2, 5);
+    expect(interval.high).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
     expect(interval.low).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
-    expect(interval.low).toBeLessThan(interval.high);
+    expect(interval.low).toBeCloseTo(interval.high, 9);
     expect(interval.medianHitRate).toBe(90);
   });
 
@@ -813,18 +823,21 @@ describe("applyTraeEstimatedCosts", () => {
     expect(dsh.ceilingUsd).toBeUndefined();
   });
 
-  it("leaves TRAE untouched when no peer evidence exists (nothing fabricated)", () => {
+  it("quotes TRAE's unknown-cache model at the community rate when nothing observed it", () => {
     const lonely = {
       pricing: { pricing_mode: "usd" },
       sources: [rawResponse().sources[0]],
     };
     const fleet = applyTraeEstimatedCosts(buildFleetData(lonely));
     const trae = traeOf(fleet);
-    expect(trae.traeEstimate).toBeUndefined();
-    expect(trae.ceilingUsd).toBeUndefined();
+    // No evidence anywhere: the community 90% quote replaces the ceiling
+    // (站主裁定 2026-12-22) — the old "leave it at the ceiling" stance priced
+    // a credits plan at the uncached list price.
     const ds = trae.models.find((m: any) => m.name === "deepseek-v4.1-flash");
-    expect(ds.cost).toBeCloseTo(16.2, 5);
-    expect(ds.ceilingCost).toBeUndefined();
+    expect(ds.cost).toBeCloseTo(16.2 * (0.1 + 0.9 * 0.02), 5);
+    expect(ds.ceilingCost).toBeCloseTo(16.2, 5);
+    expect(trae.traeEstimate.medianHitRate).toBe(90);
+    expect(trae.ceilingUsd).toBeCloseTo(19.2, 5);
   });
 
   it("is idempotent — re-applying never double-folds", () => {
@@ -835,10 +848,11 @@ describe("applyTraeEstimatedCosts", () => {
     applyTraeEstimatedCosts(fleet);
     expect(traeOf(fleet).usd).toBe(once);
     expect(trae.models[0].cost).toBe(onceModelCost);
-    // The aggregate interval wrapper reads the stored estimate, not a re-fold.
+    // The aggregate wrapper reads the stored estimate, not a re-fold; the
+    // ceiling is no longer the upper bound (both ends are the quote).
     const interval = buildTraeCostInterval(traeOf(fleet), fleet);
     if (!interval) throw new Error("expected the stored estimate as an interval");
-    expect(interval.high).toBeCloseTo(19.2, 5);
+    expect(interval.high).toBeCloseTo(once, 5);
     expect(interval.low).toBe(once);
   });
 
