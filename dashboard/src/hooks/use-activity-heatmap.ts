@@ -109,7 +109,7 @@ export function useActivityHeatmap({
       const raw = window.localStorage.getItem(storageKey);
       if (!raw) return null;
       const parsed = JSON.parse(raw);
-      if (!parsed || !parsed.heatmap) return null;
+      if (!parsed || !parsed.heatmap || parsed.account_view_fallback || parsed.heatmap?.account_view_fallback) return null;
       touchLocalStorageCacheKey(HEATMAP_CACHE_INDEX_KEY, storageKey, HEATMAP_CACHE_MAX_ENTRIES);
       return parsed;
     } catch (_e) {
@@ -183,6 +183,7 @@ export function useActivityHeatmap({
           timeZone,
           tzOffsetMinutes,
         });
+        const isFallback = useCloud && Boolean(res?.account_view_fallback);
         const weeksData = Array.isArray(res?.weeks) ? res.weeks : [];
         if (!isCurrent()) return;
         if (!weeksData.length && cacheAllowed) {
@@ -234,8 +235,8 @@ export function useActivityHeatmap({
               to: res?.to || range.to,
             }),
           });
-          setSource("client");
-          if (cacheAllowed) {
+          setSource(isFallback ? "fallback" : "client");
+          if (cacheAllowed && !isFallback) {
             writeCache({
               heatmap: {
                 ...localHeatmap,
@@ -251,7 +252,7 @@ export function useActivityHeatmap({
               daily: rows,
               fetchedAt: new Date().toISOString(),
             });
-          } else {
+          } else if (!cacheAllowed) {
             clearCache();
           }
           return;
@@ -260,9 +261,9 @@ export function useActivityHeatmap({
         if (!isCurrent()) return;
         setHeatmap(res || null);
         setDaily([]);
-        setSource("edge");
+        setSource(isFallback ? "fallback" : "edge");
         setFetchedAt(new Date().toISOString());
-        if (res && cacheAllowed) {
+        if (res && cacheAllowed && !isFallback) {
           writeCache({
             heatmap: res,
             daily: [],
@@ -293,6 +294,7 @@ export function useActivityHeatmap({
         tzOffsetMinutes,
       });
       const rows = Array.isArray(dailyRes?.data) ? dailyRes.data : [];
+      const isDailyFallback = useCloud && Boolean(dailyRes?.account_view_fallback);
       if (!isCurrent()) return;
       setFetchedAt(new Date().toISOString());
       setDaily(rows);
@@ -311,8 +313,8 @@ export function useActivityHeatmap({
         ).length,
         streak_days: computeActiveStreakDays({ dailyRows: rows, to: range.to }),
       });
-      setSource("client");
-      if (cacheAllowed) {
+      setSource(isDailyFallback ? "fallback" : "client");
+      if (cacheAllowed && !isDailyFallback) {
         writeCache({
           heatmap: {
             ...localHeatmap,
@@ -325,7 +327,7 @@ export function useActivityHeatmap({
           daily: rows,
           fetchedAt: new Date().toISOString(),
         });
-      } else {
+      } else if (!cacheAllowed) {
         clearCache();
       }
     } catch (e) {

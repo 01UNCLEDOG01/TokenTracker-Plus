@@ -313,7 +313,7 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     return { hit: false, source: "empty", value: null };
   }
   const rawLower = model.toLowerCase();
-  const sourceKey = typeof source === "string" ? source.toLowerCase() : "";
+  const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   // Source-specific normalizers may remove decorations for other model
   // families. Validate raw GPT-6.3 ids first so stripping `minimal`,
   // `thinking`, or reordered Fast/effort fragments cannot make an unknown
@@ -341,6 +341,17 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
   // AStudio does not disclose its routed model. Stop before generic aliases
   // and fuzzy matching can turn an unresolved router into a priced model.
   if (sourceKey === "acode" && (lower === "auto" || lower.endsWith("-auto"))) {
+    return { hit: false, source: "miss", value: null };
+  }
+  // Product ruling W04-A: unresolved "auto" router MUST NOT borrow another
+  // vendor's price across sources. Cursor keeps its own composer-1 alias;
+  // workbuddy / qoder-cn already remap above via SOURCE_MODEL_NORMALIZERS.
+  // Every other source (including trae / trae-cn / unknown) stays unpriced
+  // and stops before LiteLLM `openrouter/openrouter/auto` (which is $0 "free").
+  if (lower.trim() === "auto") {
+    if (sourceKey === "cursor" && curated.exact && curated.exact["composer-1"]) {
+      return { hit: true, source: "curated:source-alias", value: curated.exact["composer-1"] };
+    }
     return { hit: false, source: "miss", value: null };
   }
   const sourceExact = curated.source_exact?.[sourceKey];

@@ -80,6 +80,7 @@ function requestTotals(row) {
       billable_total_tokens: total,
       total_cost_usd: 0,
       conversation_count: 1,
+      cache_observed_input_tokens: exact.cacheRead !== null ? prompt : 0,
     };
   }
   const output = Math.min(safeInt(row.item) || 0, total);
@@ -93,6 +94,7 @@ function requestTotals(row) {
     billable_total_tokens: total,
     total_cost_usd: 0,
     conversation_count: 1,
+    cache_observed_input_tokens: 0,
   };
 }
 
@@ -424,6 +426,7 @@ async function parseTraeRequestsIncremental({
     billable_total_tokens: row.totals.billable_total_tokens,
     total_cost_usd: 0,
     conversation_count: row.totals.conversation_count,
+    cache_observed_input_tokens: row.totals.cache_observed_input_tokens ?? 0,
   }));
   if (lines.length) await fs.promises.appendFile(queuePath, `${lines.join("\n")}\n`);
 

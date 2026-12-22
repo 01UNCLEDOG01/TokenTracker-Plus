@@ -180,7 +180,7 @@ test("W05 cloud/account contract classifies QuWork as machine-local, not account
     /allowedSources|sourceWhitelist|SUPPORTED_SOURCES|Invalid source/,
     "ingest does not reject quwork through a source allowlist",
   );
-  assert.match(ingest, /const key = `\$\{r\.hour_start\}\|\$\{r\.source\}\|\$\{r\.model\}`;/, "ingest dedups within a device batch by hour|source|model");
+  assert.match(ingest, /isOpenAi[\s\S]*?\$\{r\.hour_start\}\|openai\|\$\{r\.model\}\|\$\{r\.official_space_hash \?\? ""\}[\s\S]*?:\s*`\$\{r\.hour_start\}\|\$\{r\.source\}\|\$\{r\.model\}`;/, "ingest dedups non-openai rows (incl. quwork) by hour|source|model and openai by space hash");
 
   const rpc = fs.readFileSync(path.join(ROOT, "scripts/ops/account-usage-grouped-rpc.sql"), "utf8");
   assert.match(rpc, /ARRAY\['cursor', 'trae-cn'\]::text\[\] AS account_sources/);
@@ -192,7 +192,7 @@ test("W05 cloud/account contract classifies QuWork as machine-local, not account
   assert.match(rpc, /SUM\(total_tokens\)::bigint\s+AS total_tokens/, "stage 2 sums canonical machine-cluster rows");
 
   const schema = fs.readFileSync(path.join(ROOT, "supabase/migrations/20261209000000_tokentracker_init.sql"), "utf8");
-  assert.match(schema, /PRIMARY KEY\(user_id,device_id,hour_start,source,model\)/, "cloud rows keep per-device identity");
+  assert.match(schema, /PRIMARY KEY\s*\(\s*user_id,\s*device_id,\s*hour_start,\s*source,\s*model(?:,\s*official_space_hash)?\s*\)/, "cloud rows keep per-device identity");
   const uploader = fs.readFileSync(path.join(ROOT, "src/lib/sync/queue-upload.js"), "utf8");
   assert.match(uploader, /bucket\.source = source;/, "uploader lowercases/preserves source verbatim");
 });

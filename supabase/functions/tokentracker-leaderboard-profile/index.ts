@@ -209,6 +209,12 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // cached). Kimi Code records the alias as bare "k3" (kimi-code/k3), hence
   // the separate "k3" exact key below. Not yet in LiteLLM.
   "kimi-k3": { input: 3, output: 15, cache_read: 0.3 },
+  "kimi-k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "kimi-k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
   "k3": { input: 3, output: 15, cache_read: 0.3 },
   // Kimi desktop (Electron) reports internal runtime ids, not official API ids
   // (mirrored from src/lib/pricing/curated-overrides.json, 2026-10-16):
@@ -496,6 +502,7 @@ const SOURCE_EXACT_PRICING = {
 };
 
 function getModelPricing(model: string, source = "") {
+  const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
 
   // GPT-6.3 Astra accepts reasoning/Fast decorations; unknown variants stay unpriced.
@@ -712,6 +719,8 @@ function getModelPricing(model: string, source = "") {
   // of the $0.20/$0.50 MTok fast-tier rate (15x / 30x overestimate).
   if (lower.includes("grok-4-1-fast")) return MODEL_PRICING["grok-4-1-fast-non-reasoning"];
   if (lower.includes("grok-4")) return MODEL_PRICING["grok-4"];
+  if (lower.includes("kimi-k3.1-pro-highspeed") || lower.includes("k3.1-pro-highspeed") || lower.includes("k3.1pro-highspeed")) return MODEL_PRICING["kimi-k3.1-pro-highspeed"];
+  if (lower.includes("kimi-k3.1-pro") || lower.includes("k3.1-pro") || lower.includes("k3.1pro")) return MODEL_PRICING["kimi-k3.1-pro"];
   if (lower.includes("kimi-k3")) return MODEL_PRICING["kimi-k3"];
   // Bare "k3" alias from Kimi Code (or provider-prefixed "*/k3"); the exact
   // key above only catches the unprefixed form.
@@ -778,7 +787,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("step-3.7-flash")) return MODEL_PRICING["step-3.7-flash"];
   if (lower.includes("step-3.5-flash")) return MODEL_PRICING["step-3.5-flash"];
   if (lower.includes("stepfun")) return MODEL_PRICING["step-3.7-flash"];
-  if (lower === "auto") return MODEL_PRICING["composer-1"];
+  if (lower === "auto") return sourceKey === "cursor" ? MODEL_PRICING["composer-1"] : ZERO_PRICING;
   return ZERO_PRICING;
 }
 
@@ -948,7 +957,10 @@ function foldTraeRowCost(
   const unmeasured = Math.min(inputSide - observed, Number(row?.input_tokens) || 0);
   if (!(unmeasured > 0)) return cost;
   const editionState = evidence?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -958,7 +970,7 @@ function foldTraeRowCost(
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   const fresh = Number(row?.input_tokens) || 0;
   if (!(fresh > 0)) return cost;
@@ -976,10 +988,10 @@ function computeRowCost(row: UsageRow): number {
   if (row.source === "lmstudio") return 0;
   // Pi's GitHub Copilot provider is subscription-backed. Keep its token
   // counts, but do not reprice the recorded Claude model as Anthropic API use.
-  if (row.source === "pi-github-copilot" || row.source === "pi-copilot") return 0;
+  if (row.source === "pi-github-copilot" || row.source === "pi-copilot" || row.source === "prime-agent-github-copilot" || row.source === "prime-agent-copilot") return 0;
   const reportedCost = Number(row.total_cost_usd);
   if (
-    SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) &&
+    (SOURCES_WITH_AUTHORITATIVE_COST.has(row.source) || (row.source === "cursor" && /^grok-bot-/i.test(String(row.model || "")))) &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;
@@ -996,7 +1008,7 @@ function computeRowCost(row: UsageRow): number {
       : rawModel;
   const p = getRowPricing({ ...row, model: modelForPricing });
   const reasoningIncludedInOutput =
-    row.source === "codex" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
+    row.source === "codex" || row.source === "trae-cn" || row.source === "autoclaw" || row.source === "cola" || row.source === "acode" || row.source === "astudio" || row.source === "every-code" ||
     row.source === "cline" || row.source === "omo" || row.source === "muse";
   const reasoningCost = reasoningIncludedInOutput
     ? 0
@@ -1016,9 +1028,16 @@ const KNOWN_SOURCES = new Set([
   "acode", "codex", "claude", "gemini", "cursor", "opencode", "openclaw",
   "hermes", "kiro", "copilot", "pi-anthropic", "pi-github-copilot",
   "pi-copilot", "kimi", "droid", "dumate",
+  "zcode", "dsh", "trae-cn", "workbuddy", "workbuddy-ai",
+  "antigravity", "qoder", "qoder-cn", "codearts", "agent2api", "openai",
 ]);
 function canonicalSource(s: string) {
-  return KNOWN_SOURCES.has(s) ? s : "other";
+  const norm = String(s || "").trim().toLowerCase();
+  if (norm === "trae_cn") return "trae-cn";
+  if (norm === "qoder_cn") return "qoder-cn";
+  if (norm === "workbuddy_ai") return "workbuddy-ai";
+  if (norm === "openai") return "codex";
+  return KNOWN_SOURCES.has(norm) ? norm : "other";
 }
 
 // Account-level sources (data from a per-ACCOUNT cloud API, e.g. Cursor's usage
@@ -1297,18 +1316,36 @@ async function __supabaseHandler(req: Request): Promise<Response> {
   let snapFromDay = snapshotBounds.from_day;
   let snapToDay = snapshotBounds.to_day;
   if (period === "total") {
-    // total snapshots are keyed (1970-01-01, <refresh day>) — mirror the
-    // reader (tokentracker-leaderboard.ts) and resolve the latest pair.
-    const { data: latestTotal } = await client.database
-      .from("tokentracker_leaderboard_snapshots")
+    // Prefer the publish watermark so `total` always resolves to one canonical
+    // window; fall back with a deterministic tie-breaker.
+    const { data: wm } = await client.database
+      .from("tokentracker_leaderboard_publish_watermarks")
       .select("from_day, to_day")
       .eq("period", "total")
+      .order("published_at", { ascending: false })
       .order("to_day", { ascending: false })
+      .order("from_day", { ascending: true })
       .limit(1)
       .maybeSingle();
-    const lt = latestTotal as { from_day?: string; to_day?: string } | null;
-    snapFromDay = (lt?.from_day ?? "1970-01-01").slice(0, 10);
-    snapToDay = (lt?.to_day ?? new Date().toISOString()).slice(0, 10);
+    if (wm && (wm as { from_day?: string; to_day?: string }).from_day && (wm as { from_day?: string; to_day?: string }).to_day) {
+      const wmRow = wm as { from_day: string; to_day: string };
+      snapFromDay = wmRow.from_day.slice(0, 10);
+      snapToDay = wmRow.to_day.slice(0, 10);
+    } else {
+      const { data: latestTotal } = await client.database
+        .from("tokentracker_leaderboard_snapshots")
+        .select("from_day, to_day")
+        .eq("period", "total")
+        .order("to_day", { ascending: false })
+        .order("generated_at", { ascending: false })
+        .order("device_id", { ascending: true })
+        .order("from_day", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const lt = latestTotal as { from_day?: string; to_day?: string } | null;
+      snapFromDay = (lt?.from_day ?? "1970-01-01").slice(0, 10);
+      snapToDay = (lt?.to_day ?? new Date().toISOString()).slice(0, 10);
+    }
   }
   // Snapshot row for rank/name. A device-scoped open pins the row to that
   // device; an account-scoped open prefers the account-level row (device_id

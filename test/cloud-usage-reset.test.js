@@ -194,8 +194,8 @@ test("real loopback reset and spawned production sync drain replay fully before 
   const queuePath = path.join(f.trackerDir, "queue.jsonl");
   const { defaultSeedPath } = require("../src/lib/machine-id");
   assert.equal(defaultSeedPath(queuePath), path.join(home, ".config", "tokentracker", "machine-id"));
-  const savedEnv = Object.fromEntries(["HOME", "USERPROFILE", "TOKENTRACKER_NO_TELEMETRY"].map(key => [key, process.env[key]]));
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.TOKENTRACKER_NO_TELEMETRY = "1";
+  const savedEnv = Object.fromEntries(["HOME", "USERPROFILE", "TOKENTRACKER_NO_TELEMETRY", "ASTUDIO_HOME"].map(key => [key, process.env[key]]));
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.TOKENTRACKER_NO_TELEMETRY = "1"; process.env.ASTUDIO_HOME = path.join(home, "no-astudio");
   t.after(() => { for (const [key, value] of Object.entries(savedEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
   const row = { source: "cloud-reset-test", model: "claude-sonnet-4-6", hour_start: "2026-10-01T10:00:00Z", input_tokens: 10, output_tokens: 2, cached_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_output_tokens: 0, total_tokens: 12 };
   fs.writeFileSync(queuePath, JSON.stringify(row) + "\n");

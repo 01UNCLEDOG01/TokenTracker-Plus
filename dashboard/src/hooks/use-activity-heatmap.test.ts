@@ -187,4 +187,26 @@ describe("useActivityHeatmap 数据快照时间（2026-11-16：跨设备数据�
     expect(Number.isFinite(Date.parse(result.current.fetchedAt as string))).toBe(true);
     expect(result.current.error).toBe(null);
   });
+
+  it("marks account_view_fallback responses as source=fallback and never caches them", async () => {
+    vi.mocked(fetchCloudUsageHeatmap).mockResolvedValueOnce({
+      weeks: [[{ day: "2026-08-20", level: 1, total_tokens: 100 }]],
+      active_days: 1,
+      account_view_fallback: true,
+    });
+    const { result } = renderHook(() =>
+      useActivityHeatmap({
+        baseUrl: "https://app.example-dashboard.com",
+        cacheKey: "heatmap-fallback-nocache",
+        weeks: 4,
+        timeZone: "UTC",
+        accountView: true,
+        accountAccessToken: "jwt-token",
+        now: new Date("2026-08-20T12:00:00Z"),
+      }),
+    );
+    await waitFor(() => expect(result.current.source).toBe("fallback"));
+    const cachedKeys = Object.keys(window.localStorage).filter((k) => k.includes("heatmap-fallback-nocache"));
+    expect(cachedKeys).toHaveLength(0);
+  });
 });

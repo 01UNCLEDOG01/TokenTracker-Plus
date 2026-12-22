@@ -467,7 +467,7 @@ test("all cloud cost paths avoid double-billing Acode reasoning tokens", () => {
     const source = readEdge(name);
     assert.match(
       source,
-      /(?:row\.source|src) === "codex" \|\| (?:row\.source|src) === "acode" \|\| (?:row\.source|src) === "astudio" \|\| (?:row\.source|src) === "every-code"/,
+      /(?:row\.source|src) === "codex"(?: \|\| (?:row\.source|src) === "(?:trae-cn|autoclaw|cola)")* \|\| (?:row\.source|src) === "acode" \|\| (?:row\.source|src) === "astudio" \|\| (?:row\.source|src) === "every-code"/,
       `${name}: Acode reasoning tokens must already be included in output`,
     );
     assert.ok(
@@ -488,7 +488,7 @@ test("all cloud cost paths keep Pi Copilot subscription rows at zero cost", () =
       // subscription bypass lives inside it now.
       assert.match(
         source,
-        /if \(src === "pi-github-copilot" \|\| src === "pi-copilot" \|\| src === "lmstudio"\) return 0;/,
+        /if \(src === "pi-github-copilot" \|\| src === "pi-copilot"(?: \|\| src === "prime-agent-github-copilot" \|\| src === "prime-agent-copilot")? \|\| src === "lmstudio"\) return 0;/,
         `${name}: subscription rows must bypass model pricing`,
       );
       assert.match(
@@ -499,7 +499,7 @@ test("all cloud cost paths keep Pi Copilot subscription rows at zero cost", () =
     } else {
       assert.match(
         source,
-        /if \(row\.source === "pi-github-copilot" \|\| row\.source === "pi-copilot"\) return 0;/,
+        /if \(row\.source === "pi-github-copilot" \|\| row\.source === "pi-copilot"(?: \|\| row\.source === "prime-agent-github-copilot" \|\| row\.source === "prime-agent-copilot")?\) return 0;/,
         `${name}: subscription rows must bypass model pricing`,
       );
     }

@@ -45,7 +45,7 @@ const { computeRowCost, getModelPricing } = require('../pricing');
 
 const SOURCE = 'openai';
 const MODEL = 'OpenAI';
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
 
 function round6(value) {
   const n = Number(value);
@@ -79,18 +79,22 @@ function rowDayKey(row, timeZoneContext) {
 }
 
 /**
- * Mirror of `foldTraeRowCost` in local-api.js: a TRAE row whose cache read was
- * measured is already billed at the cache rate by computeRowCost.
+ * Use the shared 50%-coverage TRAE fold contract rather than a hard-coded 0.5x
+ * shortcut; when the local-api fold helper is unavailable we leave the cost as
+ * measured (never invent a flat discount).
  */
 function foldTraeRowCost(row, cost) {
   const source = String((row && row.source) || '').toLowerCase();
   if (source !== 'trae' && source !== 'trae-cn') return cost;
-  const inputSide = (Number(row.input_tokens) || 0)
-    + (Number(row.cached_input_tokens) || 0)
-    + (Number(row.cache_creation_input_tokens) || 0);
-  if (!(inputSide > 0)) return cost;
-  if (Number(row.cache_observed_input_tokens) > 0) return cost;
-  return cost * 0.5;
+  try {
+    const localApi = require('../local-api');
+    if (typeof localApi.foldTraeRowCost === 'function') {
+      return localApi.foldTraeRowCost(row, cost);
+    }
+  } catch {
+    // fall through to un-discounted measured cost
+  }
+  return cost;
 }
 
 /**
@@ -99,7 +103,22 @@ function foldTraeRowCost(row, cost) {
  * can price a supplement day without an HTTP round trip to the local server.
  */
 function buildSupplementCostPlan({ supplementScope, rows, timeZoneContext } = {}) {
-  if (!supplementScope || !(supplementScope.days instanceof Map) || supplementScope.days.size === 0) return null;
+  if (!supplementScope) return null;
+  const hasPositiveDays = supplementScope.days instanceof Map && supplementScope.days.size > 0;
+  const hasOfficialDays = supplementScope.officialDays instanceof Map && supplementScope.officialDays.size > 0;
+  if (!hasPositiveDays && !hasOfficialDays) return null;
+  // Include operand-only official days (supplement=0) with a placeholder token
+  // amount (1) only for rate estimation when needed so operand-only devices can
+  // still carry a valid `official_rate_usd_per_million` when recomputing space cost.
+  const pricingDays = hasPositiveDays ? supplementScope.days : new Map();
+  const effectiveDays = new Map(pricingDays);
+  if (hasOfficialDays) {
+    for (const [day, official] of supplementScope.officialDays) {
+      if (effectiveDays.has(day)) continue;
+      if (official > 0n) effectiveDays.set(day, 1n);
+    }
+  }
+  if (effectiveDays.size === 0) return null;
   const codexDaily = buildCodexDailyCostIndex(Array.isArray(rows) ? rows : [], {
     rowDayKey: (row) => rowDayKey(row, timeZoneContext),
     priceRow: (row) => foldTraeRowCost(row, computeRowCost(row)),
@@ -180,15 +199,67 @@ function buildSupplementCostPlan({ supplementScope, rows, timeZoneContext } = {}
     };
   }
   return estimateSupplementCost({
-    days: supplementScope.days,
+    days: effectiveDays,
     codexDaily,
     window: { from: supplementScope.from, to: supplementScope.to },
     settlement,
   });
 }
 
-/** The OpenAI row a supplement day turns into. */
-function buildOpenAiSupplementRow(day, tokens, costUsd) {
+/**
+ * The OpenAI row a supplement day turns into.
+ *
+ * `meta` (P0 OpenAI double-count, 2026-12-21) carries the non-personal space
+ * fingerprint (`spaceHash`, the ledger's observed_scope_hash) and the two
+ * official-ledger operands for the day: the official day bucket and this
+ * device's local overlap. The cloud uses them to recompute the supplement per
+ * SPACE (official − Σ device overlaps) so two devices bound to the same space
+ * can never both count the account-level official number. Omitting `meta`
+ * keeps the legacy row shape (tests / callers that only need tokens + cost).
+ */
+function normalizeSpaceHash(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8,64}$/i.test(value.trim())
+    ? value.trim().toLowerCase()
+    : null;
+}
+
+function normalizeObservedAt(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const ms = Date.parse(value.trim());
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/** W03-A metadata shared by active rows and operand rows. */
+function officialMetaFields(meta, { state = 'active' } = {}) {
+  const spaceHash = normalizeSpaceHash(meta && meta.spaceHash);
+  if (!spaceHash) return {};
+  const fields = { official_space_hash: spaceHash, official_record_state: state };
+  if (state === 'tombstone') {
+    // A tombstone revokes THIS DEVICE's record only and makes no official claim.
+    // Carry a monotonic official_observed_at so newer tombstones defeat older
+    // active rows in same-batch and cross-batch conflict resolution, and a later
+    // re-bound active snapshot defeats the older tombstone.
+    return {
+      ...fields,
+      official_day_tokens: null,
+      official_overlap_tokens: null,
+      official_rate_usd_per_million: null,
+      official_observed_at: normalizeObservedAt(meta && meta.observedAt),
+    };
+  }
+  const rate = Number(meta.ratePerMillion);
+  return {
+    ...fields,
+    official_day_tokens: meta.officialDayTokens === null || meta.officialDayTokens === undefined
+      ? null
+      : Math.max(0, Math.trunc(Number(meta.officialDayTokens) || 0)),
+    official_overlap_tokens: Math.max(0, Math.trunc(Number(meta.overlapTokens) || 0)),
+    official_rate_usd_per_million: Number.isFinite(rate) && rate > 0 ? round6(rate) : null,
+    official_observed_at: normalizeObservedAt(meta.observedAt),
+  };
+}
+
+function buildOpenAiSupplementRow(day, tokens, costUsd, meta = null) {
   const total = Number(tokens) || 0;
   if (!(total > 0)) return null;
   const cost = Number(costUsd);
@@ -205,10 +276,64 @@ function buildOpenAiSupplementRow(day, tokens, costUsd) {
     billable_total_tokens: total,
     total_cost_usd: Number.isFinite(cost) && cost > 0 ? round6(cost) : 0,
     conversation_count: 0,
+    ...officialMetaFields(meta, { state: 'active' }),
   };
 }
 
-/** Rows for every supplement day that carries tokens. */
+function supplementMetaForDay(supplementScope, day, ratePerMillion = null) {
+  const spaceHash = supplementScope && typeof supplementScope.observed_scope_hash === 'string'
+    ? supplementScope.observed_scope_hash
+    : null;
+  if (!spaceHash) return null;
+  const official = supplementScope.officialDays instanceof Map ? supplementScope.officialDays.get(day) : null;
+  const overlap = supplementScope.overlapDays instanceof Map ? supplementScope.overlapDays.get(day) : null;
+  return {
+    spaceHash,
+    officialDayTokens: official != null ? official : null,
+    overlapTokens: overlap != null ? overlap : 0,
+    ratePerMillion,
+    observedAt: supplementScope.observed_at || null,
+  };
+}
+
+/**
+ * Zero-token operand row for a day whose supplement is 0 on THIS device but
+ * whose local overlap is > 0 (P0 review finding 2026-12-21).
+ *
+ * The cloud recomputes the space supplement as `official − Σ device overlaps`.
+ * Without this row a device that fully overlaps the official bucket uploads
+ * nothing for the day, so a second device on the same space would be credited
+ * `official − its own overlap` instead of `official − (both overlaps)`.
+ */
+function buildOpenAiOperandRow(day, meta) {
+  if (!meta || typeof meta.spaceHash !== 'string' || !/^[0-9a-f]{8,64}$/i.test(meta.spaceHash.trim())) return null;
+  const hasOfficial = meta.officialDayTokens !== null && meta.officialDayTokens !== undefined;
+  const official = hasOfficial ? Math.max(0, Math.trunc(Number(meta.officialDayTokens) || 0)) : null;
+  const overlap = Math.max(0, Math.trunc(Number(meta.overlapTokens) || 0));
+  // Emit an active zero-token row for:
+  //   1) explicit-0 official withdrawals (even when overlap is 0), and
+  //   2) positive-official days fully covered by this device's overlap.
+  const isExplicitZero = hasOfficial && official === 0;
+  const isCoveredOperand = hasOfficial && official > 0 && overlap > 0;
+  if (!isExplicitZero && !isCoveredOperand) return null;
+  return {
+    source: SOURCE,
+    model: MODEL,
+    hour_start: `${day}T00:00:00.000Z`,
+    input_tokens: 0,
+    cached_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    output_tokens: 0,
+    reasoning_output_tokens: 0,
+    total_tokens: 0,
+    billable_total_tokens: 0,
+    total_cost_usd: 0,
+    conversation_count: 0,
+    ...officialMetaFields(meta, { state: 'active' }),
+  };
+}
+
+/** Rows for every supplement day that carries tokens (+ zero-token operand rows). */
 function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
   if (!supplementScope || !(supplementScope.days instanceof Map)) return [];
   const byDay = costPlan && costPlan.available && costPlan.by_day instanceof Map ? costPlan.by_day : new Map();
@@ -216,7 +341,15 @@ function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
   for (const [day, tokens] of supplementScope.days) {
     const entry = byDay.get(day);
     const cost = entry && entry.usd != null ? entry.usd : 0;
-    const row = buildOpenAiSupplementRow(day, tokens, cost);
+    const rate = entry && entry.rate_per_million_usd != null ? entry.rate_per_million_usd : null;
+    const row = buildOpenAiSupplementRow(day, tokens, cost, supplementMetaForDay(supplementScope, day, rate));
+    if (row) out.push(row);
+  }
+  for (const day of new Set([...(supplementScope.officialDays || new Map()).keys(), ...(supplementScope.overlapDays || new Map()).keys()])) {
+    if ((supplementScope.days.get(day) || 0n) > 0n) continue;
+    const entry = byDay.get(day);
+    const rate = entry && entry.rate_per_million_usd != null ? entry.rate_per_million_usd : null;
+    const row = buildOpenAiOperandRow(day, supplementMetaForDay(supplementScope, day, rate));
     if (row) out.push(row);
   }
   out.sort((a, b) => (a.hour_start < b.hour_start ? -1 : 1));
@@ -225,19 +358,90 @@ function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
 
 function rowDigest(row) {
   return crypto.createHash('sha256')
-    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}`)
+    .update(`${row.hour_start}|${row.total_tokens}|${row.total_cost_usd}|${row.official_space_hash || ''}|${row.official_day_tokens ?? ''}|${row.official_overlap_tokens ?? ''}|${row.official_rate_usd_per_million ?? ''}|${row.official_observed_at ?? ''}|${row.official_record_state || 'active'}`)
     .digest('hex');
+}
+
+function stateKeyFor(day, spaceHash) {
+  const norm = normalizeSpaceHash(spaceHash) || '';
+  return `${day}|${norm}`;
+}
+
+function nextMonotonicObservedAt(previousObservedAt, fallbackObservedAt = null) {
+  const prevMs = previousObservedAt ? Date.parse(previousObservedAt) : NaN;
+  const fallbackMs = fallbackObservedAt ? Date.parse(fallbackObservedAt) : NaN;
+  const baseMs = Number.isFinite(fallbackMs) ? Math.max(Date.now(), fallbackMs) : Date.now();
+  const nextMs = Number.isFinite(prevMs) ? Math.max(baseMs, prevMs + 1) : baseMs;
+  return new Date(nextMs).toISOString();
 }
 
 async function readState(statePath) {
   try {
     const raw = JSON.parse(await fs.readFile(statePath, 'utf8'));
-    const days = raw && typeof raw.days === 'object' && raw.days ? raw.days : {};
-    return { version: STATE_VERSION, days };
+    const entries = {};
+    const wasVersion = Number(raw && raw.version) || 1;
+    const wasEntries = raw && typeof raw.entries === 'object' && raw.entries
+      ? raw.entries
+      : null;
+    if (wasEntries) {
+      for (const [key, entry] of Object.entries(wasEntries)) {
+        if (!entry || typeof entry !== 'object' || typeof entry.digest !== 'string') continue;
+        const [keyDay, keySpace] = key.split('|');
+        const day = typeof entry.day === 'string' && entry.day ? entry.day : keyDay;
+        const spaceHash = normalizeSpaceHash(entry.spaceHash != null ? entry.spaceHash : keySpace);
+        if (!day) continue;
+        entries[stateKeyFor(day, spaceHash)] = {
+          ...entry,
+          day,
+          spaceHash,
+          observedAt: normalizeObservedAt(entry.observedAt),
+        };
+      }
+      return { version: wasVersion, entries };
+    }
+    // Upgrade legacy v1 state (`days` keyed by day only, value string or object).
+    const wasDays = raw && typeof raw.days === 'object' && raw.days ? raw.days : {};
+    for (const [day, entry] of Object.entries(wasDays)) {
+      if (typeof entry === 'string') {
+        entries[stateKeyFor(day, null)] = {
+          digest: entry,
+          day,
+          spaceHash: null,
+          observedAt: null,
+          officialRecordState: 'active',
+          legacy: true,
+        };
+      } else if (entry && typeof entry === 'object' && typeof entry.digest === 'string') {
+        const spaceHash = normalizeSpaceHash(entry.spaceHash);
+        entries[stateKeyFor(day, spaceHash)] = {
+          ...entry,
+          day,
+          spaceHash,
+          observedAt: normalizeObservedAt(entry.observedAt),
+          legacy: !spaceHash,
+        };
+      }
+    }
+    return { version: wasVersion, entries };
   }
   catch {
-    return { version: STATE_VERSION, days: {} };
+    return { version: STATE_VERSION, entries: {} };
   }
+}
+
+/** Last emitted operands for a (day, space), so tombstones stay strictly scoped. */
+function stateEntryFor(row) {
+  const day = row.hour_start.slice(0, 10);
+  const spaceHash = normalizeSpaceHash(row.official_space_hash);
+  return {
+    digest: rowDigest(row),
+    day,
+    spaceHash,
+    observedAt: normalizeObservedAt(row.official_observed_at),
+    officialDayTokens: row.official_day_tokens ?? null,
+    overlapTokens: row.official_overlap_tokens ?? null,
+    officialRecordState: row.official_record_state || 'active',
+  };
 }
 
 async function writeJsonAtomic(filePath, value) {
@@ -254,8 +458,8 @@ async function appendQueueRecords(queuePath, records) {
   await fs.appendFile(queuePath, payload, 'utf8');
 }
 
-function tombstoneFor(day) {
-  return buildOpenAiSupplementRow(day, 0, 0) || {
+function tombstoneFor(day, meta = null) {
+  const base = buildOpenAiSupplementRow(day, 0, 0) || {
     source: SOURCE,
     model: MODEL,
     hour_start: `${day}T00:00:00.000Z`,
@@ -269,42 +473,77 @@ function tombstoneFor(day) {
     total_cost_usd: 0,
     conversation_count: 0,
   };
+  // W03-A: tombstone = this device's record revoked. No official bucket and no
+  // overlap operands (its old values would resurrect a withdrawn day or zero
+  // another device's still-valid day). Carries monotonic official_observed_at.
+  return normalizeSpaceHash(meta && meta.spaceHash)
+    ? { ...base, ...officialMetaFields({ spaceHash: meta.spaceHash, observedAt: meta.observedAt }, { state: 'tombstone' }) }
+    : base;
 }
 
 /**
- * Land every changed supplement day into the upload queue.
+ * Land every changed supplement (day, space) into the upload queue.
  *
- * `hour_start|source|model` is the cloud conflict key, so a re-emitted day
- * overwrites the cloud row instead of adding a second copy; the state file
- * keeps that from happening on every sync. A day that disappears from the
- * supplement is re-emitted as a zero row (the cloud has no delete).
+ * `(hour_start, source, model, official_space_hash)` is the cloud conflict key,
+ * so switching workspaces on the same day keeps both rows distinct and emits a
+ * monotonic tombstone for the departed workspace. When `explicitlyCleared` is
+ * true (e.g. official account disabled or unbound), every previously active
+ * entry emits a tombstone even when `supplementScope` is null.
  */
-async function persistOpenAiSupplementCloudRows({ queuePath, statePath, supplementScope, costPlan } = {}) {
+async function persistOpenAiSupplementCloudRows({
+  queuePath,
+  statePath,
+  supplementScope,
+  costPlan,
+  explicitlyCleared = false,
+} = {}) {
   if (!queuePath || !statePath) throw new Error('queuePath and statePath are required');
-  const rows = buildOpenAiSupplementRows({ supplementScope, costPlan });
+  if (!supplementScope && !explicitlyCleared) {
+    return { days: 0, appended: 0, unchanged: 0, removed: 0, unpriced: 0, tokens: 0, cost_usd: 0 };
+  }
+  const rows = supplementScope ? buildOpenAiSupplementRows({ supplementScope, costPlan }) : [];
   const previous = await readState(statePath);
   const records = [];
-  const nextDigests = {};
   let appended = 0;
   let unchanged = 0;
   let removed = 0;
   let unpriced = 0;
 
+  const nextEntries = {};
+  const activeDaysWithSpace = new Set();
   for (const row of rows) {
     const day = row.hour_start.slice(0, 10);
+    const spaceHash = normalizeSpaceHash(row.official_space_hash);
+    if (spaceHash) activeDaysWithSpace.add(day);
+    const key = stateKeyFor(day, spaceHash);
     const digest = rowDigest(row);
-    nextDigests[day] = digest;
-    if (row.total_cost_usd === 0) unpriced += 1;
-    if (previous.days[day] === digest) {
+    nextEntries[key] = stateEntryFor(row);
+    if (row.total_tokens > 0 && row.total_cost_usd === 0) unpriced += 1;
+    const prev = previous.entries[key];
+    if (prev && prev.digest === digest) {
       unchanged += 1;
       continue;
     }
     records.push(row);
     appended += 1;
   }
-  for (const day of Object.keys(previous.days)) {
-    if (Object.prototype.hasOwnProperty.call(nextDigests, day)) continue;
-    records.push(tombstoneFor(day));
+  for (const [key, prev] of Object.entries(previous.entries)) {
+    if (Object.prototype.hasOwnProperty.call(nextEntries, key)) continue;
+    const day = prev.day || key.split('|')[0];
+    // Upgrading a legacy v1 entry that had no spaceHash: if the same day now
+    // emits a space-scoped row, do NOT send a tombstone targeting the new space
+    // or a bare zero row; retire only the legacy entry cleanly.
+    if (prev.legacy && !prev.spaceHash && activeDaysWithSpace.has(day)) {
+      continue;
+    }
+    const observedAt = nextMonotonicObservedAt(
+      prev.observedAt,
+      supplementScope && supplementScope.observed_at ? supplementScope.observed_at : null,
+    );
+    const meta = prev.spaceHash
+      ? { spaceHash: prev.spaceHash, observedAt }
+      : null;
+    records.push(tombstoneFor(day, meta));
     removed += 1;
   }
 
@@ -312,7 +551,11 @@ async function persistOpenAiSupplementCloudRows({ queuePath, statePath, suppleme
   await writeJsonAtomic(statePath, {
     version: STATE_VERSION,
     updated_at: new Date().toISOString(),
-    days: nextDigests,
+    entries: nextEntries,
+    // Keep a read-only day mirror for backward inspection by older tooling.
+    days: Object.fromEntries(
+      Object.values(nextEntries).map((entry) => [entry.day, entry]),
+    ),
   });
   return {
     days: rows.length,
@@ -344,6 +587,7 @@ module.exports = {
   SOURCE,
   MODEL,
   buildOpenAiSupplementRow,
+  buildOpenAiOperandRow,
   buildOpenAiSupplementRows,
   buildSupplementCostPlan,
   persistOpenAiSupplementCloudRows,

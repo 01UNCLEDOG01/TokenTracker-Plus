@@ -340,7 +340,7 @@ test("total leaderboard shards the model-granular response without changing pric
   );
   assert.match(
     edgeSource,
-    /for \(const row of grouped\)[\s\S]*isTrae && component && coverageMatches\(row, component\)[\s\S]*\? component\.cost[\s\S]*: authoritative && reportedEntry[\s\S]*\? reportedCostForRow\(row, reportedEntry, \{ computeRowCost, getRowPricing \}\)[\s\S]*: computeRowCost\(row\)/u,
+    /for \(const row of grouped\)[\s\S]*isTrae && component && coverageMatches\(row, component\)[\s\S]*\? component\.cost[\s\S]*: \(authoritative \|\| supplement\) && reportedEntry[\s\S]*\? reportedCostForRow\(row, reportedEntry, \{ computeRowCost, getRowPricing \}\)[\s\S]*: computeRowCost\(row\)/u,
     "sharded rows must still use the canonical edge pricing function",
   );
 });

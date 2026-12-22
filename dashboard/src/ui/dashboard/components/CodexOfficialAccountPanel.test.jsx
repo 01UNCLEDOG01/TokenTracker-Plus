@@ -2,6 +2,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../../foundation/LocaleProvider.jsx";
+import { CurrencyContext } from "../../foundation/CurrencyProvider.jsx";
 import { CodexOfficialAccountPanel } from "./CodexOfficialAccountPanel.jsx";
 import { copy } from "../../../lib/copy";
 
@@ -889,6 +890,33 @@ describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
       renderPanel({ range: RANGE });
       await openSettlement();
       expect(await screen.findByTestId("codex-settlement-unpriced")).toBeTruthy();
+    });
+
+    it("formats range supplement equivalent cost in the active display currency", async () => {
+      fetchOfficialAccountStatus.mockResolvedValue(settlementPayload({
+        rangeSettlement: {
+          model: "gpt-6.2-astra",
+          cache_rate: 0.9,
+          output_share: 0.002,
+          ratios_source: "workspace_blend",
+          service_tier: "auto",
+          multiplier: 1,
+          tier_source: "standard",
+          price: { input: 8, output: 40, cache_read: 0.4 },
+          rate_per_million_usd: 1.5,
+          days: 1,
+        },
+      }));
+      render(
+        <LocaleProvider>
+          <CurrencyContext.Provider value={{ currency: "CNY", rate: 7.2, symbol: "¥", rates: { USD: 1, CNY: 7.2 }, setCurrency: () => {}, refreshRates: () => {} }}>
+            <CodexOfficialAccountPanel provider={{ source: "codex", usage: 3124172017 }} range={RANGE} />
+          </CurrencyContext.Provider>
+        </LocaleProvider>,
+      );
+      await screen.findByText(copy("official_account.codex.section_title"));
+      // 2031.84 * 7.2 = 14629.248 -> truncated to ¥14,629.24 by formatUsdCurrency
+      expect(screen.getByText(/¥14,629\.24/)).toBeTruthy();
     });
   });
 });

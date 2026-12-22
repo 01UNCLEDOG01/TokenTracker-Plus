@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { copy } from "../../lib/copy";
 import { formatCompactNumber, formatUsdCurrency } from "../../lib/format";
+import { getCurrencySymbol } from "../../lib/currency";
 import { formatProviderDisplayName } from "../../lib/provider-display";
 import { useCurrency } from "../../hooks/useCurrency.js";
 import { useTokenFormat } from "../../hooks/useTokenFormat.js";
@@ -32,29 +33,42 @@ import { EquippedTitleBadge } from "../../ui/achievements/EquippedTitleBadge.jsx
 // Lazy: the 3D coin + dialog code ships only when a badge is clicked.
 const BadgeDetailModal = React.lazy(() => import("../../ui/achievements/BadgeDetailModal.jsx"));
 
+function resolveDisplayCurrency(currency, rate) {
+  const numericRate = Number(rate);
+  if (currency && currency !== "USD" && Number.isFinite(numericRate) && numericRate > 0) {
+    return { currency, rate: numericRate };
+  }
+  return { currency: "USD", rate: 1 };
+}
+
 function formatCost(value, currency, rate) {
   if (value == null || value === "") return "—";
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return "—";
-  if (n > 0 && n < 0.01) {
-    const symbol = currency === "USD" ? "$" : "";
-    return `<${symbol}0.01`;
+  const resolved = resolveDisplayCurrency(currency, rate);
+  const converted = resolved.currency === "USD" ? n : n * resolved.rate;
+  if (converted < 0.01) {
+    if (converted > 0) {
+      const symbol = getCurrencySymbol(resolved.currency);
+      return `<${symbol}0.01`;
+    }
   }
-  return formatUsdCurrency(n, { decimals: 2, currency, rate });
+  return formatUsdCurrency(n, { decimals: 2, currency: resolved.currency, rate: resolved.rate });
 }
 
 /**
- * Compact cost for the stat strip: stays exact under $1000 (so "$94.83" reads
- * naturally), then collapses to K/M/B so a million-dollar total doesn't blow
- * out the 4-column grid alongside a 3-character token count like "56.4B".
+ * Compact cost for the stat strip: stays exact under 1000 in the display
+ * currency, then collapses to K/M/B so a large total doesn't blow out the
+ * 4-column grid alongside a 3-character token count like "56.4B".
  */
 function formatCostCompact(value, currency, rate) {
   if (value == null || value === "") return "—";
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) return "—";
-  if (n < 1000) return formatCost(n, currency, rate);
-  const converted = currency === "USD" ? n : n * (rate || 1);
-  const symbol = currency === "USD" ? "$" : "";
+  const resolved = resolveDisplayCurrency(currency, rate);
+  const converted = resolved.currency === "USD" ? n : n * resolved.rate;
+  if (converted < 1000) return formatCost(n, resolved.currency, resolved.rate);
+  const symbol = getCurrencySymbol(resolved.currency);
   return `${symbol}${formatCompactNumber(converted, { decimals: 1 })}`;
 }
 
@@ -502,6 +516,7 @@ export function ProfileContent({ data, currency, rate, onClose, variant = "modal
           />
           <Stat
             value={formatCostCompact(totals?.estimated_cost_usd, currency, rate)}
+            title={copy("leaderboard.column.est_cost_tooltip")}
             label={copy("leaderboard.profile_modal.stat.total_cost")}
           />
           <Stat
@@ -510,6 +525,7 @@ export function ProfileContent({ data, currency, rate, onClose, variant = "modal
           />
           <Stat
             value={formatCostCompact(totals?.avg_per_day_usd, currency, rate)}
+            title={copy("leaderboard.column.est_cost_tooltip")}
             label={copy("leaderboard.profile_modal.stat.avg_per_day")}
           />
         </div>

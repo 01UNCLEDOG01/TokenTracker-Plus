@@ -25,4 +25,27 @@ describe("shared public profile content", () => {
     expect(detail.querySelectorAll("dt")).toHaveLength(5);
     expect([...detail.querySelectorAll("dd")].map((item) => item.getAttribute("title"))).toEqual(["10", "100", "15", "20", "5"]);
   });
+
+  it("formats non-USD small and compact equivalent costs with the active currency symbol", () => {
+    render(
+      <MemoryRouter>
+        <ProfileContent
+          data={{
+            ...profile,
+            totals: { total_tokens: 3405088, estimated_cost_usd: 150, avg_per_day_usd: 0.001 },
+            models: {
+              breakdown: [
+                { model_name: "main-model", total_tokens: 3405088, estimated_cost_usd: 10.79 },
+              ],
+            },
+          }}
+          currency="CNY"
+          rate={7.2}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("\u003c¥0.01")).toBeInTheDocument();
+    expect(screen.getByText("¥1.1K")).toBeInTheDocument();
+    expect(screen.getByText("¥77.68")).toBeInTheDocument();
+  });
 });

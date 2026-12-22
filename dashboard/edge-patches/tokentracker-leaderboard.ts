@@ -204,21 +204,37 @@ export default async function (req: Request): Promise<Response> {
     from_day = String(now.getUTCFullYear()) + "-" + String(now.getUTCMonth() + 1).padStart(2, "0") + "-01";
     to_day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
   } else {
-    const { data: latest } = await client.database
-      .from("tokentracker_leaderboard_snapshots")
+    // Prefer the authoritative publish watermark so `total` always resolves
+    // deterministically to the last atomically published window; fall back to
+    // the snapshots table with a strict deterministic tie-breaker.
+    const { data: wm } = await client.database
+      .from("tokentracker_leaderboard_publish_watermarks")
       .select("from_day, to_day")
       .eq("period", "total")
-      // Two windows can legitimately coexist for `total` (the edge writer's
-      // 1970 epoch sentinel and the local backend's earliest-usage window).
-      // Prefer the window that contains account rows: '' sorts first, so a
-      // window with only device rows never wins the tie.
+      .order("published_at", { ascending: false })
       .order("to_day", { ascending: false })
-      .order("device_id", { ascending: true })
+      .order("from_day", { ascending: true })
       .limit(1)
       .maybeSingle();
-    const row = latest as { from_day?: string; to_day?: string } | null;
-    from_day = (row?.from_day ?? "2024-01-01").slice(0, 10);
-    to_day = (row?.to_day ?? now.toISOString()).slice(0, 10);
+    if (wm && (wm as { from_day?: string; to_day?: string }).from_day && (wm as { from_day?: string; to_day?: string }).to_day) {
+      const wmRow = wm as { from_day: string; to_day: string };
+      from_day = wmRow.from_day.slice(0, 10);
+      to_day = wmRow.to_day.slice(0, 10);
+    } else {
+      const { data: latest } = await client.database
+        .from("tokentracker_leaderboard_snapshots")
+        .select("from_day, to_day")
+        .eq("period", "total")
+        .order("to_day", { ascending: false })
+        .order("generated_at", { ascending: false })
+        .order("device_id", { ascending: true })
+        .order("from_day", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      const row = latest as { from_day?: string; to_day?: string } | null;
+      from_day = (row?.from_day ?? "2024-01-01").slice(0, 10);
+      to_day = (row?.to_day ?? now.toISOString()).slice(0, 10);
+    }
   }
 
   const { data: pageData, error: pageError } = await client.database.rpc("leaderboard_public_page", {
@@ -244,8 +260,11 @@ export default async function (req: Request): Promise<Response> {
     );
   }
   const page = (Array.isArray(pageData) ? pageData[0] : pageData) as
-    | { entries?: SnapshotRow[]; total_entries?: number; unique_user_count?: number; active_device_count?: number }
+    | { entries?: SnapshotRow[]; total_entries?: number; unique_user_count?: number; active_device_count?: number; snapshot_id?: string | null; generated_at?: string | null }
     | null;
+  const pageSnapshotId = typeof page?.snapshot_id === "string" && UUID_RE.test(page.snapshot_id)
+    ? page.snapshot_id
+    : null;
   const rawEntries = Array.isArray(page?.entries) ? page!.entries : [];
   const totalEntries = Number(page?.total_entries) || 0;
 
@@ -256,20 +275,23 @@ export default async function (req: Request): Promise<Response> {
 
   // The signed-in viewer's own row is fetched separately so it survives being
   // private (their own stats must remain visible) and so it can exist on a page
-  // beyond the public ranking. No verified token => no me row.
+  // beyond the public ranking. Pin to `pageSnapshotId` so `me`, `entries` and
+  // `devices` always come from the same logical snapshot.
   let me: SnapshotRow | null = null;
   if (verifiedViewerId) {
     try {
-      const { data: meRow } = await client.database
+      let meQuery = client.database
         .from("tokentracker_leaderboard_snapshots")
         .select("*")
         .eq("period", period)
         .eq("from_day", from_day)
         .eq("to_day", to_day)
         .eq("user_id", verifiedViewerId)
-        // Account row only — device rows share the user_id and would win the
-        // generated_at ordering.
-        .eq("device_id", "")
+        .eq("device_id", "");
+      if (pageSnapshotId) {
+        meQuery = meQuery.eq("snapshot_id", pageSnapshotId);
+      }
+      const { data: meRow } = await meQuery
         .order("generated_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -318,9 +340,11 @@ export default async function (req: Request): Promise<Response> {
     badge_count: (entry?.user_id && badgeMap[entry.user_id]?.badge_count) || 0,
   });
 
-  const snapshotGeneratedAt = [...entries, ...(me ? [me] : [])]
-    .map((entry) => (typeof entry?.generated_at === "string" ? entry.generated_at : null))
-    .find((value): value is string => Boolean(value)) ?? null;
+  const snapshotGeneratedAt = (typeof page?.generated_at === "string" && page.generated_at ? page.generated_at : null)
+    ?? [...entries, ...(me ? [me] : [])]
+      .map((entry) => (typeof entry?.generated_at === "string" ? entry.generated_at : null))
+      .find((value): value is string => Boolean(value))
+    ?? null;
 
   return json({
     entries: entries.map((entry) => ({
@@ -335,6 +359,7 @@ export default async function (req: Request): Promise<Response> {
     active_device_count: Number(page?.active_device_count) || 0,
     from: from_day,
     to: to_day,
+    snapshot_id: pageSnapshotId,
     generated_at: snapshotGeneratedAt,
     generated_at_is_stale: snapshotGeneratedAt
       ? Date.now() - Date.parse(snapshotGeneratedAt) > 24 * 60 * 60 * 1000

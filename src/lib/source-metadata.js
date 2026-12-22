@@ -12,6 +12,26 @@ function isAccountLevelSource(source) {
   return getSourceScope(source) === "account";
 }
 
+// P0 2026-12-21 (OpenAI double-count): `source='openai'` rows in queue.jsonl are
+// NOT collected usage. They are the upload projection of the official account
+// ledger supplement (`src/lib/sync/openai-supplement-cloud.js`), written so the
+// cloud aggregate can receive a dated row. Local statistics derive the same
+// supplement from the official ledger itself (`officialSupplementScopeFor` ->
+// `applyDailySupplement` / `official_supplement_tokens`), so counting these
+// queue rows as local usage AND applying the overlay counted the supplement
+// twice (Windows 2026-12-18: 32.9亿 real+supplement counted as 59.7亿, with two
+// identical OpenAI 26.8亿 entries). They stay in the queue for upload; local
+// aggregation and the pending-overlay fold must skip them.
+const OFFICIAL_SUPPLEMENT_SOURCES = new Set(["openai"]);
+
+function isOfficialSupplementSource(source) {
+  return OFFICIAL_SUPPLEMENT_SOURCES.has(normalizeSource(source));
+}
+
+function isOfficialSupplementRow(row) {
+  return Boolean(row) && isOfficialSupplementSource(row.source);
+}
+
 function normalizeUsageScope(value) {
   const raw = String(value || "").trim().toLowerCase();
   if (!raw || raw === "all" || raw === "raw") return "all";
@@ -42,6 +62,8 @@ function listExcludedSources(rows, scope = "all") {
 module.exports = {
   getSourceScope,
   isAccountLevelSource,
+  isOfficialSupplementSource,
+  isOfficialSupplementRow,
   normalizeUsageScope,
   filterRowsByUsageScope,
   listExcludedSources,

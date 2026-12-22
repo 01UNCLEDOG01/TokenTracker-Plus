@@ -262,6 +262,26 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // authoritative sources so the account path reads the same reported money
     // the device path already carries. Only the p_sources list changes.
     {id:"54-leaderboard-reported-cost-openai",sql:read("migrations/20261221170000_leaderboard-reported-cost-openai.sql")},
+    // TT-OAI-V5 P0 (2026-12-21): OpenAI official-supplement space dedupe. The
+    // supplement is account/space-level official usage; hourly rows now carry
+    // the non-personal space fingerprint + official day/overlap operands and
+    // ingest recomputes the supplement once per (space, day) instead of
+    // summing one residual per device.
+    {id:"55-openai-supplement-space-dedupe",sql:read("migrations/20261222090000_self-host-openai-supplement-space-dedupe.sql")},
+    // W03-A/B/C: supersedes the step-55 draft (never applied to production) with
+    // independent semantics: device tombstone != official withdrawal != zero;
+    // per (space, UTC day) recompute; primary key carries official_space_hash so
+    // one device can hold two workspaces on one day; linear authoritative unit
+    // rate replaces the old proportional cost cap.
+    {id:"56-openai-supplement-ledger-v2",sql:read("migrations/20261222100000_self-host-openai-supplement-ledger-v2.sql")},
+    // TT-PLUS v1.63.3 R3: monotonic observed_at dedupe (no MAX-token drop of
+    // downward revisions or tombstones), environment-scoped space-day recompute,
+    // rate fallback, and 6-column PK compatibility for legacy device merge /
+    // archive restore.
+    {id:"57-openai-supplement-ledger-v3",sql:read("migrations/20261222110000_self-host-openai-supplement-ledger-v3.sql")},
+    // TT-PLUS v1.63.3 W04-B & W04-A: immutable snapshot_id, atomic total-window
+    // swap, single-snapshot reads, and underscore-normalized pricing tier.
+    {id:"58-leaderboard-snapshot-consistency",sql:read("migrations/20261222120000_leaderboard-snapshot-consistency-and-pricing-tier.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

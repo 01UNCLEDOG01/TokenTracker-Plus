@@ -57,7 +57,8 @@ test("provider columns partition the same tokens as the total", () => {
 
   const total = run({ period: "total" }).entries[0];
   assert.equal(total.gemini_tokens, 999);
-  assert.equal(total.other_tokens, 500);
+  assert.equal(total.workbuddy_tokens, 500);
+  assert.equal(total.other_tokens, 0);
   const columnSum = [
     "gpt_tokens",
     "claude_tokens",
@@ -69,6 +70,16 @@ test("provider columns partition the same tokens as the total", () => {
     "opencode_tokens",
     "openclaw_tokens",
     "hermes_tokens",
+    "zcode_tokens",
+    "dsh_tokens",
+    "trae_cn_tokens",
+    "workbuddy_tokens",
+    "workbuddy_ai_tokens",
+    "antigravity_tokens",
+    "qoder_tokens",
+    "qoder_cn_tokens",
+    "codearts_tokens",
+    "agent2api_tokens",
     "other_tokens",
   ].reduce((sum, key) => sum + total[key], 0);
   assert.equal(columnSum, total.total_tokens);

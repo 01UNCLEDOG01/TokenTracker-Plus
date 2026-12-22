@@ -11,16 +11,26 @@ const ESTIMATE_REPORTING_SOURCES = new Set(["cursor", "antigravity"]);
 const QUEUE_SKIP_KINDS = new Set(["account_session_state", "account_sync_watermark", "astudio_undated"]);
 
 const LEADERBOARD_PROVIDER_COLUMNS = [
-  ["gpt_tokens", (source) => source === "codex" || source === "every-code"],
-  ["claude_tokens", (source) => source.startsWith("claude")],
-  ["gemini_tokens", (source) => source.startsWith("gemini") || source === "antigravity"],
+  ["gpt_tokens", (source) => source === "codex" || source === "every-code" || source === "openai"],
+  ["claude_tokens", (source) => source.startsWith("claude") || source === "pi-anthropic"],
+  ["gemini_tokens", (source) => source.startsWith("gemini")],
   ["cursor_tokens", (source) => source === "cursor"],
   ["kiro_tokens", (source) => source.startsWith("kiro")],
-  ["copilot_tokens", (source) => source === "copilot" || source === "github-copilot"],
+  ["copilot_tokens", (source) => source === "copilot" || source === "github-copilot" || source === "pi-github-copilot" || source === "pi-copilot"],
   ["kimi_tokens", (source) => source.startsWith("kimi")],
   ["opencode_tokens", (source) => source.startsWith("opencode") || source === "loomy"],
   ["openclaw_tokens", (source) => source.startsWith("openclaw") || source === "clawd"],
   ["hermes_tokens", (source) => source.startsWith("hermes")],
+  ["zcode_tokens", (source) => source === "zcode"],
+  ["dsh_tokens", (source) => source === "dsh"],
+  ["trae_cn_tokens", (source) => source === "trae-cn" || source === "trae_cn"],
+  ["workbuddy_tokens", (source) => source === "workbuddy"],
+  ["workbuddy_ai_tokens", (source) => source === "workbuddy-ai" || source === "workbuddy_ai"],
+  ["antigravity_tokens", (source) => source === "antigravity"],
+  ["qoder_tokens", (source) => source === "qoder"],
+  ["qoder_cn_tokens", (source) => source === "qoder-cn" || source === "qoder_cn"],
+  ["codearts_tokens", (source) => source === "codearts"],
+  ["agent2api_tokens", (source) => source === "agent2api"],
 ];
 
 const HOP_BY_HOP_HEADERS = new Set([

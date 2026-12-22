@@ -327,6 +327,7 @@ function computeRowCost(row) {
   // reasoning_output_tokens is a subset marker, never a second line item.
   const reasoningIncludedInOutput =
     row.source === "codex" ||
+    row.source === "trae-cn" ||
     row.source === "acode" ||
     row.source === "astudio" ||
     // Verified raw agent-JSONL usage where reasoning is a subset of the raw

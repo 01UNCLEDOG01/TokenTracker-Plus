@@ -309,10 +309,12 @@ test("R03: zero-token credit row no longer covers old TRAE tokens", async () => 
   const fs = require("node:fs");
   const path = require("node:path");
   const ingest = fs.readFileSync(path.join(__dirname, "..", "dashboard/edge-patches/tokentracker-ingest.ts"), "utf8");
+  const costEvidence = fs.readFileSync(path.join(__dirname, "..", "src/lib/cost-evidence.js"), "utf8");
   const localApi = fs.readFileSync(path.join(__dirname, "..", "src/lib/local-api.js"), "utf8");
   assert.match(ingest, /source !== "trae-cn" \|\| \(Number\(r\.total_tokens\) \|\| 0\) <= 0/);
-  assert.ok(localApi.includes('!== "trae-cn") continue;'));
-  assert.ok(localApi.includes('!(Number(row?.total_tokens) > 0)) continue;'));
+  assert.ok(costEvidence.includes("!== 'trae-cn') continue;"));
+  assert.ok(costEvidence.includes("!(Number(row?.total_tokens) > 0)) continue;"));
+  assert.match(localApi, /applyTraeDoubleCountGuard/);
 });
 
 // ── W4-R R05 permissions / shard range ──────────────────────────────

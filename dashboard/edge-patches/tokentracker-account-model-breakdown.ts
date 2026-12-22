@@ -303,6 +303,12 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // cached). Kimi Code records the alias as bare "k3" (kimi-code/k3), hence
   // the separate "k3" exact key below. Not yet in LiteLLM.
   "kimi-k3": { input: 3, output: 15, cache_read: 0.3 },
+  "kimi-k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "kimi-k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
+  "k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
+  "k3.1pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
   "k3": { input: 3, output: 15, cache_read: 0.3 },
   // Kimi desktop (Electron) reports internal runtime ids, not official API ids
   // (mirrored from src/lib/pricing/curated-overrides.json, 2026-10-16):
@@ -590,6 +596,7 @@ const SOURCE_EXACT_PRICING = {
 };
 
 function getModelPricing(model: string, source = "") {
+  const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
 
   // GPT-6.3 Astra accepts reasoning/Fast decorations; unknown variants stay unpriced.
@@ -806,6 +813,8 @@ function getModelPricing(model: string, source = "") {
   // of the $0.20/$0.50 MTok fast-tier rate (15x / 30x overestimate).
   if (lower.includes("grok-4-1-fast")) return MODEL_PRICING["grok-4-1-fast-non-reasoning"];
   if (lower.includes("grok-4")) return MODEL_PRICING["grok-4"];
+  if (lower.includes("kimi-k3.1-pro-highspeed") || lower.includes("k3.1-pro-highspeed") || lower.includes("k3.1pro-highspeed")) return MODEL_PRICING["kimi-k3.1-pro-highspeed"];
+  if (lower.includes("kimi-k3.1-pro") || lower.includes("k3.1-pro") || lower.includes("k3.1pro")) return MODEL_PRICING["kimi-k3.1-pro"];
   if (lower.includes("kimi-k3")) return MODEL_PRICING["kimi-k3"];
   // Bare "k3" alias from Kimi Code (or provider-prefixed "*/k3"); the exact
   // key above only catches the unprefixed form.
@@ -872,7 +881,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("step-3.7-flash")) return MODEL_PRICING["step-3.7-flash"];
   if (lower.includes("step-3.5-flash")) return MODEL_PRICING["step-3.5-flash"];
   if (lower.includes("stepfun")) return MODEL_PRICING["step-3.7-flash"];
-  if (lower === "auto") return MODEL_PRICING["composer-1"];
+  if (lower === "auto") return sourceKey === "cursor" ? MODEL_PRICING["composer-1"] : ZERO_PRICING;
   return ZERO_PRICING;
 }
 
@@ -943,6 +952,7 @@ interface Totals {
   cached_input_tokens: number;
   cache_creation_input_tokens: number;
   reasoning_output_tokens: number;
+  cache_observed_input_tokens?: number;
   total_cost_usd: string;
   // TRAE CN bill money (credits_float / cost_money_float), 2026-12-13: display
   // metrics for the credits card. Never priced, never folded into
@@ -1143,7 +1153,10 @@ function foldTraeRowCost(
   const unmeasured = Math.min(inputSide - observed, Number(row?.input_tokens) || 0);
   if (!(unmeasured > 0)) return cost;
   const editionState = evidence?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -1153,7 +1166,7 @@ function foldTraeRowCost(
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   const fresh = Number(row?.input_tokens) || 0;
   if (!(fresh > 0)) return cost;
@@ -1179,15 +1192,15 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       ? "hy3-preview-agent"
       : mdl;
   const p = getRowPricing({ ...row, model: modelForPricing });
-  if (src === "pi-github-copilot" || src === "pi-copilot" || src === "lmstudio") return 0;
+  if (src === "pi-github-copilot" || src === "pi-copilot" || src === "prime-agent-github-copilot" || src === "prime-agent-copilot" || src === "lmstudio") return 0;
   const reportedCost = Number(row.total_cost_usd);
   if (
-    SOURCES_WITH_AUTHORITATIVE_COST.has(src) &&
+    (SOURCES_WITH_AUTHORITATIVE_COST.has(src) || (src === "cursor" && /^grok-bot-/i.test(mdl))) &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;
   const reasoningIncludedInOutput =
-    src === "codex" || src === "acode" || src === "astudio" || src === "every-code" ||
+    src === "codex" || src === "trae-cn" || src === "autoclaw" || src === "cola" || src === "acode" || src === "astudio" || src === "every-code" ||
     src === "cline" || src === "omo" || src === "muse";
   return ((Number(row.input_tokens) || 0) * (p.input || 0) +
     (Number(row.output_tokens) || 0) * (p.output || 0) +
@@ -1504,6 +1517,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     cached_input_tokens: 0,
     cache_creation_input_tokens: 0,
     reasoning_output_tokens: 0,
+    cache_observed_input_tokens: 0,
     total_cost_usd: "0",
     credits: 0,
     cost_cny: 0,
@@ -1531,6 +1545,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     sa.totals.cached_input_tokens += Number(row.cached_input_tokens) || 0;
     sa.totals.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
     sa.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
+    sa.totals.cache_observed_input_tokens = (sa.totals.cache_observed_input_tokens || 0) + (Number(row.cache_observed_input_tokens) || 0);
     sa.totals.credits += Number(row.credits) || 0;
     sa.totals.cost_cny += Number(row.cost_cny) || 0;
     sa.totals.conversation_count += Number(row.conversations) || 0;
@@ -1547,6 +1562,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totals.cached_input_tokens += Number(row.cached_input_tokens) || 0;
     ma.totals.cache_creation_input_tokens += Number(row.cache_creation_input_tokens) || 0;
     ma.totals.reasoning_output_tokens += Number(row.reasoning_output_tokens) || 0;
+    ma.totals.cache_observed_input_tokens = (ma.totals.cache_observed_input_tokens || 0) + (Number(row.cache_observed_input_tokens) || 0);
     ma.totals.credits += Number(row.credits) || 0;
     ma.totals.cost_cny += Number(row.cost_cny) || 0;
     ma.totals.conversation_count += Number(row.conversations) || 0;
@@ -1644,12 +1660,43 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
         }
+        const inputSide = (Number(m.totals.input_tokens) || 0)
+          + (Number(m.totals.cached_input_tokens) || 0)
+          + (Number(m.totals.cache_creation_input_tokens) || 0);
+        const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
+        const cachedVol = Number(m.totals.cached_input_tokens) || 0;
+        const isTraeFamily = s.source === "trae" || s.source === "trae-cn";
+        const sourceLower = String(s.source || "").toLowerCase();
+        const isAuthoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower)
+          || (sourceLower === "cursor" && /^grok-bot-/i.test(String(m.model || "")));
+        let cacheStatus = "measured";
+        if (cachedVol > 0) {
+          cacheStatus = "measured";
+        } else if (observedVol > 0) {
+          cacheStatus = "measured_zero";
+        } else if (isTraeFamily && inputSide > 0) {
+          cacheStatus = "unknown";
+        } else if (inputSide > 0 && cachedVol === 0) {
+          cacheStatus = "measured_zero";
+        }
+        let costBasis = isAuthoritative ? "reported" : "equivalent_list";
+        if (!isAuthoritative && pricing.status === "unpriced") {
+          costBasis = "unpriced";
+        } else if (!isAuthoritative && cacheStatus === "unknown") {
+          costBasis = "equivalent_ceiling_cache_unknown";
+          if (Number(m.totals.total_tokens) > 0) {
+            m.totals.cost_is_partial = true;
+            s.totals.cost_is_partial = true;
+          }
+        }
         return {
           model: m.model,
           model_id: m.model_id,
           ...(m.date_unknown ? { date_unknown: true } : {}),
           pricing,
-          cost_source: "model_pricing",
+          cost_source: isAuthoritative ? "provider_reported" : "model_pricing",
+          cache_status: cacheStatus,
+          cost_basis: costBasis,
           totals: { ...m.totals, total_cost_usd: m.totalCostUsd.toFixed(6) },
         };
       })

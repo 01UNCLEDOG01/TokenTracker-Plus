@@ -527,8 +527,16 @@ async function main() {
       const snapshotUsers = process.env.TOKENTRACKER_LOCAL_BACKEND_MULTI_USER === "1"
         ? allUsers
         : [allUsers[0]];
+      const normalizeLbSource = (raw) => {
+        const s = String(raw || "").trim().toLowerCase();
+        if (s === "trae_cn") return "trae-cn";
+        if (s === "qoder_cn") return "qoder-cn";
+        if (s === "workbuddy_ai") return "workbuddy-ai";
+        return s;
+      };
       const SOURCE_COLUMN = {
         codex: "gpt_tokens",
+        openai: "gpt_tokens",
         claude: "claude_tokens",
         gemini: "gemini_tokens",
         cursor: "cursor_tokens",
@@ -621,7 +629,7 @@ async function main() {
         bucket.cached_input_tokens += Number(grain.cached_input_tokens) || 0;
         bucket.conversations += Number(grain.conversations) || 0;
         bucket.cost += Number(grain.estimated_cost_usd) || 0;
-        const column = SOURCE_COLUMN[grain.source] || "other_tokens";
+        const column = SOURCE_COLUMN[normalizeLbSource(grain.source)] || "other_tokens";
         bucket[column] += tokens;
         if (grain.model) bucket.models[grain.model] = (bucket.models[grain.model] || 0) + tokens;
       };
@@ -965,13 +973,13 @@ async function main() {
                   const finalLabel = privacy.isAnonymous ? "" : (row[14 + PROVIDER_COLUMNS.length] || "");
                   await tx.query(
                     "INSERT INTO tokentracker_leaderboard_snapshots"
-                    + " (" + insertColumns.join(", ") + ", generated_at)"
-                    + " VALUES (" + insertPlaceholders + ", now())"
+                    + " (" + insertColumns.join(", ") + ", snapshot_id, generated_at)"
+                    + " VALUES (" + insertPlaceholders + ", $" + (insertColumns.length + 1) + ", now())"
                     + " ON CONFLICT (period, from_day, to_day, user_id, device_id) DO UPDATE SET"
-                    + " " + insertUpdates + ", generated_at = now()",
+                    + " " + insertUpdates + ", snapshot_id = EXCLUDED.snapshot_id, generated_at = now()",
                     [row[0], row[1], row[2], row[3], row[4], rank, finalName, finalAvatar, row[7],
                       row[8], row[9], row[10], row[11], row[12], row[13],
-                      ...row.slice(14, 14 + PROVIDER_COLUMNS.length), privacy.isPublic, finalLabel],
+                      ...row.slice(14, 14 + PROVIDER_COLUMNS.length), privacy.isPublic, finalLabel, generationId],
                   );
                   inserted += 1;
                 }

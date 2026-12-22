@@ -182,6 +182,7 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
           evidenceRows = [];
         }
       }
+      const batchEvidence = batch === 0 ? evidenceRows : [];
       const res = await fetchFunctionResponse(
         functionUrlFor(root, INGEST_SLUG, { anonKey }),
         {
@@ -200,7 +201,7 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
           ...((result.astudioUndated ?? null) !== null
             ? { astudio_undated: result.astudioUndated }
             : {}),
-          ...(evidenceRows.length > 0 ? { trae_evidence: evidenceRows } : {}),
+          ...(batchEvidence.length > 0 ? { trae_evidence: batchEvidence } : {}),
         }),
       });
 
@@ -394,7 +395,26 @@ async function readQueueBatch(queuePath, startOffset, maxBuckets) {
       // rows whose input_tokens still include cached tokens (6-7x inflated) —
       // while the local dashboard showed corrected numbers.
       bucket = require("../local-api").normalizeQueueRow(bucket);
-      bucketMap.set(`${source}|${model}|${hourStart}`, bucket);
+      if (source === "openai") {
+        const spaceHash = typeof bucket?.official_space_hash === "string"
+          ? bucket.official_space_hash.trim().toLowerCase()
+          : "";
+        if (spaceHash) bucket.official_space_hash = spaceHash;
+        const mapKey = `${source}|${model}|${hourStart}|${spaceHash}`;
+        const prev = bucketMap.get(mapKey);
+        const nextMs = typeof bucket?.official_observed_at === "string" && bucket.official_observed_at.trim()
+          ? Date.parse(bucket.official_observed_at.trim())
+          : NaN;
+        const prevMs = prev && typeof prev.official_observed_at === "string" && prev.official_observed_at.trim()
+          ? Date.parse(prev.official_observed_at.trim())
+          : NaN;
+        const shouldSet = !prev
+          || !Number.isFinite(prevMs)
+          || (Number.isFinite(nextMs) && nextMs >= prevMs);
+        if (shouldSet) bucketMap.set(mapKey, bucket);
+      } else {
+        bucketMap.set(`${source}|${model}|${hourStart}`, bucket);
+      }
       linesRead += 1;
       if (linesRead >= maxBuckets) break;
 

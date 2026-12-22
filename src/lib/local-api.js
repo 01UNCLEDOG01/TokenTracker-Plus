@@ -16,6 +16,7 @@ const { DEFAULT_BASE_URL, resolveRuntimeConfig, assertInsforgeRuntime, normalize
 const {
   filterRowsByUsageScope,
   getSourceScope,
+  isOfficialSupplementRow,
   listExcludedSources,
   normalizeUsageScope,
 } = require("./source-metadata");
@@ -85,6 +86,7 @@ const {
   applyDailySupplement,
   applyMonthlySupplement,
   applySupplementToSources,
+  officialSupplementRowsForWrapped,
 } = require("./official-account/supplement-scope");
 // TT-OAI-V4 W11 (P0 口径纠偏): the supplement is ordinary Codex consumption, so
 // it has to carry a value as well as a token count. The estimator derives one
@@ -572,10 +574,43 @@ async function computeUsageModelBreakdownSources({ scopedRows, timeZoneContext, 
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
         }
+        const observedHitRate = observedHitOf(m.model_id);
+        const inputSide = (Number(m.totals.input_tokens) || 0)
+          + (Number(m.totals.cached_input_tokens) || 0)
+          + (Number(m.totals.cache_creation_input_tokens) || 0);
+        const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
+        const cachedVol = Number(m.totals.cached_input_tokens) || 0;
+        const isTraeFamily = s.source === "trae" || s.source === "trae-cn";
+        let cacheStatus = "measured";
+        if (cachedVol > 0) {
+          cacheStatus = "measured";
+        } else if (observedVol > 0) {
+          cacheStatus = "measured_zero";
+        } else if (isTraeFamily && inputSide > 0) {
+          cacheStatus = observedHitRate != null ? "estimated" : "unknown";
+        } else if (inputSide > 0 && cachedVol === 0) {
+          cacheStatus = "measured_zero";
+        }
+        let costBasis = "equivalent_list";
+        if (m.cost_source === "provider_reported") {
+          costBasis = "reported";
+        } else if (m.pricing?.status === "unpriced") {
+          costBasis = "unpriced";
+        } else if (cacheStatus === "estimated") {
+          costBasis = "equivalent_folded";
+        } else if (cacheStatus === "unknown") {
+          costBasis = "equivalent_ceiling_cache_unknown";
+          if (Number(m.totals.total_tokens) > 0) {
+            m.totals.cost_is_partial = true;
+            s.totals.cost_is_partial = true;
+          }
+        }
         return {
           ...m,
           speed_tiers: hasObservedSpeedTiers(m.speed_tiers) ? m.speed_tiers : null,
-          cache_observed_hit_rate: observedHitOf(m.model_id),
+          cache_observed_hit_rate: observedHitRate,
+          cache_status: cacheStatus,
+          cost_basis: costBasis,
           totals: { ...m.totals, total_cost_usd: Number(m.totals.total_cost_usd || 0).toFixed(6) },
         };
       })
@@ -665,8 +700,10 @@ async function computeProjectUsageEntries({ projectRows, timeZoneContext, from, 
   // totally empty. This path used to also exist for the non-empty case
   // and produce wrong numbers; keep it only as the empty fallback.
   if (entries.length === 0 && projectRows.length === 0) {
+    // Same P0 rule as scopedQueueRows: the OpenAI supplement upload projection
+    // is account-level official data, never a local project's usage.
     entries = await aggregateEntries(
-      await readQueueData(qp),
+      (await readQueueData(qp)).filter((row) => !isOfficialSupplementRow(row)),
       (row) => row.source || "unknown",
       // Synthetic source-only row: leave project_ref empty rather than
       // fabricating `https://${src}.ai`, which resolves to unrelated
@@ -932,7 +969,10 @@ function foldTraeRowCost(row, cost) {
   // fielded history; without it, the edition's recognized rate (median across
   // that edition's fielded models). Never the other edition's pool.
   const editionState = traeFoldMap()?.[source];
-  const acc = editionState?.byModel?.[model];
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   const h = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : (editionState && editionState.recognizedRate > 0
@@ -942,7 +982,7 @@ function foldTraeRowCost(row, cost) {
   const pricing = getModelPricingInfo(model, { source: row.source });
   const inputRate = Number(pricing?.input);
   const cacheRate = Number(pricing?.cache_read);
-  if (!(inputRate > 0) || !(cacheRate > 0)) return cost;
+  if (!(inputRate > 0) || !Number.isFinite(cacheRate) || cacheRate < 0) return cost;
   const discount = Math.min(cacheRate / inputRate, 1);
   // Fold ONLY the unmeasured input-side volume, at the row's OWN effective
   // input price: derive it from the row (cost minus the cost of everything
@@ -1283,7 +1323,15 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
   // itself lives inside the memo, so a fan-out pays one queue validation
   // instead of one per endpoint. See the signature-memo note above.
   return scopedRowsReadMemo(queueFileSignature(queuePath), `${scope}|${includeJoycode}`, async () => {
-    const allRows = await readQueueData(queuePath);
+    // P0 OpenAI double-count (2026-12-21): `source='openai'` rows in the queue
+    // are the cloud upload projection of the official-account supplement, not
+    // usage collected on this device. Every local endpoint already adds the
+    // same supplement from the official ledger overlay; leaving these rows in
+    // the local aggregation counted the whole supplement twice (2026-12-18
+    // Windows heatmap: 59.7亿 with two identical OpenAI 26.8亿 entries).
+    // Drop them here so the ledger overlay is the ONE local path; the rows
+    // stay in queue.jsonl untouched for the uploader to drain to the cloud.
+    const allRows = (await readQueueData(queuePath)).filter((row) => !isOfficialSupplementRow(row));
     // Qoder CN stopped storing token counts locally in 2026-07; its estimated
     // per-day rows (see qoder-cn-estimate.js) are merged here so every usage
     // endpoint — summary, daily, hourly, heatmap, model breakdown — counts the
@@ -5544,8 +5592,25 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const year = yearParam ? Number(yearParam) : null;
       const { rows, scope, excludedSources } = await scopedRowsForUrl(url);
       const { aggregateWrapped } = require("./wrapped-aggregator");
-      const summary = aggregateWrapped(rows, year ? { year } : {});
-      json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...summary });
+      // W03-D: the official supplement is normal CODEX consumption and belongs
+      // in Wrapped exactly once; local `openai` projection rows are excluded by
+      // scopedRowsForUrl, so append the ledger-derived supplement rows here.
+      const wrappedSupplementScope = officialSupplementScopeFor(scope);
+      let wrappedRows = rows;
+      let wrappedSupplementMeta = null;
+      if (wrappedSupplementScope && wrappedSupplementScope.days instanceof Map && wrappedSupplementScope.days.size > 0) {
+        const timeZoneContext = getTimeZoneContext(url);
+        wrappedSupplementScope.costPlan = officialSupplementCostPlan({ supplementScope: wrappedSupplementScope, rows, timeZoneContext });
+        const supplementRows = officialSupplementRowsForWrapped(wrappedSupplementScope);
+        wrappedRows = rows.concat(supplementRows);
+        wrappedSupplementMeta = {
+          tokens: supplementRows.reduce((sum, r) => sum + (Number(r.total_tokens) || 0), 0),
+          days: supplementRows.length,
+          included_in: "codex",
+        };
+      }
+      const summary = aggregateWrapped(wrappedRows, year ? { year } : {});
+      json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...(wrappedSupplementMeta ? { official_supplement: wrappedSupplementMeta } : {}), ...summary });
       return true;
     }
 

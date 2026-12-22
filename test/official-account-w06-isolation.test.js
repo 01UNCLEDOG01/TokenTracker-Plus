@@ -162,5 +162,5 @@ test('W06-F: existing production stats files are untouched by the official accou
     }
   };
   walk(srcRoot);
-  assert.deepEqual(references.sort(), ['src/commands/serve.js', 'src/commands/sync.js', 'src/lib/official-account/sync-service.js']);
+  assert.deepEqual(references.sort(), ['src/commands/serve.js', 'src/commands/sync.js', 'src/commands/wrapped.js', 'src/lib/official-account/sync-service.js']);
 });

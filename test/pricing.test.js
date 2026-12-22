@@ -140,16 +140,22 @@ test("matcher: lookupPricing falls back to LiteLLM exact when CURATED has no ent
   assert.equal(r.source, "litellm:exact");
 });
 
-test("matcher: lookupPricing handles CURATED alias (literal mapping)", () => {
+test("matcher: lookupPricing handles CURATED alias (source-scoped auto and literal alias)", () => {
   const curated = {
-    exact: { "composer-1": { input: 1.25, output: 10 } },
-    alias: { auto: "composer-1" },
+    exact: { "composer-1": { input: 1.25, output: 10 }, "target-model": { input: 2, output: 8 } },
+    alias: { "legacy-name": "target-model" },
     fuzzy: [],
   };
-  const r = matcher.lookupPricing("auto", { curated, litellm: {} });
+  const r = matcher.lookupPricing("legacy-name", { curated, litellm: {} });
   assert.equal(r.hit, true);
   assert.equal(r.source, "curated:alias");
-  assert.equal(r.value.input, 1.25);
+  assert.equal(r.value.input, 2);
+  // W04-A: `auto` -> `composer-1` is scoped strictly to `cursor`.
+  const rCursor = matcher.lookupPricing("auto", { curated, litellm: {}, source: "cursor" });
+  assert.equal(rCursor.hit, true);
+  assert.equal(rCursor.source, "curated:source-alias");
+  assert.equal(rCursor.value.input, 1.25);
+  assert.equal(matcher.lookupPricing("auto", { curated, litellm: {} }).hit, false);
 });
 
 test("matcher: lookupPricing handles CURATED fuzzy substring (kiro-future-xyz → kiro-cli-agent)", () => {
@@ -285,18 +291,21 @@ test("matcher: prefix-strip is deterministic across providers (smallest key wins
   assert.equal(r2.value.cache_read, 0.02, "winner independent of insertion order");
 });
 
-test("matcher: CURATED alias beats a LiteLLM provider-prefixed bare collision (auto → composer-1)", () => {
-  // Regression: a `*/auto` LiteLLM entry must NOT hijack Cursor's "auto".
-  // Alias (step 3) runs before prefix-strip (step 5b), so "auto" stays composer-1.
+test("matcher: Cursor auto beats a LiteLLM provider-prefixed bare collision (auto → composer-1)", () => {
+  // W04-A: Cursor's "auto" maps to composer-1 before LiteLLM prefix-strip;
+  // non-Cursor/sourceless "auto" stays unpriced rather than hitting openrouter/auto ($0).
   const curated = {
     exact: { "composer-1": { input: 1.25, output: 10 } },
-    alias: { auto: "composer-1" },
+    alias: {},
     fuzzy: [],
   };
   const litellm = { "openrouter/openrouter/auto": { input: 0, output: 0 } };
-  const r = matcher.lookupPricing("auto", { curated, litellm });
-  assert.equal(r.source, "curated:alias");
+  const r = matcher.lookupPricing("auto", { curated, litellm, source: "cursor" });
+  assert.equal(r.source, "curated:source-alias");
   assert.equal(r.value.input, 1.25);
+  const rNonCursor = matcher.lookupPricing("auto", { curated, litellm, source: "trae-cn" });
+  assert.equal(rNonCursor.hit, false);
+  assert.equal(rNonCursor.source, "miss");
 });
 
 test("matcher: LiteLLM exact beats prefix-strip when a canonical bare key exists", () => {

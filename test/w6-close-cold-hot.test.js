@@ -55,7 +55,7 @@ async function insertHourly(instance, owner, device, {
      cache_creation_input_tokens,output_tokens,reasoning_output_tokens,total_tokens,
      billable_total_tokens,conversations,total_cost_usd,cache_observed_input_tokens,credits,cost_cny)
     VALUES ($1,$2,$3,$4,$5,$6,0,$7,0,0,$8,$8,1,$9,$10,0,0)
-    ON CONFLICT (user_id,device_id,hour_start,source,model) DO UPDATE SET
+    ON CONFLICT (user_id,device_id,hour_start,source,model,official_space_hash) DO UPDATE SET
       input_tokens=EXCLUDED.input_tokens, cached_input_tokens=EXCLUDED.cached_input_tokens,
       cache_creation_input_tokens=EXCLUDED.cache_creation_input_tokens,
       output_tokens=EXCLUDED.output_tokens, reasoning_output_tokens=EXCLUDED.reasoning_output_tokens,

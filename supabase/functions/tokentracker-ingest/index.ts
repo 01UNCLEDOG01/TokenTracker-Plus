@@ -275,11 +275,44 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       }
     }
   }
+  // P0 OpenAI double-count (2026-12-21): official-supplement rows may carry a
+  // non-personal space fingerprint plus the official-ledger operands (official
+  // day bucket, this device's local overlap). Only `source='openai'` rows may
+  // carry them; the fingerprint is an opaque lowercase hex id (no workspace
+  // name / account / token), so fail closed on anything else.
+  for (const b of buckets) {
+    if (String(b?.source || "").trim().toLowerCase() !== "openai") continue;
+    if (b?.official_space_hash != null) {
+      const h = typeof b.official_space_hash === "string" ? b.official_space_hash.trim().toLowerCase() : "";
+      if (!/^[0-9a-f]{8,64}$/.test(h)) {
+        return json({ error: "Invalid official_space_hash" }, 400);
+      }
+    }
+    for (const key of ["official_day_tokens", "official_overlap_tokens"] as const) {
+      if (b?.[key] == null) continue;
+      const v = Number(b[key]);
+      if (!Number.isSafeInteger(v) || v < 0) {
+        return json({ error: `Invalid ${key}` }, 400);
+      }
+    }
+    if (b?.official_record_state != null && !["active", "tombstone"].includes(String(b.official_record_state))) {
+      return json({ error: "Invalid official_record_state" }, 400);
+    }
+    if (b?.official_rate_usd_per_million != null) {
+      const v = Number(b.official_rate_usd_per_million);
+      if (!Number.isFinite(v) || v < 0) return json({ error: "Invalid official_rate_usd_per_million" }, 400);
+    }
+    if (b?.official_observed_at != null && !Number.isFinite(Date.parse(String(b.official_observed_at)))) {
+      return json({ error: "Invalid official_observed_at" }, 400);
+    }
+  }
   const mappedRows = buckets.map((b: Record<string, unknown>) => ({
     user_id: userId,
     device_id: deviceId,
     hour_start: b.hour_start,
-    source: b.source || "unknown",
+    source: String(b.source || "").trim().toLowerCase() === "openai"
+      ? "openai"
+      : (typeof b.source === "string" && b.source.trim() ? b.source.trim() : "unknown"),
     model: b.model || "unknown",
     input_tokens: b.input_tokens || 0,
     cached_input_tokens: b.cached_input_tokens || 0,
@@ -289,6 +322,25 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     total_tokens: b.total_tokens || 0,
     billable_total_tokens: b.billable_total_tokens || 0,
     total_cost_usd: Number(b.total_cost_usd) || 0,
+    // Absent for every non-supplement row → NULL columns.
+    official_space_hash: String(b.source || "").trim().toLowerCase() === "openai" && typeof b.official_space_hash === "string"
+      ? b.official_space_hash.trim().toLowerCase()
+      : null,
+    official_day_tokens: String(b.source || "").trim().toLowerCase() === "openai" && b.official_day_tokens != null
+      ? Number(b.official_day_tokens)
+      : null,
+    official_overlap_tokens: String(b.source || "").trim().toLowerCase() === "openai" && b.official_overlap_tokens != null
+      ? Number(b.official_overlap_tokens)
+      : null,
+    official_record_state: String(b.source || "").trim().toLowerCase() === "openai" && b.official_record_state === "tombstone"
+      ? "tombstone"
+      : "active",
+    official_rate_usd_per_million: String(b.source || "").trim().toLowerCase() === "openai" && b.official_rate_usd_per_million != null
+      ? Number(b.official_rate_usd_per_million)
+      : null,
+    official_observed_at: String(b.source || "").trim().toLowerCase() === "openai" && b.official_observed_at != null
+      ? String(b.official_observed_at)
+      : null,
     // The CLI queue rows name this field `conversation_count`; older upload
     // paths sent `conversations`. Reading only `conversations` zeroed the
     // column for every CLI upload since 2026-04-18 — accept both.
@@ -313,25 +365,36 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     cost_is_partial: b.cost_is_partial === true,
   }));
 
-  // Dedupe within the batch by (hour_start, source, model), keeping the row
-  // with the largest total_tokens. The CLI's queue.jsonl is append-only and
-  // re-emits the same logical bucket multiple times as a session fills out
-  // (each emission carries the cumulative running total, so MAX wins). Two
-  // rows sharing the conflict key in one upsert make Postgres throw
-  // "ON CONFLICT DO UPDATE command cannot affect row a second time" and
-  // reject the entire batch — which stalled all clients until this dedupe.
-  // Bill-money tie-break (2026-12-13): the zero-token era re-emits buckets
-  // whose total_tokens stays 0 while credits land; a strict > on tokens alone
-  // kept the FIRST (credit-less) row forever, so the credits card would never
-  // fill in. Equal tokens → the larger credits (running total) wins.
+  // Dedupe within the batch by logical row identity.
+  // For `source='openai'` rows, the identity includes normalized
+  // `official_space_hash` and newer `official_observed_at` wins (equal or
+  // unstamped later revisions win) so downward revisions, explicit zeroes and
+  // newer tombstones are NEVER dropped by a MAX-token rule.
+  // For all other cumulative sources, MAX total_tokens (tie-break by credits)
+  // keeps the running snapshot intact.
   const dedupedMap = new Map<string, typeof mappedRows[number]>();
   for (const r of mappedRows) {
-    const key = `${r.hour_start}|${r.source}|${r.model}`;
+    const normSource = String(r.source || "").trim().toLowerCase();
+    const isOpenAi = normSource === "openai";
+    const key = isOpenAi
+      ? `${r.hour_start}|openai|${r.model}|${r.official_space_hash ?? ""}`
+      : `${r.hour_start}|${r.source}|${r.model}`;
     const prev = dedupedMap.get(key);
+    if (!prev) {
+      dedupedMap.set(key, r);
+      continue;
+    }
+    if (isOpenAi) {
+      const nextMs = r.official_observed_at ? Date.parse(r.official_observed_at) : NaN;
+      const prevMs = prev.official_observed_at ? Date.parse(prev.official_observed_at) : NaN;
+      if (!Number.isFinite(prevMs) || (Number.isFinite(nextMs) && nextMs >= prevMs)) {
+        dedupedMap.set(key, r);
+      }
+      continue;
+    }
     const rTokens = Number(r.total_tokens) || 0;
-    const prevTokens = Number(prev?.total_tokens) || 0;
+    const prevTokens = Number(prev.total_tokens) || 0;
     if (
-      !prev ||
       rTokens > prevTokens ||
       (rTokens === prevTokens && (Number(r.credits) || 0) > (Number(prev.credits) || 0))
     ) {

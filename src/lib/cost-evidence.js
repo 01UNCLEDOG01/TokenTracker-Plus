@@ -97,9 +97,31 @@ function applyTraeDoubleCountGuard(rows) {
  * removed. `readQueueData` is required lazily: local-api requires this module
  * at load time, so a top-level require would be circular.
  */
+let costEvidenceReader = null;
+
+function getCostEvidenceReader(localApi) {
+  if (costEvidenceReader) return costEvidenceReader;
+  const { createAsyncQueueReader } = require('./async-queue-reader');
+  costEvidenceReader = createAsyncQueueReader({
+    label: 'costEvidenceRows',
+    parseRow(row) {
+      // W03-F: filter BEFORE keeping/parsing into the fold, so the uploader
+      // never materialises the whole queue (all sources, all rows) in memory.
+      if (!isCostEvidenceSource(row)) return null;
+      const key = localApi.queueRowFoldKey(row);
+      if (key === null) return null;
+      return { key, row: localApi.normalizeQueueRow(row) };
+    },
+    resolve: localApi.resolveQueueRow,
+  });
+  return costEvidenceReader;
+}
+
 async function readCostEvidenceRows(queuePath) {
-  const { readQueueData } = require('./local-api');
-  const folded = await readQueueData(queuePath);
+  // Lazy require: local-api requires this module at load time (circular).
+  const localApi = require('./local-api');
+  const reader = getCostEvidenceReader(localApi);
+  const folded = await reader(queuePath);
   const scoped = folded.filter(isCostEvidenceSource);
   return applyTraeDoubleCountGuard(scoped);
 }

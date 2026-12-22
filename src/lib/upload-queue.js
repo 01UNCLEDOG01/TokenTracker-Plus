@@ -62,7 +62,21 @@ function snapshotKey(bytes) {
   if (Object.hasOwn(row, "kind") || typeof row.hour_start !== "string" || !Number.isFinite(Date.parse(row.hour_start))) return null;
   const source = (typeof row.source === "string" ? row.source.trim().toLowerCase() : "") || "codex";
   const model = (typeof row.model === "string" ? row.model.trim() : "") || "unknown";
-  return { key: JSON.stringify(["hourly", source, model, row.hour_start]), verifiedMs: null };
+  if (source === "openai") {
+    const spaceHash = typeof row.official_space_hash === "string"
+      ? row.official_space_hash.trim().toLowerCase()
+      : "";
+    const parsedObserved = typeof row.official_observed_at === "string" && row.official_observed_at.trim()
+      ? Date.parse(row.official_observed_at.trim())
+      : NaN;
+    return {
+      key: JSON.stringify(["hourly", source, model, row.hour_start, spaceHash]),
+      verifiedMs: null,
+      observedMs: Number.isFinite(parsedObserved) ? parsedObserved : null,
+      isOpenAi: true,
+    };
+  }
+  return { key: JSON.stringify(["hourly", source, model, row.hour_start]), verifiedMs: null, observedMs: null, isOpenAi: false };
 }
 
 // Caller holds sync.lock. Only rewrite pending snapshots; uploaded history and
@@ -91,8 +105,17 @@ async function compactPendingQueue({ queuePath, offset = 0, minPendingBytes = BA
       if (previous) removedRecords += 1;
       // Account truth uses a strictly newer fetch stamp; equal stamps retain
       // the first observation, even after a replay or local clock rollback.
-      if (!previous || snapshot.verifiedMs === null || snapshot.verifiedMs > previous.verifiedMs) {
-        latest.set(snapshot.key, { start: line.start, verifiedMs: snapshot.verifiedMs });
+      // OpenAI official-supplement rows carry `official_observed_at`: never let
+      // an older snapshot overwrite a newer revision or tombstone; equal or
+      // unstamped later appends win so downward revisions and tombstones survive.
+      const shouldReplace = !previous
+        || (snapshot.isOpenAi
+          ? (previous.observedMs === null
+            ? true
+            : snapshot.observedMs !== null && snapshot.observedMs >= previous.observedMs)
+          : (snapshot.verifiedMs === null || snapshot.verifiedMs > previous.verifiedMs));
+      if (shouldReplace) {
+        latest.set(snapshot.key, { start: line.start, verifiedMs: snapshot.verifiedMs, observedMs: snapshot.observedMs });
       }
     }
     if (!removedRecords) return unchanged;

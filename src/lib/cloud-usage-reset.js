@@ -86,6 +86,7 @@ async function resetCloudDeviceUsage({ trackerDir, ownerId, deviceId, baseUrl, a
     await writeFileAtomic(path.join(trackerDir, "queue.state.json"),
       JSON.stringify({ offset: 0, updatedAt: new Date().toISOString() }) + "\n", { mode: 0o600 });
     await fsp.unlink(path.join(trackerDir, "upload.throttle.json")).catch(error => { if (error.code !== "ENOENT") throw error; });
+    await fsp.unlink(path.join(trackerDir, "official-supplement-cloud-state.json")).catch(error => { if (error.code !== "ENOENT") throw error; });
     marker.phase = "uploading";
     await writeMarker(trackerDir, marker);
     return { ...result, status: "uploading" };

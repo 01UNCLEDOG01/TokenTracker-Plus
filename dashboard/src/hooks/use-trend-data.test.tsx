@@ -425,4 +425,30 @@ describe("useTrendData", () => {
     expect(findHour(result.current.rows, "2026-06-30T12:00:00")?.total_tokens).toBe(100);
     expect(result.current.rows.some((row) => row.month === "2026-06")).toBe(false);
   });
+
+  it("marks cloud account_view_fallback responses as source=fallback and skips localStorage caching", async () => {
+    vi.mocked(fetchCloudUsageMonthly).mockResolvedValueOnce({
+      from: "2026-01",
+      to: "2026-02",
+      account_view_fallback: true,
+      data: [{ month: "2026-01", total_tokens: 100 }],
+    });
+    const now = new Date("2026-02-15T00:00:00Z");
+    const { result } = renderHook(() =>
+      useTrendData({
+        period: "total",
+        from: "2026-01-01",
+        to: "2026-02-15",
+        cacheKey: "trend-fallback-nocache",
+        accessToken: "test-token",
+        timeZone: "UTC",
+        now,
+        accountView: true,
+        accountAccessToken: "cloud-token",
+      }),
+    );
+    await waitFor(() => expect(result.current.source).toBe("fallback"));
+    const cachedKeys = Object.keys(window.localStorage).filter((k) => k.includes("trend-fallback-nocache"));
+    expect(cachedKeys).toHaveLength(0);
+  });
 });

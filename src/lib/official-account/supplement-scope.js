@@ -58,25 +58,57 @@ function buildSupplementScope(supplement) {
   if (!supplement || supplement.status !== 'computed' || !Array.isArray(supplement.days)) return null;
   const days = new Map();
   const months = new Map();
+  // P0 OpenAI double-count (2026-12-21): the cloud upload row carries the space
+  // fingerprint plus the two official-ledger operands (official day bucket and
+  // this device's local overlap) so the cloud can recompute the supplement per
+  // SPACE (official − Σ overlaps) instead of trusting the per-device residual.
+  const officialDays = new Map();
+  const overlapDays = new Map();
   let total = 0n;
   for (const row of supplement.days) {
     if (!row || !isDayKey(row.date)) continue;
     const amount = toBigInt(row.supplement_tokens);
-    if (amount === null || amount <= 0n) continue;
+    if (amount === null) continue;
+    // P0 review finding (2026-12-21): a day where this device's local overlap
+    // already covers the full official bucket has supplement 0, but its overlap
+    // is still part of the SPACE denominator (`official − Σ overlaps`). Keep
+    // the operands for every official day — including an explicit 0 withdrawal —
+    // so the uploader emits the authoritative explicit-0 active row instead of
+    // turning it into a device tombstone; only positive-supplement days enter
+    // `days`/`months`/`total`.
+    const official = toBigInt(row.official_tokens);
+    const overlap = toBigInt(row.local_overlap_tokens) || 0n;
+    if (official !== null && official >= 0n) {
+      officialDays.set(row.date, (officialDays.get(row.date) || 0n) + official);
+      overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + overlap);
+    } else if (overlap > 0n) {
+      overlapDays.set(row.date, (overlapDays.get(row.date) || 0n) + overlap);
+    }
+    if (amount <= 0n) continue;
     days.set(row.date, (days.get(row.date) || 0n) + amount);
     const month = row.date.slice(0, 7);
     months.set(month, (months.get(month) || 0n) + amount);
     total += amount;
   }
-  if (days.size === 0) return null;
+  // Operand-only scopes (every official day fully overlapped locally, so the
+  // supplement is 0 everywhere) still return a scope with empty `days` so the
+  // uploader can send the overlap operands; only a scope with neither
+  // supplement nor operands is "nothing to apply".
+  if (days.size === 0 && officialDays.size === 0) return null;
   return {
     days,
     months,
+    officialDays,
+    overlapDays,
     total,
     from: supplement.official_window?.from || null,
     to: supplement.official_window?.to || null,
     precision: supplement.precision || null,
     workspace_scope_key: supplement.workspace_scope_key || null,
+    observed_scope_hash: supplement.observed_scope_hash || null,
+    observed_at: typeof supplement.observed_at === 'string' && supplement.observed_at.trim()
+      ? supplement.observed_at.trim()
+      : null,
     // The official ledger buckets by UTC day (its own caveat says the boundary
     // is unverified), while local rows are keyed by the viewer's time zone.
     // Saying so here keeps the mismatch visible instead of hiding it.
@@ -348,8 +380,44 @@ function applySupplementToSources(sources, scope, { from = '', to = '' } = {}, {
   return patched;
 }
 
+/**
+ * W03-D: rows for Wrapped/统计入口. The official supplement is normal CODEX
+ * consumption (owner ruling), so each supplement day joins the `codex` source
+ * under the `OpenAI` model exactly once — local queue projection rows
+ * (`source='openai'`) are filtered out and never used as input.
+ */
+function officialSupplementRowsForWrapped(scope) {
+  if (!scope || !(scope.days instanceof Map)) return [];
+  const costPlan = scope.costPlan;
+  const byDay = costPlan && costPlan.available && costPlan.by_day instanceof Map ? costPlan.by_day : new Map();
+  const out = [];
+  for (const [day, amount] of scope.days) {
+    const tokens = toNumber(amount);
+    if (!(tokens > 0)) continue;
+    const entry = byDay.get(day);
+    const cost = entry && entry.usd != null ? toNumber(entry.usd) : 0;
+    out.push({
+      source: 'codex',
+      model: 'OpenAI',
+      hour_start: `${day}T00:00:00.000Z`,
+      input_tokens: tokens,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: 0,
+      reasoning_output_tokens: 0,
+      total_tokens: tokens,
+      billable_total_tokens: tokens,
+      total_cost_usd: cost,
+      conversation_count: 0,
+      official_supplement: true,
+    });
+  }
+  return out;
+}
+
 module.exports = {
   buildSupplementScope,
+  officialSupplementRowsForWrapped,
   supplementTotalInRange,
   supplementDaysInRange,
   supplementMonthsInRange,

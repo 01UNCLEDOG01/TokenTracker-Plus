@@ -33,7 +33,7 @@
 //     same kind of number, so re-pricing it locally would disagree with the
 //     cloud's own pricing of the uploaded part.
 
-const { isAccountLevelSource } = require("./source-metadata");
+const { isAccountLevelSource, isOfficialSupplementSource } = require("./source-metadata");
 const { applyAccountViewRowsMerge } = require("./qoder-cn-account-merge");
 
 const TOKEN_FIELDS = [
@@ -56,6 +56,11 @@ function num(value) {
 function isOverlaySource(source) {
   const normalized = String(source || "").trim().toLowerCase();
   if (!normalized) return false;
+  // P0 OpenAI double-count (2026-12-21): the official-supplement upload row is
+  // account/space-level truth owned by the cloud ledger. Folding an un-uploaded
+  // revision into a cloud payload that already holds the previous revision of
+  // the same day would add both (old + new) instead of superseding.
+  if (isOfficialSupplementSource(normalized)) return false;
   return !isAccountLevelSource(normalized) && !DEDICATED_FOLD_SOURCES.has(normalized);
 }
 

@@ -58,14 +58,14 @@ test("snapshot writer fills the provider columns from one column list", () => {
   assert.match(writer, /const insertColumns = \[/);
   assert.match(writer, /const insertPlaceholders = insertColumns\.map/);
   assert.match(writer, /const insertUpdates = insertColumns/);
-  assert.ok(writer.includes('+ " (" + insertColumns.join(", ") + ", generated_at)"'));
+  assert.ok(writer.includes('+ " (" + insertColumns.join(", ") + ", snapshot_id, generated_at)"'));
   assert.ok(writer.includes("...row.slice(14, 14 + PROVIDER_COLUMNS.length)"));
 });
 
 test("provider columns are derived from the same deduped scan as the totals", () => {
   // One scan grouped to (device, source, model); both rows are folded in JS.
   assert.ok(writer.includes("GROUP BY dev_id, source, model"));
-  assert.match(writer, /const column = SOURCE_COLUMN\[grain\.source\] \|\| "other_tokens"/);
+  assert.match(writer, /const column = SOURCE_COLUMN\[normalizeLbSource\(grain\.source\)\] \|\| "other_tokens"/);
   assert.match(writer, /bucket\[column\] \+= tokens/);
 });
 
