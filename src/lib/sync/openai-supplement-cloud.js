@@ -328,33 +328,16 @@ async function persistOpenAiSupplementCloudRows({ queuePath, statePath, suppleme
 /**
  * Read the rows the cost estimator needs (Codex evidence + TRAE folds).
  *
- * The estimator only looks at Codex rows and this machine's own daily cost
- * evidence, so the queue is filtered while streaming instead of materialised
- * whole: a 1 GB queue must not become a 1 GB object graph in the uploader.
+ * TT-OAI-V5 R3 W01-A: the uploader used to stream the RAW queue lines while
+ * the dashboard priced from the folded view, so stale revisions of the same
+ * hour bucket were summed twice here ($7,526.462662 vs $7,464.688332 on the
+ * 24-day official window). Both chains now read the one shared evidence set
+ * (`cost-evidence.readCostEvidenceRows`: folded + normalized, TRAE copies
+ * removed, whitelist {codex, trae, trae-cn}).
  */
 async function loadCostEvidenceRows(queuePath) {
-  const { iterateQueueLines } = require('../upload-queue');
-  const handle = await fs.open(queuePath, 'r');
-  const out = [];
-  try {
-    const { size } = await handle.stat();
-    for await (const line of iterateQueueLines(handle, 0, size)) {
-      if (!line.complete) continue;
-      let row;
-      try {
-        row = JSON.parse(line.bytes.toString('utf8'));
-      } catch {
-        continue;
-      }
-      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
-      const source = String(row.source || '').toLowerCase();
-      if (source !== 'codex' && source !== 'trae' && source !== 'trae-cn') continue;
-      out.push(row);
-    }
-  } finally {
-    await handle.close();
-  }
-  return out;
+  const { readCostEvidenceRows } = require('../cost-evidence');
+  return readCostEvidenceRows(queuePath);
 }
 
 module.exports = {

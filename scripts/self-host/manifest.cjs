@@ -255,6 +255,13 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // unreported token split, the OpenAI official supplement stays money-only.
     // Signature and return type are unchanged, so it replaces in place.
     {id:"53-account-reported-cost-openai",sql:read("migrations/20261220120000_account-reported-cost-openai.sql")},
+    // TT-OAI-V5 R3 W01-B (P0): the account rollup RPCs drop total_cost_usd, so
+    // the account leaderboard row priced the OpenAI supplement sentinel at $0
+    // ($9,439.58 vs $25,491.67 device sum = missing $16,052.09 on 2026-12-21).
+    // Fold `openai` into leaderboard_reported_cost_components beside the
+    // authoritative sources so the account path reads the same reported money
+    // the device path already carries. Only the p_sources list changes.
+    {id:"54-leaderboard-reported-cost-openai",sql:read("migrations/20261221170000_leaderboard-reported-cost-openai.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the
