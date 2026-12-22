@@ -4323,6 +4323,71 @@ async function cmdSync(argv, context = {}) {
         const supplementScope = buildSupplementScope(supplementView);
         const openAiStatePath = path.join(trackerDir, "official-supplement-cloud-state.json");
         if (supplementScope) {
+          const ledgerState = officialService.ledger.loadState();
+          const allWorkspaces = officialService.ledger.listWorkspaces({ includeUnbound: true });
+          const unboundCount = ledgerState && ledgerState.unbound_workspaces
+            ? Object.keys(ledgerState.unbound_workspaces).length
+            : 0;
+          const soleWorkspaceOnDevice = allWorkspaces.length === 1 && unboundCount === 0;
+          let otherWorkspaceProof = null;
+          if (!soleWorkspaceOnDevice) {
+            const tokensByDay = new Map();
+            const recordToken = (day, val) => {
+              const n = Number(val);
+              if (!day || !Number.isSafeInteger(n) || n <= 0) return;
+              let set = tokensByDay.get(day);
+              if (!set) { set = new Set(); tokensByDay.set(day, set); }
+              set.add(n);
+            };
+            let readable = unboundCount === 0;
+            if (readable) {
+              const { buildOfficialFusionInput } = require("../lib/official-account/fusion-input");
+              const { computeOfficialSupplement } = require("../lib/official-account/supplement");
+              const otherLocalProvider = createLocalLedgerFusionRowsProvider(queuePath, {
+                provenanceDir: officialAccountDataDir,
+              });
+              for (const ws of allWorkspaces) {
+                const wsKey = ws && ws.workspace_scope_key;
+                if (!wsKey || wsKey === supplementScope.workspace_scope_key) continue;
+                const rawView = officialService.ledger.getCurrentView(wsKey);
+                if (!rawView || !rawView.snapshot || !Array.isArray(rawView.snapshot.daily_buckets)) {
+                  readable = false;
+                  break;
+                }
+                for (const b of rawView.snapshot.daily_buckets) {
+                  if (b && typeof b.date === "string") recordToken(b.date, b.tokens);
+                }
+                try {
+                  const builtView = officialService._buildView(rawView);
+                  const ident = rawView.snapshot.identity || {};
+                  const official = buildOfficialFusionInput(builtView, {
+                    accountAlias: ident.account_alias || null,
+                    workspaceAlias: ident.workspace_alias || null,
+                  });
+                  const localRes = otherLocalProvider({
+                    officialAccountAlias: ident.account_alias || null,
+                    official,
+                    workspaceCount: allWorkspaces.length,
+                  });
+                  const otherSupp = computeOfficialSupplement({
+                    official,
+                    localRows: localRes && Array.isArray(localRes.rows) ? localRes.rows : null,
+                  });
+                  if (otherSupp && Array.isArray(otherSupp.days)) {
+                    for (const d of otherSupp.days) {
+                      if (!d || typeof d.date !== "string") continue;
+                      recordToken(d.date, d.official_tokens);
+                      recordToken(d.date, d.supplement_tokens);
+                    }
+                  }
+                } catch {
+                  readable = false;
+                  break;
+                }
+              }
+            }
+            otherWorkspaceProof = { readable, tokensByDay };
+          }
           const evidenceRows = await loadCostEvidenceRows(queuePath);
           const timeZoneContext = {
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
@@ -4334,6 +4399,8 @@ async function cmdSync(argv, context = {}) {
             statePath: openAiStatePath,
             supplementScope,
             costPlan,
+            soleWorkspaceOnDevice,
+            otherWorkspaceProof,
           });
           if (persistedOpenAi.appended > 0 || persistedOpenAi.removed > 0) {
             console.log(`[openai] queued ${persistedOpenAi.appended} official-supplement rows (days ${persistedOpenAi.days}, tokens ${persistedOpenAi.tokens}, est $${persistedOpenAi.cost_usd}, unpriced ${persistedOpenAi.unpriced}, removed ${persistedOpenAi.removed})`);

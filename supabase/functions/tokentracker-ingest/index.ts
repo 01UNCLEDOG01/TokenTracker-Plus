@@ -305,6 +305,18 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     if (b?.official_observed_at != null && !Number.isFinite(Date.parse(String(b.official_observed_at)))) {
       return json({ error: "Invalid official_observed_at" }, 400);
     }
+    if (b?.official_retire_legacy_tokens != null) {
+      const rawRetire = b.official_retire_legacy_tokens;
+      const typeOk = typeof rawRetire === "number"
+        || (typeof rawRetire === "string" && /^\d+$/.test(rawRetire.trim()));
+      const v = typeOk ? Number(rawRetire) : NaN;
+      const h = typeof b.official_space_hash === "string" ? b.official_space_hash.trim().toLowerCase() : "";
+      const obsOk = b.official_observed_at != null && Number.isFinite(Date.parse(String(b.official_observed_at)));
+      const stateOk = b.official_record_state !== "tombstone";
+      if (!typeOk || !Number.isSafeInteger(v) || v < 0 || !/^[0-9a-f]{8,64}$/.test(h) || !obsOk || !stateOk) {
+        return json({ error: "Invalid official_retire_legacy_tokens" }, 400);
+      }
+    }
   }
   const mappedRows = buckets.map((b: Record<string, unknown>) => ({
     user_id: userId,
@@ -340,6 +352,11 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       : null,
     official_observed_at: String(b.source || "").trim().toLowerCase() === "openai" && b.official_observed_at != null
       ? String(b.official_observed_at)
+      : null,
+    official_retire_legacy_tokens: String(b.source || "").trim().toLowerCase() === "openai"
+      && b.official_record_state !== "tombstone"
+      && b.official_retire_legacy_tokens != null
+      ? Number(b.official_retire_legacy_tokens)
       : null,
     // The CLI queue rows name this field `conversation_count`; older upload
     // paths sent `conversations`. Reading only `conversations` zeroed the
@@ -388,7 +405,12 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       const nextMs = r.official_observed_at ? Date.parse(r.official_observed_at) : NaN;
       const prevMs = prev.official_observed_at ? Date.parse(prev.official_observed_at) : NaN;
       if (!Number.isFinite(prevMs) || (Number.isFinite(nextMs) && nextMs >= prevMs)) {
-        dedupedMap.set(key, r);
+        dedupedMap.set(key, {
+          ...r,
+          official_retire_legacy_tokens: r.official_record_state === "tombstone"
+            ? null
+            : (r.official_retire_legacy_tokens ?? (prev.official_record_state === "tombstone" ? null : prev.official_retire_legacy_tokens) ?? null),
+        });
       }
       continue;
     }
