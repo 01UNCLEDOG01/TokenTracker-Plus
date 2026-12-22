@@ -738,3 +738,22 @@ test("P0-B: tombstone never inherits or executes official_retire_legacy_tokens; 
     assert.equal(body.error, "Invalid official_retire_legacy_tokens", `${bad.label} error message`);
   }
 });
+
+
+test("fixture init failure closes PGlite handle and exits cleanly without hanging", () => {
+  const { spawnSync } = require("node:child_process");
+  const script = [
+    "const { fixture } = require('./test/helpers/self-host-fixture.cjs');",
+    "fixture({ resolveSdk() { throw new Error('Simulated missing @insforge/sdk'); } })",
+    "  .then(() => { console.error('UNEXPECTED_RESOLVE'); process.exit(2); })",
+    "  .catch((err) => { console.log('CAUGHT:' + err.message); process.exitCode = 0; });",
+  ].join("\n");
+  const res = spawnSync(process.execPath, ["-e", script], {
+    cwd: path.resolve(__dirname, ".."),
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.equal(res.error, undefined, "child must exit cleanly instead of timing out/hanging");
+  assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+  assert.match(res.stdout, /CAUGHT:Simulated missing @insforge\/sdk/);
+});
