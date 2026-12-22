@@ -6,6 +6,12 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.63.5] - 2026-12-22
+
+- **P0-A｜修复 OpenAI 官方空间指纹与观察时间透传**：`sync-service.js` `_buildView()` 校验并透传 `identity.observed_scope_hash`（绝不以 `workspace_scope_key` 或设备身份替代）与 `official_observed_at`，确保跨设备同空间产出一致指纹、不同空间保持隔离。
+- **P0-B｜旧无指纹记录证据化安全退役与防复活（step 60）**：客户端与 `sync.js` 新增单空间（Path A）及多空间严格消歧（Path B）退休证明，`upload-queue` / `queue-upload` / `tokentracker-ingest` 跨离线修订与批处理安全传递一次性证明并严隔墓碑；新增 `step 60`（`cloud_ingest_usage`，仅 `CREATE OR REPLACE FUNCTION`）校验精确匹配、写入乱序 0-token 墓碑哨兵并拦截旧客户端延迟重发复活已退役记录；归属不明或歧义日默认 fail-closed 保留不误删。
+- **测试夹具资源回收修复**：`test/helpers/self-host-fixture.cjs` 初始化异常时完整关闭 HTTP server、PGlite 句柄并清理临时目录，避免缺依赖时挂起。
+
 ## [1.63.4] - 2026-12-22
 
 - **排行榜金额虚高（TRAE 积分制来源）修复**：此前当平台没有记录缓存命中率时，折价直接按「零缓存」全价估算，积分制账号因此被算出天价（匿名账号显示 ¥1,242）。现改为两级口径：有本用户本模型的实测命中率就用实测，没有就用社区常态中位数 90% 兜底；官方 `cache_read / input` 只作为价格比（折扣率）使用，绝不再冒充命中率。该匿名账号 172,095,302 Token 由 $196.02 落到 **$43.92（约 ¥316）**。
