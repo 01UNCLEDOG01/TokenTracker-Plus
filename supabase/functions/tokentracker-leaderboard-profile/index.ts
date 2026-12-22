@@ -963,21 +963,15 @@ function foldTraeRowCost(
     || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
   // 无证据兜底（站主裁定 2026-12-22，替换「无证据=顶格牌价」）：TRAE 是积分制
   // 来源，绝大多数行不上报缓存，按 0 缓存顶格计价会把包月额度算成天价账单。
-  // 优先级：本用户本模型实测 → 本用户本版型中位（≥50% 地板）→ 社区常态中位数 90%
+  // 优先级（站主裁定 2026-12-22，两级）：本用户本模型实测 → 无证据用社区常态中位数 90%
   // （coding agent trace 加权 prefix 命中 95.7%，68 组 agent×model 中 61 组 ≥90%；
   // Copilot 生产 trace 90%）。官方 cache_read/input 只是价格比，不当命中率用。
   // 常量写在函数体内：本文件、其他副本与 parity 测试抽出的函数体逻辑必须逐字一致。
-  const TRAE_HIT_RATE_FLOOR = 0.5;
   const COMMUNITY_CACHE_HIT_RATE_FALLBACK = 0.9;
   const measuredRate = acc && acc.volume > 0
     ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
     : 0;
-  const editionRate = editionState && editionState.recognizedRate > 0
-    ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
-    : 0;
-  const h = measuredRate > 0
-    ? measuredRate
-    : (editionRate > 0 ? Math.max(editionRate, TRAE_HIT_RATE_FLOOR) : COMMUNITY_CACHE_HIT_RATE_FALLBACK);
+  const h = measuredRate > 0 ? measuredRate : COMMUNITY_CACHE_HIT_RATE_FALLBACK;
   if (!(h > 0)) return cost;
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);

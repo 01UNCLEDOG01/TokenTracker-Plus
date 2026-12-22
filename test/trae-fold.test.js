@@ -303,25 +303,29 @@ test("adversarial: a fully discounted cache (discount = 1) leaves cost unchanged
   assert.ok(Math.abs(foldTraeRowCost(r, base) - expected) < 1e-9);
 });
 
-test("adversarial: the 50% floor lifts a weak edition median but never a model's own measurement", () => {
+test("adversarial: only two tiers — the model's own measurement, otherwise the community rate", () => {
   const { getModelPricingInfo } = require("../src/lib/pricing");
   const prices = getModelPricingInfo("glm-5.2", { source: "trae-cn" });
   const discount = Math.min(Number(prices.cache_read) / Number(prices.input), 1);
-  // No per-model evidence, edition median 0.12: the floor lifts it to 0.5 so a
-  // thin pool cannot drag the estimate to near-ceiling pricing.
-  __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0.12 });
   const r = row({ model: "glm-5.2" });
   const base = computeRowCost(r);
   const inputLeg = base - computeRowCost({ ...r, input_tokens: 0 });
-  const flooredExpected = base - inputLeg + inputLeg * ((1 - 0.5) + 0.5 * discount);
-  const rawExpected = base - inputLeg + inputLeg * ((1 - 0.12) + 0.12 * discount);
-  const folded = foldTraeRowCost(r, base);
-  assert.ok(Math.abs(folded - flooredExpected) < 1e-9, `floor not applied: ${folded} vs ${flooredExpected}`);
-  assert.ok(Math.abs(folded - rawExpected) > 1e-6, "the floor must actually change the result");
+  const communityExpected = base - inputLeg + inputLeg * ((1 - 0.9) + 0.9 * discount);
+  const weakExpected = base - inputLeg + inputLeg * ((1 - 0.12) + 0.12 * discount);
 
-  // The same weak rate MEASURED for the row's own model is real evidence and
-  // is used as-is — the floor never rewrites a model's own measurement.
-  __setTraeFoldStateForTest({ byModel: { "glm-5.2": { hits: 12, volume: 100 } }, recognizedRate: 0.12 });
+  // An edition-wide median is NOT a tier (站主裁定 2026-12-22): with no
+  // model-level evidence the row goes straight to the community rate, no
+  // matter what the edition median says.
+  __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0.12 });
+  const folded = foldTraeRowCost(r, base);
+  assert.ok(Math.abs(folded - communityExpected) < 1e-9,
+    `edition median must not be used: ${folded} vs ${communityExpected}`);
+  assert.ok(Math.abs(folded - weakExpected) > 1e-6, "the edition median leaked into the quote");
+
+  // The row's OWN model measurement IS the evidence and is used verbatim —
+  // a weak 12% is quoted at 12%, never lifted to a floor or the community rate.
+  __setTraeFoldStateForTest({ byModel: { "glm-5.2": { hits: 12, volume: 100 } }, recognizedRate: 0.9 });
   const measured = foldTraeRowCost(r, base);
-  assert.ok(Math.abs(measured - rawExpected) < 1e-9, `own measurement must win: ${measured} vs ${rawExpected}`);
+  assert.ok(Math.abs(measured - weakExpected) < 1e-9,
+    `own measurement must win: ${measured} vs ${weakExpected}`);
 });

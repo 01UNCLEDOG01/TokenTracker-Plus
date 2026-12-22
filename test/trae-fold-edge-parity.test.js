@@ -133,10 +133,10 @@ test("every fold copy reaches the same verdict on the same rows", () => {
       row: kimiRow(1_000_000), expected: 0.95 },
     { name: "unmeasured rows fold at the model's own pool rate",
       row: kimiRow(0), expected: foldAt(0.84) },
-    { name: "models without a fielded pool fold at the edition's recognized rate",
+    { name: "models without a fielded pool go straight to the community rate (no edition-median tier)",
       row: { ...kimiRow(0), model: "glm-5.2" },
       // Stand-in pricing is kimi's for every model: discount = 0.19/0.95.
-      expected: foldAt(0.84) },
+      expected: foldAt(0.9) },
     { name: "an edition with no evidence falls back to the community 90% rate",
       row: kimiRow(0), evidence: {}, expected: foldAt(0.9) },
   ];

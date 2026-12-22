@@ -1174,7 +1174,6 @@ function buildEvidenceState(rows: Array<{ user_id: string; edition: string; mode
 // 注意：官方牌价里的 cache_read/input 只是价格比（kimi-k3.1-pro = 0.1），
 // 只能用来折算缓存那部分的价格，不能当命中率（否则只降 9%，站主已否决）。
 const COMMUNITY_CACHE_HIT_RATE_FALLBACK = 0.9;
-const TRAE_HIT_RATE_FLOOR = 0.5;
 
 function resolveTraeHitRate(row: HourlyRow, evidence: TraeEvidenceState | undefined): number {
   const source = String(row?.source || "").toLowerCase();
@@ -1185,15 +1184,12 @@ function resolveTraeHitRate(row: HourlyRow, evidence: TraeEvidenceState | undefi
   const acc = editionState?.byModel?.[model]
     || editionState?.byModel?.[modelKey]
     || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
-  // 1) 本用户本模型实测（真实证据，不设地板）
+  // 1) 本用户本模型实测（真实证据）
   if (acc && acc.volume > 0) {
     const measured = Math.min(Math.max(acc.hits / acc.volume, 0), 1);
     if (measured > 0) return measured;
   }
-  // 2) 本用户本版型中位（样本稀薄时也不让它掉到地板以下）
-  const editionRate = Number(editionState?.recognizedRate) || 0;
-  if (editionRate > 0) return Math.min(Math.max(editionRate, TRAE_HIT_RATE_FLOOR), 1);
-  // 3) 社区常态中位数
+  // 2) 无本模型证据 → 社区常态中位数（两级口径，站主裁定 2026-12-22）
   return COMMUNITY_CACHE_HIT_RATE_FALLBACK;
 }
 
