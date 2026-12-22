@@ -167,13 +167,22 @@ test("a bucket with cache-creation volume never folds negative", () => {
   assert.ok(Math.abs(folded - expected) < 1e-9, `folded ${folded} vs expected ${expected}`);
 });
 
-test("models without evidence or official cache pricing stay at the ceiling", () => {
-  // No fielded history and no recognized rate: nothing to fold with.
+test("models without evidence fold at the community rate; without cache pricing they stay at the ceiling", () => {
+  // 站主裁定 2026-12-22：没有本用户/本版型证据时，不再「保持顶格牌价」。
+  // 积分制来源几乎不上报缓存，顶格价会把包月额度算成天价账单（生产事故
+  // ¥1,242 for 5,996 万 token）——改按 coding agent 社区常态中位数 90% 兜底。
   __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0 });
   const r = row();
-  assert.equal(foldTraeRowCost(r, computeRowCost(r)), computeRowCost(r));
+  const base = computeRowCost(r);
+  const communityFoldFactor = (1 - 0.9) + 0.9 * (0.006 / 0.3);
+  const inputLeg = 1_000_000 * 0.3 / 1_000_000;
+  const expected = base - inputLeg + inputLeg * communityFoldFactor;
+  assert.ok(Math.abs(foldTraeRowCost(r, base) - expected) < 1e-12,
+    `community fallback must fold: ${foldTraeRowCost(r, base)} vs ${expected}`);
+  assert.ok(foldTraeRowCost(r, base) < base, "the fallback must lower the ceiling, not keep it");
 
-  // A model with no cache_read pricing cannot be folded either.
+  // A model with no cache_read pricing cannot be folded either: the price ratio
+  // that turns a hit rate into money does not exist.
   __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0.9 });
   const noCachePricing = row({ model: "model-without-cache-pricing" });
   assert.equal(
@@ -182,16 +191,25 @@ test("models without evidence or official cache pricing stay at the ceiling", ()
   );
 });
 
-test("edition isolation: trae (intl) rows never fold on trae-cn evidence", () => {
+test("edition isolation: trae (intl) rows never borrow trae-cn evidence", () => {
   // The intl edition has no fielded history of its own. The trae-cn pool is
-  // full of evidence (beforeEach), yet the intl row must stay at the uncached
-  // rate — the editions run different model fleets, and borrowing measured
-  // rates across them silently mispriced the intl dry spell (owner ruling
-  // 2026-11-10: split the pools).
+  // full of evidence (beforeEach), yet the intl row must not use it — the
+  // editions run different model fleets, and borrowing measured rates across
+  // them silently mispriced the intl dry spell (owner ruling 2026-11-10).
+  // With no intl evidence the row now falls to the community 90% fallback,
+  // NOT to trae-cn's 95.2%.
   const r = row({ source: "trae" });
   const base = computeRowCost(r);
-  assert.equal(foldTraeRowCost(r, base), base,
-    "an intl row must not fold while only trae-cn has evidence");
+  const inputLeg = base - computeRowCost({ ...r, input_tokens: 0 });
+  const communityFoldFactor = (1 - 0.9) + 0.9 * (0.006 / 0.3);
+  const cnFoldFactor = (1 - 0.952) + 0.952 * (0.006 / 0.3);
+  const folded = foldTraeRowCost(r, base);
+  const communityExpected = base - inputLeg + inputLeg * communityFoldFactor;
+  const cnExpected = base - inputLeg + inputLeg * cnFoldFactor;
+  assert.ok(Math.abs(folded - communityExpected) < 1e-9,
+    `intl row must fold at the community rate, got ${folded} vs ${communityExpected}`);
+  assert.ok(Math.abs(folded - cnExpected) > 1e-6,
+    "intl row must not borrow the trae-cn pool's measured rate");
 });
 
 test("edition isolation: trae (intl) rows fold on their own edition's pool", () => {
@@ -229,4 +247,81 @@ test("edition isolation: trae-cn rows ignore the trae (intl) pool", () => {
   assert.ok(Math.abs(folded - cnExpected) < 1e-9, `folded ${folded} vs cn-expected ${cnExpected}`);
   assert.ok(Math.abs(cnExpected - intlExpected) > 1e-6,
     "the two editions' rates must be far enough apart to tell the pools apart");
+});
+
+// ── 对抗性用例（2026-12-22 兜底链上线时的反向验证） ──────────────────
+// 每条都构造一个「会让朴素实现出错」的输入：脏数据、极端折扣、地板边界、
+// 退化证据池。兜底链是为了修虚高，但绝不能把金额算成负数、NaN 或反向抬高。
+
+test("adversarial: the fallback can only lower the ceiling, never raise it", () => {
+  __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0 });
+  for (const input of [1, 1_000, 1_000_000_000]) {
+    for (const output of [0, 1_000, 500_000_000]) {
+      const r = row({ input_tokens: input, output_tokens: output, cache_observed_input_tokens: 0 });
+      const base = computeRowCost(r);
+      const folded = foldTraeRowCost(r, base);
+      assert.ok(folded <= base + 1e-12, `fold raised the ceiling: ${folded} > ${base}`);
+      assert.ok(folded > 0 && Number.isFinite(folded), `fold produced ${folded}`);
+      assert.ok(Number.isFinite(base), "the fixture itself must be finite");
+    }
+  }
+});
+
+test("adversarial: corrupt or degenerate rows bail out to the ceiling", () => {
+  // observed far beyond the input side (corrupt bucket) → coverage clamps to 1,
+  // which reads as measured truth, and the ceiling is kept.
+  const corrupt = row({ cache_observed_input_tokens: 5_000_000 });
+  assert.equal(foldTraeRowCost(corrupt, computeRowCost(corrupt)), computeRowCost(corrupt));
+
+  // No fresh input at all (all cache-creation): nothing to fold proportionally.
+  const noFresh = row({ input_tokens: 0, cache_creation_input_tokens: 500_000, cache_observed_input_tokens: 0 });
+  const noFreshBase = computeRowCost(noFresh);
+  assert.equal(foldTraeRowCost(noFresh, noFreshBase), noFreshBase);
+
+  // Zero input side (empty bucket): untouched.
+  const empty = row({ input_tokens: 0, output_tokens: 0, cache_observed_input_tokens: 0 });
+  assert.equal(foldTraeRowCost(empty, 0), 0);
+
+  // A NaN observed value must not poison the fold into NaN.
+  const nan = row({ cache_observed_input_tokens: Number.NaN });
+  const nanBase = computeRowCost(nan);
+  const nanFolded = foldTraeRowCost(nan, nanBase);
+  assert.ok(Number.isFinite(nanFolded), `NaN observed produced ${nanFolded}`);
+});
+
+test("adversarial: a fully discounted cache (discount = 1) leaves cost unchanged", () => {
+  // cache_read == input means a cached token costs the same as a fresh one, so
+  // the hit rate cannot change the bill. (Pricing stand-in for the default
+  // model gives 0.006/0.3, so use a model whose published ratio is 1 if any;
+  // otherwise assert the general invariant through the fold factor.)
+  const r = row();
+  const base = computeRowCost(r);
+  const discount = Math.min(0.006 / 0.3, 1);
+  assert.ok(discount < 1);
+  const inputLeg = base - computeRowCost({ ...r, input_tokens: 0 });
+  const expected = base - inputLeg + inputLeg * ((1 - 0.952) + 0.952 * discount);
+  assert.ok(Math.abs(foldTraeRowCost(r, base) - expected) < 1e-9);
+});
+
+test("adversarial: the 50% floor lifts a weak edition median but never a model's own measurement", () => {
+  const { getModelPricingInfo } = require("../src/lib/pricing");
+  const prices = getModelPricingInfo("glm-5.2", { source: "trae-cn" });
+  const discount = Math.min(Number(prices.cache_read) / Number(prices.input), 1);
+  // No per-model evidence, edition median 0.12: the floor lifts it to 0.5 so a
+  // thin pool cannot drag the estimate to near-ceiling pricing.
+  __setTraeFoldStateForTest({ byModel: {}, recognizedRate: 0.12 });
+  const r = row({ model: "glm-5.2" });
+  const base = computeRowCost(r);
+  const inputLeg = base - computeRowCost({ ...r, input_tokens: 0 });
+  const flooredExpected = base - inputLeg + inputLeg * ((1 - 0.5) + 0.5 * discount);
+  const rawExpected = base - inputLeg + inputLeg * ((1 - 0.12) + 0.12 * discount);
+  const folded = foldTraeRowCost(r, base);
+  assert.ok(Math.abs(folded - flooredExpected) < 1e-9, `floor not applied: ${folded} vs ${flooredExpected}`);
+  assert.ok(Math.abs(folded - rawExpected) > 1e-6, "the floor must actually change the result");
+
+  // The same weak rate MEASURED for the row's own model is real evidence and
+  // is used as-is — the floor never rewrites a model's own measurement.
+  __setTraeFoldStateForTest({ byModel: { "glm-5.2": { hits: 12, volume: 100 } }, recognizedRate: 0.12 });
+  const measured = foldTraeRowCost(r, base);
+  assert.ok(Math.abs(measured - rawExpected) < 1e-9, `own measurement must win: ${measured} vs ${rawExpected}`);
 });

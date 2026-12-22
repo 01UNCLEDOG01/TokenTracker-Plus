@@ -149,13 +149,21 @@ test("F06: different users keep separate component rows", async () => {
   assert.equal((await components(two)).length, 1);
 });
 
-test("F07: no evidence keeps the conservative base cost", async () => {
+test("F07: with zero evidence the community 90% rate replaces the ceiling", async () => {
   const owner = await instance.user();
   const dev = await issue(owner, "F07");
   await insert(owner, dev, { input: 1000, observed: 0 });
   const p = (await components(owner))[0];
   setEvidence({}, 0);
-  assert.equal(componentCost(p), computeRowCost(p));
+  const { getModelPricingInfo } = require("../src/lib/pricing");
+  const prices = getModelPricingInfo(p.model, { source: "trae-cn" });
+  const discount = Math.min(Number(prices.cache_read) / Number(prices.input), 1);
+  const base = computeRowCost(p);
+  const inputLeg = base - computeRowCost({ ...p, input_tokens: 0 });
+  const expected = base - inputLeg + inputLeg * ((1 - 0.9) + 0.9 * discount);
+  const folded = componentCost(p);
+  assert.ok(Math.abs(folded - expected) < 1e-9, `community fallback not applied: ${folded} vs ${expected}`);
+  assert.ok(folded < base, "the ceiling must no longer be the no-evidence answer");
 });
 
 test("F08: model without cache price cannot invent a discount", async () => {

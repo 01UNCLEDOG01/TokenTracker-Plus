@@ -1060,27 +1060,21 @@ type TraeEvidenceState = Record<string, TraeEditionEvidence>;
 function foldTraeRowCost(row: HourlyRow, cost: number, evidence: TraeEvidenceState | undefined): number {
   const source = String(row?.source || "").toLowerCase();
   if (source !== "trae" && source !== "trae-cn") return cost;
-  if (row?.cache_observed_input_tokens == null) return cost;
+  // 合同 §3：NULL 视为「未测量」，不是「已测满」。旧写法在此提前返回，
+  // 使未上报缓存的 TRAE 行一次都没折价（2026-12-22 生产事故口径）。
   const model = String(row?.model || "");
   const inputSide = (Number(row?.input_tokens) || 0)
     + (Number(row?.cached_input_tokens) || 0)
     + (Number(row?.cache_creation_input_tokens) || 0);
   if (!(inputSide > 0)) return cost;
-  const observed = Math.max(0, Number(row.cache_observed_input_tokens) || 0);
+  const observed = row?.cache_observed_input_tokens == null
+    ? 0
+    : Math.max(0, Number(row.cache_observed_input_tokens) || 0);
   const coverage = Math.min(observed / inputSide, 1);
   if (coverage >= 0.5) return cost;
   const unmeasured = Math.min(inputSide - observed, Number(row?.input_tokens) || 0);
   if (!(unmeasured > 0)) return cost;
-  const editionState = evidence?.[source];
-  const modelKey = model.toLowerCase().replace(/_/g, "-");
-  const acc = editionState?.byModel?.[model]
-    || editionState?.byModel?.[modelKey]
-    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
-  const h = acc && acc.volume > 0
-    ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
-    : (editionState && editionState.recognizedRate > 0
-        ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
-        : 0);
+  const h = resolveTraeHitRate(row, evidence);
   if (!(h > 0)) return cost;
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
@@ -1109,16 +1103,7 @@ function foldTraeComponentCost(
   const eligible = Math.max(0, Number(eligibleFoldInputTokens) || 0);
   if (!(eligible > 0)) return cost;
   const model = String(row?.model || "");
-  const editionState = evidence?.[source];
-  const modelKey = model.toLowerCase().replace(/_/g, "-");
-  const acc = editionState?.byModel?.[model]
-    || editionState?.byModel?.[modelKey]
-    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
-  const h = acc && acc.volume > 0
-    ? Math.min(Math.max(acc.hits / acc.volume, 0), 1)
-    : (editionState && editionState.recognizedRate > 0
-        ? Math.min(Math.max(editionState.recognizedRate, 0), 1)
-        : 0);
+  const h = resolveTraeHitRate(row, evidence);
   if (!(h > 0)) return cost;
   const pricing = getRowPricing({ model, source: row.source, pricing_tier: row.pricing_tier });
   const inputRate = Number(pricing?.input);
@@ -1210,6 +1195,40 @@ function buildEvidenceState(rows: Array<{ user_id: string; edition: string; mode
     }
   }
   return byUser;
+}
+
+// ── W5 缓存命中率兜底链（站主裁定 2026-12-22） ───────────────────────
+// TRAE 是积分制来源，绝大多数行不上报缓存：cache_observed_input_tokens 全 NULL。
+// 若按 0 缓存顶格牌价计价，会把「包月积分额度」算成天价账单（生产事故 ¥1,242）。
+// 兜底口径（从好到差，取第一个可用）：
+//   1) 本用户本模型的实测命中率（加速度器上报的真实 hits/volume）
+//   2) 本用户本版型的中位命中率（按模型逐个取率后取中位数，至少 50%）
+//   3) coding agent 社区常态中位数 90%（TraceLab trace 加权 prefix 命中 95.7%；
+//      68 组 agent×model 中 61 组 ≥90%；Copilot 生产 trace 90%）
+// 注意：官方牌价里的 cache_read/input 只是价格比（kimi-k3.1-pro = 0.1），
+// 只能用来折算缓存那部分的价格，不能当命中率（否则只降 9%，站主已否决）。
+const COMMUNITY_CACHE_HIT_RATE_FALLBACK = 0.9;
+const TRAE_HIT_RATE_FLOOR = 0.5;
+
+function resolveTraeHitRate(row: HourlyRow, evidence: TraeEvidenceState | undefined): number {
+  const source = String(row?.source || "").toLowerCase();
+  if (source !== "trae" && source !== "trae-cn") return 0;
+  const editionState = evidence?.[source];
+  const model = String(row?.model || "");
+  const modelKey = model.toLowerCase().replace(/_/g, "-");
+  const acc = editionState?.byModel?.[model]
+    || editionState?.byModel?.[modelKey]
+    || Object.entries(editionState?.byModel || {}).find(([k]) => k.toLowerCase().replace(/_/g, "-") === modelKey)?.[1];
+  // 1) 本用户本模型实测（真实证据，不设地板）
+  if (acc && acc.volume > 0) {
+    const measured = Math.min(Math.max(acc.hits / acc.volume, 0), 1);
+    if (measured > 0) return measured;
+  }
+  // 2) 本用户本版型中位（样本稀薄时也不让它掉到地板以下）
+  const editionRate = Number(editionState?.recognizedRate) || 0;
+  if (editionRate > 0) return Math.min(Math.max(editionRate, TRAE_HIT_RATE_FLOOR), 1);
+  // 3) 社区常态中位数
+  return COMMUNITY_CACHE_HIT_RATE_FALLBACK;
 }
 
 async function fetchReportedCosts(

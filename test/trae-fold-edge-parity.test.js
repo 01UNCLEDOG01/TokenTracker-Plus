@@ -5,6 +5,9 @@
 //   - src/lib/local-api.js foldTraeRowCost        (本机数据 — the canonical one)
 //   - dashboard/edge-patches/tokentracker-account-summary.ts
 //   - dashboard/edge-patches/tokentracker-account-daily.ts
+//   - dashboard/edge-patches/tokentracker-account-monthly.ts
+//   - dashboard/edge-patches/tokentracker-account-hourly.ts
+//   - dashboard/edge-patches/tokentracker-account-heatmap.ts
 //   - dashboard/edge-patches/tokentracker-account-model-breakdown.ts
 //   - dashboard/edge-patches/tokentracker-leaderboard-profile.ts
 //
@@ -23,8 +26,10 @@
 //     edit to either side trips instead of passing silently.
 //   - well-covered rows (coverage >= 0.5): measured truth, ceiling
 //   - unmeasured rows with a pool: ceiling × ((1−h) + h×cacheRead/input)
-//   - models without a fielded pool: the edition's recognized rate
-//   - an edition with no evidence at all: ceiling (never borrowed, never made up)
+//   - models without a fielded pool: the edition's recognized rate (floored 50%)
+//   - an edition with no evidence at all: the community 90% fallback
+//     (owner ruling 2026-12-22 — the old "keep the ceiling" contract priced
+//     Trae CN's credits at the uncached list price and overstated it ~5x)
 //
 // The evidence reader shared by the local fold and the cloud upload
 // (src/lib/trae-fold-evidence.js) is pinned too: edition scoping, the
@@ -43,9 +48,11 @@ const EDGE_DIR = path.join(ROOT, "dashboard/edge-patches");
 const EDGE_COPIES = [
   "tokentracker-account-summary.ts",
   "tokentracker-account-daily.ts",
+  "tokentracker-account-monthly.ts",
+  "tokentracker-account-hourly.ts",
+  "tokentracker-account-heatmap.ts",
   "tokentracker-account-model-breakdown.ts",
   "tokentracker-leaderboard-profile.ts",
-  "tokentracker-account-monthly.ts",
 ];
 
 function loadFold(name) {
@@ -130,8 +137,8 @@ test("every fold copy reaches the same verdict on the same rows", () => {
       row: { ...kimiRow(0), model: "glm-5.2" },
       // Stand-in pricing is kimi's for every model: discount = 0.19/0.95.
       expected: foldAt(0.84) },
-    { name: "an edition with no evidence at all keeps the ceiling",
-      row: kimiRow(0), evidence: {}, expected: 0.95 },
+    { name: "an edition with no evidence falls back to the community 90% rate",
+      row: kimiRow(0), evidence: {}, expected: foldAt(0.9) },
   ];
   for (const { name, row, expected, evidence } of verdicts) {
     // The local copy never sees rows without the coverage-signal CONCEPT (its

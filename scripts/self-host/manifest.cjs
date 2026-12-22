@@ -282,6 +282,7 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // TT-PLUS v1.63.3 W04-B & W04-A: immutable snapshot_id, atomic total-window
     // swap, single-snapshot reads, and underscore-normalized pricing tier.
     {id:"58-leaderboard-snapshot-consistency",sql:read("migrations/20261222120000_leaderboard-snapshot-consistency-and-pricing-tier.sql")},
+    {id:"59-leaderboard-trae-fold-null-observed",sql:read("migrations/20261222160000_leaderboard-trae-fold-null-observed.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the
