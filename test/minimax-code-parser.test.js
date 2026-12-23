@@ -280,3 +280,227 @@ test("parseMinimaxCodeIncremental picks up only appended lines on the next sync"
     await ctx.cleanup();
   }
 });
+
+function advisorToolResultLine({
+  messageId,
+  providerId = "openai-codex",
+  modelId = "gpt-5.4",
+  inputTokens = 1200,
+  outputTokens = 350,
+  timestamp,
+  toolName = "advisor",
+  extraDetails = {},
+}) {
+  return JSON.stringify({
+    message_id: messageId,
+    turn_id: `turn-${messageId}`,
+    message: {
+      role: "toolResult",
+      toolName,
+      timestamp,
+      details: {
+        providerId,
+        modelId,
+        inputTokens,
+        outputTokens,
+        ...extraDetails,
+      },
+    },
+  });
+}
+
+test("parseMinimaxCodeIncremental counts advisor toolResult usage under the advisor model and dedupes replays", async () => {
+  const ctx = await setup();
+  try {
+    const ts = Date.UTC(2026, 9, 1, 10, 5, 0);
+    const filePath = await writeSession(ctx.home, {
+      date: "2026-10-01",
+      dir: "10-05-00-000-session_ADV",
+      lines: [
+        assistantLine({ messageId: "main-1", model: "MiniMax-M3.1", input: 500, output: 100, timestamp: ts }),
+        advisorToolResultLine({ messageId: "adv-1", timestamp: ts + 1000 }),
+        // Duplicate replay of same advisor message_id must not double-count.
+        advisorToolResultLine({ messageId: "adv-1", timestamp: ts + 1000 }),
+        // Ignored rows: non-advisor tool, missing provider/model, invalid/boolean/null/negative/zero tokens.
+        advisorToolResultLine({ messageId: "bash-1", toolName: "bash", timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "no-prov", providerId: "", timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "no-mod", modelId: "   ", timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "bool-tok", inputTokens: true, outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "null-tok", inputTokens: null, outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "neg-tok", inputTokens: -5, outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "arr-tok", inputTokens: [10], outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "hex-tok", inputTokens: "0x10", outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "float-tok", inputTokens: 1.5, outputTokens: 10, timestamp: ts + 2000 }),
+        advisorToolResultLine({ messageId: "zero-tok", inputTokens: 0, outputTokens: 0, timestamp: ts + 2000 }),
+      ],
+    });
+
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const r1 = await parseMinimaxCodeIncremental({
+      sessionFiles: [filePath],
+      cursors,
+      queuePath: ctx.queuePath,
+      env: ctx.env,
+    });
+    assert.equal(r1.eventsAggregated, 2);
+
+    const rows = latestRows(await readJsonLines(ctx.queuePath));
+    assert.equal(rows.length, 2);
+    const main = rows.find((r) => r.model === "MiniMax-M3.1");
+    const advisor = rows.find((r) => r.model === "gpt-5.4");
+    assert.ok(main && advisor);
+    assert.equal(main.total_tokens, 600);
+    assert.equal(advisor.source, "minimax-code");
+    assert.equal(advisor.input_tokens, 1200);
+    assert.equal(advisor.output_tokens, 350);
+    assert.equal(advisor.cached_input_tokens, 0);
+    assert.equal(advisor.cache_creation_input_tokens, 0);
+    assert.equal(advisor.total_tokens, 1550);
+    assert.equal(advisor.conversation_count, 1);
+
+    // Consecutive sync adds nothing.
+    const r2 = await parseMinimaxCodeIncremental({
+      sessionFiles: [filePath],
+      cursors,
+      queuePath: ctx.queuePath,
+      env: ctx.env,
+    });
+    assert.equal(r2.eventsAggregated, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("parseMinimaxCodeIncremental one-time advisor backfill never double-counts pre-existing assistant rows", async () => {
+  const ctx = await setup();
+  try {
+    const ts = Date.UTC(2026, 9, 2, 8, 0, 0);
+    const filePath = await writeSession(ctx.home, {
+      date: "2026-10-02",
+      dir: "08-00-00-000-session_MIG",
+      lines: [
+        assistantLine({ messageId: "old-main-1", model: "MiniMax-M3.1", input: 400, output: 100, timestamp: ts }),
+        advisorToolResultLine({ messageId: "old-adv-1", inputTokens: 1200, outputTokens: 350, timestamp: ts + 1000 }),
+      ],
+    });
+    const stat = await fs.stat(filePath);
+    // Simulate a pre-fix cursor: file already fully consumed, no advisorBackfillVersion,
+    // and seenIds empty (simulating eviction beyond the 10,000 cap).
+    const cursors = {
+      version: 1,
+      files: {},
+      minimaxCode: {
+        seenIds: [],
+        fileOffsets: {
+          [filePath]: { size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino },
+        },
+        updatedAt: new Date(ts).toISOString(),
+      },
+      updatedAt: null,
+    };
+
+    const r1 = await parseMinimaxCodeIncremental({
+      sessionFiles: [filePath],
+      cursors,
+      queuePath: ctx.queuePath,
+      env: ctx.env,
+    });
+    assert.equal(r1.eventsAggregated, 1, "only the advisor toolResult should be backfilled");
+    assert.equal(cursors.minimaxCode.fileOffsets[filePath].advisorBackfillVersion, 1);
+
+    const rows = latestRows(await readJsonLines(ctx.queuePath));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].model, "gpt-5.4");
+    assert.equal(rows[0].total_tokens, 1550);
+
+    // Second run must be a complete no-op even if seenIds is cleared again.
+    cursors.minimaxCode.seenIds = [];
+    const r2 = await parseMinimaxCodeIncremental({
+      sessionFiles: [filePath],
+      cursors,
+      queuePath: ctx.queuePath,
+      env: ctx.env,
+    });
+    assert.equal(r2.eventsAggregated, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("parseMinimaxCodeIncremental stamps advisorBackfillVersion per file so partial failures never double-count succeeded files", async () => {
+  const ctx = await setup();
+  try {
+    const ts = Date.UTC(2026, 9, 3, 8, 0, 0);
+    const fileA = await writeSession(ctx.home, {
+      date: "2026-10-03",
+      dir: "08-00-00-000-session_A",
+      lines: [
+        assistantLine({ messageId: "a-main", model: "MiniMax-M3.1", input: 100, output: 10, timestamp: ts }),
+        advisorToolResultLine({ messageId: "a-adv", inputTokens: 200, outputTokens: 50, timestamp: ts + 1000 }),
+      ],
+    });
+    const fileB = await writeSession(ctx.home, {
+      date: "2026-10-03",
+      dir: "08-05-00-000-session_B",
+      lines: [
+        assistantLine({ messageId: "b-main", model: "MiniMax-M3.1", input: 100, output: 10, timestamp: ts }),
+        advisorToolResultLine({ messageId: "b-adv", inputTokens: 300, outputTokens: 60, timestamp: ts + 1000 }),
+      ],
+    });
+    const statA = await fs.stat(fileA);
+    const statB = await fs.stat(fileB);
+    const cursors = {
+      version: 1,
+      files: {},
+      minimaxCode: {
+        seenIds: [],
+        fileOffsets: {
+          [fileA]: { size: statA.size, mtimeMs: statA.mtimeMs, ino: statA.ino },
+          [fileB]: { size: statB.size, mtimeMs: statB.mtimeMs, ino: statB.ino },
+        },
+        updatedAt: new Date(ts).toISOString(),
+      },
+      updatedAt: null,
+    };
+
+    // Simulate transient open failure on fileB only.
+    const fssync = require("node:fs");
+    const origCreate = fssync.createReadStream;
+    fssync.createReadStream = function (p, opts) {
+      if (p === fileB) throw new Error("EACCES: transient read failure");
+      return origCreate.call(this, p, opts);
+    };
+    let r1;
+    try {
+      r1 = await parseMinimaxCodeIncremental({
+        sessionFiles: [fileA, fileB],
+        cursors,
+        queuePath: ctx.queuePath,
+        env: ctx.env,
+      });
+    } finally {
+      fssync.createReadStream = origCreate;
+    }
+    assert.equal(r1.eventsAggregated, 1);
+    assert.equal(cursors.minimaxCode.fileOffsets[fileA].advisorBackfillVersion, 1);
+    assert.equal(cursors.minimaxCode.fileOffsets[fileB].advisorBackfillVersion, undefined);
+
+    // Clear seenIds (simulating >10k eviction) and retry: only fileB must backfill.
+    cursors.minimaxCode.seenIds = [];
+    const r2 = await parseMinimaxCodeIncremental({
+      sessionFiles: [fileA, fileB],
+      cursors,
+      queuePath: ctx.queuePath,
+      env: ctx.env,
+    });
+    assert.equal(r2.eventsAggregated, 1);
+    assert.equal(cursors.minimaxCode.fileOffsets[fileB].advisorBackfillVersion, 1);
+
+    const rows = latestRows(await readJsonLines(ctx.queuePath));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].model, "gpt-5.4");
+    assert.equal(rows[0].total_tokens, 250 + 360);
+  } finally {
+    await ctx.cleanup();
+  }
+});

@@ -375,8 +375,58 @@ function resolveMinimaxCodeSessionFiles(env = process.env) {
   return files;
 }
 
+function parseStrictNonNegInt(value) {
+  if (value === undefined) return 0;
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function readMinimaxAdvisorEntry(entry) {
+  const msg = entry?.message;
+  if (!msg || typeof msg !== "object" || msg.role !== "toolResult" || msg.toolName !== "advisor") {
+    return null;
+  }
+  const details = msg.details;
+  if (!details || typeof details !== "object") return null;
+  const provider = typeof details.providerId === "string" ? details.providerId.trim() : "";
+  const model = typeof details.modelId === "string" ? details.modelId.trim() : "";
+  if (!provider || !model) return null;
+  const input = parseStrictNonNegInt(details.inputTokens);
+  const output = parseStrictNonNegInt(details.outputTokens);
+  if (input === null || output === null || input + output <= 0) return null;
+  return {
+    id: typeof entry.message_id === "string" && entry.message_id ? entry.message_id : null,
+    isAdvisorResult: true,
+    message: {
+      role: "assistant",
+      provider,
+      model,
+      timestamp: msg.timestamp,
+      usage: {
+        input,
+        output,
+        cacheRead: 0,
+        cacheWrite: 0,
+        reasoningTokens: 0,
+        totalTokens: input + output,
+      },
+    },
+    timestamp: null,
+  };
+}
+
 function readMinimaxCodeEntry(entry) {
   if (!entry || typeof entry !== "object" || !entry.message) return null;
+  const advisor = readMinimaxAdvisorEntry(entry);
+  if (advisor) return advisor;
   return {
     id: typeof entry.message_id === "string" && entry.message_id ? entry.message_id : null,
     message: entry.message,
@@ -405,6 +455,7 @@ function createPiFamilyAdapter({
     resolveDefaultModel,
     sourceForProvider,
     readEntry = readPiMessageEntry,
+    advisorBackfillVersion = null,
   } = {}) {
     await ensureDir(path.dirname(queuePath));
     const projectEnabled = typeof projectQueuePath === "string" && projectQueuePath.length > 0;
@@ -463,6 +514,95 @@ function createPiFamilyAdapter({
     let recordsProcessed = 0;
     let eventsAggregated = 0;
 
+    const processLine = (line, fileIdx, advisorOnly) => {
+      if (!line || !line.trim()) return;
+      let entry;
+      try { entry = JSON.parse(line); } catch { return; }
+
+      const record = readEntry(entry);
+      if (!record) return;
+      if (advisorOnly && record.isAdvisorResult !== true) return;
+
+      const msg = record.message;
+      if (!msg || msg.role !== "assistant") return;
+
+      const usage = msg.usage;
+      if (!usage || typeof usage !== "object") return;
+
+      const entryId = record.id;
+      if (!entryId) return;
+      if (seenIds.has(entryId)) return;
+
+      recordsProcessed++;
+
+      const input = toNonNegativeInt(usage.input);
+      const output = toNonNegativeInt(usage.output);
+      const cacheRead = toNonNegativeInt(usage.cacheRead);
+      const cacheWrite = toNonNegativeInt(usage.cacheWrite);
+      const reasoningTokens = toNonNegativeInt(usage.reasoningTokens);
+
+      if (
+        input === 0 &&
+        output === 0 &&
+        cacheRead === 0 &&
+        cacheWrite === 0 &&
+        reasoningTokens === 0
+      ) {
+        seenIds.add(entryId);
+        return;
+      }
+
+      let tsMs = null;
+      if (Number.isFinite(Number(msg.timestamp)) && Number(msg.timestamp) > 0) {
+        tsMs = Number(msg.timestamp);
+      } else if (typeof record.timestamp === "string" && record.timestamp) {
+        const parsed = Date.parse(record.timestamp);
+        if (Number.isFinite(parsed) && parsed > 0) tsMs = parsed;
+      }
+      if (tsMs == null) {
+        seenIds.add(entryId);
+        return;
+      }
+
+      const tsIso = new Date(tsMs).toISOString();
+      const bucketStart = toUtcHalfHourStart(tsIso);
+      if (!bucketStart) return;
+
+      const totalTokens =
+        Number.isFinite(Number(usage.totalTokens)) && Number(usage.totalTokens) > 0
+          ? toNonNegativeInt(usage.totalTokens)
+          : input + output + cacheRead + cacheWrite + reasoningTokens;
+
+      const model = normalizeModelInput(msg.model) || fallbackModel;
+      const source = sourceForProvider(msg.provider);
+
+      const delta = {
+        input_tokens: input,
+        cached_input_tokens: cacheRead,
+        cache_creation_input_tokens: cacheWrite,
+        output_tokens: output,
+        reasoning_output_tokens: reasoningTokens,
+        total_tokens: totalTokens,
+        conversation_count: 1,
+      };
+
+      const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
+      addTotals(bucket.totals, delta);
+      touchedBuckets.add(bucketKey(source, model, bucketStart));
+      seenIds.add(entryId);
+      eventsAggregated++;
+
+      if (cb) {
+        cb({
+          index: fileIdx + 1,
+          total: files.length,
+          recordsProcessed,
+          eventsAggregated,
+          bucketsQueued: touchedBuckets.size,
+        });
+      }
+    };
+
     for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
       const filePath = files[fileIdx];
       let stat;
@@ -473,7 +613,41 @@ function createPiFamilyAdapter({
       const prevIno = prevEntry.ino;
       const inodeChanged = typeof prevIno === "number" && prevIno !== stat.ino;
       const startOffset = stat.size < prevSize || inodeChanged ? 0 : prevSize;
-      if (stat.size <= startOffset) continue;
+      const fileNeedsAdvisorBackfill = advisorBackfillVersion != null
+        && prevEntry.advisorBackfillVersion !== advisorBackfillVersion
+        && !inodeChanged
+        && stat.size >= prevSize
+        && prevSize > 0;
+      let fileBackfillDone = prevEntry.advisorBackfillVersion === advisorBackfillVersion;
+
+      // One-time per-file upgrade backfill: scan already-consumed prefix ONLY
+      // for advisor toolResult rows so pre-existing assistant rows can never be
+      // double-counted even if seenIds aged out past the 10,000 cap. Stamped
+      // per file so a failure on file B never forces re-scanning file A.
+      if (fileNeedsAdvisorBackfill) {
+        let backfillStream;
+        try {
+          backfillStream = fssync.createReadStream(filePath, {
+            encoding: "utf8",
+            start: 0,
+            end: prevSize - 1,
+          });
+          const backfillRl = readline.createInterface({ input: backfillStream, crlfDelay: Infinity });
+          for await (const line of backfillRl) {
+            processLine(line, fileIdx, true);
+          }
+          fileBackfillDone = true;
+        } catch {
+          fileBackfillDone = false;
+        }
+      }
+
+      if (stat.size <= startOffset) {
+        if (advisorBackfillVersion != null && fileBackfillDone && prevEntry.advisorBackfillVersion !== advisorBackfillVersion) {
+          fileOffsets[filePath] = { ...prevEntry, advisorBackfillVersion };
+        }
+        continue;
+      }
 
       let stream;
       let streamedBytes = 0;
@@ -483,7 +657,12 @@ function createPiFamilyAdapter({
           encoding: "utf8",
           start: startOffset,
         });
-      } catch { continue; }
+      } catch {
+        if (advisorBackfillVersion != null && fileBackfillDone && prevEntry.advisorBackfillVersion !== advisorBackfillVersion) {
+          fileOffsets[filePath] = { ...prevEntry, advisorBackfillVersion };
+        }
+        continue;
+      }
       // readline emits an unterminated final fragment as if it were a line. If
       // the producer is still writing that JSON object, parsing fails; advancing
       // to stat.size here would then lose the completed record forever. Track the
@@ -502,99 +681,17 @@ function createPiFamilyAdapter({
       const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
       for await (const line of rl) {
-        if (!line || !line.trim()) continue;
-        let entry;
-        try { entry = JSON.parse(line); } catch { continue; }
-
-        const record = readEntry(entry);
-        if (!record) continue;
-
-        const msg = record.message;
-        if (!msg || msg.role !== "assistant") continue;
-
-        const usage = msg.usage;
-        if (!usage || typeof usage !== "object") continue;
-
-        const entryId = record.id;
-        if (!entryId) continue;
-        if (seenIds.has(entryId)) continue;
-
-        recordsProcessed++;
-
-        const input = toNonNegativeInt(usage.input);
-        const output = toNonNegativeInt(usage.output);
-        const cacheRead = toNonNegativeInt(usage.cacheRead);
-        const cacheWrite = toNonNegativeInt(usage.cacheWrite);
-        const reasoningTokens = toNonNegativeInt(usage.reasoningTokens);
-
-        if (
-          input === 0 &&
-          output === 0 &&
-          cacheRead === 0 &&
-          cacheWrite === 0 &&
-          reasoningTokens === 0
-        ) {
-          seenIds.add(entryId);
-          continue;
-        }
-
-        let tsMs = null;
-        if (Number.isFinite(Number(msg.timestamp)) && Number(msg.timestamp) > 0) {
-          tsMs = Number(msg.timestamp);
-        } else if (typeof record.timestamp === "string" && record.timestamp) {
-          const parsed = Date.parse(record.timestamp);
-          if (Number.isFinite(parsed) && parsed > 0) tsMs = parsed;
-        }
-        if (tsMs == null) {
-          seenIds.add(entryId);
-          continue;
-        }
-
-        const tsIso = new Date(tsMs).toISOString();
-        const bucketStart = toUtcHalfHourStart(tsIso);
-        if (!bucketStart) continue;
-
-        const totalTokens =
-          Number.isFinite(Number(usage.totalTokens)) && Number(usage.totalTokens) > 0
-            ? toNonNegativeInt(usage.totalTokens)
-            : input + output + cacheRead + cacheWrite + reasoningTokens;
-
-        const model = normalizeModelInput(msg.model) || fallbackModel;
-        const source = sourceForProvider(msg.provider);
-
-        const delta = {
-          input_tokens: input,
-          cached_input_tokens: cacheRead,
-          cache_creation_input_tokens: cacheWrite,
-          output_tokens: output,
-          reasoning_output_tokens: reasoningTokens,
-          total_tokens: totalTokens,
-          conversation_count: 1,
-        };
-
-        const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
-        addTotals(bucket.totals, delta);
-        touchedBuckets.add(bucketKey(source, model, bucketStart));
-        seenIds.add(entryId);
-        eventsAggregated++;
-
-        if (cb) {
-          cb({
-            index: fileIdx + 1,
-            total: files.length,
-            recordsProcessed,
-            eventsAggregated,
-            bucketsQueued: touchedBuckets.size,
-          });
-        }
+        processLine(line, fileIdx, false);
       }
 
       let postStat = stat;
       try { postStat = fssync.statSync(filePath); } catch {}
+      const markBackfill = advisorBackfillVersion != null && (startOffset === 0 || fileBackfillDone);
       fileOffsets[filePath] = {
         size: Math.min(lastCompleteOffset, postStat.size),
         mtimeMs: postStat.mtimeMs,
         ino: postStat.ino,
+        ...(markBackfill ? { advisorBackfillVersion } : {}),
       };
     }
 
@@ -804,6 +901,7 @@ function createPiFamilyAdapter({
       resolveDefaultModel: () => `${MINIMAX_CODE_SOURCE}-unknown`,
       sourceForProvider: () => MINIMAX_CODE_SOURCE,
       readEntry: readMinimaxCodeEntry,
+      advisorBackfillVersion: 1,
     });
   }
 
