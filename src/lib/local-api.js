@@ -3381,6 +3381,7 @@ function createLocalApiHandler({
   const BADGE_TIER_KEYS = ["bronze", "silver", "gold", "diamond"];
 
   let _sessionsCache = null;
+  let _sessionsStaleCache = null;
   const SESSIONS_CACHE_TTL_MS = 30000;
   // 会话浏览的磁盘二级缓存：buildSessionAnalytics 冷侧最坏 ~60s（1413 会话实测），
   // 热侧 ~3.3s，但 L1 只活 30s——每次进页面都可能白等。L2 落盘后任何缓存未命中
@@ -5968,10 +5969,18 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         return true;
       }
       if (stale) {
-        const result = listSessionsForBrowser(stale.sessions, { from, to, limit, ...tzCtx });
-        const payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
-        _sessionsCache = { key: cacheKey, timestamp: Date.now(), payload };
-        await require("./sessions-response").writeSessionsResponse(req, res, payload);
+        const rebuildActive = Boolean(_sessionsRebuildPromise) || sessionsWarmupInFlight();
+        let payload;
+        if (rebuildActive && _sessionsStaleCache?.key === cacheKey) {
+          payload = _sessionsStaleCache.payload;
+        } else {
+          const result = listSessionsForBrowser(stale.sessions, { from, to, limit, ...tzCtx });
+          payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
+          _sessionsStaleCache = { key: cacheKey, payload };
+        }
+        // Start the single-flight rebuild BEFORE awaiting writeSessionsResponse so
+        // concurrent requests arriving during the response write coalesce onto the
+        // same rebuild and reuse `_sessionsStaleCache` instead of re-listing.
         if (!_sessionsRebuildPromise && !sessionsWarmupInFlight()) {
           _sessionsRebuildPromise = (async () => {
             try {
@@ -5986,10 +5995,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             } catch (error) {
               console.warn("[local-api] session background rebuild failed:", error?.message || error);
             } finally {
+              _sessionsStaleCache = null;
               _sessionsRebuildPromise = null;
             }
           })();
         }
+        await require("./sessions-response").writeSessionsResponse(req, res, payload);
         return true;
       }
 
@@ -6000,6 +6011,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         persistSessionsDiskCache(sessions);
         const result = listSessionsForBrowser(sessions, { from, to, limit, ...tzCtx });
         const payload = { from, to, ...result };
+        _sessionsStaleCache = null;
         _sessionsCache = {
           key: cacheKey,
           timestamp: Date.now(),
