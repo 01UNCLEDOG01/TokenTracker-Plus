@@ -312,6 +312,163 @@ test("dsh decompression uses the asynchronous native path and preserves output l
   }
 });
 
+test("no-FCS zstd frames decode using bounded native async maxOutputLength (TT #1304)", async (t) => {
+  if (typeof zlib.zstdCompressSync !== "function" || typeof zlib.zstdDecompress !== "function") {
+    t.skip("built-in zlib async zstd unavailable on this Node");
+    return;
+  }
+  const { inspectDshZstdFrames, decodeDshZstd } = require("../src/lib/rollout");
+  const noFcs = { params: { [zlib.constants.ZSTD_c_contentSizeFlag]: 0 } };
+  // Highly compressible payload across multiple blocks so the conservative
+  // block upper bound strictly exceeds the actual decoded length.
+  const raw = Buffer.alloc(4097, 97);
+  const frame = zlib.zstdCompressSync(raw, noFcs);
+  const info = inspectDshZstdFrames(frame, raw.length);
+  assert.equal(info.totalContentBytes, null);
+  assert.ok(info.maxTotalContentBytes > raw.length, "block upper bound exceeds actual decoded length");
+
+  // Guard: must stay on async zlib.zstdDecompress, never sync, and pass maxOutputLength.
+  const originalSync = zlib.zstdDecompressSync;
+  const originalAsync = zlib.zstdDecompress;
+  let asyncCalls = 0;
+  const seenMaxOutputLengths = [];
+  zlib.zstdDecompressSync = () => { throw new Error("must not block the server event loop"); };
+  zlib.zstdDecompress = function (...args) {
+    asyncCalls += 1;
+    seenMaxOutputLengths.push(args.length >= 3 ? args[1]?.maxOutputLength : undefined);
+    return originalAsync.apply(this, args);
+  };
+  try {
+    // Exact limit succeeds; one byte over rejects.
+    const exact = await decodeDshZstd(frame, { maxOutputBytes: raw.length, inspected: info });
+    assert.equal(exact.length, raw.length);
+    assert.deepEqual(exact, raw);
+    assert.ok(asyncCalls >= 1, "must invoke async zlib.zstdDecompress");
+    assert.deepEqual(seenMaxOutputLengths, [raw.length], "must cap native async decode with exact remaining budget");
+
+    seenMaxOutputLengths.length = 0;
+    await assert.rejects(
+      decodeDshZstd(frame, { maxOutputBytes: raw.length - 1 }),
+      /decompressed session log exceeds 4096 bytes/,
+    );
+    assert.deepEqual(seenMaxOutputLengths, [raw.length - 1]);
+
+    // Concatenated no-FCS frames: cumulative exact cap, trailing empty frame at 0 remaining,
+    // cumulative cap - 1, and trailing 1-byte / 2-byte frames at 0 remaining.
+    const partA = Buffer.alloc(2050, 98);
+    const partB = Buffer.alloc(2047, 99);
+    const fA = zlib.zstdCompressSync(partA, noFcs);
+    const fB = zlib.zstdCompressSync(partB, noFcs);
+    const fEmpty = zlib.zstdCompressSync(Buffer.alloc(0), noFcs);
+    const fOne = zlib.zstdCompressSync(Buffer.from("x"), noFcs);
+    const fTwo = zlib.zstdCompressSync(Buffer.from("xy"), noFcs);
+    const combined = Buffer.concat([fA, fB]);
+    const totalLen = partA.length + partB.length;
+
+    seenMaxOutputLengths.length = 0;
+    assert.deepEqual(await decodeDshZstd(combined, { maxOutputBytes: totalLen }), Buffer.concat([partA, partB]));
+    assert.deepEqual(seenMaxOutputLengths, [totalLen, partB.length], "per-frame maxOutputLength must track remaining budget");
+    seenMaxOutputLengths.length = 0;
+    assert.deepEqual(
+      await decodeDshZstd(Buffer.concat([combined, fEmpty]), { maxOutputBytes: totalLen }),
+      Buffer.concat([partA, partB]),
+    );
+    assert.deepEqual(seenMaxOutputLengths, [totalLen, partB.length, 1], "0 remaining uses maxOutputLength: 1 so empty frames pass");
+    await assert.rejects(
+      decodeDshZstd(combined, { maxOutputBytes: totalLen - 1 }),
+      new RegExp(`decompressed session log exceeds ${totalLen - 1} bytes`),
+    );
+    await assert.rejects(
+      decodeDshZstd(Buffer.concat([combined, fOne]), { maxOutputBytes: totalLen }),
+      new RegExp(`decompressed session log exceeds ${totalLen} bytes`),
+    );
+    await assert.rejects(
+      decodeDshZstd(Buffer.concat([combined, fTwo]), { maxOutputBytes: totalLen }),
+      new RegExp(`decompressed session log exceeds ${totalLen} bytes`),
+    );
+  } finally {
+    zlib.zstdDecompressSync = originalSync;
+    zlib.zstdDecompress = originalAsync;
+  }
+
+  // Truncated tail still fails frame inspection.
+  const combinedCheck = Buffer.concat([
+    zlib.zstdCompressSync(Buffer.alloc(2050, 98), noFcs),
+    zlib.zstdCompressSync(Buffer.alloc(2047, 99), noFcs),
+  ]);
+  assert.throws(
+    () => inspectDshZstdFrames(combinedCheck.subarray(0, combinedCheck.length - 1), 4097),
+    /Invalid DeepSeek Harness zstd/,
+  );
+
+  // Guaranteed RLE block overflow without FCS still rejects during frame inspection.
+  // Zstd frame: magic (4B) + descriptor (0x00, no FCS/single-segment) + window (0x00 = 1KiB)
+  // + last RLE block (last=1, type=1, size=5000 => (5000 << 3) | 3 = 0x009c43) + 1 byte value.
+  const rleOverflow = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00, 0x43, 0x9c, 0x00, 0x61]);
+  assert.throws(
+    () => inspectDshZstdFrames(rleOverflow, raw.length),
+    /decompressed session log exceeds 4097 bytes/,
+  );
+
+  // End-to-end readDshSessionText succeeds when actual output fits budget.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-nofcs-"));
+  try {
+    const line = `${headerLine()}\n${assistantLine(1, { inputTokens: 10, outputTokens: 5 })}\n`;
+    const padded = line.repeat(20);
+    const buf = Buffer.from(padded, "utf8");
+    const noFcsLog = zlib.zstdCompressSync(buf, noFcs);
+    const p = path.join(dir, "session.v4.jsonl.zstd");
+    fs.writeFileSync(p, noFcsLog);
+    const text = await readDshSessionText(p, { maxOutputBytes: buf.length });
+    assert.equal(text, padded);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fallback zstd backend keeps conservative upper-bound rejection without native maxOutputLength (TT #1304)", async (t) => {
+  if (typeof zlib.zstdCompressSync !== "function") {
+    t.skip("built-in zlib zstd unavailable on this Node");
+    return;
+  }
+  const { inspectDshZstdFrames, decodeDshZstd } = require("../src/lib/rollout");
+  const noFcs = { params: { [zlib.constants.ZSTD_c_contentSizeFlag]: 0 } };
+  const raw = Buffer.alloc(4097, 97);
+  const frame = zlib.zstdCompressSync(raw, noFcs);
+
+  const Module = require("node:module");
+  const originalLoad = Module._load;
+  const originalDecompress = zlib.zstdDecompress;
+  let fallbackCalled = false;
+  zlib.zstdDecompress = undefined;
+  Module._load = function (request, ...rest) {
+    if (request === "@mongodb-js/zstd") {
+      return {
+        async decompress() {
+          fallbackCalled = true;
+          return raw;
+        },
+      };
+    }
+    return originalLoad.call(this, request, ...rest);
+  };
+  try {
+    await assert.rejects(
+      decodeDshZstd(frame, { maxOutputBytes: raw.length }),
+      /decompressed session log exceeds 4097 bytes/,
+    );
+    assert.equal(fallbackCalled, false, "unbounded fallback backend must not be invoked on ambiguous overflow");
+
+    const info = inspectDshZstdFrames(frame);
+    const ok = await decodeDshZstd(frame, { maxOutputBytes: info.maxTotalContentBytes });
+    assert.equal(fallbackCalled, true, "fallback backend runs when upper bound fits budget");
+    assert.deepEqual(ok, raw);
+  } finally {
+    zlib.zstdDecompress = originalDecompress;
+    Module._load = originalLoad;
+  }
+});
+
 test("zstd sessions decode without the @mongodb-js/zstd native binding (issue #465)", async (t) => {
   // The desktop bundles install dependencies with --ignore-scripts, so the
   // MongoDB binding's zstd.node never exists there and require() throws. The
