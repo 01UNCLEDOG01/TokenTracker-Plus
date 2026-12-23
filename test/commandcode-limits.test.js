@@ -10,6 +10,7 @@ const {
   resolveCommandcodeAuthPath,
   resolveCommandcodeOrigin,
   deriveCommandcodePlanLabel,
+  deriveCommandcodeMonthlyWindow,
   normalizeResetAt,
   normalizeCommandcodeWindowLimits,
 } = require("../src/lib/commandcode-limits");
@@ -218,6 +219,221 @@ describe("normalizeCommandcodeWindowLimits", () => {
   });
 });
 
+describe("deriveCommandcodeMonthlyWindow", () => {
+  const activeSub = {
+    planId: "individual-goat",
+    status: "active",
+    currentPeriodEnd: "2027-01-09T15:50:11Z",
+  };
+
+  it("derives the CLI's pool/used/remaining values for an active plan", () => {
+    const out = deriveCommandcodeMonthlyWindow({
+      credits: { monthlyCredits: 42.870062179, purchasedCredits: 0, freeCredits: 0 },
+      subscription: activeSub,
+      planId: activeSub.planId,
+      status: activeSub.status,
+    });
+    assert.ok(out, "expected a monthly window");
+    assert.ok(Math.abs(out.used_percent - ((70 - 42.870062179) / 70) * 100) < 1e-9);
+    assert.equal(out.limit_credits, 70);
+    assert.equal(out.remaining_credits, 42.870062179);
+    assert.ok(Math.abs(out.used_credits - (70 - 42.870062179)) < 1e-9);
+    assert.equal(out.reset_at, "2027-01-09T15:50:11.000Z");
+    assert.equal(out.unit, "credits");
+  });
+
+  it("adds purchased and free credits to the pool and remaining balance", () => {
+    const out = deriveCommandcodeMonthlyWindow({
+      credits: { monthlyCredits: 70, purchasedCredits: 5, freeCredits: 1 },
+      subscription: activeSub,
+      planId: "individual-goat",
+      status: "active",
+    });
+    assert.equal(out.limit_credits, 76);
+    assert.equal(out.remaining_credits, 76);
+    assert.equal(out.used_percent, 0);
+  });
+
+  it("uses monthlyCredits when it exceeds the plan allowance (carry-over)", () => {
+    const out = deriveCommandcodeMonthlyWindow({
+      credits: { monthlyCredits: 11, purchasedCredits: 0, freeCredits: 0 },
+      subscription: activeSub,
+      planId: "individual-go",
+      status: "active",
+    });
+    assert.equal(out.limit_credits, 11);
+    assert.equal(out.remaining_credits, 11);
+    assert.equal(out.used_percent, 0);
+  });
+
+  it("returns null for inactive, unknown-plan, malformed or missing data", () => {
+    const credits = { monthlyCredits: 10, purchasedCredits: 0, freeCredits: 0 };
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits,
+        subscription: { ...activeSub, status: "canceled" },
+        planId: activeSub.planId,
+        status: "canceled",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits,
+        subscription: { ...activeSub, planId: "enterprise-custom" },
+        planId: "enterprise-custom",
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { purchasedCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: "oops" },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: null,
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: 10, purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: undefined,
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: 10, purchasedCredits: "bad", freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: -Infinity, purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: 10, purchasedCredits: -Infinity, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: Infinity, purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: Number.NaN, purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: 10, purchasedCredits: 0, freeCredits: "bad" },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: "", purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits: { monthlyCredits: true, purchasedCredits: 0, freeCredits: 0 },
+        subscription: activeSub,
+        planId: activeSub.planId,
+        status: "active",
+      }),
+      null,
+    );
+    assert.equal(
+      deriveCommandcodeMonthlyWindow({
+        credits,
+        subscription: { ...activeSub, status: "past_due" },
+        planId: activeSub.planId,
+        status: "past_due",
+      }),
+      null,
+    );
+  });
+
+  it("defaults omitted optional credits to 0 and accepts snake_case current_period_end", () => {
+    const out = deriveCommandcodeMonthlyWindow({
+      credits: { monthlyCredits: 15 },
+      subscription: {
+        planId: "individual-pro",
+        status: "active",
+        current_period_end: "2027-02-01T00:00:00Z",
+      },
+      planId: "individual-pro",
+      status: "active",
+    });
+    assert.equal(out.limit_credits, 30);
+    assert.equal(out.remaining_credits, 15);
+    assert.equal(out.used_percent, 50);
+    assert.equal(out.reset_at, "2027-02-01T00:00:00.000Z");
+  });
+
+  it("tolerates a missing currentPeriodEnd", () => {
+    const out = deriveCommandcodeMonthlyWindow({
+      credits: { monthlyCredits: 70, purchasedCredits: 0, freeCredits: 0 },
+      subscription: { planId: "individual-goat", status: "active" },
+      planId: "individual-goat",
+      status: "active",
+    });
+    assert.equal(out.reset_at, null);
+    assert.equal(out.used_percent, 0);
+  });
+});
+
 describe("fetchCommandcodeLimits", () => {
   it("returns { configured: false } without credentials and never fetches", async () => {
     let calls = 0;
@@ -265,6 +481,10 @@ describe("fetchCommandcodeLimits", () => {
       assert.equal(out.subscription_status, "active");
       assert.equal(out.primary_window.used_percent, 50);
       assert.equal(out.secondary_window.used_percent, 50);
+      assert.equal(out.tertiary_window.used_percent, 0);
+      assert.equal(out.tertiary_window.limit_credits, 85);
+      assert.equal(out.tertiary_window.remaining_credits, 85);
+      assert.equal(out.tertiary_window.unit, "credits");
       assert.equal(out.stale, false);
       assert.ok(
         urls.some((u) => u.endsWith("/alpha/billing/credits?orgId=org-7")),
@@ -304,10 +524,41 @@ describe("fetchCommandcodeLimits", () => {
       });
       assert.equal(out.configured, true);
       assert.equal(out.plan_label, "Go");
+      assert.equal(out.tertiary_window.limit_credits, 85);
+      assert.equal(out.tertiary_window.used_percent, 0);
       assert.ok(
         !urls.some((u) => u.includes("orgId=")),
         "no orgId on a personal account",
       );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("omits tertiary_window when subscription is inactive", async () => {
+    const { tmp, home } = makeAuthHome({ apiKey: "k-inactive" });
+    try {
+      const out = await fetchCommandcodeLimits({
+        home,
+        env: {},
+        fetchImpl: async (url) => {
+          const u = String(url);
+          if (u.includes("/alpha/whoami")) {
+            return jsonResponse(200, { data: { user: { userName: "dev" } } });
+          }
+          if (u.includes("/alpha/billing/credits")) {
+            return jsonResponse(200, creditsPayload());
+          }
+          if (u.includes("/alpha/billing/subscriptions")) {
+            return jsonResponse(200, {
+              data: { planId: "individual-goat", status: "canceled" },
+            });
+          }
+          throw new Error(`unexpected url ${url}`);
+        },
+      });
+      assert.equal(out.configured, true);
+      assert.equal(Object.hasOwn(out, "tertiary_window"), false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
