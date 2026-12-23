@@ -508,6 +508,13 @@ final class StatusBarController: NSObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateStatsDisplay() }
         }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateStatsDisplay() }
+        }
         appearanceObservation = button.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.updateStatsDisplay() }
         }
