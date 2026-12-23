@@ -514,14 +514,8 @@ function createPiFamilyAdapter({
     let recordsProcessed = 0;
     let eventsAggregated = 0;
 
-    const processLine = (line, fileIdx, advisorOnly) => {
-      if (!line || !line.trim()) return;
-      let entry;
-      try { entry = JSON.parse(line); } catch { return; }
-
-      const record = readEntry(entry);
+    const applyRecord = (record, fileIdx) => {
       if (!record) return;
-      if (advisorOnly && record.isAdvisorResult !== true) return;
 
       const msg = record.message;
       if (!msg || msg.role !== "assistant") return;
@@ -603,6 +597,13 @@ function createPiFamilyAdapter({
       }
     };
 
+    const parseLine = (line) => {
+      if (!line || !line.trim()) return null;
+      let entry;
+      try { entry = JSON.parse(line); } catch { return null; }
+      return readEntry(entry);
+    };
+
     for (let fileIdx = 0; fileIdx < files.length; fileIdx++) {
       const filePath = files[fileIdx];
       let stat;
@@ -620,29 +621,46 @@ function createPiFamilyAdapter({
         && prevSize > 0;
       let fileBackfillDone = prevEntry.advisorBackfillVersion === advisorBackfillVersion;
 
-      // One-time per-file upgrade backfill: scan already-consumed prefix ONLY
-      // for advisor toolResult rows so pre-existing assistant rows can never be
-      // double-counted even if seenIds aged out past the 10,000 cap. Stamped
-      // per file so a failure on file B never forces re-scanning file A.
+      let tailStat = stat;
+      // One-time per-file upgrade backfill: stage advisor toolResult rows
+      // across the already-consumed prefix [0, prevSize - 1] and commit ONLY
+      // after the entire prefix stream completes cleanly. On any error, fail
+      // closed for this file (no staged commits, no offset advance, no version
+      // stamp, and no tail scan) so a retry can never double-count tail rows
+      // after seenIds evicts past 10,000 entries. Other files proceed normally.
       if (fileNeedsAdvisorBackfill) {
-        let backfillStream;
+        const stagedAdvisorRecords = [];
         try {
-          backfillStream = fssync.createReadStream(filePath, {
+          const backfillStream = fssync.createReadStream(filePath, {
             encoding: "utf8",
             start: 0,
             end: prevSize - 1,
           });
           const backfillRl = readline.createInterface({ input: backfillStream, crlfDelay: Infinity });
           for await (const line of backfillRl) {
-            processLine(line, fileIdx, true);
+            const record = parseLine(line);
+            if (record && record.isAdvisorResult === true) {
+              stagedAdvisorRecords.push(record);
+            }
           }
-          fileBackfillDone = true;
         } catch {
-          fileBackfillDone = false;
+          continue;
         }
+        for (const record of stagedAdvisorRecords) {
+          applyRecord(record, fileIdx);
+        }
+        fileBackfillDone = true;
+        fileOffsets[filePath] = { ...prevEntry, advisorBackfillVersion };
+
+        // Re-stat so lines appended during the prefix backfill are picked up
+        // immediately, while a concurrent truncation/replacement defers cleanly
+        // to the next sync (which reads from 0 without repeating the prefix).
+        try { tailStat = fssync.statSync(filePath); } catch { continue; }
+        const tailInodeChanged = typeof prevIno === "number" && prevIno !== tailStat.ino;
+        if (tailStat.size < prevSize || tailInodeChanged) continue;
       }
 
-      if (stat.size <= startOffset) {
+      if (tailStat.size <= startOffset) {
         if (advisorBackfillVersion != null && fileBackfillDone && prevEntry.advisorBackfillVersion !== advisorBackfillVersion) {
           fileOffsets[filePath] = { ...prevEntry, advisorBackfillVersion };
         }
@@ -681,10 +699,10 @@ function createPiFamilyAdapter({
       const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
       for await (const line of rl) {
-        processLine(line, fileIdx, false);
+        applyRecord(parseLine(line), fileIdx);
       }
 
-      let postStat = stat;
+      let postStat = tailStat;
       try { postStat = fssync.statSync(filePath); } catch {}
       const markBackfill = advisorBackfillVersion != null && (startOffset === 0 || fileBackfillDone);
       fileOffsets[filePath] = {
