@@ -208,6 +208,7 @@
   "limits.label.opencode_go_5h": "5h",
   "limits.label.opencode_go_weekly": "Weekly",
   "limits.label.opencode_go_monthly": "Monthly",
+  "limits.label.command_code_monthly": "Monthly",
   "limits.label.qoder_credits": "크레딧",
   "limits.label.qoder_team_credits": "팀 크레딧",
   "limits.label.qoder_ultimate": "Ultimate 무료 호출",

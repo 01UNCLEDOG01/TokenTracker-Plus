@@ -4099,6 +4099,21 @@ function normalizeAntigravityResponse(body, { fallbackToConfigs = false } = {}) 
   };
 }
 
+const ANTIGRAVITY_WEEKLY_BLOCK_NOTE =
+  "You have hit your weekly limit, the 5-hour limit does not currently apply.";
+
+function readAntigravityBucketFraction(bucket) {
+  const direct = bucket?.remainingFraction;
+  if (typeof direct === "number" && Number.isFinite(direct)) return direct;
+  const nested = bucket?.remaining?.remainingFraction;
+  if (typeof nested === "number" && Number.isFinite(nested)) return nested;
+  const unionValue = bucket?.remaining?.case === "remainingFraction"
+    ? bucket.remaining.value
+    : null;
+  if (typeof unionValue === "number" && Number.isFinite(unionValue)) return unionValue;
+  return null;
+}
+
 function normalizeAntigravityQuotaSummary(body) {
   if (body?.code !== undefined && body?.code !== null && !antigravityCodeIsOk(body.code)) {
     throw new Error(`Antigravity API error: ${body?.code}`);
@@ -4115,12 +4130,30 @@ function normalizeAntigravityQuotaSummary(body) {
     throw new Error("Could not parse Antigravity quota summary: no groups.");
   }
 
-  // Map bucketId → window, regardless of which group they live in
-  const makeWindow = (remainingFraction, resetTime) => {
-    if (typeof remainingFraction !== "number") return null;
+  // Map bucketId → window, regardless of which group they live in.
+  // A 5-hour bucket disabled explicitly because its own family's weekly quota
+  // is exhausted reports 100% used while keeping its own reset countdown.
+  // Unknown missing fractions never become 100% used.
+  const makeBucketWindow = (bucket, { weeklyBucket = null } = {}) => {
+    if (!bucket || typeof bucket !== "object") return null;
+    const resetAt = parseAntigravityDate(bucket.resetTime)
+      || (typeof bucket.resetTime === "string" && bucket.resetTime.trim() ? bucket.resetTime.trim() : null);
+    const description = typeof bucket.description === "string" ? bucket.description.trim() : "";
+    const weeklyFrac = weeklyBucket ? readAntigravityBucketFraction(weeklyBucket) : null;
+    const weeklyExhausted = typeof weeklyFrac === "number" && weeklyFrac <= 0;
+    if (
+      bucket.disabled === true
+      && description.startsWith(ANTIGRAVITY_WEEKLY_BLOCK_NOTE)
+      && weeklyExhausted
+    ) {
+      return buildWindow({ usedPercent: 100, resetAt });
+    }
+    const frac = readAntigravityBucketFraction(bucket);
+    if (typeof frac !== "number") return null;
+    const clamped = Math.max(0, Math.min(1, frac));
     return buildWindow({
-      usedPercent: Math.round((1 - remainingFraction) * 100),
-      resetAt: parseAntigravityDate(resetTime) || (typeof resetTime === "string" ? resetTime : null),
+      usedPercent: Math.round((1 - clamped) * 100),
+      resetAt,
     });
   };
 
@@ -4134,10 +4167,10 @@ function normalizeAntigravityQuotaSummary(body) {
   }
 
   const windows = {
-    primary_window: makeWindow(buckets["3p-weekly"]?.remainingFraction, buckets["3p-weekly"]?.resetTime),
-    secondary_window: makeWindow(buckets["3p-5h"]?.remainingFraction, buckets["3p-5h"]?.resetTime),
-    tertiary_window: makeWindow(buckets["gemini-weekly"]?.remainingFraction, buckets["gemini-weekly"]?.resetTime),
-    quaternary_window: makeWindow(buckets["gemini-5h"]?.remainingFraction, buckets["gemini-5h"]?.resetTime),
+    primary_window: makeBucketWindow(buckets["3p-weekly"]),
+    secondary_window: makeBucketWindow(buckets["3p-5h"], { weeklyBucket: buckets["3p-weekly"] }),
+    tertiary_window: makeBucketWindow(buckets["gemini-weekly"]),
+    quaternary_window: makeBucketWindow(buckets["gemini-5h"], { weeklyBucket: buckets["gemini-weekly"] }),
   };
 
   // If the groups parsed but none of the known bucketIds matched (upstream
