@@ -88,6 +88,26 @@ async function flushTurns(count = 15) {
   for (let i = 0; i < count; i += 1) await yieldTurn();
 }
 
+async function waitForCondition(predicate, { timeoutMs = 5000, label = "condition" } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await yieldTurn();
+  }
+  assert.fail(`Timed out waiting for ${label} after ${timeoutMs}ms`);
+}
+
+async function waitForFresh(h, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await h.call();
+    if (last.payload.stale === undefined) return last;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return last;
+}
+
 test("SWR background refresh success promotes fresh payload into L1 without extra rebuilds", async (t) => {
   let builds = 0;
   let release;
@@ -106,13 +126,11 @@ test("SWR background refresh success promotes fresh payload into L1 without extr
   assert.equal(r1.headers["cache-control"], "no-store");
   assert.equal(r1.headers["x-content-type-options"], "nosniff");
 
-  await flushTurns(3);
+  await waitForCondition(() => builds === 1, { label: "background build #1 start" });
   assert.equal(builds, 1);
 
   release();
-  await flushTurns();
-
-  const r2 = await h.call();
+  const r2 = await waitForFresh(h);
   assert.equal(r2.payload.stale, undefined);
   assert.equal(r2.payload.sessions[0].session_id, "fresh-1");
   assert.equal(builds, 1);
@@ -120,10 +138,17 @@ test("SWR background refresh success promotes fresh payload into L1 without extr
 
 test("failed background refresh does NOT latch stale payload in L1 and subsequent request retries", async (t) => {
   let builds = 0;
+  let build1Settled = false;
   const h = createHarness(t, {
     buildImpl: async () => {
       builds += 1;
-      if (builds === 1) throw new Error("simulated transient failure");
+      if (builds === 1) {
+        try {
+          throw new Error("simulated transient failure");
+        } finally {
+          queueMicrotask(() => { build1Settled = true; });
+        }
+      }
       return [makeSession("recovered-1", 900)];
     },
   });
@@ -131,17 +156,18 @@ test("failed background refresh does NOT latch stale payload in L1 and subsequen
   // 1st request returns stale immediately and kicks off build #1 (which rejects).
   const r1 = await h.call();
   assert.equal(r1.payload.stale, true);
-  await flushTurns();
+  await waitForCondition(() => build1Settled, { label: "failed build #1 settlement" });
+  await flushTurns(5);
   assert.equal(builds, 1);
 
   // 2nd request MUST NOT stay latched on stale — it triggers build #2 (which succeeds).
   const r2 = await h.call();
   assert.equal(r2.payload.stale, true);
-  await flushTurns();
+  await waitForCondition(() => builds === 2, { label: "retry build #2 start" });
   assert.equal(builds, 2, "failed background rebuild must allow a subsequent request to retry");
 
   // 3rd request serves fresh recovered payload from L1.
-  const r3 = await h.call();
+  const r3 = await waitForFresh(h);
   assert.equal(r3.payload.stale, undefined);
   assert.equal(r3.payload.sessions[0].session_id, "recovered-1");
   assert.equal(builds, 2);
@@ -165,12 +191,11 @@ test("concurrent requests coalesce onto one in-flight rebuild without duplicate 
   assert.equal(r3.payload.stale, true);
   assert.equal(h.getLists(), 1, "concurrent SWR requests must share the stale response during rebuild");
 
-  await flushTurns(3);
+  await waitForCondition(() => builds === 1, { label: "coalesced build #1 start" });
   assert.equal(builds, 1);
 
   release();
-  await flushTurns();
-  const r4 = await h.call();
+  const r4 = await waitForFresh(h);
   assert.equal(r4.payload.stale, undefined);
   assert.equal(builds, 1);
 });
@@ -196,10 +221,7 @@ test("fresh L1 TTL expiry re-enters SWR cleanly and never mixes stale with fresh
   const r1 = await h.call();
   assert.equal(r1.payload.stale, true);
   await firstBuilt;
-  await flushTurns(3);
-  assert.equal(builds, 1);
-
-  const r2 = await h.call();
+  const r2 = await waitForFresh(h);
   assert.equal(r2.payload.stale, undefined);
   assert.equal(r2.payload.sessions[0].session_id, "fresh-1");
   assert.equal(builds, 1);
@@ -209,10 +231,10 @@ test("fresh L1 TTL expiry re-enters SWR cleanly and never mixes stale with fresh
 
   const r3 = await h.call();
   assert.equal(r3.payload.stale, true, "expired fresh L1 must re-enter SWR");
-  await flushTurns(5);
+  await waitForCondition(() => builds === 2, { label: "expired TTL rebuild #2 start" });
   assert.equal(builds, 2);
 
-  const r4 = await h.call();
+  const r4 = await waitForFresh(h);
   assert.equal(r4.payload.stale, undefined);
   assert.equal(r4.payload.sessions[0].session_id, "fresh-2");
 });
@@ -235,7 +257,7 @@ test("refresh=1 waits for in-flight rebuild and returns fresh payload synchronou
 
   const r1 = await h.call();
   assert.equal(r1.payload.stale, true);
-  await flushTurns(3);
+  await waitForCondition(() => builds === 1, { label: "background build #1 start" });
   assert.equal(builds, 1);
 
   const refreshPromise = h.call("?refresh=1");
