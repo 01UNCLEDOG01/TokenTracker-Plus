@@ -810,6 +810,13 @@ async function computeSpeedSessionTier({ qp, from, to, timeZoneContext }) {
 // in-place rewrite, or atomic replacement.
 const dailyAggregationCache = new WeakMap();
 const zonedPartsFormatters = new Map();
+// Half-hour buckets: 65536 keys cover 3.7 years, so one full scan stays warm.
+const MAX_ZONED_TIMESTAMP_CACHE_ENTRIES = 65536;
+const zonedTimestampCache = new Map();
+
+function compareCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 
 
@@ -1105,8 +1112,7 @@ function rowDayKey(row, timeZoneContext) {
     timeZoneContext &&
     (timeZoneContext.timeZone || Number.isFinite(timeZoneContext.offsetMinutes))
   ) {
-    const parts = getZonedParts(new Date(hs), timeZoneContext);
-    const key = formatPartsDayKey(parts);
+    const key = getZonedDayKey(hs, timeZoneContext);
     if (key) return key;
   }
   return hs.slice(0, 10);
@@ -1184,7 +1190,7 @@ async function buildDailyAggregates(normalizedRows, timeZoneContext) {
     const model = row.model || "unknown";
     a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
   }
-  const daily = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
+  const daily = Array.from(byDay.values()).sort((a, b) => compareCodeUnits(a.day, b.day));
   return daily;
 }
 
@@ -1537,7 +1543,7 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     rows
       .filter((row) => row && row.hour_start)
       .slice()
-      .sort((a, b) => String(a.hour_start).localeCompare(String(b.hour_start)));
+      .sort((a, b) => compareCodeUnits(String(a.hour_start), String(b.hour_start)));
 
   const trackers = {};
   for (const badgeId of Object.keys(ALL_LOCAL_BADGE_THRESHOLDS)) {
@@ -1969,7 +1975,7 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     }
     const d = new Date(row.hour_start);
     const mins = d.getUTCMinutes();
-    const parts = getZonedParts(d, timeZoneContext || {});
+    const parts = getZonedParts(row.hour_start, timeZoneContext || {});
     if (mins >= 50 || (parts && parts.hour === 23)) {
       buzzerCount += 1;
       bump("buzzer_beater", buzzerCount, row.hour_start);
@@ -2513,10 +2519,27 @@ function getTimeZoneContext(url) {
   };
 }
 
-function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
+function resolveZonedEntry(date, { timeZone, offsetMinutes } = {}) {
+  const isStringKey = typeof date === "string" && date.length > 0;
+  const hasExplicitZone = Boolean(timeZone) || Number.isFinite(offsetMinutes);
+  const zoneKey = isStringKey && hasExplicitZone
+    ? `${timeZone || ""}|${Number.isFinite(offsetMinutes) ? Math.trunc(offsetMinutes) : ""}`
+    : null;
+  let zoneEntries = zoneKey ? zonedTimestampCache.get(zoneKey) : null;
+  if (zoneEntries && zoneEntries.has(date)) {
+    const hit = zoneEntries.get(date);
+    zoneEntries.delete(date);
+    zoneEntries.set(date, hit);
+    zonedTimestampCache.delete(zoneKey);
+    zonedTimestampCache.set(zoneKey, zoneEntries);
+    return hit;
+  }
+
   const dt = date instanceof Date ? date : new Date(date);
   if (!Number.isFinite(dt.getTime())) return null;
 
+  let resolvedParts = null;
+  let cacheable = false;
   if (timeZone && typeof Intl !== "undefined" && Intl.DateTimeFormat) {
     try {
       let formatter;
@@ -2546,28 +2569,37 @@ function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
           MAX_TIME_ZONE_CACHE_ENTRIES,
         );
       }
-      const parts = formatter?.formatToParts(dt) || [];
-      const values = parts.reduce((acc, part) => {
-        if (part.type && part.value) acc[part.type] = part.value;
-        return acc;
-      }, {});
-      const year = Number(values.year);
-      const month = Number(values.month);
-      const day = Number(values.day);
-      const hour = Number(values.hour);
-      const minute = Number(values.minute);
-      const second = Number(values.second);
-      if ([year, month, day, hour, minute, second].every(Number.isFinite)) {
-        return { year, month, day, hour, minute, second };
+      if (formatter) {
+        const parts = formatter.formatToParts(dt);
+        let year = NaN;
+        let month = NaN;
+        let day = NaN;
+        let hour = NaN;
+        let minute = NaN;
+        let second = NaN;
+        for (let i = 0; i < parts.length; i += 1) {
+          const part = parts[i];
+          if (!part || !part.value) continue;
+          if (part.type === "year") year = Number(part.value);
+          else if (part.type === "month") month = Number(part.value);
+          else if (part.type === "day") day = Number(part.value);
+          else if (part.type === "hour") hour = Number(part.value);
+          else if (part.type === "minute") minute = Number(part.value);
+          else if (part.type === "second") second = Number(part.value);
+        }
+        if ([year, month, day, hour, minute, second].every(Number.isFinite)) {
+          resolvedParts = { year, month, day, hour, minute, second };
+          cacheable = true;
+        }
       }
     } catch (_e) {
       // fall through
     }
   }
 
-  if (Number.isFinite(offsetMinutes)) {
-    const shifted = new Date(dt.getTime() + offsetMinutes * 60 * 1000);
-    return {
+  if (!resolvedParts && Number.isFinite(offsetMinutes)) {
+    const shifted = new Date(dt.getTime() + Math.trunc(offsetMinutes) * 60 * 1000);
+    resolvedParts = {
       year: shifted.getUTCFullYear(),
       month: shifted.getUTCMonth() + 1,
       day: shifted.getUTCDate(),
@@ -2575,16 +2607,42 @@ function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
       minute: shifted.getUTCMinutes(),
       second: shifted.getUTCSeconds(),
     };
+    cacheable = true;
   }
 
-  return {
-    year: dt.getFullYear(),
-    month: dt.getMonth() + 1,
-    day: dt.getDate(),
-    hour: dt.getHours(),
-    minute: dt.getMinutes(),
-    second: dt.getSeconds(),
+  if (!resolvedParts) {
+    resolvedParts = {
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+      hour: dt.getHours(),
+      minute: dt.getMinutes(),
+      second: dt.getSeconds(),
+    };
+  }
+
+  const entry = {
+    parts: resolvedParts,
+    dayKey: `${resolvedParts.year}-${String(resolvedParts.month).padStart(2, "0")}-${String(resolvedParts.day).padStart(2, "0")}`,
   };
+  if (zoneKey && cacheable) {
+    if (!zoneEntries) {
+      zoneEntries = new Map();
+      boundedCacheSet(zonedTimestampCache, zoneKey, zoneEntries, MAX_TIME_ZONE_CACHE_ENTRIES);
+    }
+    boundedCacheSet(zoneEntries, date, entry, MAX_ZONED_TIMESTAMP_CACHE_ENTRIES);
+  }
+  return entry;
+}
+
+function getZonedParts(date, timeZoneContext = {}) {
+  const entry = resolveZonedEntry(date, timeZoneContext);
+  return entry ? { ...entry.parts } : null;
+}
+
+function getZonedDayKey(date, timeZoneContext = {}) {
+  const entry = resolveZonedEntry(date, timeZoneContext);
+  return entry ? entry.dayKey : "";
 }
 
 function formatPartsDayKey(parts) {
@@ -2598,10 +2656,9 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
   for (const row of rows) {
     if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
     if (!row.hour_start) continue;
-    const parts = getZonedParts(new Date(row.hour_start), timeZoneContext);
-    if (!parts) continue;
-    if (formatPartsDayKey(parts) !== dayKey) continue;
-    const hourKey = `${dayKey}T${String(parts.hour).padStart(2, "0")}:00:00`;
+    const entry = resolveZonedEntry(row.hour_start, timeZoneContext || {});
+    if (!entry || entry.dayKey !== dayKey) continue;
+    const hourKey = `${dayKey}T${String(entry.parts.hour).padStart(2, "0")}:00:00`;
     if (!byHour.has(hourKey)) {
       byHour.set(hourKey, {
         hour: hourKey,
@@ -2633,7 +2690,7 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
     const model = row.model || "unknown";
     bucket.models[model] = (bucket.models[model] || 0) + (row.total_tokens || 0);
   }
-  const hours = Array.from(byHour.values()).sort((a, b) => a.hour.localeCompare(b.hour));
+  const hours = Array.from(byHour.values()).sort((a, b) => compareCodeUnits(a.hour, b.hour));
   return hours;
 }
 
@@ -2883,7 +2940,7 @@ function computeUsagePrecisionReport(
     components,
     by_day: Array.from(byDay.values())
       .map((entry) => ({ day: entry.day, ...describe(entry) }))
-      .sort((a, b) => a.day.localeCompare(b.day)),
+      .sort((a, b) => compareCodeUnits(a.day, b.day)),
     by_source: Array.from(bySource.values())
       .map((entry) => ({
         source: entry.source,
