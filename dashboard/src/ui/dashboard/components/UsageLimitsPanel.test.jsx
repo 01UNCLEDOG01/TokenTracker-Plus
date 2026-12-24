@@ -738,7 +738,7 @@ describe("UsageLimitsPanel", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders Command Code 5h / Weekly windows with the plan tier", () => {
+  it("renders Command Code 5h / Weekly / Monthly windows with the plan tier", () => {
     render(
       <UsageLimitsPanel
         commandCode={{
@@ -753,6 +753,14 @@ describe("UsageLimitsPanel", () => {
             used_percent: 41,
             reset_at: "2026-09-13T00:00:00.000Z",
           },
+          tertiary_window: {
+            used_percent: 38.5,
+            reset_at: "2026-10-09T15:50:11.000Z",
+            used_credits: 26.98,
+            limit_credits: 70,
+            remaining_credits: 43.02,
+            unit: "credits",
+          },
         }}
         order={["commandCode"]}
       />,
@@ -761,6 +769,11 @@ describe("UsageLimitsPanel", () => {
     expect(screen.getByText("Command Code GOAT")).toBeInTheDocument();
     expect(screen.getByText("5h")).toBeInTheDocument();
     expect(screen.getByText("Weekly")).toBeInTheDocument();
+    const monthlyRow = screen.getByText("Monthly").closest("div");
+    expect(within(monthlyRow).getByText("39%")).toBeInTheDocument();
+    expect(within(monthlyRow).getByRole("tooltip")).toHaveTextContent(
+      /26\.98 \/ 70 credits used · 43\.02 left/,
+    );
     expect(screen.getByText("32%")).toBeInTheDocument();
     expect(screen.getByText("41%")).toBeInTheDocument();
   });
