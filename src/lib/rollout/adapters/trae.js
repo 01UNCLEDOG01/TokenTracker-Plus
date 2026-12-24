@@ -458,7 +458,9 @@ function traeCnStoreIdentity(stat) {
 }
 
 function traeCnStoreSignature(stat, walStat) {
-  const wal = walStat
+  // Empty WAL files come from SQLite read-only opens and hold no frames;
+  // ignore their timestamps while still tracking any non-empty WAL frames.
+  const wal = walStat && Number(walStat.size) > 0
     ? `${Number(walStat.size)}:${Number(walStat.mtimeNs)}:${Number(walStat.ctimeNs)}`
     : "absent";
   return `v4:${Number(stat.size)}:${Number(stat.mtimeNs)}:${Number(stat.ctimeNs)}:${wal}`;

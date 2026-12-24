@@ -23,10 +23,15 @@ function formatCopilotStatScalar(value) {
 
 function sqliteSidecarFingerprint(dbPath) {
   const out = {};
-  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+  // -shm is reader bookkeeping: every WAL-mode read bumps it without changing
+  // committed data. A 0-byte -wal carries no frames either (SQLite creates one
+  // for read-only opens), so it is treated exactly like an absent WAL. Real WAL
+  // frames still contribute their full stat identity.
+  for (const suffix of ["", "-wal", "-journal"]) {
     const filePath = `${dbPath}${suffix}`;
     try {
       const stat = fssync.statSync(filePath, { bigint: true });
+      if (suffix === "-wal" && Number(stat.size) === 0) continue;
       const inoExact = formatCopilotStatScalar(stat?.ino);
       const mtimeNs = formatCopilotStatScalar(stat?.mtimeNs);
       out[suffix || "db"] = {
@@ -49,9 +54,9 @@ function sameSqliteFingerprint(a, b) {
 }
 
 function devinSqliteFingerprint(dbPath) {
-  const fingerprint = sqliteSidecarFingerprint(dbPath);
-  delete fingerprint["-shm"];
-  return fingerprint;
+  // Kept as a public alias: the core fingerprint now excludes -shm for every
+  // SQLite-backed source, not only Devin.
+  return sqliteSidecarFingerprint(dbPath);
 }
 
 function sqliteDbContainsIds(dbPath, table, ids, sqliteOptions = {}) {
