@@ -4432,12 +4432,74 @@ function warnIncompleteDiscovery(incomplete) {
   }
 }
 
+function sqliteWalStatKey(walPath) {
+  try {
+    const stat = fs.statSync(walPath);
+    // A 0-byte SQLite -wal file holds zero frames and is equivalent to absent;
+    // checkpoints/readers can touch its timestamps without changing data.
+    if (stat.size === 0) return "empty";
+    return `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+  } catch {
+    return "empty";
+  }
+}
+
+function antigravityTranscriptPathsFor(dbPath) {
+  const uuid = path.basename(dbPath).replace(/\.db$/i, "");
+  const antigravityRoot = path.dirname(path.dirname(dbPath));
+  const transcriptDir = path.join(
+    antigravityRoot, "brain", uuid, ".system_generated", "logs", "chunks", "transcript",
+  );
+  let chunkFiles = [];
+  try {
+    chunkFiles = fs.readdirSync(transcriptDir).filter((f) => f.endsWith(".jsonl")).sort();
+  } catch (_e) { chunkFiles = []; }
+  if (chunkFiles.length) return chunkFiles.map((f) => path.join(transcriptDir, f));
+  const logsDir = path.join(antigravityRoot, "brain", uuid, ".system_generated", "logs");
+  return ["transcript.jsonl", "transcript_full.jsonl"]
+    .map((name) => path.join(logsDir, name))
+    .filter((file) => fs.existsSync(file))
+    .slice(0, 1);
+}
+
+function applyAntigravityMetadataOverlay(row, dbPath) {
+  if (!row || !dbPath) return row;
+  const uuid = row.session_id || path.basename(dbPath).replace(/\.db$/i, "");
+  const { readAntigravitySessionMetadata } = require("./antigravity-session-metadata");
+  const summary = readAntigravitySessionMetadata({
+    conversationDbPath: dbPath,
+    conversationId: uuid,
+  });
+  if (!summary) {
+    if (row.status_source === "antigravity-conversation-summaries") {
+      row.live_status = null;
+      row.turn_ended = null;
+      row.last_used_at = null;
+      row.status_source = null;
+    }
+    return row;
+  }
+  if (summary.title) row.title = summary.title;
+  else if (!row.title && summary.preview) row.title = summary.preview;
+  row.parent_session_id = summary.parentSessionId || null;
+  row.live_status = summary.liveStatus || null;
+  row.turn_ended = summary.turnEnded ?? null;
+  row.last_used_at = summary.lastActivityAt
+    ? new Date(summary.lastActivityAt).toISOString()
+    : summary.lastUserInputAt
+      ? new Date(summary.lastUserInputAt).toISOString()
+      : null;
+  row.status_source = summary.source;
+  return row;
+}
+
 function filesSignature(files) {
   const hash = crypto.createHash("sha256");
   for (const filePath of files) {
     try {
       const stat = fs.statSync(filePath);
-      hash.update(`${filePath}\0${stat.size}\0${stat.mtimeMs}\n`);
+      if (filePath.endsWith("-wal") && stat.size === 0) continue;
+      hash.update(`${filePath}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\n`);
     } catch { /* vanished during discovery */ }
   }
   return hash.digest("hex");
@@ -4531,6 +4593,13 @@ function analyticsEntryStatKey(source, filePath) {
   if (source === "grok") {
     const primary = filePaths[0];
     return `${sessionStat}|summary:${sessionFileStatKey(grokSummaryPathFor(primary)) || "missing"}|signals:${sessionFileStatKey(grokSignalsPathFor(primary)) || "missing"}`;
+  }
+  if (source === "antigravity") {
+    const dbPath = filePaths[0];
+    const chunkPaths = antigravityTranscriptPathsFor(dbPath);
+    // Match statAntigravityDatabase: track db, non-empty -wal, -journal, and
+    // transcript chunks; omit -shm because read-only WAL opens churn -shm.
+    return `${sessionStat}|wal:${sqliteWalStatKey(`${dbPath}-wal`)}|journal:${sessionFileStatKey(`${dbPath}-journal`) || "missing"}|chunks:${filesSignature(chunkPaths)}`;
   }
   if (source === "zcode" || source === "devin" || isOpencodeFamilySource(source)) {
     // A WAL-mode db can absorb writes without touching the main file's mtime,
@@ -4870,17 +4939,8 @@ function readAntigravityTranscriptChunks(chunkPaths) {
 async function scanAntigravitySession(dbPath) {
   const uuid = path.basename(dbPath).replace(/\.db$/i, "");
   const antigravityRoot = path.dirname(path.dirname(dbPath));
-  const transcriptDir = path.join(
-    antigravityRoot, "brain", uuid, ".system_generated", "logs", "chunks", "transcript",
-  );
-  let chunkFiles = [];
-  try {
-    chunkFiles = fs.readdirSync(transcriptDir).filter((f) => f.endsWith(".jsonl")).sort();
-  } catch (_e) { chunkFiles = []; }
   const logsDir = path.join(antigravityRoot, "brain", uuid, ".system_generated", "logs");
-  const chunkPaths = chunkFiles.length
-    ? chunkFiles.map((f) => path.join(transcriptDir, f))
-    : ["transcript.jsonl", "transcript_full.jsonl"].map((name) => path.join(logsDir, name)).filter((file) => fs.existsSync(file)).slice(0, 1);
+  const chunkPaths = antigravityTranscriptPathsFor(dbPath);
   const raw = chunkPaths.length ? readAntigravityTranscriptChunks(chunkPaths) : "";
 
   // Lazy require: rollout.js requires this module for the Claude scanner.
@@ -5027,7 +5087,33 @@ async function scanAntigravitySession(dbPath) {
   if (summary?.turnEnded && summary.lastActivityAt) {
     endedMs = endedMs === null ? summary.lastActivityAt : Math.max(endedMs, summary.lastActivityAt);
   }
-  return [finalizeRecord({
+  let dbReadFailure = false;
+  if (result.dbReadOk === false) {
+    try {
+      const dbSize = fs.statSync(dbPath).size;
+      if (dbSize > 0) {
+        // Distinguish real permission/lock/corrupt failures from a valid SQLite
+        // database that simply has no gen_metadata table yet.
+        try {
+          const { DatabaseSync } = require("node:sqlite");
+          const probe = new DatabaseSync(dbPath, { readOnly: true });
+          try {
+            const hasTable = probe.prepare(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gen_metadata' LIMIT 1",
+            ).get();
+            if (hasTable) dbReadFailure = true;
+          } finally {
+            probe.close();
+          }
+        } catch {
+          dbReadFailure = true;
+        }
+      }
+    } catch {
+      dbReadFailure = true;
+    }
+  }
+  const record = finalizeRecord({
     version: SIDECAR_VERSION,
     session_hash: sessionHash("antigravity", uuid),
     session_id: uuid,
@@ -5070,7 +5156,11 @@ async function scanAntigravitySession(dbPath) {
     tool_failures: 0,
     error_count: errorCount,
     context_tokens_used: finite(result.contextTokens),
-  })];
+  });
+  if (dbReadFailure) {
+    Object.defineProperty(record, "_antigravity_db_read_failed", { value: true, enumerable: false });
+  }
+  return [record];
 }
 // Session files are read through the stream API, so an open probe through the
 // same API exercises the same permission surface a real scan would hit. A stat
@@ -5298,10 +5388,27 @@ function databaseSourceReadable(dbPaths) {
   });
 }
 
-async function writeIncompleteMarker(markerPath, previous, nowMs = Date.now()) {
+function readAntigravityIncompleteKeys(markerPath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(markerPath, "utf8"));
+    return Array.isArray(parsed?.failed_keys)
+      ? new Set(parsed.failed_keys.filter((k) => typeof k === "string" && k))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+async function writeIncompleteMarker(markerPath, previous, nowMs = Date.now(), extra = null) {
   const attempts = (previous?.attempts || 0) + 1;
   const since = previous?.since || nowMs;
-  await writeAtomic(markerPath, `${JSON.stringify({ attempts, since: new Date(since).toISOString(), last_attempt_at: new Date(nowMs).toISOString() })}\n`);
+  const body = {
+    attempts,
+    since: new Date(since).toISOString(),
+    last_attempt_at: new Date(nowMs).toISOString(),
+    ...(extra && typeof extra === "object" ? extra : {}),
+  };
+  await writeAtomic(markerPath, `${JSON.stringify(body)}\n`);
 }
 
 async function buildSessionAnalyticsInternal({ home = os.homedir(), force = false, cacheTtlMs = 5 * 60_000 } = {}) {
@@ -5338,6 +5445,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const incompleteAstudioPath = `${metaPath}.astudio-incomplete`;
   const incompleteAstudioMarker = readIncompleteMarker(incompleteAstudioPath);
   const retryAstudioScan = Boolean(incompleteAstudioMarker);
+  const incompleteAntigravityPath = `${metaPath}.antigravity-incomplete`;
+  const incompleteAntigravityMarker = readIncompleteMarker(incompleteAntigravityPath);
+  const retryAntigravityScan = Boolean(incompleteAntigravityMarker);
   let previousMeta = null;
   try {
     previousMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
@@ -5345,7 +5455,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   if (!force) {
     const checkedAt = Date.parse(previousMeta?.checked_at || previousMeta?.generated_at || "");
     if (
-      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION &&
+      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION &&
       Number.isFinite(checkedAt) &&
       Date.now() - checkedAt < Math.max(0, Number(cacheTtlMs) || 0)
     ) {
@@ -5393,13 +5503,24 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...discovered.grok.map(grokSignalsPathFor),
     // db + its WAL sidecars: the trio is one logical file for change detection.
     ...[...(discovered.zcode || []), ...(discovered.opencode || []), ...(discovered.loomy || []), ...(discovered.teleagent || [])].flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
+    ...(discovered.antigravity || []).flatMap((dbPath) => [
+      dbPath,
+      `${dbPath}-wal`,
+      `${dbPath}-journal`,
+      ...antigravityTranscriptPathsFor(dbPath),
+    ]),
+    ...[...new Set((discovered.antigravity || []).map((dbPath) =>
+      path.join(path.dirname(path.dirname(dbPath)), "conversation_summaries.db")))].flatMap((summaryDb) => [
+      summaryDb,
+      `${summaryDb}-wal`,
+    ]),
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
     ...(discovered.codearts || []).flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
     ...discoverT3Databases({ home, env: process.env })
       .flatMap((dbPath) => [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]),
   ]);
-  if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
+  if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`);
     return readSidecarAsync(sidecarPath);
   }
@@ -5486,6 +5607,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   let incompleteKimiScan = false;
   let incompleteOmpScan = false;
   let incompleteAstudioScan = false;
+  let incompleteAntigravityScan = false;
+  const pendingAntigravityFailedKeys = readAntigravityIncompleteKeys(incompleteAntigravityPath);
+  const nextAntigravityFailedKeys = new Set();
   // A retry is a per-source decision. Gating every entry on every marker meant
   // one locked database (ZCode, held open by its app) also invalidated the
   // per-file cache for Codex's 266 rollouts and Claude's transcripts — measured
@@ -5536,10 +5660,17 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       if (isOpencodeFamilySource(entry.source)) incompleteOpencodeScan = true;
       if (entry.source === "kimi") incompleteKimiScan = true;
       if (entry.source === "omp") incompleteOmpScan = true;
+      if (entry.source === "antigravity") {
+        incompleteAntigravityScan = true;
+        nextAntigravityFailedKeys.add(cacheKey);
+        const retained = previousRowsByFile.get(cacheKey);
+        if (retained && retained.version === SIDECAR_VERSION) sessions.push(retained);
+      }
       continue;
     }
+    const forceAntigravityRetry = entry.source === "antigravity" && pendingAntigravityFailedKeys.has(cacheKey);
     let rows = null;
-    if (!sourceRetryDue(entry.source) && previousFiles[cacheKey]?.stat_key === statKey &&
+    if (!forceAntigravityRetry && !sourceRetryDue(entry.source) && previousFiles[cacheKey]?.stat_key === statKey &&
         (!force || (!isDatabaseBackedSessionSource(entry.source) && await fileStillReadable(entry.filePath)))) {
       if (entry.source === "zcode" || entry.source === "devin" || isOpencodeFamilySource(entry.source)
           || entry.source === "trae" || entry.source === "trae-cn"
@@ -5551,29 +5682,48 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       } else {
         const row = previousRowsByFile.get(cacheKey) || null;
         if (row && entry.source === "codex") applyCodexTitleOverlay(row, entry.filePath);
+        if (row && entry.source === "antigravity") applyAntigravityMetadataOverlay(row, entry.filePath);
         rows = row ? [row] : null;
       }
     }
+    let entryFailed = false;
     if (!rows) {
       try {
         const scanned = entry.source === "claude"
           ? await scanClaudeSession(entry.filePath, { seenMessages: seenClaudeMessages, seenRecordHashes: seenClaudeRecords })
           : await entry.scan(entry.filePath);
         rows = Array.isArray(scanned) ? scanned.filter(Boolean) : (scanned ? [scanned] : []);
-        rescannedSources.add(entry.source);
+        if (entry.source === "antigravity" && rows.some((row) => row?._antigravity_db_read_failed)) {
+          entryFailed = true;
+          incompleteAntigravityScan = true;
+          nextAntigravityFailedKeys.add(cacheKey);
+          skippedFiles += 1;
+          const retained = previousRowsByFile.get(cacheKey);
+          rows = retained && retained.version === SIDECAR_VERSION ? [retained] : [];
+        } else {
+          rescannedSources.add(entry.source);
+        }
       } catch (error) {
         // One active/partial session must not poison the sidecar, but do not
         // pretend it never existed either.
+        entryFailed = true;
         skippedFiles += 1;
         if (entry.source === "zcode") incompleteZcodeScan = true;
         if (isOpencodeFamilySource(entry.source)) incompleteOpencodeScan = true;
         if (entry.source === "opencode") incompleteOpencodeScan = true;
         if (entry.source === "kimi") incompleteKimiScan = true;
         if (entry.source === "omp") incompleteOmpScan = true;
+        if (entry.source === "antigravity") {
+          incompleteAntigravityScan = true;
+          nextAntigravityFailedKeys.add(cacheKey);
+          const retained = previousRowsByFile.get(cacheKey);
+          rows = retained && retained.version === SIDECAR_VERSION ? [retained] : [];
+        } else {
+          rows = [];
+        }
         if (!process.env.NODE_TEST_CONTEXT) {
           console.warn(`[session-analytics] skipped ${entry.source} session file: ${error?.message || error}`);
         }
-        rows = [];
       }
     }
     for (const row of rows) {
@@ -5594,7 +5744,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
         : cacheKey;
       sessions.push(row);
     }
-    if (rows.length > 0) nextFiles[cacheKey] = { stat_key: statKey };
+    if (rows.length > 0 && !entryFailed) nextFiles[cacheKey] = { stat_key: statKey };
   }
   if (incompleteZcodeScan) {
     await writeIncompleteMarker(incompleteZcodePath, incompleteZcodeMarker);
@@ -5677,6 +5827,11 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     await writeIncompleteMarker(incompleteAstudioPath, incompleteAstudioMarker);
     sessions.push(...(await readSidecarAsync(sidecarPath)).filter((row) => row.source === "astudio" && row.version === SIDECAR_VERSION));
   }
+  if (incompleteAntigravityScan) {
+    await writeIncompleteMarker(incompleteAntigravityPath, incompleteAntigravityMarker, Date.now(), {
+      failed_keys: [...nextAntigravityFailedKeys],
+    });
+  }
   const archived = reconcileSessionArchive(sessions, archiveSeed);
   for (const row of archived.retained) {
     if (!row.model_usage?.length && Number.isFinite(row.cost_usd)) row.cost_source = "archive_saved";
@@ -5719,7 +5874,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // Unreadable discovery directories stay a hard stop even on a first build:
   // there the inventory itself is unknown, so a snapshot could silently drop
   // whole providers.
-  const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan && !incompleteAstudioScan;
+  const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan && !incompleteAstudioScan && !incompleteAntigravityScan;
   const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION;
   if (incompleteDirs.length === 0 && (completeScan || !hasPreviousSnapshot)) {
     await writeAtomic(sessionArchivePath(home), await serializeSessionArchiveAsync(archived.snapshots));
@@ -5740,6 +5895,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     if (rescannedSources.has("opencode") || rescannedSources.has("loomy")) await fsp.rm(incompleteOpencodePath, { force: true });
     if (rescannedSources.has("kimi")) await fsp.rm(incompleteKimiPath, { force: true });
     if (rescannedSources.has("omp")) await fsp.rm(incompleteOmpPath, { force: true });
+    if (!incompleteAntigravityScan && incompleteAntigravityMarker && nextAntigravityFailedKeys.size === 0) {
+      await fsp.rm(incompleteAntigravityPath, { force: true });
+    }
   }
   // Non-enumerable so the array still behaves exactly like a plain row list
   // for every existing caller (map/filter/JSON of the rows is unaffected).
