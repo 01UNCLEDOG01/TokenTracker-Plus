@@ -6,6 +6,15 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.64.0] - 2026-12-24
+
+- **Command Code monthly credit window (`#75`)**: Added the plan-based monthly credit pool (`tertiary_window`) alongside existing 5-hour and weekly rolling windows, with six-language labels and guards for inactive or unknown plans.
+- **Antigravity weekly-blocked 5h window preservation (`#76`)**: Kept weekly-exhausted 5-hour quota buckets visible at 100% used with their own reset countdown instead of hiding them, while keeping genuinely unknown missing fractions hidden.
+- **DeepSeek Harness bounded async zstd decode (`#74`)**: Separated raw/RLE lower bounds from compressed block upper bounds for frames without content-size headers, added per-frame `maxOutputLength` on native async decode, and preserved output-limit checks on the Node 20 `@mongodb-js/zstd` fallback.
+- **macOS menu bar Core Animation (`#79`)**: Replaced per-frame `button.image` redraws with Core Animation keyframe sublayers across all seven menu bar icon styles while keeping Reduce Motion, Dynamic Island, and theme support intact (Apple Silicon verified; Intel/physical dual-display unverified).
+- **CLI & session-analytics performance (`#86`: `#81` + `#83` + `#84` + `#85`)**: Added bounded positive pricing lookup cache, pre-indexed LiteLLM/fuzzy matchers, bounded timezone date-key memoization, cached gzipped runtime `index.html`, fixed L1 sessions stale-latch on failed background SWR rebuilds, decoupled Codex `session_index.jsonl` title overlays from rollout re-parsing, and added Antigravity per-session WAL/journal/chunk caching with `.antigravity-incomplete` recovery.
+- **Safe upstream backports from `#52`**: Fixed positive-east `offsetMinutes` day attribution in Codex/Grok parsers (`W01-A`), guarded Qoder partial/unreadable directory scans (`W01-B`), ignored TOML `#` comments in Codex `notify` array scans (`W01-D`), and ignored SQLite `-shm` and 0-byte `-wal` churn across non-Antigravity adapters (`W03`). No pricing, Edge function, or database schema changes are included in this release.
+
 ## [1.63.6] - 2026-12-22
 
 - **Cloud account TRAE cache fold unified to two-tier 90% norm**: Updated the shared cloud pricing helper (`account-pricing-components.ts`) so `foldTraeComponentCost` uses the same two-tier rule as local pricing (own model measured hit rate when available, otherwise 90% community norm), fixing unfolded uncached list-price totals on account views and leaderboard profiles for accounts without prior TRAE cache history.
