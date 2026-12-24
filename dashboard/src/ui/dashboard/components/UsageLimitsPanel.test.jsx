@@ -1362,6 +1362,39 @@ describe("UsageLimitsPanel", () => {
     expect(within(group).queryByText(/cached/i)).not.toBeInTheDocument();
   });
 
+  it("renders a weekly-blocked Antigravity 5h window at 100% with its own reset tooltip", () => {
+    const fiveHourReset = "2026-12-23T18:00:00.000Z";
+    const weeklyReset = "2026-12-28T00:00:00.000Z";
+    const fmt = (iso) => new Intl.DateTimeFormat("en", {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(iso));
+
+    render(
+      <UsageLimitsPanel
+        antigravity={{
+          configured: true,
+          error: null,
+          primary_window: { used_percent: 100, reset_at: weeklyReset },
+          secondary_window: { used_percent: 100, reset_at: fiveHourReset },
+        }}
+        order={["antigravity"]}
+      />,
+    );
+
+    const fiveHourRow = screen.getByText("Cl 5h").closest("div");
+    expect(within(fiveHourRow).getByText("100%")).toBeInTheDocument();
+    expect(within(fiveHourRow).getByRole("tooltip")).toHaveTextContent(/100% used/);
+    expect(within(fiveHourRow).getByRole("tooltip")).toHaveTextContent(fmt(fiveHourReset));
+    expect(within(fiveHourRow).getByRole("tooltip")).not.toHaveTextContent(fmt(weeklyReset));
+
+    const weeklyRow = screen.getByText("Cl 7d").closest("div");
+    expect(within(weeklyRow).getByRole("tooltip")).toHaveTextContent(fmt(weeklyReset));
+  });
+
   it("flags an expired Claude sign-in on cached bars instead of the generic stale badge", () => {
     render(
       <UsageLimitsPanel
