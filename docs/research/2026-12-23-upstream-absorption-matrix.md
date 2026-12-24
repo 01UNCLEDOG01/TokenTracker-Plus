@@ -38,3 +38,43 @@
 1. 视站主决策按序审核、跑完 CI/CodeQL 后再决定是否合并 Draft PR #74–#77。
 2. 取得真实 MiniMax Code 会话样本后完成 PR #77 真实验收，并评估是否补充 SQLite `local_runtime_token_usage`。
 3. 独立开展第三阶段：`#1325` 剩余 4 项性能基线与优化、`TokenTrackerBar` Core Animation（含本机实测）、新模型逐项官方核价（剔除 `-free` 归零）、会话 SWR 本机性能基线。
+
+## 五、第五阶段（TT-UPSTREAM-V1）发布准入与全量盘点（2026-12-24）
+
+基线：`main` @ `a5851145dca068652ef571e784cfcb7b44e1b985`（Latest Release `v1.63.6`）。本表基于实时 Git / GitHub API 核验，**全部保持 Draft，未合并、未发布、未改生产环境或 Supabase**。
+
+### 5.1 待合并成果实时盘点矩阵
+
+| PR | 分支 | HEAD SHA | CI / CodeQL 实时状态 | 独立审查 | 文件交叉 / 冲突提醒 | 准入裁定 |
+|---:|---|---|---|---|---|---|
+| `#74` | `fix/dsh-zstd-bounded` | `b49a1540` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#52` 重叠 `zstd.js` | **GO**（Wave 2） |
+| `#75` | `feat/commandcode-monthly-window` | `d835fd64` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#76` 同改 `UsageLimitsPanel.test.jsx`（`changed in both`） | **GO**（Wave 2，触发 `MINOR` `v1.64.0`） |
+| `#76` | `fix/antigravity-blocked-5h` | `db8d3266` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#75` 同改 `UsageLimitsPanel.test.jsx`；与 `#52` 重叠 `usage-limits.js` | **GO**（Wave 2） |
+| `#77` | `fix/minimax-advisor-usage` | `0fa6dfcd` | `UNSTABLE`（5 ❌） | `SHIP`（代码逻辑） | 无本批内部冲突 | **HOLD**（3 项阻塞，见 5.2） |
+| `#78` | `docs/upstream-research-matrix-20261223` | 本提交 | Docs gate `CLEAN` | — | 仅研究索引文档 | **GO**（Wave 1 文档归档） |
+| `#79` | `perf/macos-menubar-core-animation` | `efc6784d` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 仅 `TokenTrackerMac` 客户端 | **GO**（Wave 2 macOS 独立打包；Intel/物理双屏 `UNVERIFIED`） |
+| `#80` | `docs/new-model-pricing-audit-20261224` | `f19333a3` | Docs gate `CLEAN` | — | 仅核价清单，零定价代码改动 | **HOLD**（等待站主逐 SKU 裁定；与 `#52` 涉及同一组定价/Edge 文件） |
+| `#81` | `perf/cli-hot-path-memoization` | `c6a4f0c1` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#83` 同改 `local-api.js`（自动无冲突合并）；与 `#52` 重叠 | **GO**（Wave 2，可与 `#86` 择一） |
+| `#82` | `docs/sessions-swr-baseline-20261224` | `171f3a11` | Docs gate `CLEAN` | — | 仅基线研究文档 | **GO**（Wave 1 文档归档） |
+| `#83` | `fix/sessions-l1-stale-latch` | `9b7e51eb` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 已修复 CI 时序抖动；与 `#81`/`#52` 同改 `local-api.js` | **GO**（Wave 2） |
+| `#84` | `perf/codex-session-index-decouple` | `d698a24d` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#85` 在 `session-analytics.js` 约 5684 行有 1 处小重叠（已在 `#86` 解决）；与 `#52` 重叠 | **GO**（Wave 2） |
+| `#85` | `perf/antigravity-per-session-cache` | `3a845c8a` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 已修复 Windows `EBUSY` 与 NTFS `chmod` 测试；与 `#84`/`#52` 同改 `session-analytics.js` | **GO**（Wave 2） |
+| `#86` | `integration/perf-joint-81-83-84-85` | `13a50b87` | W02 联合验收候选中（见回执） | `SHIP` | 整合 `#81+#83+#84+#85` 替代逐个解冲突 | **联合候选 Draft**（勿与 `#81/#83/#84/#85` 重复合入） |
+| `#52` | `codex/tt-upstream-v1`（外部在途） | `efa83dd9` | `CLEAN`（11 ✅ / 3 ⏭️） | 外部自有 | 改 52 文件，重叠 `zstd.js`、`usage-limits.js`、`pricing/*`、`local-api.js`、`session-analytics.js` 及全部 8 个 Edge 副本 | **Wave 0 先协调**（禁止擅改） |
+
+*注：Dependabot 开放 PR `#4`（`CONFLICTING/DIRTY`）、`#8`（`UNSTABLE`）、`#62`（`UNSTABLE`）、`#63`（`CLEAN`）属独立依赖维护，未纳入本次上游功能批次。*
+
+### 5.2 W04 既有成果再裁定与 W02/W03/W05 验收摘要
+
+- **PR `#77` HOLD 的 3 项真实阻塞**：① 本机仍无真实 `~/.minimax`/`~/.mavis` 样本（合成夹具不代表真实验收）；② CI 失败：`test/rollout-e3a-behavioral-parity.test.js:1354`（`19 !== 20`）；③ CodeQL 失败：`test/minimax-code-parser.test.js` 5 条 TOCTOU 告警（`536/635/729/916/950`）。单独冻结，不拖累其余 PR。
+- **W02 联合验收（PR `#86` @ `13a50b87`）**：`local-api.js` 自动无冲突；`session-analytics.js` 单处 overlay 合并已保留双源；`test/joint-perf-acceptance.test.js` `3/3`（冷/暖 `27.9ms → 1.5ms`，`positiveCache=4096/4096`，70,050 时间戳 `rssDelta=49.2MiB`）；关联测试集 `207+` 既有项通过、`validate:fast` `11/11`、与 `main` 账务/身份/金额对比 `PARITY EXACT MATCH: true`；独立审查 `SHIP`。
+- **W03 macOS 隔离应用实测（PR `#79` @ `efc6784d`）**：独立构建 `TokenTrackerPlus-W03.app`（`com.tokentracker.bar.w03test`，无 `EmbeddedServer`，零影响现役 PID `28661`），全部 7 种菜单栏图标（`clawd`/`cat`/`bot`/`pet`/`gengxu`/`yeacat`/`static`）+ 灵动岛开关 + 深浅主题均正常启动与退出（RSS `105.8–123.4 MiB`）。重负载 `bot` 风格 12 秒稳态 CPU 为 **`0.040s`（`0.33%`）**，同窗现役 `v1.63.6` 进程为 **`0.590s`（`4.92%`，累计已耗 `69:54.72`）**，CPU 下降约 **`93.2%`**。**未验证边界**：Intel Mac 与物理双屏因硬件缺失仍为 `UNVERIFIED`。
+- **W05 定价隔离（PR `#80` @ `f19333a3`）**：零定价代码/Edge 改动；已补全逐 SKU 裁定表、限时免费/2× 推导/历史重算提示及 Tier 2 `UNKNOWN` 清单；已核实 `antigravity::gemini-4-helium` 的 `output_tokens` 与 `reasoning_output_tokens` 严格互斥（`antigravity.js:552-562,924-958`、`pricing/index.js:328-355`、`60/60` 本地行核验），更新后 61 行含推理投影为 **`$115.55`**（较不含推理高 `$4.47`），全部候选 128 行合计差额 **`+$168.84`**。
+
+### 5.3 最小充分合并顺序与版本建议
+
+1. **Wave 0（合并前置协调）**：由站主先裁定外部在途 PR `#52` 与本批 `#74`–`#86` 的先后顺序及冲突归属。
+2. **Wave 1（研究归档，不升版）**：`#78`、`#82`。
+3. **Wave 2（修复 + 性能 + 新窗口，合并后建议升 `MINOR` `v1.64.0`）**：
+   - `#74` → `#76` → `#75`（`UsageLimitsPanel.test.jsx` 合入时对齐测试块）→ `#86`（或按序 `#81` → `#83` → `#84` → `#85`）→ `#79`（macOS 独立打包并在发布说明注明 Intel/物理双屏未验证）。
+4. **Wave 3（HOLD / 站主裁定后再立项）**：`#80`（签核 SKU 后单开代码 PR 同步 8 个 Edge 副本）；`#77`（补齐真实 MiniMax 样本 + E3-A 断言 + CodeQL 测试修复）。
