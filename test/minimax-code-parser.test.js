@@ -10,6 +10,18 @@ const {
   resolveMinimaxCodeSessionFiles,
 } = require("../src/lib/rollout");
 
+async function appendViaHandle(filePath, content) {
+  const fh = await fs.open(filePath, "a+");
+  try {
+    const prevStat = await fh.stat();
+    await fh.write(content, null, "utf8");
+    const fullStat = await fh.stat();
+    return { prevStat, fullStat };
+  } finally {
+    await fh.close();
+  }
+}
+
 async function readJsonLines(filePath) {
   let raw;
   try {
@@ -525,16 +537,13 @@ test("prefix backfill open failure halts that file so tail advisor rows are neve
       dir: "08-00-00-000-session_OPENFAIL",
       lines: prefixLines,
     });
-    const prevStat = await fs.stat(filePath);
-    const prevSize = prevStat.size;
-
     // Append new tail containing both assistant and advisor rows AFTER prevSize.
     const tailLines = [
       assistantLine({ messageId: "t-main", model: "MiniMax-M3.1", input: 400, output: 40, timestamp: ts + 2000 }),
       advisorToolResultLine({ messageId: "t-adv", inputTokens: 600, outputTokens: 100, timestamp: ts + 3000 }),
     ];
-    await fs.appendFile(filePath, tailLines.join("\n") + "\n", "utf8");
-    const fullStat = await fs.stat(filePath);
+    const { prevStat, fullStat } = await appendViaHandle(filePath, tailLines.join("\n") + "\n");
+    const prevSize = prevStat.size;
 
     const cursors = {
       version: 1,
@@ -626,14 +635,11 @@ test("prefix backfill mid-stream error rolls back staged advisor rows and halts 
       dir: "09-00-00-000-session_MIDFAIL",
       lines: prefixLines,
     });
-    const prevStat = await fs.stat(filePath);
-    const prevSize = prevStat.size;
-
     const tailLines = [
       advisorToolResultLine({ messageId: "m-t-adv", inputTokens: 500, outputTokens: 100, timestamp: ts + 2000 }),
     ];
-    await fs.appendFile(filePath, tailLines.join("\n") + "\n", "utf8");
-    const fullStat = await fs.stat(filePath);
+    const { prevStat, fullStat } = await appendViaHandle(filePath, tailLines.join("\n") + "\n");
+    const prevSize = prevStat.size;
 
     const cursors = {
       version: 1,
@@ -724,14 +730,11 @@ test("multi-file isolation: file B backfill failure with tail never affects file
       ],
     });
     const statA = await fs.stat(fileA);
-    const statB = await fs.stat(fileB);
-    const prevSizeB = statB.size;
-    await fs.appendFile(
+    const { prevStat: statB, fullStat: fullStatB } = await appendViaHandle(
       fileB,
       advisorToolResultLine({ messageId: "ib-tail-adv", inputTokens: 400, outputTokens: 40, timestamp: ts + 2000 }) + "\n",
-      "utf8",
     );
-    const fullStatB = await fs.stat(fileB);
+    const prevSizeB = statB.size;
 
     const cursors = {
       version: 1,
@@ -906,14 +909,13 @@ test("pending backfill handles truncation, inode replacement, and incomplete tra
       dir: "12-10-00-000-session_PART",
       lines: partialPrefix,
     });
-    const partialPrevStat = await fs.stat(partialFile);
     const fullTailAdv = advisorToolResultLine({
       messageId: "pt-tail-adv",
       inputTokens: 200,
       outputTokens: 50,
       timestamp: ts + 2000,
     });
-    await fs.appendFile(partialFile, fullTailAdv.slice(0, 45), "utf8");
+    const { prevStat: partialPrevStat } = await appendViaHandle(partialFile, fullTailAdv.slice(0, 45));
 
     const cursors = {
       version: 1,
@@ -947,7 +949,7 @@ test("pending backfill handles truncation, inode replacement, and incomplete tra
     );
 
     // Finish the incomplete trailing line and sync again.
-    await fs.appendFile(partialFile, fullTailAdv.slice(45) + "\n", "utf8");
+    await appendViaHandle(partialFile, fullTailAdv.slice(45) + "\n");
     const r2 = await parseMinimaxCodeIncremental({
       sessionFiles: [truncFile, inoFile, partialFile],
       cursors,
