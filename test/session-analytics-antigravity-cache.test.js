@@ -100,7 +100,7 @@ function byId(rows) {
 
 test("Antigravity per-session cache tracks transcripts, non-empty WAL, 0-byte WAL stability, and summary overlay", async (t) => {
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-ag-cache-"));
-  t.after(() => fsp.rm(home, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
   const idA = "aaaaaaaa-1111-4111-8111-111111111111";
   const idB = "bbbbbbbb-2222-4222-8222-222222222222";
@@ -149,15 +149,18 @@ test("Antigravity per-session cache tracks transcripts, non-empty WAL, 0-byte WA
   spy.reset();
   const walB = `${fixB.dbPath}-wal`;
   const walReader = new DatabaseSync(fixB.dbPath, { readOnly: true });
-  walReader.prepare("SELECT count(*) FROM gen_metadata").get();
-  t.after(() => { try { walReader.close(); } catch {} });
-  const walWriteDb = new DatabaseSync(fixB.dbPath);
-  walWriteDb.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO gen_metadata(idx, data) VALUES(1, X'01');");
-  walWriteDb.close();
-  assert.ok(fs.existsSync(walB) && fs.statSync(walB).size > 0, "expected real non-empty -wal file for B");
-  await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
-  assert.equal(spy.get(fixA.transcriptPath), 0, "session A must stay cached when only B's -wal changed");
-  assert.ok(spy.get(fixB.transcriptPath) >= 1, "session B must re-parse when non-empty -wal changes");
+  try {
+    walReader.prepare("SELECT count(*) FROM gen_metadata").get();
+    const walWriteDb = new DatabaseSync(fixB.dbPath);
+    walWriteDb.exec("PRAGMA wal_autocheckpoint=0; INSERT INTO gen_metadata(idx, data) VALUES(1, X'01');");
+    walWriteDb.close();
+    assert.ok(fs.existsSync(walB) && fs.statSync(walB).size > 0, "expected real non-empty -wal file for B");
+    await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
+    assert.equal(spy.get(fixA.transcriptPath), 0, "session A must stay cached when only B's -wal changed");
+    assert.ok(spy.get(fixB.transcriptPath) >= 1, "session B must re-parse when non-empty -wal changes");
+  } finally {
+    try { walReader.close(); } catch {}
+  }
 
   // 4. Updating conversation_summaries.db overlays title/live_status with 0 transcript re-reads.
   spy.reset();
@@ -174,17 +177,17 @@ test("Antigravity per-session cache tracks transcripts, non-empty WAL, 0-byte WA
 });
 
 test("Antigravity unreadable non-empty DB retains cached row, writes .antigravity-incomplete, and recovers", async (t) => {
-  if (process.getuid && process.getuid() === 0) return;
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-ag-incomplete-"));
   const idA = "cccccccc-3333-4333-8333-333333333333";
   const idB = "dddddddd-4444-4444-8444-444444444444";
   const fixA = createAntigravityFixture(home, idA, [{ ts: "2026-12-20T01:00:00.000Z" }], { dbBytes: 1 });
   const fixB = createAntigravityFixture(home, idB, [{ ts: "2026-12-20T02:00:00.000Z" }], { dbBytes: 1 });
+  const originalDbB = fs.readFileSync(fixB.dbPath);
   const markerPath = path.join(home, ".tokentracker", "tracker", "session.queue.jsonl.meta.json.antigravity-incomplete");
 
   t.after(() => {
-    try { fs.chmodSync(fixB.dbPath, 0o600); } catch {}
-    fs.rmSync(home, { recursive: true, force: true });
+    try { fs.writeFileSync(fixB.dbPath, originalDbB); } catch {}
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   const initial = byId(await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 }));
@@ -195,7 +198,7 @@ test("Antigravity unreadable non-empty DB retains cached row, writes .antigravit
 
   const spy = spyFileReads(t, [fixA.transcriptPath, fixB.transcriptPath]);
 
-  // Make session B's transcript change while DB B is unreadable (chmod 000).
+  // Make session B's transcript change while DB B is unreadable/corrupt (cross-platform: fails SQLite open on Windows & POSIX).
   fs.appendFileSync(fixB.transcriptPath, JSON.stringify({
     type: "PLANNER_RESPONSE",
     step_index: 1,
@@ -203,7 +206,8 @@ test("Antigravity unreadable non-empty DB retains cached row, writes .antigravit
     content: "new response written while db B is temporarily locked or unreadable",
   }) + "\n");
   bumpMtime(fixB.transcriptPath, 3000);
-  fs.chmodSync(fixB.dbPath, 0o000);
+  fs.writeFileSync(fixB.dbPath, Buffer.from("not-a-valid-sqlite-database-file-header"));
+  bumpMtime(fixB.dbPath, 4000);
 
   const degraded = await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
   const degradedMap = byId(degraded);
@@ -213,19 +217,20 @@ test("Antigravity unreadable non-empty DB retains cached row, writes .antigravit
   assert.equal(fs.existsSync(markerPath), true, ".antigravity-incomplete marker must be written");
 
   // Restore DB B readability -> next build retries B, picks up new tokens, and clears marker.
-  fs.chmodSync(fixB.dbPath, 0o600);
+  fs.writeFileSync(fixB.dbPath, originalDbB);
+  bumpMtime(fixB.dbPath, 5000);
   const recovered = byId(await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 }));
   assert.ok(recovered.get(idB).total_tokens > initialTokensB, "recovered session B must re-scan new transcript");
   assert.equal(fs.existsSync(markerPath), false, ".antigravity-incomplete marker must clear on recovery");
 });
 
 test("Antigravity failed_keys keep marker alive across healthy sibling edits and schema-less DBs do not falsely arm it", async (t) => {
-  if (process.getuid && process.getuid() === 0) return;
   const home = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-ag-failed-keys-"));
   const idA = "eeeeeeee-5555-4555-8555-555555555555";
   const idB = "ffffffff-6666-4666-8666-666666666666";
   const fixA = createAntigravityFixture(home, idA, [{ ts: "2026-12-20T01:00:00.000Z" }], { dbBytes: 1 });
   const fixB = createAntigravityFixture(home, idB, [{ ts: "2026-12-20T02:00:00.000Z" }], { dbBytes: 1 });
+  const originalDbB = fs.readFileSync(fixB.dbPath);
   // Create a valid non-empty SQLite DB WITHOUT gen_metadata table.
   const idSchemaLess = "12121212-7777-4777-8777-777777777777";
   const fixC = createAntigravityFixture(home, idSchemaLess, [{ ts: "2026-12-20T03:00:00.000Z" }]);
@@ -235,8 +240,8 @@ test("Antigravity failed_keys keep marker alive across healthy sibling edits and
 
   const markerPath = path.join(home, ".tokentracker", "tracker", "session.queue.jsonl.meta.json.antigravity-incomplete");
   t.after(() => {
-    try { fs.chmodSync(fixB.dbPath, 0o600); } catch {}
-    fs.rmSync(home, { recursive: true, force: true });
+    try { fs.writeFileSync(fixB.dbPath, originalDbB); } catch {}
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   // Initial clean build: schema-less DB C must NOT arm .antigravity-incomplete.
@@ -244,14 +249,15 @@ test("Antigravity failed_keys keep marker alive across healthy sibling edits and
   assert.ok(initial.get(idSchemaLess));
   assert.equal(fs.existsSync(markerPath), false, "valid DB lacking gen_metadata must not arm .antigravity-incomplete");
 
-  // Lock B without editing B's transcript, run forced build -> B fails and records failed_keys.
-  fs.chmodSync(fixB.dbPath, 0o000);
+  // Corrupt DB B without editing B's transcript, run forced build -> B fails and records failed_keys.
+  fs.writeFileSync(fixB.dbPath, Buffer.from("not-a-valid-sqlite-database-file-header"));
+  bumpMtime(fixB.dbPath, 4000);
   await buildSessionAnalytics({ home, force: true, cacheTtlMs: 0 });
   assert.equal(fs.existsSync(markerPath), true);
   const marker1 = JSON.parse(fs.readFileSync(markerPath, "utf8"));
   assert.equal(marker1.failed_keys.length, 1);
 
-  // Edit healthy sibling A while B stays locked -> marker MUST remain present!
+  // Edit healthy sibling A while B stays unreadable -> marker MUST remain present!
   fs.appendFileSync(fixA.transcriptPath, JSON.stringify({
     type: "PLANNER_RESPONSE",
     step_index: 1,
@@ -262,8 +268,33 @@ test("Antigravity failed_keys keep marker alive across healthy sibling edits and
   await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
   assert.equal(fs.existsSync(markerPath), true, "healthy sibling A rescan must NOT clear B's incomplete marker");
 
-  // Unlock B -> next build retries B via failed_keys and clears the marker.
-  fs.chmodSync(fixB.dbPath, 0o600);
+  // Restore DB B -> next build retries B via failed_keys and clears the marker.
+  fs.writeFileSync(fixB.dbPath, originalDbB);
+  bumpMtime(fixB.dbPath, 5000);
   await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
   assert.equal(fs.existsSync(markerPath), false, "marker must clear once failed key B succeeds");
+});
+
+test("Antigravity POSIX chmod 000 DB retains cached row and recovers when readable", { skip: process.platform === "win32" || (process.getuid && process.getuid() === 0) }, async (t) => {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), "tt-ag-chmod-"));
+  const idA = "23232323-8888-4888-8888-888888888888";
+  const fixA = createAntigravityFixture(home, idA, [{ ts: "2026-12-20T01:00:00.000Z" }], { dbBytes: 1 });
+  const markerPath = path.join(home, ".tokentracker", "tracker", "session.queue.jsonl.meta.json.antigravity-incomplete");
+  t.after(() => {
+    try { fs.chmodSync(fixA.dbPath, 0o600); } catch {}
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  const initial = byId(await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 }));
+  const initialTokens = initial.get(idA).total_tokens;
+  assert.equal(fs.existsSync(markerPath), false);
+
+  fs.chmodSync(fixA.dbPath, 0o000);
+  const degraded = byId(await buildSessionAnalytics({ home, force: true, cacheTtlMs: 0 }));
+  assert.equal(degraded.get(idA).total_tokens, initialTokens);
+  assert.equal(fs.existsSync(markerPath), true);
+
+  fs.chmodSync(fixA.dbPath, 0o600);
+  await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
+  assert.equal(fs.existsSync(markerPath), false);
 });
