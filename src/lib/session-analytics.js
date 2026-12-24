@@ -4501,9 +4501,20 @@ function loadCodexTitleIndex(filePath) {
   return titles;
 }
 
-// A Codex row also depends on session_index.jsonl, not just its rollout file.
-// Include that dependency in the incremental cache key so renaming a thread is
-// visible after the next refresh instead of leaving a stale title indefinitely.
+function applyCodexTitleOverlay(row, filePath) {
+  if (!row || !row.session_id) return row;
+  const filePaths = (Array.isArray(filePath) ? filePath : [filePath]).filter(Boolean);
+  row.title = filePaths
+    .map(loadCodexTitleIndex)
+    .map((index) => index.get(row.session_id))
+    .find(Boolean) || null;
+  return row;
+}
+
+// Codex rollout stat keys deliberately exclude session_index.jsonl so a
+// thread rename does not force every rollout transcript to be re-parsed.
+// Title updates are still detected by the whole-build filesSignature (which
+// includes session_index.jsonl) and applied via applyCodexTitleOverlay().
 // Grok titles live in sibling summary.json (and signals can change without
 // touching updates.jsonl on some partial flushes).
 function analyticsEntryStatKey(source, filePath) {
@@ -4511,12 +4522,6 @@ function analyticsEntryStatKey(source, filePath) {
   const sessionStats = filePaths.map((value) => sessionFileStatKey(value) || "missing");
   if (sessionStats.every((value) => value === "missing")) return null;
   const sessionStat = sessionStats.join("|");
-  if (source === "codex") {
-    const titleStats = filePaths.map((value) => (
-      sessionFileStatKey(codexTitleIndexPathFor(value)) || "missing"
-    ));
-    return `${sessionStat}|title-index:${titleStats.join("|")}`;
-  }
   if (source === "kimi") {
     return `${sessionStat}|metadata:${filesSignature(kimiSessionDependencies(filePaths))}`;
   }
@@ -5545,6 +5550,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
         rows = cached.length ? cached : null;
       } else {
         const row = previousRowsByFile.get(cacheKey) || null;
+        if (row && entry.source === "codex") applyCodexTitleOverlay(row, entry.filePath);
         rows = row ? [row] : null;
       }
     }
