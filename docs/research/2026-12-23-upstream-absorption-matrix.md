@@ -78,3 +78,44 @@
 3. **Wave 2（修复 + 性能 + 新窗口，合并后建议升 `MINOR` `v1.64.0`）**：
    - `#74` → `#76` → `#75`（`UsageLimitsPanel.test.jsx` 合入时对齐测试块）→ `#86`（或按序 `#81` → `#83` → `#84` → `#85`）→ `#79`（macOS 独立打包并在发布说明注明 Intel/物理双屏未验证）。
 4. **Wave 3（HOLD / 站主裁定后再立项）**：`#80`（签核 SKU 后单开代码 PR 同步 8 个 Edge 副本）；`#77`（补齐真实 MiniMax 样本 + E3-A 断言 + CodeQL 测试修复）。
+
+## 六、第六阶段主线协调与最终发布准入（2026-12-24）
+
+基线：`main` @ `a5851145dca068652ef571e784cfcb7b44e1b985`（`v1.63.6`，零漂移）。全部保持 **Draft**，未合并、未打 Tag、未发布、未改动定价代码/Edge 副本或生产 Supabase。
+
+### 6.1 PR `#52`（`codex/tt-upstream-v1` @ `efa83dd9`）跨专项协调裁定
+
+`#52` 基于 **`v1.62.0`（`aad06648e`）**，落后主线 **6 个版本**，共 52 文件（`+4,363 / -191`）。**结论：严禁整枝合并或强行 rebase；按如下处置表拆解，原分支未作任何改动。**
+
+| `#52` 子项 | 提交 | 分类 | 最终处置 |
+|---|---|---|---|
+| W01-C（DSH 无 FCS zstd） | `7fd08a45` | 等价重复（`#74` 更严） | 由 `#74`（已合入 `#87`）替代；`#74` 在回退路径额外做解压后上限校验 |
+| W01-A（Codex/Grok 东时区 `offsetMinutes`） | `dfeb43d6` | 独有有效修复 | 已 cherry-pick 合入 **`#87`**（`4d26b548`） |
+| W01-B（Qoder 不可读/部分扫描保护） | `78d741de` + `37d541f0` | 独有有效修复 | 已 cherry-pick 合入 **`#87`**（`20a5cae7` + `9e38e2f4`） |
+| W01-D（Codex TOML 注释忽略） | `e485958c` | 独有有效修复 | 已 cherry-pick 合入 **`#87`**（`11aa3822`） |
+| W03（非 Antigravity SQLite `-shm`/0 字节 `-wal`） | `e346f434` | 部分重复 + 独有缺口 | 已手术式移植进 **`#87`**（`7870451e`），**完整保留** `#86` 的 `ctimeMs`、Antigravity `-journal`/chunks/summaries 与 `.antigravity-incomplete` |
+| W04（Antigravity `hub_*.json` 与 `agy` CLI） | `678cdb9f` / `6ae6a588` / `310f0b8f` / `efa83dd9` | 语义冲突 + 未实测 | **暂缓**：`agy` CLI 缺真机验证，且 `parseAntigravityCliUsage()` 会丢弃 `disabled` 桶与 `description`（直接回归 `#76`）；后续单开 PR 仅先做 2.34+ hub 发现 |
+| W05/W06（扩展 Sessions SWR + `SessionsPage` UI） | `7d02e59f` / `6ae6a588` | 语义冲突（碰撞 `#83`/`#85`） | **暂缓**：重写 `/api/sessions` 且 `INCOMPLETE_MARKER_SUFFIXES` 漏 `.antigravity-incomplete`；后续基于 `#87` 独立立项 |
+| W02（`MiniMax-M4-Highspeed` 与 Healthcare 定价） | `5861d6a8` / `506d1bd9` | 高风险定价/Edge | **排除 / HOLD**：未经站主批准；`src/lib/pricing/index.js:358` 误加 `model.includes("gpt-6.1-terra")` 静默开启存量模型 >272K 长上下文溢价；16 个 Edge/Supabase 文件落后 6 个版本。后续并入 `#80` 签核后统一修复 |
+| W07 文档 | `67c1498e` / `13678ed2` | 过时文档 | 丢弃（面向 `v1.62.0`/`v1.63.0`） |
+
+### 6.2 唯一最终发布候选：Draft PR `#87`（`integration/release-v1.64.0-rc1` @ `7870451e`）
+
+- **集成范围**：`#74` + `#76` + `#75` + `#86`（含 `#81/#83/#84/#85`，不再重复单独合并）+ `#79` + `#52` 安全回移（W01-A、W01-B、W01-D、W03 手术移植）。**零定价/Edge 文件改动**。
+- **验证证据**：
+  - 隔离原生 **Node `v20.20.2`**（`zlib.zstdDecompress: undefined`，SHA-256 校验）：`deepseek-harness` + `rollout-modular-parity` **`34 pass / 0 fail / 4 skip`**。
+  - `#75 + #76` 联合 UI：`UsageLimitsPanel.test.jsx` **`89/89 pass`**、`tsc --noEmit` 通过。
+  - 综合 Node 回归（含 `TOKENTRACKER_E3A_REQUIRE_BASELINE=1` **`20/20`**、E3-D、`#86`、`#52` 回移、`pricing*`、`edge-pricing*`、`static-server*`）：**`798 pass / 0 fail / 2 skip`**；`check:edge-generated`、`check:migrations-generated`、`validate:fast` `11/11` 全过。
+  - 本机真实账本零漂移（`4,141` 行 RC1 vs `main`）：`tokDrift: 0`、`costDriftUsd: 0`（`$6,095.176197`）、`exactMatch: true`。
+  - 独立只读审查：`SHIP`。
+  - **macOS 全量打包与隔离升级**：`bundle-node.sh` → `package-macos.sh` → `verify-macos-package.cjs` 通过（universal `x86_64 + arm64`，`matchedInputs=845`，`packageFiles=1215`，DMG `125,658,718 B` SHA-256 `3b1f554c...2dee`，ZIP `105,782,310 B` SHA-256 `02de1d66...f357`）；端口 `17699` 隔离升级冒烟（旧 v52 sidecar 升至 v53，`USAGE_SUMMARY` 精确 `11800 tok / $0.038850`，`SESSIONS` `cold 7.1ms -> warm 0.5ms`，`pet.html` `200`）；隔离 GUI `bot` 启动与退出正常（`RSS 118 MiB`）。
+  - **未验证边界**：Windows `.exe` 安装包因 macOS 无 `.NET SDK`（`NO_DOTNET`）未在本地构建，需由 Windows 主机或 `release-windows.yml` workflow 完成；macOS Intel 与物理双屏仍为 `UNVERIFIED`。
+
+### 6.3 HOLD 项与最终合并顺序
+
+- **PR `#77` @ `994db659`（已修阻塞，仍 HOLD）**：E3-A `20/20` 双跑一致性与 5 条 CodeQL `js/file-system-race` 告警已修复（独立审查 `SHIP`，GitHub CI **`CLEAN` 11/11**，开放 CodeQL 告警 **`0`**）。因本机无真实 `~/.minimax`/`~/.mavis` 样本，继续独立 **HOLD**，未混入 `#87`。
+- **PR `#80` @ `f19333a3`（独立 HOLD）**：[2026-12-24-new-model-pricing-audit.md](https://github.com/01UNCLEDOG01/TokenTracker-Plus/blob/f19333a3/docs/research/2026-12-24-new-model-pricing-audit.md)，零代码改动，待站主逐 SKU 签核后与 `#52` W02 合并立项。
+- **最终推荐合并顺序**：
+  1. **Wave 1（文档归档，不升版）**：`#78`、`#82`。
+  2. **Wave 2（`v1.64.0` MINOR 发布）**：确认 `#87` CI 全绿后合入 `#87` 并升版至 `v1.64.0`（同步关闭已包含的 `#74/#75/#76/#79/#81/#83/#84/#85/#86`，勿重复合并；按 6.1 处置表关闭 `#52`）。
+  3. **Wave 3（独立 HOLD）**：`#80`、`#77`、`#52` W04 hub / W05 扩展 SWR 后续专项。
