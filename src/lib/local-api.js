@@ -3140,16 +3140,21 @@ function createLocalApiHandler({
   // preview reads, counted only for local (never account-aggregate) views, and
   // only when the request's source scope still contains Codex — otherwise the
   // supplement would be added to a total that deliberately excludes Codex.
-  function officialSupplementForRequest(url, scope, from, to) {
+  function readOfficialSupplementViewForScope(scope) {
     if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
     const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
     if (!codexInScope) return null;
-    let supplement = null;
     try {
-      supplement = officialAccountService.getSupplementView();
+      return officialAccountService.getSupplementView() || null;
     } catch {
       return null;
     }
+  }
+
+  function officialSupplementForRequest(url, scope, from, to, preloadedSupplement) {
+    const supplement = preloadedSupplement !== undefined
+      ? preloadedSupplement
+      : readOfficialSupplementViewForScope(scope);
     if (!supplement) return null;
     if (supplement.status !== "computed") {
       return {
@@ -3185,16 +3190,11 @@ function createLocalApiHandler({
   // (hero includes it, the day tab does not). This returns that one derived
   // scope; callers must treat `null` as "no supplement, behave exactly as
   // before" rather than "zero supplement".
-  function officialSupplementScopeFor(scope) {
-    if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
-    const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
-    if (!codexInScope) return null;
-    let supplement = null;
-    try {
-      supplement = officialAccountService.getSupplementView();
-    } catch {
-      return null;
-    }
+  function officialSupplementScopeFor(scope, preloadedSupplement) {
+    const supplement = preloadedSupplement !== undefined
+      ? preloadedSupplement
+      : readOfficialSupplementViewForScope(scope);
+    if (!supplement) return null;
     return buildSupplementScope(supplement);
   }
 
@@ -4492,14 +4492,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         };
         const rangeFrom = dayParam(requestUrl.searchParams.get("from"));
         const rangeTo = dayParam(requestUrl.searchParams.get("to"));
+        let loadedSupplementView = false;
+        let cachedSupplementView = null;
+        const readHandlerSupplementView = () => {
+          if (!loadedSupplementView) {
+            loadedSupplementView = true;
+            try {
+              cachedSupplementView = officialAccountService.getSupplementView();
+            } catch {
+              cachedSupplementView = null;
+            }
+          }
+          return cachedSupplementView;
+        };
         let supplementRange = null;
         if (rangeFrom || rangeTo) {
-          let supplementView = null;
-          try {
-            supplementView = officialAccountService.getSupplementView();
-          } catch {
-            supplementView = null;
-          }
+          const supplementView = readHandlerSupplementView();
           const supplementScope = supplementView ? buildSupplementScope(supplementView) : null;
           if (supplementScope && supplementScope.days instanceof Map) {
             let tokens = 0;
@@ -4545,7 +4553,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // rule list. This is configuration *and* explanation: the panel shows
         // the model, ratios and price basis that produced the money column.
         try {
-          const supplementView = officialAccountService.getSupplementView();
+          const supplementView = readHandlerSupplementView();
           const settlementScopeKey = supplementView?.workspace_scope_key || null;
           const rules = settlementScopeKey ? settlementRules.listRules(settlementScopeKey) : [];
           officialPayload.settlement = {
@@ -5770,7 +5778,9 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // stay local-only. It is deliberately NOT added to cost, conversation
       // counts, session rows or model breakdowns: those stay pure local
       // evidence, and the supplement itself never fabricates an event.
-      const officialSupplement = officialSupplementForRequest(url, scope, from, to);
+      const summarySupplementSnapshot = readOfficialSupplementViewForScope(scope);
+      const summarySupplementScope = officialSupplementScopeFor(scope, summarySupplementSnapshot);
+      const officialSupplement = officialSupplementForRequest(url, scope, from, to, summarySupplementSnapshot);
       if (officialSupplement && officialSupplement.included && Number(officialSupplement.tokens) > 0) {
         const supplementTokens = Number(officialSupplement.tokens);
         totals.local_total_tokens = totals.total_tokens;
@@ -5781,7 +5791,6 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // so its estimated model value has to reach the money column too. Zero
         // is not an acceptable answer; when the estimator has no price evidence
         // the field says so explicitly instead of pretending zero.
-        const summarySupplementScope = officialSupplementScopeFor(scope);
         const costPlan = officialSupplementCostPlan({ supplementScope: summarySupplementScope, rows, timeZoneContext });
         const costSummary = summarizeSupplementCost(costPlan, from, to);
         const supplementCost = costSummary ? costSummary.cost_usd : 0;
@@ -5832,7 +5841,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // TT-OAI-V4 W07: the 7-day / 30-day tiles used to report local-only
       // usage, which is exactly the contradiction the 整改令 forbids (hero with
       // supplement, rolling window without). Same per-day map, same day basis.
-      const supplementScope = officialSupplementScopeFor(scope);
+      const supplementScope = summarySupplementScope;
       const l7Supplement = supplementTotalInRange(supplementScope, l7fromStr, todayStr);
       const l30Supplement = supplementTotalInRange(supplementScope, l30fromStr, todayStr);
       const applyRollingSupplement = (bucket, amount) => {
