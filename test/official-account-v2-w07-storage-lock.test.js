@@ -9,6 +9,7 @@ const { test } = require('node:test');
 
 const {
   appendJsonlLines,
+  isLockCreateContentionError,
   readJsonlFile,
   readTextFileNoFollow,
   sleepSync,
@@ -168,6 +169,79 @@ test('W07 lock hardening: release never deletes a replacement lock with a differ
     assert.equal(JSON.parse(fs.readFileSync(lockPath, 'utf8')).nonce, 'replacement-holder');
     fs.unlinkSync(lockPath);
   } finally {
+    rmDir(dir);
+  }
+});
+
+test('W07 lock hardening: isLockCreateContentionError limits EPERM/EACCES/EBUSY retries to win32', () => {
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    assert.equal(isLockCreateContentionError({ code: 'EEXIST' }, platform), true);
+    assert.equal(isLockCreateContentionError({ code: 'EROFS' }, platform), false);
+    assert.equal(isLockCreateContentionError({ code: 'ENOENT' }, platform), false);
+    assert.equal(isLockCreateContentionError(null, platform), false);
+  }
+  for (const code of ['EPERM', 'EACCES', 'EBUSY']) {
+    assert.equal(isLockCreateContentionError({ code }, 'win32'), true, `${code} on win32`);
+    assert.equal(isLockCreateContentionError({ code }, 'darwin'), false, `${code} on darwin`);
+    assert.equal(isLockCreateContentionError({ code }, 'linux'), false, `${code} on linux`);
+  }
+});
+
+test('W07 lock hardening: win32 retries transient EPERM/EACCES/EBUSY on lock open, fails closed on permanent EPERM, and POSIX fails fast', () => {
+  const dir = tempDir('tt-oai-w07-lock-win32-');
+  const originalOpenSync = fs.openSync;
+  try {
+    const lockPath = path.join(dir, 'store.lock');
+    // 1) Transient EPERM -> EACCES -> EBUSY -> success on win32.
+    const transientCodes = ['EPERM', 'EACCES', 'EBUSY'];
+    let transientCalls = 0;
+    fs.openSync = (target, flags, mode) => {
+      if (target === lockPath && flags === 'wx' && transientCalls < transientCodes.length) {
+        const code = transientCodes[transientCalls];
+        transientCalls += 1;
+        throw Object.assign(new Error(`transient ${code}`), { code });
+      }
+      return originalOpenSync(target, flags, mode);
+    };
+    const result = withExclusiveLockSync(lockPath, () => 'entered-after-transient', {
+      platform: 'win32',
+      timeoutMs: 500,
+    });
+    assert.equal(result, 'entered-after-transient');
+    assert.equal(transientCalls, 3);
+    assert.equal(fs.existsSync(lockPath), false);
+
+    // 2) Permanent EPERM on win32 (never sees EEXIST) fails closed with EPERM.
+    let permCalls = 0;
+    fs.openSync = (target, flags, mode) => {
+      if (target === lockPath && flags === 'wx') {
+        permCalls += 1;
+        throw Object.assign(new Error('permanent EPERM'), { code: 'EPERM' });
+      }
+      return originalOpenSync(target, flags, mode);
+    };
+    assert.throws(
+      () => withExclusiveLockSync(lockPath, () => 'never', { platform: 'win32', timeoutMs: 30 }),
+      (error) => error && error.code === 'EPERM'
+    );
+    assert.ok(permCalls >= 2, `expected retry before failing closed, saw ${permCalls} attempt(s)`);
+
+    // 3) POSIX fails fast on EPERM without retrying.
+    let posixCalls = 0;
+    fs.openSync = (target, flags, mode) => {
+      if (target === lockPath && flags === 'wx') {
+        posixCalls += 1;
+        throw Object.assign(new Error('posix EPERM'), { code: 'EPERM' });
+      }
+      return originalOpenSync(target, flags, mode);
+    };
+    assert.throws(
+      () => withExclusiveLockSync(lockPath, () => 'never', { platform: 'darwin', timeoutMs: 500 }),
+      (error) => error && error.code === 'EPERM'
+    );
+    assert.equal(posixCalls, 1);
+  } finally {
+    fs.openSync = originalOpenSync;
     rmDir(dir);
   }
 });

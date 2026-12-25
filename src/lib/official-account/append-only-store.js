@@ -10,6 +10,36 @@ const DEFAULT_STALE_LOCK_MS = 30000;
 const LOCK_SCHEMA = 'official-account-provenance-lock/v1';
 const LOCK_GUARD_SCHEMA = 'official-account-provenance-lock-guard/v1';
 const UNSAFE_PATH_CODE = 'PROVENANCE_STORE_UNSAFE_PATH';
+const WINDOWS_TRANSIENT_LOCK_ERROR_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+function isTransientWindowsLockError(error, platform = process.platform) {
+  return platform === 'win32'
+    && Boolean(error && WINDOWS_TRANSIENT_LOCK_ERROR_CODES.has(error.code));
+}
+
+function isLockCreateContentionError(error, platform = process.platform) {
+  if (!error) return false;
+  if (error.code === 'EEXIST') return true;
+  return isTransientWindowsLockError(error, platform);
+}
+
+function unlinkLockFileSync(filePath, platform = process.platform) {
+  const maxAttempts = platform === 'win32' ? 5 : 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      fs.unlinkSync(filePath);
+      return true;
+    } catch (error) {
+      if (error && error.code === 'ENOENT') return true;
+      if (attempt < maxAttempts - 1 && isTransientWindowsLockError(error, platform)) {
+        sleepSync(5 * (attempt + 1));
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
 
 function sleepSync(ms) {
   const buffer = new SharedArrayBuffer(4);
@@ -132,23 +162,22 @@ function canonicalJson(value) {
   return JSON.stringify(canonicalize(value));
 }
 
-function tryCreateExclusiveLockFile(filePath, payload) {
+function tryCreateExclusiveLockFile(filePath, payload, platform = process.platform) {
   let fd;
   try {
     fd = fs.openSync(filePath, 'wx', 0o600);
-    try {
-      fs.writeSync(fd, payload);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-      fd = undefined;
-    }
-    return true;
   } catch (error) {
-    if (error && error.code === 'EEXIST') return false;
+    if (isLockCreateContentionError(error, platform)) {
+      return { acquired: false, error };
+    }
     throw error;
+  }
+  try {
+    fs.writeSync(fd, payload);
+    fs.fsyncSync(fd);
+    return { acquired: true, error: null };
   } finally {
-    if (fd !== undefined) closeFdQuietly(fd);
+    closeFdQuietly(fd);
   }
 }
 
@@ -201,12 +230,12 @@ function quarantineStaleLock(lockPath, expectedSnapshot) {
   return true;
 }
 
-function acquireReclaimGuard(guardPath, staleMs, timeoutMs) {
+function acquireReclaimGuard(guardPath, staleMs, timeoutMs, platform = process.platform) {
   const nonce = crypto.randomBytes(8).toString('hex');
   const payload = buildLockPayload(LOCK_GUARD_SCHEMA, nonce);
   const deadline = Date.now() + Math.max(0, timeoutMs);
   while (true) {
-    if (tryCreateExclusiveLockFile(guardPath, payload)) return nonce;
+    if (tryCreateExclusiveLockFile(guardPath, payload, platform).acquired) return nonce;
     const snapshot = readLockSnapshot(guardPath);
     if (snapshot && isLockSnapshotStale(snapshot, staleMs)) {
       // A crashed reclaimer can leave its short-lived guard behind. Recover it
@@ -220,17 +249,18 @@ function acquireReclaimGuard(guardPath, staleMs, timeoutMs) {
   }
 }
 
-function releaseReclaimGuard(guardPath, nonce) {
+function releaseReclaimGuard(guardPath, nonce, platform = process.platform) {
   if (!nonce) return;
   const snapshot = readLockSnapshot(guardPath);
   if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
-    try { fs.unlinkSync(guardPath); } catch (_) { /* best-effort */ }
+    unlinkLockFileSync(guardPath, platform);
   }
 }
 
 function withExclusiveLockSync(lockPath, fn, options = {}) {
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_LOCK_TIMEOUT_MS;
   const staleMs = Number.isFinite(options.staleMs) ? options.staleMs : DEFAULT_STALE_LOCK_MS;
+  const platform = typeof options.platform === 'string' ? options.platform : process.platform;
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const startedAt = Date.now();
   const nonce = crypto.randomBytes(8).toString('hex');
@@ -242,16 +272,29 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
     return error;
   };
   let acquired = false;
+  let sawExist = false;
+  let lastTransientError = null;
+  const failTimeout = () => {
+    if (!sawExist && lastTransientError) throw lastTransientError;
+    throw timeoutError();
+  };
   while (!acquired) {
-    if (tryCreateExclusiveLockFile(lockPath, payload)) {
+    const attempt = tryCreateExclusiveLockFile(lockPath, payload, platform);
+    if (attempt.acquired) {
       acquired = true;
       break;
     }
-    if (Date.now() - startedAt > timeoutMs) throw timeoutError();
+    if (attempt.error && attempt.error.code === 'EEXIST') {
+      sawExist = true;
+      lastTransientError = null;
+    } else if (isTransientWindowsLockError(attempt.error, platform)) {
+      lastTransientError = attempt.error;
+    }
+    if (Date.now() - startedAt > timeoutMs) failTimeout();
     const snapshot = readLockSnapshot(lockPath);
     if (snapshot && isLockSnapshotStale(snapshot, staleMs)) {
       const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
-      const guardNonce = acquireReclaimGuard(guardPath, staleMs, Math.min(remainingMs, 1000));
+      const guardNonce = acquireReclaimGuard(guardPath, staleMs, Math.min(remainingMs, 1000), platform);
       if (guardNonce) {
         try {
           // Re-check under the guard: another reclaimer may have already
@@ -261,10 +304,10 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
             quarantineStaleLock(lockPath, freshSnapshot);
           }
         } finally {
-          releaseReclaimGuard(guardPath, guardNonce);
+          releaseReclaimGuard(guardPath, guardNonce, platform);
         }
       }
-      if (Date.now() - startedAt > timeoutMs) throw timeoutError();
+      if (Date.now() - startedAt > timeoutMs) failTimeout();
       sleepSync(5);
       continue;
     }
@@ -279,14 +322,15 @@ function withExclusiveLockSync(lockPath, fn, options = {}) {
       guardPath,
       staleMs,
       Math.min(1000, Math.max(50, timeoutMs)),
+      platform,
     );
     try {
       const snapshot = readLockSnapshot(lockPath);
       if (snapshot && snapshot.meta && snapshot.meta.nonce === nonce) {
-        try { fs.unlinkSync(lockPath); } catch (_) { /* best-effort lock release */ }
+        unlinkLockFileSync(lockPath, platform);
       }
     } finally {
-      if (guardNonce) releaseReclaimGuard(guardPath, guardNonce);
+      if (guardNonce) releaseReclaimGuard(guardPath, guardNonce, platform);
     }
   }
 }
@@ -385,6 +429,7 @@ module.exports = {
   appendJsonlLines,
   canonicalJson,
   canonicalize,
+  isLockCreateContentionError,
   parseJsonlText,
   readJsonlFile,
   readTextFileNoFollow,
