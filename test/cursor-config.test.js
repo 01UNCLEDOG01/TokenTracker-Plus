@@ -283,6 +283,14 @@ describe("resolveCursorPaths", () => {
       }).appDir,
       "/tmp/explicit-xdg/Cursor",
     );
+    assert.equal(
+      resolveCursorPaths({ home: os.homedir(), platform: "linux" }).appDir,
+      "/tmp/host-xdg-leak/Cursor",
+    );
+    assert.equal(
+      resolveCursorPaths({ home: undefined, platform: "linux" }).appDir,
+      "/tmp/host-xdg-leak/Cursor",
+    );
   });
 
   it("keeps cliConfigPath at ~/.cursor/cli-config.json on every platform", () => {

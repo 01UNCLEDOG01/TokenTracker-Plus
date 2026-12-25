@@ -124,6 +124,7 @@ test("Cursor activity is visible without adding estimated spend or storing title
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-cursor-activity-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const { stateDbPath } = require("../src/lib/cursor-config").resolveCursorPaths({ home });
+  assert.ok(stateDbPath.startsWith(home + path.sep), "fixture must stay in the isolated home");
   fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
   buildFakeDb(path.dirname(stateDbPath));
   const { buildSessionAnalytics, listSessionsForBrowser } = require("../src/lib/session-analytics");
