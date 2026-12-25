@@ -40,6 +40,8 @@ const CURATED_RATES = {
   "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
   "antigravity-orchestrator": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
+  // Official Xiaomi MiMo V2.6 Pro overseas USD rate (re-verified 2026-12-26; replaces stale 0.8x LiteLLM rate).
+  "mimo-v2.6-pro": { input: 0.435, output: 0.87, cache_read: 0.0036, cache_write: 0 },
 };
 // LiteLLM-resolved: only verifiable when the fetcher actually loaded live/disk
 // data (the seed snapshot predates these SKUs).
@@ -49,7 +51,6 @@ const LITELLM_RATES = {
   "gemini-3.8-flash-tiered": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
   "gpt-6.1-terra": { input: 1, output: 5, cache_read: 0.05, cache_write: 1.25 },
   "agnes-2.5-flash": { input: 0.03, output: 0.15, cache_read: 0, cache_write: 0 },
-  "mimo-v2.6-pro": { input: 0.348, output: 0.696, cache_read: 0.00288, cache_write: 0 },
 };
 
 const CANONICAL = "tokentracker-leaderboard-refresh.ts";

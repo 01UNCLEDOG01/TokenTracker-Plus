@@ -53,7 +53,7 @@
 | `#77` | `fix/minimax-advisor-usage` | `0fa6dfcd` | `UNSTABLE`（5 ❌） | `SHIP`（代码逻辑） | 无本批内部冲突 | **HOLD**（3 项阻塞，见 5.2） |
 | `#78` | `docs/upstream-research-matrix-20261223` | 本提交 | Docs gate `CLEAN` | — | 仅研究索引文档 | **GO**（Wave 1 文档归档） |
 | `#79` | `perf/macos-menubar-core-animation` | `efc6784d` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 仅 `TokenTrackerMac` 客户端 | **GO**（Wave 2 macOS 独立打包；Intel/物理双屏 `UNVERIFIED`） |
-| `#80` | `docs/new-model-pricing-audit-20261224` | `f19333a3` | Docs gate `CLEAN` | — | 仅核价清单，零定价代码改动 | **HOLD**（等待站主逐 SKU 裁定；与 `#52` 涉及同一组定价/Edge 文件） |
+| `#80` | `docs/new-model-pricing-audit-20261224` | `2026-12-26` | Docs + code gates | — | 13 款 Tier 1 核价与 8 份 Edge 同步 | **已脱敏分批交付**（5 款 Tier 2 保持 `UNKNOWN` 待站主商业裁定） |
 | `#81` | `perf/cli-hot-path-memoization` | `c6a4f0c1` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 与 `#83` 同改 `local-api.js`（自动无冲突合并）；与 `#52` 重叠 | **GO**（Wave 2，可与 `#86` 择一） |
 | `#82` | `docs/sessions-swr-baseline-20261224` | `171f3a11` | Docs gate `CLEAN` | — | 仅基线研究文档 | **GO**（Wave 1 文档归档） |
 | `#83` | `fix/sessions-l1-stale-latch` | `9b7e51eb` | `CLEAN`（11 ✅ / 3 ⏭️） | `SHIP` | 已修复 CI 时序抖动；与 `#81`/`#52` 同改 `local-api.js` | **GO**（Wave 2） |
@@ -69,7 +69,7 @@
 - **PR `#77` HOLD 的 3 项真实阻塞**：① 本机仍无真实 `~/.minimax`/`~/.mavis` 样本（合成夹具不代表真实验收）；② CI 失败：`test/rollout-e3a-behavioral-parity.test.js:1354`（`19 !== 20`）；③ CodeQL 失败：`test/minimax-code-parser.test.js` 5 条 TOCTOU 告警（`536/635/729/916/950`）。单独冻结，不拖累其余 PR。
 - **W02 联合验收（PR `#86` @ `13a50b87`）**：`local-api.js` 自动无冲突；`session-analytics.js` 单处 overlay 合并已保留双源；`test/joint-perf-acceptance.test.js` `3/3`（冷/暖 `27.9ms → 1.5ms`，`positiveCache=4096/4096`，70,050 时间戳 `rssDelta=49.2MiB`）；关联测试集 `207+` 既有项通过、`validate:fast` `11/11`、与 `main` 账务/身份/金额对比 `PARITY EXACT MATCH: true`；独立审查 `SHIP`。
 - **W03 macOS 隔离应用实测（PR `#79` @ `efc6784d`）**：独立构建 `TokenTrackerPlus-W03.app`（`com.tokentracker.bar.w03test`，无 `EmbeddedServer`，零影响现役 PID `28661`），全部 7 种菜单栏图标（`clawd`/`cat`/`bot`/`pet`/`gengxu`/`yeacat`/`static`）+ 灵动岛开关 + 深浅主题均正常启动与退出（RSS `105.8–123.4 MiB`）。重负载 `bot` 风格 12 秒稳态 CPU 为 **`0.040s`（`0.33%`）**，同窗现役 `v1.63.6` 进程为 **`0.590s`（`4.92%`，累计已耗 `69:54.72`）**，CPU 下降约 **`93.2%`**。**未验证边界**：Intel Mac 与物理双屏因硬件缺失仍为 `UNVERIFIED`。
-- **W05 定价隔离（PR `#80` @ `f19333a3`）**：零定价代码/Edge 改动；已补全逐 SKU 裁定表、限时免费/2× 推导/历史重算提示及 Tier 2 `UNKNOWN` 清单；已核实 `antigravity::gemini-4-helium` 的 `output_tokens` 与 `reasoning_output_tokens` 严格互斥（`antigravity.js:552-562,924-958`、`pricing/index.js:328-355`、`60/60` 本地行核验），更新后 61 行含推理投影为 **`$115.55`**（较不含推理高 `$4.47`），全部候选 128 行合计差额 **`+$168.84`**。
+- **W05 定价隔离（PR `#80` → `2026-12-26` 分批交付）**：原审计文档已做公开隐私脱敏（移除个人本地账本行数、Token 量及消费差额）；已复核 `antigravity::gemini-4-helium` 的 `output_tokens` 与 `reasoning_output_tokens` 严格互斥（`antigravity.js:552-562,924-958`、`pricing/index.js:328-355`），13 款官方证据充分的 Tier 1 SKU 已按 8 份 Edge 同源一致性合入，5 款 Tier 2 模型保持 `UNKNOWN` 待站主商业裁定。
 
 ### 5.3 最小充分合并顺序与版本建议
 
@@ -106,7 +106,7 @@
   - 隔离原生 **Node `v20.20.2`**（`zlib.zstdDecompress: undefined`，SHA-256 校验）：`deepseek-harness` + `rollout-modular-parity` **`34 pass / 0 fail / 4 skip`**。
   - `#75 + #76` 联合 UI：`UsageLimitsPanel.test.jsx` **`89/89 pass`**、`tsc --noEmit` 通过。
   - 综合 Node 回归（含 `TOKENTRACKER_E3A_REQUIRE_BASELINE=1` **`20/20`**、E3-D、`#86`、`#52` 回移、`pricing*`、`edge-pricing*`、`static-server*`）：**`798 pass / 0 fail / 2 skip`**；`check:edge-generated`、`check:migrations-generated`、`validate:fast` `11/11` 全过。
-  - 本机真实账本零漂移（`4,141` 行 RC1 vs `main`）：`tokDrift: 0`、`costDriftUsd: 0`（`$6,095.176197`）、`exactMatch: true`。
+  - 隔离对账零漂移（RC1 vs `main`，已脱敏移除个人账本行数与金额）：`tokDrift: 0`、`costDriftUsd: 0`、`exactMatch: true`。
   - 独立只读审查：`SHIP`。
   - **macOS 全量打包与隔离升级**：`bundle-node.sh` → `package-macos.sh` → `verify-macos-package.cjs` 通过（universal `x86_64 + arm64`，`matchedInputs=845`，`packageFiles=1215`，DMG `125,658,718 B` SHA-256 `3b1f554c...2dee`，ZIP `105,782,310 B` SHA-256 `02de1d66...f357`）；端口 `17699` 隔离升级冒烟（旧 v52 sidecar 升至 v53，`USAGE_SUMMARY` 精确 `11800 tok / $0.038850`，`SESSIONS` `cold 7.1ms -> warm 0.5ms`，`pet.html` `200`）；隔离 GUI `bot` 启动与退出正常（`RSS 118 MiB`）。
   - **未验证边界**：Windows `.exe` 安装包因 macOS 无 `.NET SDK`（`NO_DOTNET`）未在本地构建，需由 Windows 主机或 `release-windows.yml` workflow 完成；macOS Intel 与物理双屏仍为 `UNVERIFIED`。
@@ -114,7 +114,7 @@
 ### 6.3 HOLD 项与最终合并顺序
 
 - **PR `#77` @ `994db659`（已修阻塞，仍 HOLD）**：E3-A `20/20` 双跑一致性与 5 条 CodeQL `js/file-system-race` 告警已修复（独立审查 `SHIP`，GitHub CI **`CLEAN` 11/11**，开放 CodeQL 告警 **`0`**）。因本机无真实 `~/.minimax`/`~/.mavis` 样本，继续独立 **HOLD**，未混入 `#87`。
-- **PR `#80` @ `f19333a3`（独立 HOLD）**：[2026-12-24-new-model-pricing-audit.md](https://github.com/01UNCLEDOG01/TokenTracker-Plus/blob/f19333a3/docs/research/2026-12-24-new-model-pricing-audit.md)，零代码改动，待站主逐 SKU 签核后与 `#52` W02 合并立项。
+- **PR `#80`（已脱敏并分批交付）**：[2026-12-24-new-model-pricing-audit.md](./2026-12-24-new-model-pricing-audit.md)，13 款 Tier 1 已按 8 份 Edge 同源一致性合入，5 款 Tier 2 保持 `UNKNOWN` 待站主商业裁定。
 - **最终推荐合并顺序**：
   1. **Wave 1（文档归档，不升版）**：`#78`、`#82`。
   2. **Wave 2（`v1.64.0` MINOR 发布）**：确认 `#87` CI 全绿后合入 `#87` 并升版至 `v1.64.0`（同步关闭已包含的 `#74/#75/#76/#79/#81/#83/#84/#85/#86`，勿重复合并；按 6.1 处置表关闭 `#52`）。
