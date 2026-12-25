@@ -191,7 +191,7 @@ function advisorUsageOf(message) {
   if (!provider || !modelId) return null;
   const input = strictNonNegInt(details.inputTokens);
   const output = strictNonNegInt(details.outputTokens);
-  if (input === null || output === null || input + output <= 0) return null;
+  if (input === null || output === null || !Number.isSafeInteger(input + output) || input + output <= 0) return null;
   return {
     provider,
     modelId,

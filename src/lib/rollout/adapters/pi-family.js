@@ -401,7 +401,7 @@ function readMinimaxAdvisorEntry(entry) {
   if (!provider || !model) return null;
   const input = parseStrictNonNegInt(details.inputTokens);
   const output = parseStrictNonNegInt(details.outputTokens);
-  if (input === null || output === null || input + output <= 0) return null;
+  if (input === null || output === null || !Number.isSafeInteger(input + output) || input + output <= 0) return null;
   return {
     id: typeof entry.message_id === "string" && entry.message_id ? entry.message_id : null,
     isAdvisorResult: true,
@@ -646,18 +646,19 @@ function createPiFamilyAdapter({
         } catch {
           continue;
         }
+        // Re-stat BEFORE committing staged rows or stamping the backfill
+        // version: if the file was concurrently truncated or replaced during
+        // the prefix read, discard the unverified rows and defer cleanly to
+        // the next sync (which reads from 0 without repeating the prefix).
+        try { tailStat = fssync.statSync(filePath); } catch { continue; }
+        const tailInodeChanged = typeof prevIno === "number" && prevIno !== tailStat.ino;
+        if (tailStat.size < prevSize || tailInodeChanged) continue;
+
         for (const record of stagedAdvisorRecords) {
           applyRecord(record, fileIdx);
         }
         fileBackfillDone = true;
         fileOffsets[filePath] = { ...prevEntry, advisorBackfillVersion };
-
-        // Re-stat so lines appended during the prefix backfill are picked up
-        // immediately, while a concurrent truncation/replacement defers cleanly
-        // to the next sync (which reads from 0 without repeating the prefix).
-        try { tailStat = fssync.statSync(filePath); } catch { continue; }
-        const tailInodeChanged = typeof prevIno === "number" && prevIno !== tailStat.ino;
-        if (tailStat.size < prevSize || tailInodeChanged) continue;
       }
 
       if (tailStat.size <= startOffset) {

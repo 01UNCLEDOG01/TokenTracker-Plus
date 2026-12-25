@@ -964,3 +964,66 @@ test("pending backfill handles truncation, inode replacement, and incomplete tra
     await ctx.cleanup();
   }
 });
+
+test("prefix backfill discards staged rows if file is truncated or replaced before commit", async () => {
+  const ctx = await setup();
+  try {
+    const ts = Date.parse("2026-10-05T10:00:00.000Z");
+    const prefixLines = [
+      assistantLine({ messageId: "m-main", model: "MiniMax-M3.1", input: 100, output: 20, timestamp: ts }),
+      advisorToolResultLine({ messageId: "m-adv-stale", inputTokens: 300, outputTokens: 50, timestamp: ts + 1000 }),
+    ];
+    const filePath = await writeSession(ctx.home, {
+      date: "2026-10-05",
+      dir: "10-00-00-000-session_TOCTOU",
+      lines: prefixLines,
+    });
+    const prevStat = await fs.stat(filePath);
+    const cursors = {
+      version: 1,
+      files: {},
+      minimaxCode: {
+        seenIds: [],
+        fileOffsets: {
+          [filePath]: { size: prevStat.size, mtimeMs: prevStat.mtimeMs, ino: prevStat.ino },
+        },
+        updatedAt: new Date(ts).toISOString(),
+      },
+      updatedAt: null,
+    };
+
+    const fssync = require("node:fs");
+    const origCreate = fssync.createReadStream;
+    let truncatedDuringRead = false;
+    fssync.createReadStream = function (p, opts) {
+      if (p === filePath && opts?.start === 0 && opts?.end === prevStat.size - 1) {
+        const stream = origCreate.call(this, p, opts);
+        stream.on("end", () => {
+          if (!truncatedDuringRead) {
+            truncatedDuringRead = true;
+            fssync.truncateSync(filePath, 10);
+          }
+        });
+        return stream;
+      }
+      return origCreate.call(this, p, opts);
+    };
+    let r1;
+    try {
+      r1 = await parseMinimaxCodeIncremental({
+        sessionFiles: [filePath],
+        cursors,
+        queuePath: ctx.queuePath,
+        env: ctx.env,
+      });
+    } finally {
+      fssync.createReadStream = origCreate;
+    }
+    assert.equal(truncatedDuringRead, true);
+    assert.equal(r1.eventsAggregated, 0, "staged rows must be discarded when truncated mid-backfill");
+    assert.equal(cursors.minimaxCode.fileOffsets[filePath].advisorBackfillVersion, undefined);
+    assert.equal(cursors.minimaxCode.fileOffsets[filePath].size, prevStat.size);
+  } finally {
+    await ctx.cleanup();
+  }
+});
