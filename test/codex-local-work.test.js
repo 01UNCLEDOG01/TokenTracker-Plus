@@ -320,3 +320,64 @@ test("the persistent watcher discovers a running local Work thread and records i
   assert.equal(rows[0].model, "unknown");
   assert.equal(rows[0].usage.total, LAST.totalTokens);
 });
+
+test("localExecutorIds delegates to runCommand by default with windowsHide and dedupeKey", async () => {
+  const { localExecutorIds } = require("../src/lib/codex-local-work");
+  const seen = [];
+  const ids = await localExecutorIds({
+    platform: "win32",
+    commandRunner: async (command, args, opts) => {
+      seen.push({ command, args, opts });
+      return {
+        status: 0,
+        stdout: "\"C:\\Program Files\\Codex\\codex.exe\" exec-server --environment-id env-cmd-runner\n",
+        stderr: "",
+      };
+    },
+  });
+  assert.deepEqual([...ids], ["env-cmd-runner"]);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].command, "powershell.exe");
+  assert.equal(seen[0].opts.windowsHide, true);
+  assert.equal(seen[0].opts.dedupeKey, "codex-local-work:executors");
+});
+
+test("localExecutorIds returns null when commandRunner reports an error or circuit open", async () => {
+  const { localExecutorIds } = require("../src/lib/codex-local-work");
+  const ids = await localExecutorIds({
+    platform: "win32",
+    commandRunner: async () => ({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: Object.assign(new Error("circuit open"), { code: "ECOMMAND_CIRCUIT_OPEN" }),
+    }),
+  });
+  assert.equal(ids, null);
+});
+
+test("createCodexLocalWorkWatcher applies exponential backoff on repeated null executor scans", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-codex-backoff-"));
+  const origSetTimeout = global.setTimeout;
+  const delays = [];
+  global.setTimeout = (fn, ms, ...args) => {
+    delays.push(ms);
+    return { unref() {} };
+  };
+  t.after(() => {
+    global.setTimeout = origSetTimeout;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let calls = 0;
+  const watcher = createCodexLocalWorkWatcher({
+    trackerDir: dir,
+    authReader: () => ({ accessToken: "tok", accountId: "acct", accountKey: "sha256:test" }),
+    findExecutorIds: async () => { calls += 1; return null; },
+  });
+  t.after(() => watcher.stop());
+
+  watcher.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.equal(delays[0], 30_000);
+});
