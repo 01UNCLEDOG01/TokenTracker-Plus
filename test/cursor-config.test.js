@@ -263,6 +263,28 @@ describe("resolveCursorPaths", () => {
     assert.equal(appDir, "/home/alice/.config/Cursor");
   });
 
+  it("ignores host process.env.XDG_CONFIG_HOME on Linux when custom home is passed", (t) => {
+    const prev = process.env.XDG_CONFIG_HOME;
+    process.env.XDG_CONFIG_HOME = "/tmp/host-xdg-leak";
+    t.after(() => {
+      if (prev === undefined) delete process.env.XDG_CONFIG_HOME;
+      else process.env.XDG_CONFIG_HOME = prev;
+    });
+    const customHome = "/tmp/synthetic-linux-home";
+    assert.equal(
+      resolveCursorPaths({ home: customHome, platform: "linux" }).appDir,
+      `${customHome}/.config/Cursor`,
+    );
+    assert.equal(
+      resolveCursorPaths({
+        home: customHome,
+        platform: "linux",
+        env: { XDG_CONFIG_HOME: "/tmp/explicit-xdg" },
+      }).appDir,
+      "/tmp/explicit-xdg/Cursor",
+    );
+  });
+
   it("keeps cliConfigPath at ~/.cursor/cli-config.json on every platform", () => {
     for (const platform of ["darwin", "win32", "linux"]) {
       const { cliConfigPath } = resolveCursorPaths({

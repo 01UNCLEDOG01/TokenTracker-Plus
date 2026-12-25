@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { OfficialAccountError, ERROR_CATEGORIES } = require('./errors');
 const { normalizeBinding } = require('./binding');
 const { writeJsonAtomicSync } = require('../atomic-json');
+const { isLockCreateContentionError, unlinkLockFileSync } = require('./append-only-store');
 const {
   PROTOCOL_VERSION,
   SNAPSHOT_SCHEMA_VERSION,
@@ -109,6 +110,7 @@ class OfficialAccountLedger {
     this._lockDepth = 0;
     this._lockNonce = null;
     this._lockHostname = os.hostname();
+    this._lockPlatform = typeof options.platform === 'string' ? options.platform : process.platform;
     this.ensureDirectories();
   }
 
@@ -198,12 +200,7 @@ class OfficialAccountLedger {
     const info = this._readLockPayload(filePath);
     if (info.missing || !info.parsed) return false;
     if (info.parsed.nonce !== nonce || info.parsed.pid !== process.pid) return false;
-    try {
-      fs.unlinkSync(filePath);
-      return true;
-    } catch (err) {
-      return Boolean(err && err.code === 'ENOENT');
-    }
+    return unlinkLockFileSync(filePath, this._lockPlatform);
   }
 
   _acquireLock() {
@@ -211,26 +208,43 @@ class OfficialAccountLedger {
     const deadline = Date.now() + this.lockWaitMs;
     const nonce = crypto.randomUUID();
     const payload = this._buildLockPayload(nonce);
+    const platform = this._lockPlatform || process.platform;
+    let sawExist = false;
+    let lastTransientError = null;
+    const failTimeout = () => {
+      if (!sawExist && lastTransientError) {
+        throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Failed to acquire ledger lock', {
+          code: String(lastTransientError.code)
+        });
+      }
+      throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Timed out waiting for ledger lock', {
+        code: 'LOCK_TIMEOUT'
+      });
+    };
     for (;;) {
       try {
         this._createExclusiveLockFile(this.lockFile, payload);
         this._lockNonce = nonce;
         return;
       } catch (err) {
-        if (!err || err.code !== 'EEXIST') {
+        if (!isLockCreateContentionError(err, platform)) {
           throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Failed to acquire ledger lock', {
             code: err && err.code ? String(err.code) : null
           });
         }
+        if (err.code === 'EEXIST') {
+          sawExist = true;
+          lastTransientError = null;
+        } else {
+          lastTransientError = err;
+        }
         if (this._isLockStale()) {
-          this._reclaimStaleLock();
+          const reclaimed = this._reclaimStaleLock();
+          if (Date.now() > deadline) failTimeout();
+          if (!reclaimed) sleepSync(5);
           continue;
         }
-        if (Date.now() > deadline) {
-          throw new OfficialAccountError(ERROR_CATEGORIES.LEDGER_IO_ERROR, 'Timed out waiting for ledger lock', {
-            code: 'LOCK_TIMEOUT'
-          });
-        }
+        if (Date.now() > deadline) failTimeout();
         sleepSync(5);
       }
     }

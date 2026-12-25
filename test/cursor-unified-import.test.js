@@ -23,6 +23,13 @@ test("unified event identity, redaction and product filtering", () => {
   assert.throws(() => parseCursorCsv([header,row,event("c",25,"cursor","other")].join("\n")), /mixed-account/);
   assert.throws(() => parseCursorCsv([header,row,event("a",24)].join("\n")), /Conflicting/);
   assert.throws(() => parseCursorCsv([header,row.replace("prompt-text-tokens","future-tokens")].join("\n")), /Unsupported/);
+  // Windows CRLF exports without a trailing CRLF must not falsely conflict on duplicate rows.
+  const crlfDup = parseCursorCsv([header, row, row].join("\r\n"));
+  assert.equal(crlfDup.length, 1);
+  assert.equal(crlfDup[0].totalTokens, 12);
+  // Falsy non-numeric unknown Usage fields must not bypass the allowlist.
+  assert.throws(() => parseCursorCsv([header, row.replace('""prompt-text-tokens""', '""future-null"":null,""prompt-text-tokens""')].join("\n")), /Unsupported/);
+  assert.throws(() => parseCursorCsv([header, row.replace('""prompt-text-tokens""', '""future-empty"":"""",""prompt-text-tokens""')].join("\n")), /Unsupported/);
 });
 
 test("explicit CSV import is local, idempotent and preserves newer and partial buckets", async (t) => {
