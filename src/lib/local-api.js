@@ -3315,6 +3315,16 @@ function createLocalApiHandler({
   }
 
   let _achievementsCache = null;
+  let _achievementsDiskSignature = "";
+  const invalidateAchievementsCache = () => {
+    _achievementsCache = null;
+    _achievementsDiskSignature = "";
+    try {
+      fs.unlinkSync(path.join(path.dirname(qp), "achievements-cache.json"));
+    } catch {
+      /* derived cache file may not exist */
+    }
+  };
   const achievementsColdReads = new Map();
   const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
   // 冷启动/满页进入成就页时，重算要重放整条队列（本机 224MB/1.5s 解析）+ 同步读
@@ -3333,7 +3343,6 @@ function createLocalApiHandler({
   // 都会把 _achievementsLastComputeAt 重置成 Date.now()，导致 15s 缓存过期后的延后
   // 重算永远撞上 `< 60s` 早退，且侧车冠军缓存与磁盘签名也无法跨请求复用。
   let _sessionHighlightsCache = { stamp: null, sessions: [] };
-  let _achievementsDiskSignature = "";
   let _achievementsRecomputeTimer = null;
   let _achievementsRecomputeInFlight = false;
   let _achievementSkillScan = null;
@@ -4492,8 +4501,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         };
         const rangeFrom = dayParam(requestUrl.searchParams.get("from"));
         const rangeTo = dayParam(requestUrl.searchParams.get("to"));
-        let loadedSupplementView = false;
-        let cachedSupplementView = null;
+        const hasInlineSupplement = Boolean(
+          officialPayload
+          && typeof officialPayload === "object"
+          && Object.prototype.hasOwnProperty.call(officialPayload, "supplement")
+        );
+        let loadedSupplementView = hasInlineSupplement;
+        let cachedSupplementView = hasInlineSupplement ? (officialPayload.supplement || null) : null;
         const readHandlerSupplementView = () => {
           if (!loadedSupplementView) {
             loadedSupplementView = true;
@@ -4591,6 +4605,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             let syncResult = null;
             if (body?.sync === true) {
               syncResult = await officialAccountService.syncNow({ reason: "manual", forceDiscovery: true });
+              invalidateAchievementsCache();
             }
             json(res, {
               ok: true,
@@ -4610,6 +4625,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               reason: "manual",
               forceDiscovery: body?.forceDiscovery !== false,
             });
+            invalidateAchievementsCache();
             json(res, {
               ok: true,
               action,
@@ -4624,6 +4640,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.unbindWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4633,6 +4650,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.rebindWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4642,6 +4660,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.selectWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4651,11 +4670,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.bindWorkspace(scopeKey, { source: "api" });
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
           if (action === "unbindBinding") {
             const result = officialAccountService.unbindLedgerBinding();
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4686,16 +4707,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
                 json(res, { ok: false, error: "invalid_rule", errors: result.errors }, 400);
                 return true;
               }
+              invalidateAchievementsCache();
               json(res, { ok: true, action, rules: result.rules });
               return true;
             }
             if (action === "settlementDelete") {
               const id = typeof body?.id === "string" ? body.id : "";
               const result = settlementRules.deleteRule(targetScopeKey, id);
+              invalidateAchievementsCache();
               json(res, { ok: true, action, rules: result.rules });
               return true;
             }
             const result = settlementRules.resetRules(targetScopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, rules: result.rules });
             return true;
           }
