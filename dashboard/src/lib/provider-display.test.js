@@ -18,7 +18,7 @@ describe("formatProviderDisplayName", () => {
   );
 
   it("preserves the existing generic capitalization fallback", () => {
-    expect(formatProviderDisplayName("cursor")).toBe("Cursor");
+    expect(formatProviderDisplayName("cursor")).toBe("Grok Build");
     expect(formatProviderDisplayName("CODEX")).toBe("CODEX");
     expect(formatProviderDisplayName("")).toBe("");
   });

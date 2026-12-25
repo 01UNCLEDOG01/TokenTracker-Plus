@@ -304,7 +304,7 @@ export function formatCompactTokens(n, { unitSystem } = {}) {
 const PET_LIMIT_PROVIDER_NAMES = {
   claude: "Claude",
   codex: "Codex",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   gemini: "Gemini",
   kimi: "Kimi",
   kiro: "Kiro",

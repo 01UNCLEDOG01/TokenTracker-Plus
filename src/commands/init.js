@@ -777,7 +777,7 @@ async function applyIntegrationSetup({
 
   // Cursor (API-based, no hooks needed)
   if (isCursorInstalled({ home })) {
-    const cursorAuth = extractCursorSessionToken({ home });
+    const cursorAuth = await extractCursorSessionToken({ home });
     if (cursorAuth) {
       summary.push({
         label: "Cursor",

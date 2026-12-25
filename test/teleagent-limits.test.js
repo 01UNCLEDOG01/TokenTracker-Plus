@@ -198,3 +198,50 @@ test("TeleAgent redirect rejection degrades to last-good instead of throwing", a
   assert.equal(out.stale, true);
   assert.equal(out.teleagent_points_balance, 5396.66);
 });
+
+test("readOsCryptKey caches default-runner key by mtime/size and invalidates when Local State changes", async (t) => {
+  if (process.platform !== "win32") return;
+  const cp = require("node:child_process");
+  const { EventEmitter } = require("node:events");
+  const { readOsCryptKey, clearOsCryptKeyCache } = require("../src/lib/teleagent-limits");
+  const { resetCommandRunnerState } = require("../src/lib/command-runner");
+  const { root, dataRoot } = makeInstall();
+  const localState = path.join(dataRoot, "Local State");
+  clearOsCryptKeyCache();
+  resetCommandRunnerState();
+
+  let spawns = 0;
+  const origSpawn = cp.spawn;
+  cp.spawn = () => {
+    spawns += 1;
+    const child = new EventEmitter();
+    child.pid = 7000 + spawns;
+    child.stdout = Object.assign(new EventEmitter(), { setEncoding() {}, destroy() {} });
+    child.stderr = Object.assign(new EventEmitter(), { setEncoding() {}, destroy() {} });
+    child.kill = () => true;
+    queueMicrotask(() => {
+      child.stdout.emit("data", "teleagent-key-b64:" + KEY.toString("base64"));
+      child.emit("close", 0);
+    });
+    return child;
+  };
+  t.after(() => {
+    cp.spawn = origSpawn;
+    clearOsCryptKeyCache();
+    resetCommandRunnerState();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const k1 = await readOsCryptKey(localState);
+  const k2 = await readOsCryptKey(localState);
+  assert.ok(Buffer.isBuffer(k1) && k1.equals(KEY));
+  assert.ok(Buffer.isBuffer(k2) && k2.equals(KEY));
+  assert.equal(spawns, 1, "second read with unchanged Local State must hit cache");
+
+  const nextTime = new Date(Date.now() + 5000);
+  fs.writeFileSync(localState, JSON.stringify({ os_crypt: { encrypted_key: "DPAPIyyy" } }));
+  fs.utimesSync(localState, nextTime, nextTime);
+  const k3 = await readOsCryptKey(localState);
+  assert.ok(Buffer.isBuffer(k3) && k3.equals(KEY));
+  assert.equal(spawns, 2, "changed Local State mtime/size must invalidate cache");
+});

@@ -338,8 +338,8 @@ describe("isCursorInstalled", () => {
 // ── extractCursorSessionToken ──
 
 describe("extractCursorSessionToken", () => {
-  it("returns null for non-existent home dir", () => {
-    const result = extractCursorSessionToken({ home: "/tmp/nonexistent-cursor-test-home" });
+  it("returns null for non-existent home dir", async () => {
+    const result = await extractCursorSessionToken({ home: "/tmp/nonexistent-cursor-test-home" });
     assert.equal(result, null);
   });
 
@@ -424,13 +424,13 @@ describe("extractCursorSessionToken", () => {
     assert.equal(token, null);
   });
 
-  it("builds the Cursor cookie when token reading falls back to node:sqlite", () => {
+  it("builds the Cursor cookie when token reading falls back to node:sqlite", async () => {
     const jwt = makeCursorJwt("user_FALLBACK");
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-cursor-home-"));
     const { stateDbPath } = resolveCursorPaths({ home, env: {} });
     fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
     fs.writeFileSync(stateDbPath, "", "utf8");
-    const result = extractCursorSessionToken({
+    const result = await extractCursorSessionToken({
       home,
       env: {},
       deps: {
@@ -460,7 +460,7 @@ describe("extractCursorSessionToken", () => {
     });
   });
 
-  it("exposes the bearer token only through the full Cursor auth helper", () => {
+  it("exposes the bearer token only through the full Cursor auth helper", async () => {
     const jwt = makeCursorJwt("user_RPC");
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-cursor-rpc-auth-"));
     const { stateDbPath } = resolveCursorPaths({ home, env: {} });
@@ -472,15 +472,39 @@ describe("extractCursorSessionToken", () => {
       env: {},
     };
 
-    assert.deepEqual(extractCursorAuth({ home, env: {}, deps }), {
+    assert.deepEqual(await extractCursorAuth({ home, env: {}, deps }), {
       cookie: `WorkosCursorSessionToken=user_RPC%3A%3A${jwt}`,
       userId: "user_RPC",
       accessToken: jwt,
     });
-    assert.equal(Object.hasOwn(extractCursorSessionToken({ home, env: {}, deps }), "accessToken"), false);
+    assert.equal(Object.hasOwn(await extractCursorSessionToken({ home, env: {}, deps }), "accessToken"), false);
   });
 
-  it("accepts Google OAuth subject from cli-config.json (issue #88)", () => {
+  it("decrypts a cursor-safe-storage token through the injected OS protector", async () => {
+    const jwt = makeCursorJwt("user_SAFE");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-cursor-safe-"));
+    const { stateDbPath } = resolveCursorPaths({ home, env: {} });
+    fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
+    fs.writeFileSync(stateDbPath, "", "utf8");
+    const encrypted = "cursor-safe-storage:v1:c3ludGhldGlj";
+    const result = await extractCursorAuth({
+      home,
+      env: {},
+      deps: {
+        execFileSync: () => JSON.stringify([{ value: encrypted }]),
+        requireFn: () => { throw new Error("sqlite3 CLI used"); },
+        env: {},
+        decryptSafeStorageToken: (value) => (value === encrypted ? jwt : null),
+      },
+    });
+    assert.deepEqual(result, {
+      cookie: `WorkosCursorSessionToken=user_SAFE%3A%3A${jwt}`,
+      userId: "user_SAFE",
+      accessToken: jwt,
+    });
+  });
+
+  it("accepts Google OAuth subject from cli-config.json (issue #88)", async () => {
     const subject = "google-oauth2|105551234567890123456";
     const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ sub: subject })).toString("base64url");
@@ -493,7 +517,7 @@ describe("extractCursorSessionToken", () => {
     fs.mkdirSync(path.dirname(cliConfigPath), { recursive: true });
     fs.writeFileSync(cliConfigPath, JSON.stringify({ authInfo: { authId: subject } }), "utf8");
 
-    const result = extractCursorSessionToken({
+    const result = await extractCursorSessionToken({
       home,
       env: {},
       deps: {
@@ -511,7 +535,7 @@ describe("extractCursorSessionToken", () => {
     });
   });
 
-  it("falls back to Google OAuth subject from JWT when cli-config is missing", () => {
+  it("falls back to Google OAuth subject from JWT when cli-config is missing", async () => {
     const subject = "google-oauth2|987654321098765432109";
     const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ sub: subject })).toString("base64url");
@@ -522,7 +546,7 @@ describe("extractCursorSessionToken", () => {
     fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
     fs.writeFileSync(stateDbPath, "", "utf8");
 
-    const result = extractCursorSessionToken({
+    const result = await extractCursorSessionToken({
       home,
       env: {},
       deps: {
@@ -540,7 +564,7 @@ describe("extractCursorSessionToken", () => {
     });
   });
 
-  it("accepts github WorkOS subject", () => {
+  it("accepts github WorkOS subject", async () => {
     const subject = "github|42";
     const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ sub: subject })).toString("base64url");
@@ -551,7 +575,7 @@ describe("extractCursorSessionToken", () => {
     fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
     fs.writeFileSync(stateDbPath, "", "utf8");
 
-    const result = extractCursorSessionToken({
+    const result = await extractCursorSessionToken({
       home,
       env: {},
       deps: {
@@ -566,7 +590,7 @@ describe("extractCursorSessionToken", () => {
     assert.equal(result.userId, subject);
   });
 
-  it("still returns null for unrecognized JWT subjects", () => {
+  it("still returns null for unrecognized JWT subjects", async () => {
     const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
     const payload = Buffer.from(JSON.stringify({ sub: "saml|enterprise-xyz" })).toString("base64url");
     const jwt = `${header}.${payload}.sig`;
@@ -576,7 +600,7 @@ describe("extractCursorSessionToken", () => {
     fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
     fs.writeFileSync(stateDbPath, "", "utf8");
 
-    const result = extractCursorSessionToken({
+    const result = await extractCursorSessionToken({
       home,
       env: {},
       deps: {

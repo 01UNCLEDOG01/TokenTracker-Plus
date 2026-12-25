@@ -8,6 +8,7 @@ const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { Agent, EnvHttpProxyAgent, WebSocket } = require("undici");
 const { writeJsonAtomicSync } = require("./atomic-json");
+const { runCommand } = require("./command-runner");
 
 const APP_SERVER_URL = "wss://codex-cloud-backend.chatgpt.com/";
 const THREAD_SOURCES = new Map([
@@ -77,11 +78,37 @@ function executorIdsFromProcesses(text) {
   return ids;
 }
 
-function localExecutorIds({ platform = process.platform, spawnImpl = spawn, signal } = {}) {
+function localExecutorIds({
+  platform = process.platform,
+  spawnImpl,
+  commandRunner,
+  signal,
+  timeoutMs,
+} = {}) {
   const args = platform === "win32"
     ? ["-NoProfile", "-NonInteractive", "-Command",
       `Get-CimInstance Win32_Process -Filter "Name = 'codex.exe'" | ForEach-Object { $_.CommandLine }`]
     : ["-axo", "args="];
+  const effectiveTimeout = timeoutMs ?? (platform === "win32" ? 15000 : 2500);
+  if (typeof spawnImpl !== "function") {
+    return runCommand(
+      commandRunner,
+      platform === "win32" ? "powershell.exe" : "ps",
+      args,
+      {
+        timeout: effectiveTimeout,
+        maxBuffer: 4 * 1024 * 1024,
+        windowsHide: true,
+        platform,
+        signal,
+        dedupeKey: "codex-local-work:executors",
+      },
+    ).then((result) => (
+      !result?.error && result?.status === 0
+        ? executorIdsFromProcesses(result.stdout)
+        : null
+    ));
+  }
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     let child;
@@ -106,9 +133,12 @@ function localExecutorIds({ platform = process.platform, spawnImpl = spawn, sign
     const abort = () => {
       failed = true;
       try { child.kill(); } catch { /* best effort */ }
+      try { child.stdout?.destroy?.(); } catch { /* best effort */ }
+      try { child.unref?.(); } catch { /* best effort */ }
       finish(null);
     };
-    const timer = setTimeout(abort, platform === "win32" ? 15000 : 2500);
+    const timer = setTimeout(abort, effectiveTimeout);
+    timer.unref?.();
     signal?.addEventListener("abort", abort, { once: true });
     child.stdout?.on("data", (chunk) => {
       if (failed || done) return;
@@ -276,6 +306,7 @@ function createCodexLocalWorkWatcher({
   let stopped = false;
   let retryAt = 0;
   let failures = 0;
+  let scanFailures = 0;
 
   const socketFactory = makeSocket || ((auth) => {
     const hasProxy = Boolean(env.HTTP_PROXY || env.HTTPS_PROXY || env.ALL_PROXY);
@@ -490,23 +521,38 @@ function createCodexLocalWorkWatcher({
 
   async function poll() {
     if (stopped) return;
+    let nextDelayMs = executorIds.size ? pollMs : 30000;
     try {
       const auth = readAuth();
       if (!auth?.accessToken || !auth.accountId) {
+        scanFailures = 0;
         disconnect();
+        nextDelayMs = 30000;
         return;
       }
       const ids = await scanExecutors();
-      if (ids) executorIds = ids;
+      if (ids === null) {
+        scanFailures += 1;
+        nextDelayMs = Math.min(300_000, 30_000 * 2 ** Math.min(scanFailures - 1, 4));
+      } else {
+        scanFailures = 0;
+        executorIds = ids;
+        nextDelayMs = executorIds.size ? pollMs : 30000;
+      }
       if (!executorIds.size) {
         disconnect();
         return;
       }
       if (!connection && Date.now() >= retryAt) connect(auth);
     } catch {
+      scanFailures += 1;
+      nextDelayMs = Math.min(300_000, 30_000 * 2 ** Math.min(scanFailures - 1, 4));
       disconnect("codex-local-work-poller-failed");
     } finally {
-      if (!stopped) timer = setTimeout(() => void poll(), executorIds.size ? pollMs : 30000);
+      if (!stopped) {
+        timer = setTimeout(() => void poll(), nextDelayMs);
+        timer.unref?.();
+      }
     }
   }
 

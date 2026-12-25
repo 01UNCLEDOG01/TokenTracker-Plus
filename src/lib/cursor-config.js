@@ -4,6 +4,11 @@ const fs = require("node:fs");
 
 const { readJson } = require("./fs");
 const { readSqliteFirstValue } = require("./sqlite-reader");
+const {
+  isCursorSafeStorageToken,
+  looksLikeJwt,
+  decryptCursorSafeStorageToken,
+} = require("./cursor-safe-storage");
 
 // ── Path resolution ──
 
@@ -18,7 +23,13 @@ function resolveCursorPaths({ home, platform = process.platform, env = process.e
       ((!home || h === os.homedir() || env !== process.env) &&
         typeof env.APPDATA === "string" && env.APPDATA.trim()) ||
       pathForPlatform.join(h, "AppData", "Roaming");
-    appDir = pathForPlatform.join(appData, "Cursor");
+    // Official data folder is still "Cursor"; newer Grok Build installs may
+    // also create a sibling "Grok Build" directory. Prefer whichever exists.
+    const cursorDir = pathForPlatform.join(appData, "Cursor");
+    const grokBuildDir = pathForPlatform.join(appData, "Grok Build");
+    appDir = fs.existsSync(cursorDir) || !fs.existsSync(grokBuildDir)
+      ? cursorDir
+      : grokBuildDir;
   } else {
     const xdg =
       ((!home || h === os.homedir() || env !== process.env) &&
@@ -28,6 +39,7 @@ function resolveCursorPaths({ home, platform = process.platform, env = process.e
   }
   return {
     appDir,
+    localStatePath: pathForPlatform.join(appDir, "Local State"),
     stateDbPath: pathForPlatform.join(appDir, "User", "globalStorage", "state.vscdb"),
     cliConfigPath: pathForPlatform.join(h, ".cursor", "cli-config.json"),
   };
@@ -46,6 +58,11 @@ function isCursorInstalled({ home, platform, env } = {}) {
 
 const CURSOR_ACCESS_TOKEN_SQL =
   "SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken';";
+const CURSOR_ACCOUNT_ID_SQLS = [
+  "SELECT value FROM ItemTable WHERE key = 'adminSettings.cachedAuthId';",
+  "SELECT value FROM ItemTable WHERE key = 'glass.lastSignedInAuthId';",
+  "SELECT value FROM ItemTable WHERE key = 'cursorAuth/stripeMembershipAuthId';",
+];
 
 function cursorDebugLog(message, env = process.env) {
   const dbg = String((env && env.TOKENTRACKER_DEBUG) || "").toLowerCase();
@@ -77,8 +94,8 @@ function readCursorAccessTokenFromStateDb(stateDbPath, deps = {}) {
  *   - Google sign-in via WorkOS:    "google-oauth2|<numeric>" → kept verbatim
  *   - other WorkOS subjects:        "github|…", "oidc|…"      → kept verbatim
  */
-function extractCursorSessionToken({ home, platform, env, deps } = {}) {
-  const auth = extractCursorAuth({ home, platform, env, deps });
+async function extractCursorSessionToken({ home, platform, env, deps } = {}) {
+  const auth = await extractCursorAuth({ home, platform, env, deps });
   if (!auth) return null;
   return { cookie: auth.cookie, userId: auth.userId };
 }
@@ -89,21 +106,78 @@ function extractCursorSessionToken({ home, platform, env, deps } = {}) {
  * RPCs, while callers that only need the web cookie should continue using
  * extractCursorSessionToken so the token is not propagated unnecessarily.
  */
-function extractCursorAuth({ home, platform, env, deps } = {}) {
-  const { stateDbPath, cliConfigPath } = resolveCursorPaths({ home, platform, env });
+function readCursorStateValue(stateDbPath, sql, deps = {}) {
+  return readSqliteFirstValue(stateDbPath, sql, "value", {
+    execFileSync: deps.execFileSync,
+    requireFn: deps.requireFn,
+    env: deps.env,
+    stderr: deps.stderr,
+    label: "Cursor",
+    timeout: 5000,
+    maxBuffer: 1024 * 1024,
+  });
+}
 
-  // 1. Extract JWT from SQLite
+async function resolveCursorAccessToken(raw, { appDir, deps } = {}) {
+  if (!raw || raw.length < 10) return null;
+  if (looksLikeJwt(raw)) return raw;
+  if (!isCursorSafeStorageToken(raw)) return null;
+  const decrypted = await decryptCursorSafeStorageToken(raw, { appDir, deps });
+  return looksLikeJwt(decrypted) ? decrypted : null;
+}
+
+function readCursorAccountIdentity({ home, platform, env, deps } = {}) {
+  const { stateDbPath, cliConfigPath } = resolveCursorPaths({ home, platform, env });
+  const fromCli = extractUserIdFromCliConfig(cliConfigPath);
+  if (fromCli) return fromCli;
+  if (!fs.existsSync(stateDbPath)) return null;
+  for (const sql of CURSOR_ACCOUNT_ID_SQLS) {
+    const subject = readCursorStateValue(stateDbPath, sql, deps);
+    const userId = normalizeCursorSubject(subject || "");
+    if (userId) return userId;
+  }
+  return null;
+}
+
+async function inspectCursorAuthState({ home, platform, env, deps } = {}) {
+  const paths = resolveCursorPaths({ home, platform, env });
+  const installed = isCursorInstalled({ home, platform, env });
+  if (!installed || !fs.existsSync(paths.stateDbPath)) {
+    return { installed, loggedIn: false, encrypted: false, readable: false, userId: null };
+  }
+  const raw = readCursorAccessTokenFromStateDb(paths.stateDbPath, deps);
+  const userId = readCursorAccountIdentity({ home, platform, env, deps });
+  const encrypted = isCursorSafeStorageToken(raw);
+  const token = await resolveCursorAccessToken(raw, { appDir: paths.appDir, deps });
+  return {
+    installed: true,
+    loggedIn: Boolean(raw && raw.length >= 10) || Boolean(userId),
+    encrypted,
+    readable: Boolean(token),
+    userId: userId || (token ? extractUserIdFromJwt(token) : null),
+  };
+}
+
+async function extractCursorAuth({ home, platform, env, deps } = {}) {
+  const { stateDbPath, cliConfigPath, appDir } = resolveCursorPaths({ home, platform, env });
+
+  // 1. Extract JWT from SQLite. Newer clients store Electron safeStorage
+  // ciphertext; decrypt with the current user's OS credential protection.
   if (!fs.existsSync(stateDbPath)) {
     cursorDebugLog(`Cursor state DB not found at ${stateDbPath}`, deps?.env);
     return null;
   }
-  const jwt = readCursorAccessTokenFromStateDb(stateDbPath, deps);
+  const raw = readCursorAccessTokenFromStateDb(stateDbPath, deps);
+  const jwt = await resolveCursorAccessToken(raw, { appDir, deps });
   if (!jwt || jwt.length < 10) return null;
 
   // 2. Extract userId — try cli-config.json first, fall back to JWT decode
   let userId = extractUserIdFromCliConfig(cliConfigPath);
   if (!userId) {
     userId = extractUserIdFromJwt(jwt);
+  }
+  if (!userId) {
+    userId = readCursorAccountIdentity({ home, platform, env, deps });
   }
   if (!userId) return null;
 
@@ -753,6 +827,8 @@ module.exports = {
   readCursorAccessTokenFromStateDb,
   extractCursorAuth,
   extractCursorSessionToken,
+  readCursorAccountIdentity,
+  inspectCursorAuthState,
   fetchCursorUsageCsv,
   fetchCursorGrokBotUsage,
   isCursorGrokBot,

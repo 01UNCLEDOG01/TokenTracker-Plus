@@ -172,7 +172,7 @@ describe("desktop pet limit dialogue", () => {
       "Antigravity Gemini 5h 0",
       "Antigravity Claude weekly 62",
       "APIGOTO weekly 98",
-      "Cursor Plan 99",
+      "Grok Build Plan 99",
       "Antigravity Claude 5h 8",
     ]);
   });
