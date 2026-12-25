@@ -1,6 +1,40 @@
 const fsPromises = require("node:fs/promises");
 const path = require("node:path");
+const { promisify } = require("node:util");
+const zlib = require("node:zlib");
 const { acceptsGzip } = require("./sessions-response");
+
+const gzip = promisify(zlib.gzip);
+const STATIC_RUNTIME_HTML_CACHE_MAX = 8;
+const STATIC_COMPRESSION_MAX_BYTES = 8 * 1024 * 1024;
+const staticRuntimeHtmlCache = new Map();
+const RUNTIME_CONFIG_HEAD_SNIPPET =
+  "$&\n<script>window.__TOKENTRACKER_RUNTIME_CONFIG__={configurationError:\"runtime_config_unavailable\"};</script>\n<script src=\"/api/runtime-config.js\"></script>";
+
+function statSignatureKey(filePath, stat) {
+  return `${filePath}\0${stat.dev}\0${stat.ino}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}`;
+}
+
+async function runtimeHtmlAsset(filePath, stat, handle) {
+  const key = statSignatureKey(filePath, stat);
+  let entry = staticRuntimeHtmlCache.get(key);
+  if (entry) {
+    staticRuntimeHtmlCache.delete(key);
+    staticRuntimeHtmlCache.set(key, entry);
+    return entry;
+  }
+  const source = await handle.readFile("utf8");
+  const injected = source.replace(/<head(?:\s[^>]*)?>/i, RUNTIME_CONFIG_HEAD_SNIPPET);
+  entry = {
+    identity: Buffer.from(injected, "utf8"),
+    gzip: null,
+  };
+  staticRuntimeHtmlCache.set(key, entry);
+  while (staticRuntimeHtmlCache.size > STATIC_RUNTIME_HTML_CACHE_MAX) {
+    staticRuntimeHtmlCache.delete(staticRuntimeHtmlCache.keys().next().value);
+  }
+  return entry;
+}
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -56,12 +90,42 @@ async function serveStaticFile(baseDir, pathname, res, { localRuntimeConfig = fa
     const isHtml = ext === ".html";
 
     if (isHtml && localRuntimeConfig && path.basename(filePath) === "index.html") {
-      const source = await handle.readFile("utf8");
-      const content = source.replace(/<head(?:\s[^>]*)?>/i,
-        "$&\n<script>window.__TOKENTRACKER_RUNTIME_CONFIG__={configurationError:\"runtime_config_unavailable\"};</script>\n<script src=\"/api/runtime-config.js\"></script>");
+      const entry = await runtimeHtmlAsset(filePath, stat, handle);
       if (clientGone) return true;
-      res.writeHead(200, { "Content-Type": contentType, "Content-Length": Buffer.byteLength(content), "Cache-Control": "no-store" });
-      res.end(content);
+      if (
+        acceptsGzip(acceptEncoding) &&
+        entry.identity.length > 1024 &&
+        entry.identity.length <= STATIC_COMPRESSION_MAX_BYTES
+      ) {
+        let compressed = entry.gzip;
+        if (!compressed) {
+          try {
+            compressed = await gzip(entry.identity);
+            entry.gzip = compressed;
+          } catch (error) {
+            console.warn("[static-server] gzip failed, serving identity:", error?.message || error);
+          }
+        }
+        if (clientGone) return true;
+        if (compressed) {
+          res.writeHead(200, {
+            "Content-Type": contentType,
+            "Content-Length": compressed.length,
+            "Content-Encoding": "gzip",
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "no-store",
+          });
+          res.end(compressed);
+          return true;
+        }
+      }
+      res.writeHead(200, {
+        "Content-Type": contentType,
+        "Content-Length": entry.identity.length,
+        "Vary": "Accept-Encoding",
+        "Cache-Control": "no-store",
+      });
+      res.end(entry.identity);
       return true;
     }
 

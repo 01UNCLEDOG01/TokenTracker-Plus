@@ -78,6 +78,7 @@ function printHelp() {
       "  npx tokentracker [--debug] serve [--port 7680] [--no-open] [--no-sync]",
       "  npx tokentracker [--debug] init [--yes] [--dry-run] [--no-open] [--link-code <code>]",
       "  npx tokentracker [--debug] sync [--auto] [--drain] [--from-openclaw]",
+      "  npx tokentracker sync --cursor-csv <file>  Import your personal unified usage export locally",
       "  npx tokentracker [--debug] status [--probe-keychain] [--probe-keychain-details]",
       "  npx tokentracker [--debug] diagnostics [--out diagnostics.json]",
       "  npx tokentracker [--debug] doctor [--json] [--out doctor.json] [--base-url <url>]",

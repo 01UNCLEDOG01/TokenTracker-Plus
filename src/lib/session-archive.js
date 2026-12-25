@@ -114,13 +114,30 @@ function readSessionArchive(home) {
   return content.split("\n").filter((line) => line.trim()).map(parseArchiveRow).filter(Boolean);
 }
 
-async function readSessionArchiveAsync(home) {
-  let zipped;
+async function readSessionArchiveAsync(home, { fallback = false, previousOnly = false, rollbackHash } = {}) {
+  const file = sessionArchivePath(home);
   try {
-    zipped = await fs.promises.readFile(sessionArchivePath(home));
+    if (previousOnly) return await readArchiveFile(file + ".previous", rollbackHash);
+    return await readArchiveFile(file);
   } catch (error) {
+    if (fallback && !previousOnly && (error instanceof SyntaxError || ["ENOENT", "Z_DATA_ERROR", "Z_BUF_ERROR"].includes(error.code))) {
+      try {
+        const rows = await readArchiveFile(file + ".previous", rollbackHash);
+        console.warn("[sessions] Using previous session archive");
+        return rows;
+      } catch (backupError) {
+        if (backupError.code !== "ENOENT") throw backupError;
+      }
+    }
     if (error.code === "ENOENT") return [];
     throw error;
+  }
+}
+
+async function readArchiveFile(file, hash) {
+  const zipped = await fs.promises.readFile(file);
+  if (hash && createHash("sha256").update(zipped).digest("hex") !== hash) {
+    throw Object.assign(new Error("Invalid archive checksum"), { code: "Z_DATA_ERROR" });
   }
   const content = (await decompress(zipped)).toString("utf8");
   const rows = [];

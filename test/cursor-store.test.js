@@ -987,3 +987,76 @@ test("deferred drain leaves the entry for the startup sweep (crash recovery)", a
     await fs.rm(trashDir, { recursive: true, force: true });
   }
 });
+
+test("writeGenerationFile handles short reads and rejects 1-byte corruption without replacing prior generation", async (t) => {
+  await withCursorFixture(async ({ trackerDir, cursorsPath, day17File }) => {
+    const migrated = await openCursorStore({ trackerDir, cursorsPath, forceV2: true });
+    await migrated.loadCodexFilesForPaths([day17File]);
+    migrated.cursors.files[day17File].offset = 42;
+    await migrated.commit();
+
+    // Seed enough entries so serialized shard files exceed 1 KB and force many short reads.
+    const extraHashes = Array.from(
+      { length: 40 },
+      (_, i) => `11111111-1111-4111-8111-111111111111:2026-07-17T01:${String(i).padStart(2, "0")}:00.000Z`,
+    );
+
+    const originalOpen = fs.open;
+    let shortReadCalls = 0;
+    let injectFlip = false;
+    let flipped = false;
+    t.after(() => { fs.open = originalOpen; });
+
+    fs.open = async function (target, flags, mode) {
+      const handle = await originalOpen.call(this, target, flags, mode);
+      if (flags !== "w+") return handle;
+      return new Proxy(handle, {
+        get(obj, prop, receiver) {
+          if (prop === "read") {
+            return async (buffer, offset, length, position) => {
+              const capped = Math.min(length, 7);
+              const result = await obj.read(buffer, offset, capped, position);
+              if (result.bytesRead > 0) {
+                shortReadCalls += 1;
+                if (injectFlip && !flipped && position >= 50) {
+                  buffer[offset] ^= 0x01;
+                  flipped = true;
+                }
+              }
+              return result;
+            };
+          }
+          const value = Reflect.get(obj, prop, receiver);
+          return typeof value === "function" ? value.bind(obj) : value;
+        },
+      });
+    };
+
+    // Short reads must succeed and commit >1 KB of event hashes cleanly.
+    const store = await openCursorStore({ trackerDir, cursorsPath });
+    await store.loadCodexFilesForPaths([day17File]);
+    store.cursors.files[day17File].offset = 77;
+    for (const h of extraHashes) store.codexEventStore.add(h);
+    await store.commit();
+    assert.ok(shortReadCalls > 100, `expected many short-read chunks, saw ${shortReadCalls}`);
+
+    const afterGood = await openCursorStore({ trackerDir, cursorsPath });
+    await afterGood.loadCodexFilesForPaths([day17File]);
+    assert.equal(afterGood.cursors.files[day17File].offset, 77);
+    assert.ok(afterGood.codexEventStore.has(extraHashes[extraHashes.length - 1]));
+
+    // A 1-byte readback mismatch must abort commit with corruption error and preserve generation 77.
+    injectFlip = true;
+    afterGood.cursors.files[day17File].offset = 999;
+    await assert.rejects(
+      afterGood.commit(),
+      (err) => err && err.code === "TOKENTRACKER_CURSOR_STORE_CORRUPT" && /Generation write mismatch/.test(err.message),
+    );
+    assert.equal(flipped, true, "expected fault injector to flip one readback byte");
+
+    fs.open = originalOpen;
+    const reopened = await openCursorStore({ trackerDir, cursorsPath });
+    await reopened.loadCodexFilesForPaths([day17File]);
+    assert.equal(reopened.cursors.files[day17File].offset, 77);
+  });
+});

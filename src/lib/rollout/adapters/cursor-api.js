@@ -101,8 +101,46 @@ function createCursorApiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, i
       // No parseable record date at all means the export is malformed —
       // refilling would add nothing, so wiping would zero out (and upload
       // zeros over) the entire history. Skip the wipe entirely.
+      // A manually selected month cannot retract a later month or another
+      // product. Replace only exact buckets covered by the unified export.
+      const covered = csvRecords.some((r) => r.windowedExport)
+        ? new Set(csvRecords.map((r) => bucketKey(defaultSource, r.model, toUtcHalfHourStart(r.date))))
+        : null;
+      if (covered) {
+        const incoming = new Map();
+        for (const row of csvRecords) {
+          const key = bucketKey(defaultSource, row.model, toUtcHalfHourStart(row.date));
+          const totals = incoming.get(key) || initTotals();
+          addTotals(totals, { ...normalizeCursorUsage(row), conversation_count: 1 });
+          incoming.set(key, totals);
+        }
+        const binding = path.join(path.dirname(queuePath), "cursor-export-owner.sha256");
+        const owner = await require("node:fs/promises").readFile(binding, "utf8").catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+          return null;
+        });
+        if (!csvRecords.principalDigest || (owner !== null && owner !== csvRecords.principalDigest)) {
+          throw new Error("Cursor export account does not match this tracker");
+        }
+        // The queue can be newer than a restored cursor generation.
+        const checkPrior = (key, prior) => {
+          const totals = incoming.get(key);
+          if (totals && prior && ["input_tokens", "cached_input_tokens", "cache_creation_input_tokens",
+            "output_tokens", "conversation_count", "total_tokens"].some((field) => totals[field] < (prior[field] || 0))) {
+            throw new Error("Partial Cursor export would reduce an existing bucket");
+          }
+        };
+        for (const key of covered) checkPrior(key, hourlyState.buckets[key]?.totals);
+        for (const row of await require("../../local-api").readQueueData(queuePath)) {
+          if (row.source === defaultSource) checkPrior(bucketKey(defaultSource, row.model, row.hour_start), row);
+        }
+        if (owner === null) {
+          await require("../../session-persistence").writeAtomic(binding, csvRecords.principalDigest, null);
+        }
+      }
       if (earliestBucketStart) {
         for (const [key, bucket] of Object.entries(hourlyState.buckets || {})) {
+          if (covered && !covered.has(key)) continue;
           const parsed = parseBucketKey(key);
           const sourceKey = normalizeSourceInput(parsed.source) || DEFAULT_SOURCE;
           if (sourceKey !== defaultSource || isCursorGrokBot(parsed.model)) continue;

@@ -13,6 +13,7 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
     : DEFAULT_ZSTD_TEXT_MAX_BYTES;
   let offset = 0;
   let totalContentBytes = 0;
+  let minTotalContentBytes = 0;
   let allContentSizesDeclared = true;
   let frames = 0;
   const frameRanges = [];
@@ -78,6 +79,7 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
 
     let lastBlock = false;
     let frameUpperBound = 0;
+    let frameMinBytes = 0;
     while (!lastBlock) {
       need(3, "block header");
       const blockHeader = input[offset] | (input[offset + 1] << 8) | (input[offset + 2] << 16);
@@ -91,12 +93,15 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
       offset += payloadBytes;
       // A raw block emits blockSize bytes; an RLE block expands to blockSize
       // repeated bytes; a compressed block cannot emit more than the frame's
-      // window or Zstandard's 128 KiB maximum block size. This gives frames
-      // without FCS a safe allocation bound before native decompression.
-      frameUpperBound += blockType === 2
-        ? Math.min(Number(windowSize) || 128 * 1024, 128 * 1024)
-        : blockSize;
-      if (declaredContentBytes == null && frameUpperBound > limit) {
+      // window or Zstandard's 128 KiB maximum block size. Raw/RLE sizes are
+      // exact lower bounds, while compressed block sizes are upper bounds only.
+      if (blockType === 2) {
+        frameUpperBound += Math.min(Number(windowSize) || 128 * 1024, 128 * 1024);
+      } else {
+        frameUpperBound += blockSize;
+        frameMinBytes += blockSize;
+      }
+      if (declaredContentBytes == null && frameMinBytes > limit) {
         throw new Error(`DeepSeek Harness decompressed session log exceeds ${limit} bytes`);
       }
     }
@@ -104,14 +109,20 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
       need(4, "checksum");
       offset += 4;
     }
-    const boundedFrameBytes = declaredContentBytes == null
-      ? frameUpperBound
-      : Number(declaredContentBytes);
+    const declaredBytes = declaredContentBytes == null ? null : Number(declaredContentBytes);
+    const minFrameBytes = declaredBytes == null ? frameMinBytes : declaredBytes;
+    const boundedFrameBytes = declaredBytes == null ? frameUpperBound : declaredBytes;
+    minTotalContentBytes += minFrameBytes;
     totalContentBytes += boundedFrameBytes;
-    if (allContentSizesDeclared && totalContentBytes > limit) {
+    if (minTotalContentBytes > limit) {
       throw new Error(`DeepSeek Harness decompressed session log exceeds ${limit} bytes`);
     }
-    frameRanges.push({ start: frameStart, end: offset, maxContentBytes: boundedFrameBytes });
+    frameRanges.push({
+      start: frameStart,
+      end: offset,
+      declaredContentBytes: declaredBytes,
+      maxContentBytes: boundedFrameBytes,
+    });
     frames += 1;
   }
 
@@ -119,6 +130,7 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
   return {
     frames,
     totalContentBytes: allContentSizesDeclared ? totalContentBytes : null,
+    minTotalContentBytes,
     maxTotalContentBytes: totalContentBytes,
     frameRanges,
   };
@@ -130,16 +142,50 @@ function inspectDshZstdFrames(data, maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES
 // would throw — silently skipping every compressed session (issue #465). The
 // MongoDB binding stays as the fallback for Node 20 CLI installs, where npm
 // runs install scripts normally.
-async function decodeDshZstdFrame(frameBytes) {
+async function decodeDshZstdFrame(
+  frameBytes,
+  { maxOutputBytes = null, maxContentBytes = null, declaredContentBytes = null, totalLimit = maxOutputBytes } = {},
+) {
   const zlib = require("node:zlib");
+  const hasLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0;
+  const reportedLimit = Number.isSafeInteger(totalLimit) && totalLimit >= 0 ? totalLimit : maxOutputBytes;
+  if (hasLimit && declaredContentBytes != null && declaredContentBytes > maxOutputBytes) {
+    throw new Error(`DeepSeek Harness decompressed session log exceeds ${reportedLimit} bytes`);
+  }
   if (typeof zlib.zstdDecompress === "function") {
     // Decompress on libuv's worker pool: a large local transcript must not
     // prevent the dashboard's HTTP requests and health probes from running.
-    return new Promise((resolve, reject) => {
-      zlib.zstdDecompress(frameBytes, (error, output) => error ? reject(error) : resolve(output));
+    const options = hasLimit ? { maxOutputLength: Math.max(1, maxOutputBytes) } : undefined;
+    const decoded = await new Promise((resolve, reject) => {
+      const done = (error, output) => error ? reject(error) : resolve(output);
+      if (options) zlib.zstdDecompress(frameBytes, options, done);
+      else zlib.zstdDecompress(frameBytes, done);
+    }).catch((error) => {
+      if (hasLimit && error && error.code === "ERR_BUFFER_TOO_LARGE") {
+        throw new Error(`DeepSeek Harness decompressed session log exceeds ${reportedLimit} bytes`);
+      }
+      throw error;
     });
+    if (hasLimit && decoded.length > maxOutputBytes) {
+      throw new Error(`DeepSeek Harness decompressed session log exceeds ${reportedLimit} bytes`);
+    }
+    return decoded;
   }
-  return Buffer.from(await require("@mongodb-js/zstd").decompress(frameBytes));
+  // @mongodb-js/zstd cannot cap output allocation natively, so keep the
+  // conservative block upper-bound rejection when frame content size is absent.
+  if (
+    hasLimit
+    && declaredContentBytes == null
+    && Number.isFinite(maxContentBytes)
+    && maxContentBytes > maxOutputBytes
+  ) {
+    throw new Error(`DeepSeek Harness decompressed session log exceeds ${reportedLimit} bytes`);
+  }
+  const decoded = Buffer.from(await require("@mongodb-js/zstd").decompress(frameBytes));
+  if (hasLimit && decoded.length > maxOutputBytes) {
+    throw new Error(`DeepSeek Harness decompressed session log exceeds ${reportedLimit} bytes`);
+  }
+  return decoded;
 }
 
 // Decode one independent Harness append frame at a time; per-frame decoding
@@ -150,14 +196,23 @@ async function decodeDshZstd(
   { maxOutputBytes = DEFAULT_ZSTD_TEXT_MAX_BYTES, inspected = null } = {},
 ) {
   const input = Buffer.isBuffer(data) ? data : Buffer.from(data || []);
-  const frameInfo = inspected || inspectDshZstdFrames(input, maxOutputBytes);
+  const limit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0
+    ? maxOutputBytes
+    : DEFAULT_ZSTD_TEXT_MAX_BYTES;
+  const frameInfo = inspected || inspectDshZstdFrames(input, limit);
   const parts = [];
   let total = 0;
   for (const frame of frameInfo.frameRanges) {
-    const decoded = await decodeDshZstdFrame(input.subarray(frame.start, frame.end));
+    const remaining = Math.max(0, limit - total);
+    const decoded = await decodeDshZstdFrame(input.subarray(frame.start, frame.end), {
+      maxOutputBytes: remaining,
+      maxContentBytes: frame.maxContentBytes,
+      declaredContentBytes: frame.declaredContentBytes,
+      totalLimit: limit,
+    });
     total += decoded.length;
-    if (total > maxOutputBytes) {
-      throw new Error(`DeepSeek Harness decompressed session log exceeds ${maxOutputBytes} bytes`);
+    if (total > limit) {
+      throw new Error(`DeepSeek Harness decompressed session log exceeds ${limit} bytes`);
     }
     parts.push(decoded);
   }

@@ -77,6 +77,8 @@ function loadSeedSync() {
 
 const seedRaw = loadSeedSync();
 
+const MAX_POSITIVE_CACHE_ENTRIES = 4096;
+
 const state = {
   loaded: false,
   loadingPromise: null,
@@ -85,8 +87,10 @@ const state = {
   litellmPerMillionMap: buildLitellmPerMillionMap(seedRaw), // USD/MTok
   source: Object.keys(seedRaw).length ? "seed-snapshot:sync" : null,
   // negativeCache prevents re-walking the LiteLLM map for models we've already
-  // determined are unknown. Cleared on every reload.
+  // determined are unknown; positiveCache avoids repeating normalizers, regexes,
+  // and full-catalog scans for known models on every queue row. Both clear on reload.
   negativeCache: new Set(),
+  positiveCache: new Map(),
 };
 
 function defaultCachePath() {
@@ -107,6 +111,7 @@ async function ensurePricingLoaded(opts = {}) {
       state.loaded = true;
       state.revision += 1;
       state.negativeCache.clear();
+      state.positiveCache.clear();
       return state;
     } finally {
       state.loadingPromise = null;
@@ -126,32 +131,64 @@ function resetPricingForTests() {
   state.source = Object.keys(seedRaw).length ? "seed-snapshot:sync" : null;
   state.revision += 1;
   state.negativeCache.clear();
+  state.positiveCache.clear();
 }
 
 function getPricingRevision() {
   return state.revision;
 }
 
+function resolveLookupSource(opts) {
+  if (typeof opts === "string") return opts.trim().toLowerCase();
+  if (opts && typeof opts.source === "string") return opts.source.trim().toLowerCase();
+  return null;
+}
+
+function cachePositiveLookup(cacheKey, result) {
+  const entry = {
+    hit: true,
+    source: result.source,
+    value: result.value,
+  };
+  if (state.positiveCache.has(cacheKey)) {
+    state.positiveCache.delete(cacheKey);
+  } else if (state.positiveCache.size >= MAX_POSITIVE_CACHE_ENTRIES) {
+    state.positiveCache.delete(state.positiveCache.keys().next().value);
+  }
+  state.positiveCache.set(cacheKey, entry);
+  return entry;
+}
+
+function touchPositiveLookup(cacheKey) {
+  const entry = state.positiveCache.get(cacheKey);
+  if (!entry) return null;
+  state.positiveCache.delete(cacheKey);
+  state.positiveCache.set(cacheKey, entry);
+  return entry;
+}
+
 function getModelPricing(model, opts = {}) {
   if (!model) return ZERO_PRICING;
-  let lookupSource = null;
-  if (typeof opts === "string") {
-    lookupSource = opts.toLowerCase();
-  } else if (typeof opts.source === "string") {
-    lookupSource = opts.source.toLowerCase();
-  }
+  const lookupSource = resolveLookupSource(opts);
   const cacheKey = lookupSource ? `${lookupSource}\0${model}` : model;
   if (state.negativeCache.has(cacheKey)) return ZERO_PRICING;
 
-  const result = lookupPricing(model, {
-    curated: curatedOverrides,
-    litellm: state.litellmPerMillionMap,
-    source: lookupSource,
-  });
-  if (result.hit) return result.value;
+  let cached = touchPositiveLookup(cacheKey);
+  if (!cached) {
+    const result = lookupPricing(model, {
+      curated: curatedOverrides,
+      litellm: state.litellmPerMillionMap,
+      source: lookupSource,
+    });
+    if (!result.hit) {
+      state.negativeCache.add(cacheKey);
+      return ZERO_PRICING;
+    }
+    cached = cachePositiveLookup(cacheKey, result);
+  }
 
-  state.negativeCache.add(cacheKey);
-  return ZERO_PRICING;
+  // Return a shallow copy so callers mutating the object cannot poison cache.
+  return { ...cached.value };
 }
 
 // Callers hit this once per queue row, and a miss walks the whole LiteLLM map,
@@ -181,11 +218,18 @@ function computeModelPricingInfo(model, opts, sourceKey) {
   if (LOCAL_INFERENCE_SOURCES.has(sourceKey) || PI_SUBSCRIPTION_SOURCES.has(sourceKey)) {
     return { status: "free", source: LOCAL_INFERENCE_SOURCES.has(sourceKey) ? "local_inference" : "subscription", ...ZERO_PRICING };
   }
-  let result = lookupPricing(model, {
-    curated: curatedOverrides,
-    litellm: state.litellmPerMillionMap,
-    source: sourceKey,
-  });
+  const positiveKey = model ? (sourceKey ? `${sourceKey}\0${model}` : model) : "";
+  let result = positiveKey ? touchPositiveLookup(positiveKey) : null;
+  if (!result) {
+    result = lookupPricing(model, {
+      curated: curatedOverrides,
+      litellm: state.litellmPerMillionMap,
+      source: sourceKey,
+    });
+    if (result.hit && positiveKey) {
+      cachePositiveLookup(positiveKey, result);
+    }
+  }
   // A credits-derived Qoder row is priced at the reference rate its tokens
   // were derived from (see getRowPricing), so the panel must not call that
   // model unpriced.

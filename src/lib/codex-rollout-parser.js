@@ -122,7 +122,9 @@ function getZonedParts(date, timeZoneContext = {}) {
   }
 
   if (Number.isFinite(offsetMinutes)) {
-    const shifted = new Date(dt.getTime() - Number(offsetMinutes) * 60_000);
+    // offsetMinutes is positive east of UTC (Asia/Shanghai = 480), matching the
+    // dashboard's tz_offset_minutes parameter. Local wall time = UTC + offset.
+    const shifted = new Date(dt.getTime() + Number(offsetMinutes) * 60_000);
     return [
       { type: "year", value: String(shifted.getUTCFullYear()).padStart(4, "0") },
       { type: "month", value: String(shifted.getUTCMonth() + 1).padStart(2, "0") },
@@ -214,6 +216,8 @@ function nextDayKey(dayKey) {
   return date.toISOString().slice(0, 10);
 }
 
+// offsetMinutes is positive east of UTC (Asia/Shanghai = 480), as sent by the
+// dashboard, so local midnight is UTC midnight minus the offset.
 function metadataRangeBounds(from, to, timeZoneContext) {
   const offsetMinutes = timeZoneContext?.offsetMinutes;
   if (Number.isFinite(offsetMinutes)) {
@@ -223,10 +227,10 @@ function metadataRangeBounds(from, to, timeZoneContext) {
     const toUtcExclusive = afterTo ? Date.parse(`${afterTo}T00:00:00.000Z`) : null;
     return {
       fromMs: Number.isFinite(fromUtc)
-        ? fromUtc + offsetMinutes * 60_000 - dstGuardMs
+        ? fromUtc - offsetMinutes * 60_000 - dstGuardMs
         : null,
       toMs: Number.isFinite(toUtcExclusive)
-        ? toUtcExclusive + offsetMinutes * 60_000 + dstGuardMs
+        ? toUtcExclusive - offsetMinutes * 60_000 + dstGuardMs
         : null,
     };
   }

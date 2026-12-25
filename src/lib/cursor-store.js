@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const { writeAtomic: writeVerified } = require("./session-persistence");
 const fssync = require("node:fs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -946,7 +947,7 @@ class V2CursorStore {
           continue;
         }
         const serialized = `${JSON.stringify(data)}\n`;
-        await fs.writeFile(targetPath, serialized, "utf8");
+        await writeGenerationFile(targetPath, serialized, "utf8");
         nextMetadata.codexFiles[shardKey] = buildCodexFileShardMetadata({
           shardKey,
           data,
@@ -971,7 +972,7 @@ class V2CursorStore {
           const targetPath = path.join(generationDir, relativeFile);
           await fs.unlink(targetPath).catch(() => {});
           const serialized = serializeEventSet(existing);
-          await fs.writeFile(targetPath, serialized, "utf8");
+          await writeGenerationFile(targetPath, serialized, "utf8");
           nextMetadata.codexEvents[shardKey] = buildEventShardMetadata({
             relativeFile,
             values: existing,
@@ -992,14 +993,14 @@ class V2CursorStore {
         opencode: cloneOpencodeCoreState(cursors.opencode),
       };
       delete core.codexHashes;
-      await fs.writeFile(
+      await writeGenerationFile(
         path.join(generationDir, nextMetadata.coreFile),
         `${JSON.stringify(core)}\n`,
         "utf8",
       );
 
       nextMetadata.counts = calculateGenerationCounts(nextMetadata, coreFiles);
-      await fs.writeFile(
+      await writeGenerationFile(
         path.join(generationDir, "generation.json"),
         `${JSON.stringify(nextMetadata, null, 2)}\n`,
         "utf8",
@@ -1020,7 +1021,7 @@ class V2CursorStore {
         legacyFingerprint: this.manifest?.legacyFingerprint || null,
         updatedAt: new Date().toISOString(),
       };
-      await writeJson(path.join(this.storeRoot, MANIFEST_FILENAME), nextManifest);
+      await writeVerified(path.join(this.storeRoot, MANIFEST_FILENAME), JSON.stringify(nextManifest, null, 2) + "\n");
       published = true;
 
       this.manifest = nextManifest;
@@ -1087,7 +1088,7 @@ async function migrateLegacyCursorState({
   for (const [shardKey, data] of codexFilesByShard.entries()) {
     const relativeFile = path.join("codex-files", `${safeShardFilename(shardKey)}.json`);
     const serialized = `${JSON.stringify(data)}\n`;
-    await fs.writeFile(
+    await writeGenerationFile(
       path.join(generationDir, relativeFile),
       serialized,
       "utf8",
@@ -1104,7 +1105,7 @@ async function migrateLegacyCursorState({
   for (const [shardKey, values] of eventShards.entries()) {
     const relativeFile = path.join("codex-events", `${safeShardFilename(shardKey)}.txt`);
     const serialized = serializeEventSet(values);
-    await fs.writeFile(
+    await writeGenerationFile(
       path.join(generationDir, relativeFile),
       serialized,
       "utf8",
@@ -1116,13 +1117,13 @@ async function migrateLegacyCursorState({
     });
   }
 
-  await fs.writeFile(
+  await writeGenerationFile(
     path.join(generationDir, metadata.coreFile),
     `${JSON.stringify(core)}\n`,
     "utf8",
   );
   metadata.counts = calculateGenerationCounts(metadata, coreFiles);
-  await fs.writeFile(
+  await writeGenerationFile(
     path.join(generationDir, "generation.json"),
     `${JSON.stringify(metadata, null, 2)}\n`,
     "utf8",
@@ -1136,7 +1137,7 @@ async function migrateLegacyCursorState({
     legacyFingerprint: legacyFingerprint || null,
     updatedAt: new Date().toISOString(),
   };
-  await writeJson(path.join(storeRoot, MANIFEST_FILENAME), manifest);
+  await writeVerified(path.join(storeRoot, MANIFEST_FILENAME), JSON.stringify(manifest, null, 2) + "\n");
   await cleanupGenerations(storeRoot, new Set([
     manifest.current,
     manifest.previous,
@@ -1390,11 +1391,43 @@ async function cloneGenerationFiles({ fromDirectory, toDirectory, metadata }) {
   }
 }
 
+// A generation is invisible until its verified manifest is published.
+async function writeGenerationFile(file, content) {
+  const expected = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+  // Open once with read-write access: write, flush, and verify through the same
+  // open descriptor so the bytes checked cannot come from a swapped path.
+  const handle = await fs.open(file, "w+", 0o600);
+  try {
+    await handle.writeFile(expected);
+    await handle.sync();
+    const actual = Buffer.alloc(expected.length);
+    let offset = 0;
+    while (offset < expected.length) {
+      const { bytesRead } = await handle.read(actual, offset, expected.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== expected.length || !actual.equals(expected)) {
+      throw cursorStoreCorruption("Generation write mismatch");
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 async function cloneOrCopy(fromDirectory, toDirectory, relativeFile) {
   const source = path.join(fromDirectory, relativeFile);
   const target = path.join(toDirectory, relativeFile);
   await ensureDir(path.dirname(target));
-  await fs.copyFile(source, target, fssync.constants.COPYFILE_FICLONE);
+  // Read source bytes once through one descriptor (no second path-based open).
+  const srcHandle = await fs.open(source, "r");
+  let content;
+  try {
+    content = await srcHandle.readFile();
+  } finally {
+    await srcHandle.close();
+  }
+  await writeGenerationFile(target, content);
 }
 
 async function rebuildEventShards({ generationDir, metadata, hashes }) {
@@ -1405,7 +1438,7 @@ async function rebuildEventShards({ generationDir, metadata, hashes }) {
   for (const [shardKey, values] of partitionEventHashes(hashes).entries()) {
     const relativeFile = path.join("codex-events", `${safeShardFilename(shardKey)}.txt`);
     const serialized = serializeEventSet(values);
-    await fs.writeFile(
+    await writeGenerationFile(
       path.join(generationDir, relativeFile),
       serialized,
       "utf8",
@@ -1563,7 +1596,7 @@ async function writeOpencodeShard({
   }
   const relativeFile = path.join(directory, `${shardKey}.json`);
   const serialized = `${JSON.stringify(data)}\n`;
-  await fs.writeFile(path.join(generationDir, relativeFile), serialized, "utf8");
+  await writeGenerationFile(path.join(generationDir, relativeFile), serialized, "utf8");
   metadataMap[shardKey] = {
     file: relativeFile,
     count: Object.keys(data).length,

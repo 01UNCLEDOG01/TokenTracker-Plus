@@ -21,6 +21,8 @@
 		0DA6FE2EDC4C077478B62621 /* LimitsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD698B6C6CBF9812BA55F141 /* LimitsSettingsView.swift */; };
 		14BEFFAC5086478BE585C6B7 /* SyncRequestPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA3FFD4E9F0467475D926C3A /* SyncRequestPolicy.swift */; };
 		161C4641566887A7C4376E48 /* MenuBarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2652168F6B1AC4CDB620B3 /* MenuBarDisplayPreferences.swift */; };
+		E0D38884EF414CF55F913633 /* MenuBarIconLoop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EE253E46A4B2590A12EEA45 /* MenuBarIconLoop.swift */; };
+		2DB618AD21D0E732813B0F61 /* MenuBarIconLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 790D93649B28F2ADB6ED6231 /* MenuBarIconLayer.swift */; };
 		168B5706A3943D0D7AA1A7AD /* UsageLimitSegmentLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F439D8DBAEB12D5B11AEB98 /* UsageLimitSegmentLayout.swift */; };
 		17C50A9D756670B712E2D51F /* Constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9629D18FBF36A9621CBF084 /* Constants.swift */; };
 		19CFE342E3487A97984B7222 /* CompanionAnimationPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B26BA94A649C55C588B663 /* CompanionAnimationPolicy.swift */; };
@@ -243,6 +245,8 @@
 		C3114EDA823B41C1C7EF011B /* ClawdCompanionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClawdCompanionView.swift; sourceTree = "<group>"; };
 		C67BC06DC8E87D1EC5D20363 /* TopModelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopModelsView.swift; sourceTree = "<group>"; };
 		CD2652168F6B1AC4CDB620B3 /* MenuBarDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarDisplayPreferences.swift; sourceTree = "<group>"; };
+		8EE253E46A4B2590A12EEA45 /* MenuBarIconLoop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIconLoop.swift; sourceTree = "<group>"; };
+		790D93649B28F2ADB6ED6231 /* MenuBarIconLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIconLayer.swift; sourceTree = "<group>"; };
 		CE99CF640E9EC7E0C3533961 /* MenuBarBotFrameProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarBotFrameProvider.swift; sourceTree = "<group>"; };
 		CEFDD4AA5698B1C5466A980B /* DashboardPresentationPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardPresentationPolicy.swift; sourceTree = "<group>"; };
 		CEFF2CD328E52D5DD2A96D09 /* pet-byte.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "pet-byte.png"; sourceTree = "<group>"; };
@@ -370,6 +374,7 @@
 				721B11DF8646DB8F740C82D6 /* LimitsSettingsStore.swift */,
 				11C1FD75956FAB3F09CDBB9D /* LoginLaunchPresentationPolicy.swift */,
 				CD2652168F6B1AC4CDB620B3 /* MenuBarDisplayPreferences.swift */,
+				8EE253E46A4B2590A12EEA45 /* MenuBarIconLoop.swift */,
 				B982CCB68244CC119F462523 /* MenuBarIconStyle.swift */,
 				2F7777D5078FA691827E9CC9 /* ModelBreakdown.swift */,
 				DEDCDC9A76466A2E26952A4B /* MonthlyUsage.swift */,
@@ -438,6 +443,7 @@
 				00C2A534466179BEDDE20436 /* LaunchAtLoginManager.swift */,
 				FF5E6D55131C0717A9D50F0C /* LocalAPIConfiguration.swift */,
 				1B43CA117E8CDEF7470199F9 /* MenuBarAnimator.swift */,
+				790D93649B28F2ADB6ED6231 /* MenuBarIconLayer.swift */,
 				CE99CF640E9EC7E0C3533961 /* MenuBarBotFrameProvider.swift */,
 				8284CF040E8B21C2EBF64A27 /* MenuBarPetFrameProvider.swift */,
 				2CDCBF9397253F3B7937BAB7 /* NativeBridge.swift */,
@@ -672,6 +678,8 @@
 				F04791A1471EA944F9B6CF55 /* MenuBarAnimator.swift in Sources */,
 				873CEE7B817AA932DCE7B4A0 /* MenuBarBotFrameProvider.swift in Sources */,
 				161C4641566887A7C4376E48 /* MenuBarDisplayPreferences.swift in Sources */,
+				2DB618AD21D0E732813B0F61 /* MenuBarIconLayer.swift in Sources */,
+				E0D38884EF414CF55F913633 /* MenuBarIconLoop.swift in Sources */,
 				D83C003D733DFA0484E9CD36 /* MenuBarIconStyle.swift in Sources */,
 				9EA7F91651623401085ABF24 /* MenuBarPetFrameProvider.swift in Sources */,
 				7A9DE1360B3A848B0314925E /* ModelBreakdown.swift in Sources */,

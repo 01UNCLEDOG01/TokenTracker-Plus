@@ -441,6 +441,7 @@
   "limits.label.grok_cursor": "Cursor",
   "limits.label.opencode_go_5h": "5h",
   "limits.label.opencode_go_monthly": "Monatlich",
+  "limits.label.command_code_monthly": "Monatlich",
   "limits.label.qoder_credits": "Credits",
   "limits.label.qoder_team_credits": "Team-Credits",
   "limits.label.qoder_ultimate": "Ultimate Gratisaufrufe",
