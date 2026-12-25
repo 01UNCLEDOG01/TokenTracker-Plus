@@ -168,6 +168,44 @@ function usageOf(message) {
   };
 }
 
+function strictNonNegInt(value) {
+  if (value === undefined) return 0;
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) return null;
+    const n = Number(trimmed);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function advisorUsageOf(message) {
+  if (!message || message.role !== "toolResult" || message.toolName !== "advisor") return null;
+  const details = message.details;
+  if (!details || typeof details !== "object") return null;
+  const provider = typeof details.providerId === "string" ? details.providerId.trim() : "";
+  const modelId = typeof details.modelId === "string" ? details.modelId.trim() : "";
+  if (!provider || !modelId) return null;
+  const input = strictNonNegInt(details.inputTokens);
+  const output = strictNonNegInt(details.outputTokens);
+  if (input === null || output === null || !Number.isSafeInteger(input + output) || input + output <= 0) return null;
+  return {
+    provider,
+    modelId,
+    delta: {
+      input_tokens: input,
+      cached_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: output,
+      reasoning_output_tokens: 0,
+      total_tokens: input + output,
+    },
+  };
+}
+
 function addUsage(target, delta) {
   for (const key of ["input_tokens", "cached_input_tokens", "cache_creation_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"]) {
     target[key] = count(target[key]) + count(delta?.[key]);
@@ -242,6 +280,39 @@ async function readMinimaxCodeSession(filePath, { runtimeDbPath } = {}) {
     if (role === "toolResult") {
       toolCalls += 1;
       if (message.isError === true) toolFailures += 1;
+      const advisor = advisorUsageOf(message);
+      if (!advisor) continue;
+      calls += 1;
+      const model = modelName(advisor.modelId, null);
+      let row = models.get(model);
+      if (!row) {
+        row = {
+          model,
+          input_tokens: 0,
+          cached_input_tokens: 0,
+          cache_creation_input_tokens: 0,
+          output_tokens: 0,
+          reasoning_output_tokens: 0,
+          total_tokens: 0,
+          usage_events: 0,
+        };
+        models.set(model, row);
+      }
+      addUsage(tokens, advisor.delta);
+      addUsage(row, advisor.delta);
+      row.usage_events += 1;
+      if (ts) {
+        const bucketTime = new Date(Math.floor(ts / 60000) * 60000).toISOString();
+        const key = `${model}\0${bucketTime}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = { model, timestamp: bucketTime, ...advisor.delta, usage_events: 0 };
+          buckets.set(key, bucket);
+        } else {
+          addUsage(bucket, advisor.delta);
+        }
+        bucket.usage_events += 1;
+      }
       continue;
     }
     if (role !== "assistant") continue;

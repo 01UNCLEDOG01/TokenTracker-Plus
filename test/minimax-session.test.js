@@ -132,3 +132,131 @@ sqliteTest("discovers sessions under an explicit MINIMAX_DATA_DIR", () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+sqliteTest("counts advisor toolResult usage under the advisor model, dedupes replays, and ignores invalid toolResults", async () => {
+  const { root, messagesPath } = createFixture();
+  try {
+    const extra = [
+      {
+        message_id: "adv1",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: false,
+          timestamp: 1793000005500,
+          details: {
+            providerId: "openai-codex",
+            modelId: "gpt-5.4",
+            inputTokens: 1200,
+            outputTokens: 350,
+          },
+        },
+      },
+      // Replay copy with same message_id must not double-count.
+      {
+        message_id: "adv1",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: false,
+          timestamp: 1793000005500,
+          details: {
+            providerId: "openai-codex",
+            modelId: "gpt-5.4",
+            inputTokens: 1200,
+            outputTokens: 350,
+          },
+        },
+      },
+      // Malformed / missing / non-advisor toolResults must add 0 tokens but still count tool_calls / tool_failures.
+      {
+        message_id: "adv-bad",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: true,
+          timestamp: 1793000005600,
+          details: {
+            providerId: "openai-codex",
+            modelId: "",
+            inputTokens: 500,
+            outputTokens: 100,
+          },
+        },
+      },
+      {
+        message_id: "adv-bool",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: false,
+          timestamp: 1793000005700,
+          details: {
+            providerId: "openai-codex",
+            modelId: "gpt-5.4",
+            inputTokens: true,
+            outputTokens: 100,
+          },
+        },
+      },
+      {
+        message_id: "adv-arr",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: false,
+          timestamp: 1793000005800,
+          details: {
+            providerId: "openai-codex",
+            modelId: "gpt-5.4",
+            inputTokens: [10],
+            outputTokens: 100,
+          },
+        },
+      },
+      {
+        message_id: "adv-hex",
+        turn_id: "t2",
+        message: {
+          role: "toolResult",
+          toolName: "advisor",
+          isError: false,
+          timestamp: 1793000005900,
+          details: {
+            providerId: "openai-codex",
+            modelId: "gpt-5.4",
+            inputTokens: "0x10",
+            outputTokens: 100,
+          },
+        },
+      },
+    ];
+    fs.appendFileSync(messagesPath, extra.map((line) => JSON.stringify(line)).join("\n") + "\n");
+
+    const row = await readMinimaxCodeSession(messagesPath);
+    assert.equal(row.model, "mixed");
+    assert.equal(row.model_calls, 3);
+    assert.equal(row.tool_calls, 6);
+    assert.equal(row.tool_failures, 1);
+    assert.equal(row.tokens.input_tokens, 150 + 1200);
+    assert.equal(row.tokens.output_tokens, 15 + 350);
+    assert.equal(row.tokens.total_tokens, 190 + 1550);
+
+    const mainModel = row.model_usage.find((m) => m.model === "MiniMax-M3.1-Flash");
+    const advModel = row.model_usage.find((m) => m.model === "gpt-5.4");
+    assert.ok(mainModel && advModel);
+    assert.equal(mainModel.total_tokens, 190);
+    assert.equal(advModel.input_tokens, 1200);
+    assert.equal(advModel.output_tokens, 350);
+    assert.equal(advModel.total_tokens, 1550);
+    assert.equal(advModel.usage_events, 1);
+    assert.ok(row.usage_buckets.some((b) => b.model === "gpt-5.4" && b.total_tokens === 1550));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

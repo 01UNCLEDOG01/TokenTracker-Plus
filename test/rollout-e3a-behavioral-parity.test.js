@@ -196,6 +196,19 @@ function scrubNonDeterministicFields(value, { isBaseline = false } = {}) {
         } else if (typeof v === "string" && /^[1-9]\d*$/.test(v)) {
           node[k] = "<POS_STR>";
         }
+      } else if (k === "minimaxCode" && v && typeof v === "object" && v.fileOffsets && typeof v.fileOffsets === "object") {
+        // Post-E3 advisor backfill stamps advisorBackfillVersion=1 per fileOffset
+        // while keeping size, mtimeMs, ino, steps, and queueRows identical to the
+        // frozen pre-E3 baseline.
+        if (!isBaseline) {
+          for (const entry of Object.values(v.fileOffsets)) {
+            if (entry && typeof entry === "object") {
+              assert.equal(entry.advisorBackfillVersion, 1, "minimaxCode fileOffsets entry must stamp advisorBackfillVersion=1");
+              delete entry.advisorBackfillVersion;
+            }
+          }
+        }
+        walk(v);
       } else if (k === "lmstudio" && v && typeof v === "object" && v.messages && typeof v.messages === "object") {
         for (const msgKey of Object.keys(v.messages)) {
           assert.match(msgKey, /^lmstudio:[A-Za-z0-9+/=_-]+$/);
@@ -253,7 +266,7 @@ async function runBeforeAfter(t, scenarioFn) {
     const baseOut = await scenarioFn(baselineState.module, baseDir);
     assert.deepStrictEqual(
       scrubNonDeterministicFields(normalizeForDiff(refOut, refDir)),
-      scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir)),
+      scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir), { isBaseline: true }),
       "refactored adapter behavior diverged from isolated frozen pre-E3 baseline",
     );
     parityStats.dualRunBaselineScenariosPassed += 1;
