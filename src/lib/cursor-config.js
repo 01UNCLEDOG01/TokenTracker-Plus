@@ -530,6 +530,59 @@ function fetchUrlRaw({ urlStr, cookie, timeoutMs = 30000, fetchImpl = fetch }) {
 
 // ── CSV parsing ──
 
+// Unified dashboard exports can mix products and users. Never retain
+// principal IDs, event IDs or email addresses in the normalized rows.
+function parseUnifiedCursorCsv(lines, columns) {
+  const seen = new Map();
+  const out = [];
+  let owner;
+  for (const line of lines.slice(1)) {
+    const cells = parseCsvLine(line).map((s) => stripQuotes(s).replace(/""/g, '"'));
+    const get = (key) => cells[columns.indexOf(key)];
+    if (get("Product") !== "cursor" || get("Charge Category") !== "usage") continue;
+    const id = get("Billing Item ID");
+    const principal = get("Principal ID");
+    const date = get("Event Time");
+    const model = get("Model");
+    if (!id || !principal || !model || !Number.isFinite(Date.parse(date)) ||
+        cells.length !== columns.length || (owner && principal !== owner)) {
+      throw new Error("Invalid or mixed-account Cursor export");
+    }
+    owner = principal;
+    if (seen.has(id)) {
+      if (seen.get(id) !== line) throw new Error("Conflicting Cursor event");
+      continue;
+    }
+    seen.set(id, line);
+    let usage;
+    try { usage = JSON.parse(get("Usage")); } catch { throw new Error("Invalid Cursor usage JSON"); }
+    const supported = ["prompt-text-tokens", "cached-prompt-text-tokens", "cache-write-text-tokens", "completion-text-tokens"];
+    if (!usage || typeof usage !== "object" || Array.isArray(usage) ||
+        Object.keys(usage).some((k) => !supported.includes(k) && Number(usage[k]) !== 0)) {
+      throw new Error("Unsupported Cursor usage fields");
+    }
+    const count = (name) => {
+      const raw = usage[name] ?? "0";
+      if (!/^\d+$/.test(String(raw)) || !Number.isSafeInteger(Number(raw))) throw new Error("Invalid Cursor count");
+      return Number(raw);
+    };
+    const inputTokens = count("prompt-text-tokens");
+    const cacheReadTokens = count("cached-prompt-text-tokens");
+    const cacheWriteTokens = count("cache-write-text-tokens");
+    const outputTokens = count("completion-text-tokens");
+    const totalTokens = inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens;
+    if (!Number.isSafeInteger(totalTokens)) throw new Error("Invalid Cursor total");
+    if (totalTokens) out.push({
+      date: new Date(date).toISOString(), model, inputTokens, cacheReadTokens, cacheWriteTokens,
+      outputTokens, totalTokens, sourceScope: CURSOR_SOURCE_SCOPE, windowedExport: true,
+    });
+  }
+  if (out.length) Object.defineProperty(out, "principalDigest", {
+    value: require("node:crypto").createHash("sha256").update("cursor-export\0" + owner).digest("hex"),
+  });
+  return out;
+}
+
 /**
  * Parse Cursor usage CSV into structured records.
  *
@@ -547,6 +600,7 @@ function parseCursorCsv(csvText) {
   if (lines.length < 2) return [];
 
   const headerFields = parseCsvLine(lines[0]).map((f) => stripQuotes(f));
+  if (headerFields.includes("Billing Item ID")) return parseUnifiedCursorCsv(lines, headerFields);
   const columnIndex = new Map();
   for (let i = 0; i < headerFields.length; i++) {
     columnIndex.set(headerFields[i], i);

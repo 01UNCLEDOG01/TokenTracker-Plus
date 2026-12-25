@@ -4644,12 +4644,7 @@ async function readSidecarAsync(sidecarPath) {
   }
 }
 
-async function writeAtomic(filePath, content) {
-  await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const temp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await fsp.writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
-  await fsp.rename(temp, filePath);
-}
+const { writeAtomic, publish, digest, fileDigest } = require("./session-persistence");
 
 // ── Antigravity conversations ──
 //
@@ -5451,10 +5446,30 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const incompleteAntigravityPath = `${metaPath}.antigravity-incomplete`;
   const incompleteAntigravityMarker = readIncompleteMarker(incompleteAntigravityPath);
   const retryAntigravityScan = Boolean(incompleteAntigravityMarker);
+  const observed = await Promise.all([metaPath, sidecarPath, sessionArchivePath(home)].map(fileDigest));
+  const [metaHash, sidecarDigest, archiveDigest] = observed;
   let previousMeta = null;
-  try {
-    previousMeta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-  } catch { /* first run */ }
+  if (metaHash) {
+    const raw = await fsp.readFile(metaPath);
+    if (digest(raw) !== metaHash) throw new Error("Concurrent session metadata change");
+    try { previousMeta = JSON.parse(raw); } catch { /* rebuild */ }
+  }
+  let rollbackHashes;
+  if (!previousMeta || previousMeta.hashes?.archive !== archiveDigest) {
+    try {
+      rollbackHashes = JSON.parse(await fsp.readFile(metaPath + ".previous", "utf8"))?.hashes;
+    } catch (error) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+  }
+  const hashes = previousMeta?.hashes;
+  const sidecarOk = !hashes || hashes.sidecar === sidecarDigest;
+  const archiveOk = !hashes || hashes.archive === archiveDigest;
+  const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION || Boolean(metaHash && sidecarDigest) || Boolean(rollbackHashes);
+  if (!sidecarOk || !archiveOk) {
+    console.warn("[sessions] Snapshot integrity check failed, rebuilding");
+    previousMeta = null;
+  }
   if (!force) {
     const checkedAt = Date.parse(previousMeta?.checked_at || previousMeta?.generated_at || "");
     if (
@@ -5486,7 +5501,9 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // OpenCode's newest commits live in the write-ahead log, so both files belong
   // in the signature; otherwise a fresh conversation would never be noticed.
   const opencodeDbPath = resolveOpencodeDatabase(home);
+  const { stateDbPath: composerDb } = require("./cursor-config").resolveCursorPaths({ home });
   const signature = filesSignature([
+    composerDb, composerDb + "-wal",
     opencodeDbPath,
     opencodeDbPath + "-wal",
     ...discovered.claude.flat(),
@@ -5533,7 +5550,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...(discovered.qoderCn || []),
   ]);
   if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
-    await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`);
+    await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`, metaHash);
     return readSidecarAsync(sidecarPath);
   }
 
@@ -5546,8 +5563,42 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const previousFiles = previousMeta?.version === SIDECAR_VERSION && previousMeta.files
     ? previousMeta.files
     : {};
-  const archive = await readSessionArchiveAsync(home);
-  const archiveSeed = archive.length ? archive : (await readSidecarAsync(sidecarPath)).map((row, index) => ({
+  let archive = [];
+  let protectArchive = false;
+  try {
+    if (!archiveOk && sidecarOk && hashes?.sidecar) {
+      // The validated current sidecar is newer than the rollback generation.
+      archive = await readSidecarAsync(sidecarPath);
+    } else if (!archiveOk) {
+      const priorDigest = await fileDigest(sessionArchivePath(home) + ".previous");
+      // A power loss before the metadata swap leaves the *current* manifest
+      // describing the two .previous files. After the swap use its predecessor.
+      if (priorDigest && [hashes?.archive, rollbackHashes?.archive].includes(priorDigest)) {
+        archive = await readSessionArchiveAsync(home, { previousOnly: true, rollbackHash: priorDigest });
+      } else {
+        protectArchive = true;
+        console.warn("[sessions] No verified rollback archive, preserving snapshot");
+      }
+    } else {
+      archive = await readSessionArchiveAsync(home, { fallback: true, rollbackHash: rollbackHashes?.archive });
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError || ["Z_DATA_ERROR", "Z_BUF_ERROR"].includes(error.code))) throw error;
+    // No readable backup. Serve the remaining sources without overwriting evidence.
+    protectArchive = true;
+    console.warn("[sessions] Archive damaged, preserving original and serving local data");
+  }
+  let fallbackRows = [];
+  if (!archive.length) {
+    if (sidecarOk) fallbackRows = await readSidecarAsync(sidecarPath);
+    if (!fallbackRows.length && (!sidecarOk || !previousMeta)) {
+      const priorDigest = await fileDigest(sidecarPath + ".previous");
+      if (priorDigest && [hashes?.sidecar, rollbackHashes?.sidecar].includes(priorDigest)) {
+        fallbackRows = await readSidecarAsync(sidecarPath + ".previous");
+      }
+    }
+  }
+  const archiveSeed = archive.length ? archive : fallbackRows.map((row, index) => ({
     ...row, _cache_key: row._cache_key || `legacy:${row.session_hash}:${index}`,
   }));
   const seenClaudeMessages = new Set();
@@ -5844,6 +5895,30 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       failed_keys: [...nextAntigravityFailedKeys],
     });
   }
+  // Composer metadata is local evidence of activity, never a second input
+  // to the official Cursor usage queue. Do not persist titles or bubble IDs.
+  if (fs.existsSync(composerDb)) {
+    try {
+      const { parseComposerSessions } = require("./cursor-composer-sessions");
+      for (const item of parseComposerSessions({ dbPath: composerDb, activityOnly: true }).sessions) {
+        const start = item.createdAtMs || item.firstBubbleAtMs;
+        const end = item.lastUpdatedAtMs || item.lastBubbleAtMs || start;
+        if (!item.composerId || !item.turns.user || !start || !Number.isFinite(new Date(end).getTime()) ||
+            !Number.isFinite(new Date(start).getTime())) continue;
+        const hash = sessionHash("cursor", item.composerId);
+        sessions.push({
+          version: SIDECAR_VERSION, source: "cursor", session_hash: hash,
+          _cache_key: "cursor:" + hash, turns: item.turns.user,
+          started_at: new Date(start).toISOString(), ended_at: new Date(end).toISOString(),
+          duration_ms: Math.max(0, end - start), model: "unknown",
+          usage_source: "cursor-composer-activity", usage_is_incomplete: true,
+          cost_is_partial: true, tokens: emptyTotals(), total_tokens: 0,
+        });
+      }
+    } catch {
+      console.warn("[sessions] Cursor Composer unavailable, retaining archived activity");
+    }
+  }
   const archived = reconcileSessionArchive(sessions, archiveSeed);
   for (const row of archived.retained) {
     if (!row.model_usage?.length && Number.isFinite(row.cost_usd)) row.cost_source = "archive_saved";
@@ -5887,19 +5962,19 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // there the inventory itself is unknown, so a snapshot could silently drop
   // whole providers.
   const completeScan = !skippedFiles && !incompleteZcodeScan && !incompleteOpencodeScan && !incompleteKimiScan && !incompleteOmpScan && !incompleteAstudioScan && !incompleteAntigravityScan;
-  const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION;
-  if (incompleteDirs.length === 0 && (completeScan || !hasPreviousSnapshot)) {
-    await writeAtomic(sessionArchivePath(home), await serializeSessionArchiveAsync(archived.snapshots));
+  if (!protectArchive && incompleteDirs.length === 0 && (completeScan || !hasPreviousSnapshot)) {
+    const archiveHash = await publish(sessionArchivePath(home), await serializeSessionArchiveAsync(archived.snapshots), hashes?.archive, archiveDigest);
     const content = sessions.map(serializeSessionRecord).join("\n") + (sessions.length ? "\n" : "");
-    await writeAtomic(sidecarPath, content);
+    const sidecarHash = await publish(sidecarPath, content, hashes?.sidecar, sidecarDigest);
     const generatedAt = new Date().toISOString();
-    await writeAtomic(metaPath, `${JSON.stringify({
+    await publish(metaPath, `${JSON.stringify({
       version: SIDECAR_VERSION,
+      hashes: { sidecar: sidecarHash, archive: archiveHash },
       signature,
       generated_at: generatedAt,
       checked_at: generatedAt,
       files: nextFiles,
-    })}\n`);
+    })}\n`, previousMeta && metaHash, metaHash);
     // Only a source that actually re-read itself in this build may clear its
     // marker. A throttled source serves cached rows and leaves its marker in
     // place, so the pending rescan is not silently dropped.
@@ -6553,14 +6628,20 @@ function isRunningAntigravitySession(row) {
   return row.source === "antigravity" && row.live_status === "running";
 }
 
+function isCursorActivity(row) {
+  return row.source === "cursor" && row.usage_source === "cursor-composer-activity" && row.turns > 0;
+}
+
 function hasSessionBrowserUsage(row) {
   return finite(row.total_tokens) > 0 ||
+    isCursorActivity(row) ||
     CREDIT_BILLED_SESSION_SOURCES.has(row.source) ||
     isRunningAntigravitySession(row);
 }
 
 function hasScopedSessionBrowserUsage(row) {
   return !Array.isArray(row.usage_buckets) || finite(row.total_tokens) > 0 ||
+    isCursorActivity(row) ||
     isRunningAntigravitySession(row);
 }
 
