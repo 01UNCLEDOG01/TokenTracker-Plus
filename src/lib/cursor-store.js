@@ -1393,22 +1393,36 @@ async function cloneGenerationFiles({ fromDirectory, toDirectory, metadata }) {
 
 // A generation is invisible until its verified manifest is published.
 async function writeGenerationFile(file, content) {
-  await fs.writeFile(file, content, { encoding: "utf8", flush: true, mode: 0o600 });
-  if (!(await fs.readFile(file)).equals(Buffer.from(content))) throw cursorStoreCorruption("Generation write mismatch");
+  const expected = Buffer.isBuffer(content) ? content : Buffer.from(content, "utf8");
+  // Open once with read-write access: write, flush, and verify through the same
+  // open descriptor so the bytes checked cannot come from a swapped path.
+  const handle = await fs.open(file, "w+", 0o600);
+  try {
+    await handle.writeFile(expected);
+    await handle.sync();
+    const actual = Buffer.alloc(expected.length);
+    const { bytesRead } = await handle.read(actual, 0, actual.length, 0);
+    if (bytesRead !== expected.length || !actual.equals(expected)) {
+      throw cursorStoreCorruption("Generation write mismatch");
+    }
+  } finally {
+    await handle.close();
+  }
 }
 
 async function cloneOrCopy(fromDirectory, toDirectory, relativeFile) {
   const source = path.join(fromDirectory, relativeFile);
   const target = path.join(toDirectory, relativeFile);
   await ensureDir(path.dirname(target));
-  await fs.copyFile(source, target, fssync.constants.COPYFILE_FICLONE);
-  const handle = await fs.open(target, "r+");
+  // Read source bytes once through one descriptor (no second path-based open).
+  const srcHandle = await fs.open(source, "r");
+  let content;
   try {
-    await handle.sync();
+    content = await srcHandle.readFile();
   } finally {
-    await handle.close();
+    await srcHandle.close();
   }
-  if (!(await fs.readFile(target)).equals(await fs.readFile(source))) throw cursorStoreCorruption("Generation copy mismatch");
+  await writeGenerationFile(target, content);
 }
 
 async function rebuildEventShards({ generationDir, metadata, hashes }) {
