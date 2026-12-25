@@ -6,6 +6,10 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.64.2] - 2026-12-26
+
+- **Cursor / Grok Build Windows auth and limits (`#95`)**: Decrypt Electron `safeStorage` session tokens in-process through the shared command runner, show Cursor usage as Grok Build, keep the Grok limits card labeled Grok, reuse Antigravity CSRF on HTTP fallback probes, and skip a stale official Cursor export so newer local ledger rows are not zeroed.
+
 ## [1.64.1] - 2026-12-26
 
 - **Local midnight refresh**: The usage dashboard and heatmap now switch to the new local day automatically and catch up when the window resumes after sleep.
