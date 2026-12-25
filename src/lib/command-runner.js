@@ -15,18 +15,124 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-/** Run a command without a shell by default, optionally piping options.input to stdin. */
-function runCommand(commandRunner, command, args, options = {}) {
-  const merged = {
-    encoding: "utf8",
-    maxBuffer: 10 * 1024 * 1024,
-    useShell: false,
-    ...options,
-  };
-  if (typeof commandRunner === "function") {
-    return Promise.resolve(commandRunner(command, args, merged));
-  }
+const DEFAULT_MAX_UNREAPED = 2;
+const DEFAULT_TIMEOUT_THRESHOLD = 3;
+const DEFAULT_BASE_COOLDOWN_MS = 30_000;
+const DEFAULT_MAX_COOLDOWN_MS = 300_000;
+const DEFAULT_SHELL_MAX_CONCURRENT = 4;
+const WINDOWS_SHELL_COMMANDS = new Set([
+  "powershell.exe",
+  "powershell",
+  "pwsh.exe",
+  "pwsh",
+  "cmd.exe",
+  "cmd",
+]);
 
+const commandStates = new Map();
+const activeChildren = new Set();
+const inFlightByDedupeKey = new Map();
+
+function normalizeCommandKey(command) {
+  const unquoted = String(command || "").trim().replace(/^"+|"+$/g, "");
+  if (!unquoted) return "unknown";
+  const parts = unquoted.split(/[\\/]+/).filter(Boolean);
+  return (parts[parts.length - 1] || unquoted).toLowerCase();
+}
+
+function getOrCreateCommandState(commandKey) {
+  let state = commandStates.get(commandKey);
+  if (!state) {
+    state = {
+      unreaped: new Set(),
+      timeoutStreak: 0,
+      openUntil: 0,
+      probing: false,
+      inFlight: 0,
+      lastErrorCode: null,
+    };
+    commandStates.set(commandKey, state);
+  }
+  return state;
+}
+
+function makeAbortError(command) {
+  const error = new Error(`spawn ${command} aborted`);
+  error.name = "AbortError";
+  return error;
+}
+
+function makeCircuitOpenError(command, reason) {
+  const error = new Error(`spawn ${command} blocked: circuit open (${reason})`);
+  error.code = "ECOMMAND_CIRCUIT_OPEN";
+  error.circuitState = reason;
+  return error;
+}
+
+function makeConcurrencyLimitError(command, limit) {
+  const error = new Error(`spawn ${command} blocked: concurrency limit (${limit})`);
+  error.code = "ECOMMAND_CONCURRENCY_LIMIT";
+  return error;
+}
+
+function destroyChildStdio(child) {
+  try { child?.stdout?.destroy?.(); } catch (_error) {}
+  try { child?.stderr?.destroy?.(); } catch (_error) {}
+  try { child?.stdin?.destroy?.(); } catch (_error) {}
+}
+
+function isCommandCircuitOpen(command, { now = Date.now(), maxUnreaped = DEFAULT_MAX_UNREAPED } = {}) {
+  const state = commandStates.get(normalizeCommandKey(command));
+  if (!state) return false;
+  if (state.unreaped.size >= maxUnreaped) return true;
+  return now < state.openUntil;
+}
+
+function getCommandRunnerStats() {
+  const commands = {};
+  for (const [key, state] of commandStates.entries()) {
+    commands[key] = {
+      unreaped: state.unreaped.size,
+      timeoutStreak: state.timeoutStreak,
+      openUntil: state.openUntil,
+      probing: state.probing,
+      inFlight: state.inFlight,
+      lastErrorCode: state.lastErrorCode,
+    };
+  }
+  return {
+    activeChildren: activeChildren.size,
+    inFlightDedupeKeys: inFlightByDedupeKey.size,
+    commands,
+  };
+}
+
+function shutdownCommandRunner() {
+  const entries = [...activeChildren];
+  activeChildren.clear();
+  for (const entry of entries) {
+    try { entry.stop?.(); } catch (_error) {}
+  }
+  return entries.length;
+}
+
+function resetCommandRunnerState() {
+  shutdownCommandRunner();
+  commandStates.clear();
+  inFlightByDedupeKey.clear();
+}
+
+function executeSingleSpawn(command, args, merged, {
+  commandKey,
+  state,
+  isProbe,
+  nowFn,
+  maxUnreaped,
+  timeoutThreshold,
+  baseCooldownMs,
+  maxCooldownMs,
+  hardKillGraceMs,
+}) {
   const {
     timeout,
     maxBuffer,
@@ -37,13 +143,30 @@ function runCommand(commandRunner, command, args, options = {}) {
     platform = process.platform,
     signal,
     useShell = false,
+    circuitBreaker: _circuitBreaker,
+    maxConcurrent: _maxConcurrent,
+    dedupeKey: _dedupeKey,
+    now: _now,
+    maxUnreaped: _maxUnreaped,
+    timeoutThreshold: _timeoutThreshold,
+    baseCooldownMs: _baseCooldownMs,
+    maxCooldownMs: _maxCooldownMs,
+    hardKillGraceMs: _hardKillGraceMs,
     ...spawnOptions
   } = merged;
+
+  const effectiveSpawnOptions = { ...spawnOptions };
+  if (platform === "win32" && effectiveSpawnOptions.windowsHide === undefined) {
+    effectiveSpawnOptions.windowsHide = true;
+  }
+
   return new Promise((resolve) => {
+    const releaseProbeOnEarlyReturn = () => {
+      if (isProbe) state.probing = false;
+    };
     if (signal?.aborted) {
-      const error = new Error(`spawn ${command} aborted`);
-      error.name = "AbortError";
-      resolve({ status: null, stdout: "", stderr: "", error });
+      releaseProbeOnEarlyReturn();
+      resolve({ status: null, stdout: "", stderr: "", error: makeAbortError(command) });
       return;
     }
 
@@ -63,42 +186,32 @@ function runCommand(commandRunner, command, args, options = {}) {
     let child;
     try {
       child = cp.spawn(shellCommand, args, {
-        ...spawnOptions,
-        detached: useProcessGroup || spawnOptions.detached,
+        ...effectiveSpawnOptions,
+        detached: useProcessGroup || effectiveSpawnOptions.detached,
         shell: useShell,
         stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
     } catch (error) {
+      releaseProbeOnEarlyReturn();
+      state.lastErrorCode = error?.code || "SPAWN_THROW";
       resolve({ status: null, stdout: "", stderr: "", error });
       return;
     }
 
+    state.inFlight += 1;
     let stdout = "";
     let stderr = "";
     let outputBytes = 0;
     let settled = false;
+    let exited = false;
     let timedOut = false;
+    let aborted = false;
+    let markedUnreaped = false;
     let timer = null;
     let hardTimer = null;
     let completionTimer = null;
     let abortListener = null;
-
-    const settle = ({ status = null, error = null } = {}) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      if (hardTimer) clearTimeout(hardTimer);
-      if (completionTimer) clearTimeout(completionTimer);
-      if (abortListener) signal?.removeEventListener("abort", abortListener);
-      let finalError = error;
-      if (!finalError && timedOut) {
-        finalError = new Error(`spawn ${command} ETIMEDOUT`);
-        finalError.code = "ETIMEDOUT";
-      }
-      const result = { status, stdout, stderr };
-      if (finalError) result.error = finalError;
-      resolve(result);
-    };
+    const unreapedToken = {};
 
     const signalChild = (killSignal) => {
       try {
@@ -110,17 +223,108 @@ function runCommand(commandRunner, command, args, options = {}) {
       } catch (_error) {}
     };
 
-    const stopChild = ({ timeoutExpired = false } = {}) => {
+    const forceTeardown = ({ settleShutdown = false } = {}) => {
+      if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
+      if (completionTimer) clearTimeout(completionTimer);
+      timer = null;
+      hardTimer = null;
+      completionTimer = null;
+      signalChild("SIGKILL");
+      destroyChildStdio(child);
+      try { child.unref?.(); } catch (_error) {}
+      if (!exited && !markedUnreaped && merged.circuitBreaker !== false) {
+        markedUnreaped = true;
+        state.unreaped.add(unreapedToken);
+        state.lastErrorCode = "UNREAPED_CHILD";
+      }
+      activeChildren.delete(registryEntry);
+      if (settleShutdown && !settled) {
+        aborted = true;
+        settle({ status: null });
+      }
+    };
+
+    const registryEntry = {
+      child,
+      commandKey,
+      startedAt: nowFn(),
+      stop: () => forceTeardown({ settleShutdown: true }),
+    };
+    activeChildren.add(registryEntry);
+
+    const markExited = () => {
+      if (exited) return;
+      exited = true;
+      activeChildren.delete(registryEntry);
+      if (markedUnreaped) {
+        markedUnreaped = false;
+        state.unreaped.delete(unreapedToken);
+        if (state.unreaped.size === 0 && state.lastErrorCode === "UNREAPED_CHILD") {
+          state.lastErrorCode = null;
+        }
+      }
+    };
+
+    const settle = ({ status = null, error = null } = {}) => {
+      if (settled) return;
+      settled = true;
+      state.inFlight = Math.max(0, state.inFlight - 1);
+      if (timer) clearTimeout(timer);
+      if (hardTimer) clearTimeout(hardTimer);
+      if (completionTimer) clearTimeout(completionTimer);
+      if (abortListener) signal?.removeEventListener("abort", abortListener);
+      if (isProbe) state.probing = false;
+
+      let finalError = error;
+      if (!finalError && timedOut) {
+        finalError = new Error(`spawn ${command} ETIMEDOUT`);
+        finalError.code = "ETIMEDOUT";
+      }
+      if (!finalError && aborted && !timedOut) {
+        finalError = makeAbortError(command);
+      }
+
+      if (merged.circuitBreaker !== false) {
+        if (timedOut) {
+          state.timeoutStreak += 1;
+          state.lastErrorCode = "ETIMEDOUT";
+          if (state.timeoutStreak >= timeoutThreshold) {
+            const exp = Math.min(state.timeoutStreak - timeoutThreshold, 4);
+            const cooldown = Math.min(maxCooldownMs, baseCooldownMs * 2 ** exp);
+            state.openUntil = Math.max(state.openUntil, nowFn() + cooldown);
+          }
+        } else if (!aborted && !markedUnreaped && status !== null) {
+          // Process actually ran and exited (even non-zero, e.g. `where` miss),
+          // proving the command family is not hung.
+          state.timeoutStreak = 0;
+          state.openUntil = 0;
+          if (status === 0) state.lastErrorCode = null;
+        } else if (finalError?.code) {
+          state.lastErrorCode = finalError.code;
+        }
+      }
+
+      const result = { status, stdout, stderr };
+      if (finalError) result.error = finalError;
+      resolve(result);
+    };
+
+    const stopChild = ({ timeoutExpired = false, wasAborted = false } = {}) => {
       if (settled) return;
       if (timeoutExpired) timedOut = true;
+      if (wasAborted) aborted = true;
+      if (hardTimer) return;
       signalChild("SIGTERM");
       // A CLI may leave descendants or inherited stdio alive after SIGTERM.
       // Escalate after a short grace period and settle even if close never fires.
+      // Keep hardTimer ref'd until forceTeardown settles so one-shot scripts
+      // and Node 22 tests cannot exit with an unresolved runCommand() promise;
+      // forceTeardown/settle/shutdownCommandRunner always clear it.
       hardTimer = setTimeout(() => {
-        signalChild("SIGKILL");
+        forceTeardown();
         settle({ status: null });
-      }, 1000);
-      if (typeof hardTimer.unref === "function") hardTimer.unref();
+      }, hardKillGraceMs);
     };
 
     const scheduleCompletion = () => {
@@ -148,7 +352,7 @@ function runCommand(commandRunner, command, args, options = {}) {
       if (outputBytes > maxBuffer) {
         const error = new Error(`spawn ${command} maxBuffer length exceeded`);
         error.code = "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-        signalChild("SIGKILL");
+        forceTeardown();
         settle({ status: null, error });
         return;
       }
@@ -159,11 +363,18 @@ function runCommand(commandRunner, command, args, options = {}) {
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (chunk) => appendOutput("stdout", chunk));
     child.stderr?.on("data", (chunk) => appendOutput("stderr", chunk));
-    child.on("error", (error) => settle({ status: null, error }));
-    child.on("close", (code) => settle({ status: timedOut ? null : code }));
+    child.once("exit", markExited);
+    child.on("error", (error) => {
+      markExited();
+      settle({ status: null, error });
+    });
+    child.on("close", (code) => {
+      markExited();
+      settle({ status: timedOut ? null : code });
+    });
 
     if (signal) {
-      abortListener = () => stopChild();
+      abortListener = () => stopChild({ wasAborted: true });
       signal.addEventListener("abort", abortListener, { once: true });
       if (signal.aborted) abortListener();
     }
@@ -172,16 +383,172 @@ function runCommand(commandRunner, command, args, options = {}) {
     }
     if (input !== undefined) {
       child.stdin?.on("error", (error) => {
-        signalChild("SIGKILL");
+        forceTeardown();
         settle({ error });
       });
       try {
         child.stdin?.end(input);
       } catch (error) {
-        signalChild("SIGKILL");
+        forceTeardown();
         settle({ error });
       }
     }
+  });
+}
+
+function attachCoalescedWaiter(entry, command, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ status: null, stdout: "", stderr: "", error: makeAbortError(command) });
+      return;
+    }
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      if (abortListener) signal?.removeEventListener("abort", abortListener);
+      entry.waiters.delete(waiter);
+      resolve(result);
+    };
+    const waiter = { finish };
+    const abortListener = signal
+      ? () => {
+          finish({ status: null, stdout: "", stderr: "", error: makeAbortError(command) });
+          if (entry.waiters.size === 0) entry.abortUnderlying();
+        }
+      : null;
+    entry.waiters.add(waiter);
+    if (abortListener) signal.addEventListener("abort", abortListener, { once: true });
+    entry.promise.then(finish, (error) => finish({ status: null, stdout: "", stderr: "", error }));
+  });
+}
+
+/** Run a command without a shell by default, optionally piping options.input to stdin. */
+function runCommand(commandRunner, command, args, options = {}) {
+  const merged = {
+    encoding: "utf8",
+    maxBuffer: 10 * 1024 * 1024,
+    useShell: false,
+    ...options,
+  };
+  if (typeof commandRunner === "function") {
+    return Promise.resolve(commandRunner(command, args, merged));
+  }
+
+  const {
+    signal,
+    dedupeKey,
+    circuitBreaker = true,
+    maxConcurrent,
+    now: nowFn = Date.now,
+    maxUnreaped = DEFAULT_MAX_UNREAPED,
+    timeoutThreshold = DEFAULT_TIMEOUT_THRESHOLD,
+    baseCooldownMs = DEFAULT_BASE_COOLDOWN_MS,
+    maxCooldownMs = DEFAULT_MAX_COOLDOWN_MS,
+    hardKillGraceMs = 1000,
+  } = merged;
+
+  if (signal?.aborted) {
+    return Promise.resolve({ status: null, stdout: "", stderr: "", error: makeAbortError(command) });
+  }
+
+  const normalizedDedupeKey = typeof dedupeKey === "string" && dedupeKey.trim()
+    ? dedupeKey.trim()
+    : "";
+  if (normalizedDedupeKey && inFlightByDedupeKey.has(normalizedDedupeKey)) {
+    return attachCoalescedWaiter(inFlightByDedupeKey.get(normalizedDedupeKey), command, signal);
+  }
+
+  const commandKey = normalizeCommandKey(command);
+  const state = getOrCreateCommandState(commandKey);
+  const effectiveMaxConcurrent = Number.isFinite(maxConcurrent) && maxConcurrent > 0
+    ? maxConcurrent
+    : (WINDOWS_SHELL_COMMANDS.has(commandKey) ? DEFAULT_SHELL_MAX_CONCURRENT : Infinity);
+
+  let isProbe = false;
+  if (circuitBreaker) {
+    if (state.unreaped.size >= maxUnreaped) {
+      state.lastErrorCode = "ECOMMAND_CIRCUIT_OPEN";
+      return Promise.resolve({
+        status: null,
+        stdout: "",
+        stderr: "",
+        error: makeCircuitOpenError(command, "unreaped"),
+      });
+    }
+    const nowMs = nowFn();
+    if (nowMs < state.openUntil) {
+      state.lastErrorCode = "ECOMMAND_CIRCUIT_OPEN";
+      return Promise.resolve({
+        status: null,
+        stdout: "",
+        stderr: "",
+        error: makeCircuitOpenError(command, "open"),
+      });
+    }
+    if (state.openUntil > 0) {
+      if (state.probing) {
+        state.lastErrorCode = "ECOMMAND_CIRCUIT_OPEN";
+        return Promise.resolve({
+          status: null,
+          stdout: "",
+          stderr: "",
+          error: makeCircuitOpenError(command, "half-open-busy"),
+        });
+      }
+      isProbe = true;
+      state.probing = true;
+    }
+  }
+
+  if (state.inFlight >= effectiveMaxConcurrent) {
+    if (isProbe) state.probing = false;
+    state.lastErrorCode = "ECOMMAND_CONCURRENCY_LIMIT";
+    return Promise.resolve({
+      status: null,
+      stdout: "",
+      stderr: "",
+      error: makeConcurrencyLimitError(command, effectiveMaxConcurrent),
+    });
+  }
+
+  if (normalizedDedupeKey) {
+    const sharedAbort = new AbortController();
+    const spawnMerged = { ...merged, signal: sharedAbort.signal };
+    const promise = executeSingleSpawn(command, args, spawnMerged, {
+      commandKey,
+      state,
+      isProbe,
+      nowFn,
+      maxUnreaped,
+      timeoutThreshold,
+      baseCooldownMs,
+      maxCooldownMs,
+      hardKillGraceMs,
+    }).finally(() => {
+      if (inFlightByDedupeKey.get(normalizedDedupeKey) === entry) {
+        inFlightByDedupeKey.delete(normalizedDedupeKey);
+      }
+    });
+    const entry = {
+      promise,
+      waiters: new Set(),
+      abortUnderlying: () => sharedAbort.abort(),
+    };
+    inFlightByDedupeKey.set(normalizedDedupeKey, entry);
+    return attachCoalescedWaiter(entry, command, signal);
+  }
+
+  return executeSingleSpawn(command, args, merged, {
+    commandKey,
+    state,
+    isProbe,
+    nowFn,
+    maxUnreaped,
+    timeoutThreshold,
+    baseCooldownMs,
+    maxCooldownMs,
+    hardKillGraceMs,
   });
 }
 
@@ -310,4 +677,8 @@ module.exports = {
   statBinaryInDirs,
   resolveBinaryPath,
   resolvedCliEnvironment,
+  isCommandCircuitOpen,
+  getCommandRunnerStats,
+  shutdownCommandRunner,
+  resetCommandRunnerState,
 };

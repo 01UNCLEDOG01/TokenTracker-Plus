@@ -115,6 +115,29 @@ function readDeviceId(deviceIdFile) {
 // DPAPI-unprotect the os_crypt AES key via stock Windows PowerShell. The key is
 // a secret: it transits the child's stdout (never logged) exactly like the
 // Antigravity credential blob, and is consumed in-process only.
+const MAX_KEY_CACHE_ENTRIES = 16;
+const osCryptKeyCache = new Map();
+
+function clearOsCryptKeyCache() {
+  osCryptKeyCache.clear();
+}
+
+function getCachedOsCryptKey(cacheKey) {
+  if (!osCryptKeyCache.has(cacheKey)) return undefined;
+  const value = osCryptKeyCache.get(cacheKey);
+  osCryptKeyCache.delete(cacheKey);
+  osCryptKeyCache.set(cacheKey, value);
+  return value;
+}
+
+function setCachedOsCryptKey(cacheKey, key) {
+  if (osCryptKeyCache.has(cacheKey)) osCryptKeyCache.delete(cacheKey);
+  osCryptKeyCache.set(cacheKey, key);
+  while (osCryptKeyCache.size > MAX_KEY_CACHE_ENTRIES) {
+    osCryptKeyCache.delete(osCryptKeyCache.keys().next().value);
+  }
+}
+
 function defaultKeyRunner(localStatePath, { timeoutMs = KEY_RUNNER_TIMEOUT_MS, signal } = {}) {
   if (process.platform !== "win32") return Promise.resolve({ status: 1, stdout: "" });
   const escaped = String(localStatePath).replace(/'/g, "''");
@@ -130,12 +153,29 @@ function defaultKeyRunner(localStatePath, { timeoutMs = KEY_RUNNER_TIMEOUT_MS, s
   ].join("\n");
   return runCommand(null, "powershell.exe", [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script,
-  ], { encoding: "utf8", timeout: timeoutMs, windowsHide: true, signal });
+  ], {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    windowsHide: true,
+    signal,
+    dedupeKey: `teleagent:os-crypt-key:${localStatePath}`,
+  });
 }
 
 async function readOsCryptKey(localStatePath, { keyRunner, timeoutMs, signal } = {}) {
-  if (!fs.existsSync(localStatePath)) return null;
-  const runner = typeof keyRunner === "function" ? keyRunner : defaultKeyRunner;
+  let stat;
+  try {
+    stat = fs.statSync(localStatePath);
+  } catch {
+    return null;
+  }
+  const useCache = typeof keyRunner !== "function";
+  const cacheKey = useCache ? `${localStatePath}|${stat.mtimeMs}:${stat.size}` : "";
+  if (useCache) {
+    const cached = getCachedOsCryptKey(cacheKey);
+    if (cached !== undefined) return cached;
+  }
+  const runner = useCache ? defaultKeyRunner : keyRunner;
   try {
     const result = await runner(localStatePath, { timeoutMs, signal });
     if (!result || result.error || result.status !== 0) return null;
@@ -145,7 +185,9 @@ async function readOsCryptKey(localStatePath, { keyRunner, timeoutMs, signal } =
     const trimmed = stdout.trim();
     if (!trimmed.startsWith(TELEAGENT_KEY_BLOB_PREFIX)) return null;
     const key = Buffer.from(trimmed.slice(TELEAGENT_KEY_BLOB_PREFIX.length), "base64");
-    return key.length === 32 ? key : null;
+    if (key.length !== 32) return null;
+    if (useCache) setCachedOsCryptKey(cacheKey, key);
+    return key;
   } catch {
     return null;
   }
@@ -349,4 +391,6 @@ module.exports = {
   API_BASE,
   DEFAULT_APP_VERSION,
   KEY_RUNNER_TIMEOUT_MS,
+  clearOsCryptKeyCache,
+  readOsCryptKey,
 };
