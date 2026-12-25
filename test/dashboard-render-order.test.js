@@ -6,7 +6,7 @@ const path = require("node:path");
 test("DashboardPage declares timeZone before use in range computation", () => {
   const filePath = path.join(__dirname, "..", "dashboard", "src", "pages", "DashboardPage.jsx");
   const src = fs.readFileSync(filePath, "utf8");
-  const timeZoneDeclIndex = src.search(/\b(const|let)\s+timeZone\b/);
+  const timeZoneDeclIndex = src.search(/\b(?:const|let)\s+(?:timeZone\b|\{[^{}]*\btimeZone\s*(?=[,}])[^{}]*\}\s*=\s*useDashboardDay\()/);
   const rangeUseIndex = src.indexOf("getRangeForPeriod(");
 
   assert.ok(timeZoneDeclIndex !== -1, "timeZone declaration not found");
