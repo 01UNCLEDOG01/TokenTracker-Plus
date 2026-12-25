@@ -104,6 +104,8 @@ function getClient() {
 const MODEL_PRICING: Record<string, { input: number; output: number; cache_read: number; cache_write?: number }> = {
   // ── Anthropic Claude ──
   "claude-fable-5": { input: 10, output: 50, cache_read: 1, cache_write: 12.5 },
+  "claude-fable-5-1": { input: 10, output: 50, cache_read: 0.25, cache_write: 12.5 },
+  "claude-fable-5.1": { input: 10, output: 50, cache_read: 0.25, cache_write: 12.5 },
   "claude-fable-5-2": { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
   "claude-fable-5.2": { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
   "claude-fable-5-2-fast": { input: 16, output: 80, cache_read: 0.4, cache_write: 20 },
@@ -120,7 +122,15 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "claude-opus-4-5-20250414": { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
   "claude-sonnet-5": { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
   "claude-opus-5-5": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  "claude-opus-5-5-fast": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
+  "claude-opus-5.5-fast": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
+  "claude-opus-5-6": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  "claude-opus-5.6": { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  "claude-opus-5-6-fast": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
+  "claude-opus-5.6-fast": { input: 8, output: 40, cache_read: 0.4, cache_write: 10 },
   "claude-sonnet-5-5": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+  "claude-sonnet-5.6": { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
   "k3-256k": { input: 3, output: 15, cache_read: 0.3 },
   "claude-sonnet-4-6": { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
   "claude-sonnet-4-5-20250514": { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
@@ -228,6 +238,9 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "gemini-4-carbon": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
   "gemini-4-neon": { input: 3, output: 15, cache_read: 0.15, cache_write: 0 },
+  "gemini-4-helium": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
+  "gemini-helium": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
+  "gemini4helium": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
   "muse-wonder-1.0": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
   // ── Moonshot Kimi ──
   "kimi-for-coding": { input: 0.6, output: 2, cache_read: 0.15 },
@@ -262,7 +275,9 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   //    Code-compatible GLM endpoints never match. Curate them here. ──
   // GLM-5.3: flagship keeps the 5.2 list rate; Flash is a distinct cheap SKU
   // (LiteLLM `zai/glm-5.3-flash`: $0.15/$0.50/$0.03 per MTok in/out/cache-read).
+  "glm-5.4": { input: 1.4, output: 4.4, cache_read: 0.26, cache_write: 0 },
   "glm-5.3": { input: 1.4, output: 4.4, cache_read: 0.26 },
+  "glm-5.3-flashx": { input: 0.37, output: 1.25, cache_read: 0.075, cache_write: 0 },
   "glm-5.3-flash": { input: 0.15, output: 0.5, cache_read: 0.03 },
   "glm-5.2": { input: 1.4, output: 4.4, cache_read: 0.26 },
   "glm-5.1": { input: 1.4, output: 4.4, cache_read: 0.26 },
@@ -372,11 +387,13 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "mimo-v2.5-pro": { input: 1, output: 3, cache_read: 0.2 },
   "mimo-v2.5": { input: 0.4, output: 2, cache_read: 0.08 },
   "mimo-v2-flash": { input: 0.1, output: 0.3, cache_read: 0.02 },
-  // WorkBuddy reports the V2.6 Pro id (litellm:prefix-strip, 2026-11-16).
-  "mimo-v2.6-pro": { input: 0.348, output: 0.696, cache_read: 0.00288, cache_write: 0 },
-  // OpenRouter free route: the local matcher's contained matching bills it at
-  // the deepseek-chat card; pinned here so the cloud prices the same (2026-10-16).
-  "mimo-v2.6-flash-free": { input: 0.14, output: 0.28, cache_read: 0.0028 },
+  // Official Xiaomi MiMo V2.6 overseas USD rates re-verified 2026-12-26
+  // (cache write is limited-time free; replaces stale 0.8x Pro drift).
+  "mimo-v2.6-pro-ultraspeed": { input: 4.35, output: 8.7, cache_read: 0.036, cache_write: 0 },
+  "mimo-v2.6-pro": { input: 0.435, output: 0.87, cache_read: 0.0036, cache_write: 0 },
+  "mimo-v2.6-flash": { input: 0.14, output: 0.28, cache_read: 0.0028, cache_write: 0 },
+  // OpenRouter free route: kept at list rate (upstream -free zeroing rejected).
+  "mimo-v2.6-flash-free": { input: 0.14, output: 0.28, cache_read: 0.0028, cache_write: 0 },
   // ── Sakana Fugu (OpenAI-compatible API via sakana.ai PAYG / OpenRouter,
   //    used through Codex/Cursor/Cline/ZCode etc.; mirrored from
   //    src/lib/pricing/curated-overrides.json). OpenRouter rate: $5/$30 per
@@ -405,7 +422,8 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   //    (platform.stepfun.com USD list, issue #283 family). ──
   "gpt-6-luna": { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
   "space-bunny": { input: 0.3, output: 1.2, cache_read: 0.03, cache_write: 0.3 },
-  "step-5-preview": { input: 1, output: 2.7, cache_read: 0.05, cache_write: 1 },
+  "step-5": { input: 1, output: 2.7, cache_read: 0.1, cache_write: 1 },
+  "step-5-preview": { input: 1, output: 2.7, cache_read: 0.1, cache_write: 1 },
   // ── iFlytek Spark-X2.6 (mirrored from src/lib/pricing/curated-overrides.json
   //    exact). Official 星火 launch rate read 2026-10-27, re-checked still
   //    current 2026-11-13: limited-time 60% of RMB 0.9 / 3.6 / 0.08(cache hit)
@@ -643,6 +661,8 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("space-bunny")) return MODEL_PRICING["space-bunny"];
   if (lower.includes("fable-5-2-fast") || lower.includes("fable-5.2-fast")) return MODEL_PRICING["claude-fable-5-2-fast"];
   if (lower.includes("fable-5-2") || lower.includes("fable-5.2")) return MODEL_PRICING["claude-fable-5-2"];
+  if (/fable-5[.-]1(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-fable-5-1"];
+  if (/fable-5[.-]1/.test(lower)) return ZERO_PRICING;
   if (lower.includes("fable")) return MODEL_PRICING["claude-fable-5"];
   // Mythos needles are version-bounded (upstream #1145): a trailing `.` is a
   // version continuation (5.2.1), not a decoration — it must not inherit 5.2;
@@ -651,9 +671,13 @@ function getModelPricing(model: string, source = "") {
   if (/mythos-5[.-]2(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-mythos-5-2"];
   if (/mythos-5[.-]1(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-mythos-5-1"];
   if (/mythos-5(?:$|[^0-9.-])/.test(lower)) return MODEL_PRICING["claude-mythos-5"];
-  // Opus 5 fast mode bills at 2x the standard Opus tier ($10/$50), so the
-  // -fast matcher must precede both the opus-5 and the generic opus fallback.
+  // Opus fast mode bills at 2x the standard tier, so -fast matchers must
+  // precede their standard version and generic fallbacks.
+  if (/opus-5[.-]6-fast(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-opus-5-6-fast"];
+  if (/opus-5[.-]6(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-opus-5-6"];
+  if (/opus-5[.-]5-fast(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-opus-5-5-fast"];
   if (/opus-5[.-]5(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-opus-5-5"];
+  if (/sonnet-5[.-]6(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-sonnet-5-6"];
   if (/sonnet-5[.-]5(?:$|[^0-9.])/.test(lower)) return MODEL_PRICING["claude-sonnet-5-5"];
   if (/sonnet-5(?:$|[^0-9.-])/.test(lower)) return MODEL_PRICING["claude-sonnet-5"];
   if (lower.includes("opus-5-fast")) return MODEL_PRICING["claude-opus-5-fast"];
@@ -708,6 +732,9 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gemini-4-argon") || lower.includes("gemini-4.argon") || lower.includes("orchestrator")) return MODEL_PRICING["gemini-4-argon"];
   const gemini4 = lower.trim().match(/(?:^|\/)gemini-4[.-](carbon|hydrogen|neon)(?:-(?:minimal|low|medium|high|xhigh))?$/);
   if (gemini4) return MODEL_PRICING[`gemini-4-${gemini4[1]}`];
+  if (/(?:^|\/)(?:gemini-4[.-]helium|gemini-helium|gemini4helium)(?:-(?:control|tiered)(?:-(?:minimal|low|medium|high|xhigh))?|-(?:minimal|low|medium|high|xhigh)(?:-(?:control|tiered))?)?$/.test(lower.trim())) {
+    return MODEL_PRICING["gemini-4-helium"];
+  }
   if (/(?:^|\/)muse-wonder-1[.-]0(?:-(?:minimal|low|medium|high|xhigh|extra-high|max))?$/.test(lower)) return MODEL_PRICING["muse-wonder-1.0"];
   // gemini-3 pro tiers (gemini-3-pro, gemini-3.1-pro, -high, -customtools…)
   // must not fall through to the flash rate (4x undercount).
@@ -760,6 +787,10 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("kimi")) return MODEL_PRICING["kimi-k2.5"];
   // MiMo ordering: more specific suffixes first (mimo-v2.5-pro before
   // mimo-v2.5 which is a substring; the free tier is a distinct name).
+  if (lower.includes("mimo-v2.6-pro-ultraspeed")) return MODEL_PRICING["mimo-v2.6-pro-ultraspeed"];
+  if (lower.includes("mimo-v2.6-pro")) return MODEL_PRICING["mimo-v2.6-pro"];
+  if (lower.includes("mimo-v2.6-flash-free")) return MODEL_PRICING["mimo-v2.6-flash-free"];
+  if (lower.includes("mimo-v2.6-flash")) return MODEL_PRICING["mimo-v2.6-flash"];
   if (lower.includes("mimo-v2-pro-free")) return MODEL_PRICING["mimo-v2-pro-free"];
   if (lower.includes("mimo-v2.5-pro")) return MODEL_PRICING["mimo-v2.5-pro"];
   if (lower.includes("mimo-v2.5")) return MODEL_PRICING["mimo-v2.5"];
@@ -781,12 +812,16 @@ function getModelPricing(model: string, source = "") {
   // applies.
   if (lower.includes("x-preview-f-free")) return MODEL_PRICING["glm-5.3-flash"];
   if (lower.includes("ox-alpha")) return MODEL_PRICING["glm-5.3-flash"];
+  if (lower.includes("glm-5.4")) return MODEL_PRICING["glm-5.4"];
+  if (lower.includes("glm-5.3-flashx")) return MODEL_PRICING["glm-5.3-flashx"];
   if (lower.includes("glm-5.3-flash")) return MODEL_PRICING["glm-5.3-flash"];
   if (lower.includes("glm-5.3")) return MODEL_PRICING["glm-5.3"];
   if (lower.includes("glm-5-turbo")) return MODEL_PRICING["glm-5-turbo"];
   if (lower.includes("glm-5.2")) return MODEL_PRICING["glm-5.2"];
   if (lower.includes("glm-5.1")) return MODEL_PRICING["glm-5.1"];
   if (lower.includes("glm-5")) return MODEL_PRICING["glm-5"];
+  if (lower.includes("step-5-preview")) return MODEL_PRICING["step-5-preview"];
+  if (lower.includes("step-5")) return MODEL_PRICING["step-5"];
   if (lower.includes("kiro")) return MODEL_PRICING["kiro-cli-agent"];
   if (lower.includes("hy3")) return MODEL_PRICING["hy3-preview-agent"];
   // qwen4-max is exact-SKU only: the bare id, dated snapshots, and retired

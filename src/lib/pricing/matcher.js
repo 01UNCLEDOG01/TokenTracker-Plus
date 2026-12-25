@@ -562,6 +562,19 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
     if (!served) return { hit: false, source: "miss", value: null };
   }
 
+  // Gemini 4 Helium follows the same strict SKU guard as Neon: bare, dotted,
+  // unversioned (`gemini-helium`), compact (`gemini4helium`), effort suffixes,
+  // and Antigravity serving-arm variants (-control, -tiered) share the card;
+  // `-lite` and other unknown suffixes stay unpriced.
+  const heliumCandidates = [lower.trim(), dotForm.trim()]
+    .filter((value) => /(?:^|\/)(?:gemini-4[.-]helium|gemini-helium|gemini4helium)/.test(value));
+  if (heliumCandidates.length) {
+    const served = heliumCandidates.some((value) => (
+      /(?:^|\/)(?:gemini-4[.-]helium|gemini-helium|gemini4helium)(?:-(?:control|tiered)(?:-(?:minimal|low|medium|high|xhigh))?|-(?:minimal|low|medium|high|xhigh)(?:-(?:control|tiered))?)?$/.test(value)
+    ));
+    if (!served) return { hit: false, source: "miss", value: null };
+  }
+
   // Claude Mythos/Fable families are exact-SKU only (upstream TT #1145).
   // Without this gate the LiteLLM reverse-substring pass (step 7) prices
   // unknown continuations off whatever mythos/fable key they contain:
@@ -582,9 +595,22 @@ function lookupPricing(model, { curated, litellm, source } = {}) {
       /(?:^|\/)claude-mythos-5[.-]1(?:[^0-9.].*)?$/.test(value) ||
       /(?:^|\/)claude-mythos-5[.-]2(?:-fast)?(?:[^0-9.].*)?$/.test(value) ||
       /(?:^|\/)claude-fable-5(?:[^0-9.-].*)?$/.test(value) ||
+      /(?:^|\/)claude-fable-5[.-]1(?:[^0-9.].*)?$/.test(value) ||
       /(?:^|\/)claude-fable-5[.-]2(?:-fast)?(?:[^0-9.].*)?$/.test(value)
     ));
     if (!served) return { hit: false, source: "miss", value: null };
+  }
+
+  // Also block bare `fable-5.1.x` continuations (without `claude-` prefix) so
+  // local fuzzy lookup and Edge pricing stay aligned.
+  if ([lower.trim(), dotForm.trim()].some((value) => /(?:^|\/)(?:claude-)?fable-5[.-]1[.\d]/.test(value))) {
+    return { hit: false, source: "miss", value: null };
+  }
+
+  // Cline zero-billing gateway namespaces (`cline-free/*`, `cline-pass/*`) must
+  // win before `curated:exact-dot` (mirrors Edge precedence).
+  if (clineGateway && curated.exact?.["cline-gateway-models"]) {
+    return { hit: true, source: "curated:fuzzy", value: curated.exact["cline-gateway-models"] };
   }
 
   const curatedDotContainedExact = lookupContainedExactCaseInsensitive(curated.exact, dotForm);
