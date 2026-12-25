@@ -384,6 +384,10 @@ test("session analytics reuses unchanged file records during an incremental rebu
   const cachedRows = fs.readFileSync(sidecarPath, "utf8").trim().split("\n").map(JSON.parse);
   cachedRows.find((row) => row.project_key === "project-a").title = "cached-proof";
   fs.writeFileSync(sidecarPath, `${cachedRows.map(JSON.stringify).join("\n")}\n`);
+  // Commit the synthetic cache entry together with its integrity metadata.
+  const meta = JSON.parse(fs.readFileSync(sidecarPath + ".meta.json"));
+  meta.hashes.sidecar = require("node:crypto").createHash("sha256").update(fs.readFileSync(sidecarPath)).digest("hex");
+  fs.writeFileSync(sidecarPath + ".meta.json", JSON.stringify(meta));
   fs.appendFileSync(changedFile, `${JSON.stringify({
     type: "user",
     sessionId: "session-b",

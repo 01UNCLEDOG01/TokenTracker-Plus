@@ -486,6 +486,12 @@ const BACKGROUND_AUTO_SYNC_SOURCES = new Set([
 async function cmdSync(argv, context = {}) {
   context = context && typeof context === "object" ? context : {};
   const opts = parseArgs(argv);
+  let cursorImport;
+  if (opts.cursorCsv) {
+    const rows = parseCursorCsv(await fs.readFile(opts.cursorCsv, "utf8"));
+    if (!rows.length || !rows.every((r) => r.windowedExport)) throw new Error("Expected a unified Cursor usage export");
+    cursorImport = rows;
+  }
   const diagnostics = context && typeof context === "object" ? context.diagnostics : null;
   const cursorStoreOptions = context && typeof context === "object"
     ? context.cursorStoreOptions
@@ -588,7 +594,7 @@ async function cmdSync(argv, context = {}) {
     // stayed pinned to a dead backend. This fork has no first-party backend to
     // replay into, so drop the dead instance and the credentials bound to it.
     // The local queue is left untouched — nothing is replayed anywhere.
-    if (config && isLegacyInsforgeBaseUrl(config.baseUrl) &&
+    if (!cursorImport && config && isLegacyInsforgeBaseUrl(config.baseUrl) &&
         !Object.hasOwn(process.env, "TOKENTRACKER_LOCAL_SYNC_DEVICE_TOKEN")) {
       await updateJsonLocked(configPath, async (latestConfig) => {
         if (!isLegacyInsforgeBaseUrl(latestConfig.baseUrl)) return null;
@@ -626,6 +632,15 @@ async function cmdSync(argv, context = {}) {
         : {}),
     });
     const cursors = cursorStore.cursors;
+    if (cursorImport) {
+      // Explicit local import only. No other provider scan or upload.
+      const result = await parseCursorApiIncremental({
+        records: cursorImport, cursors, queuePath, source: "cursor",
+      });
+      await cursorStore.commit(cursors);
+      process.stdout.write(`Cursor: ${result.recordsProcessed} events, ${result.bucketsQueued} buckets updated\n`);
+      return result;
+    }
     // Mid-run checkpointing (see createCursorCommitThrottle): a timer beats
     // per-source instrumentation because the source list keeps growing and a
     // rescan spends unpredictable time in any of them. The timer never holds
@@ -4615,6 +4630,12 @@ function parseArgs(argv) {
     else if (a === "--publish-account") out.publishAccount = true;
     else if (a === "--all-local-sources") out.allLocalSources = true;
     else if (a === "--repair-grok") out.repairGrok = true;
+    else if (a === "--cursor-csv") {
+      if (argv.length !== 2 || i !== 0 || !argv[1] || argv[1].startsWith("--")) {
+        throw new Error("Use sync --cursor-csv <file> alone");
+      }
+      out.cursorCsv = argv[++i];
+    }
     else throw new Error(`Unknown option: ${a}`);
   }
   return out;

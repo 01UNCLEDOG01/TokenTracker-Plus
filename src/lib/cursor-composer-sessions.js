@@ -43,17 +43,19 @@ function headerName(headerJson, composerId) {
  * @param {number} [options.limit] 最多返回最近 N 个会话（按 lastUpdatedAt 倒序）
  * @returns {{sessions: Array, scanned: number, skipped: number}}
  */
-function parseComposerSessions({ dbPath, limit = DEFAULT_SESSION_LIMIT } = {}) {
+function parseComposerSessions({ dbPath, limit = DEFAULT_SESSION_LIMIT, activityOnly = false } = {}) {
   if (!dbPath) throw new Error("parseComposerSessions requires dbPath");
   if (!fs.existsSync(dbPath)) throw new Error(`Cursor state.vscdb not found: ${dbPath}`);
 
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const selectBubble = db.prepare("SELECT value FROM cursorDiskKV WHERE key = ?");
-    const selectComposerData = db.prepare("SELECT value FROM cursorDiskKV WHERE key = ?");
+    const selectComposerData = db.prepare(activityOnly
+      ? "SELECT json_object('fullConversationHeadersOnly', json_extract(value, '$.fullConversationHeadersOnly')) AS value FROM cursorDiskKV WHERE key = ? AND json_valid(value)"
+      : "SELECT value FROM cursorDiskKV WHERE key = ?");
     const headers = db
       .prepare(
-        "SELECT composerId, createdAt, lastUpdatedAt, value FROM composerHeaders " +
+        "SELECT composerId, createdAt, lastUpdatedAt" + (activityOnly ? "" : ", value") + " FROM composerHeaders " +
           "WHERE (isArchived IS NULL OR isArchived = 0) AND (isSubagent IS NULL OR isSubagent = 0) " +
           "ORDER BY lastUpdatedAt DESC LIMIT ?",
       )
@@ -84,7 +86,7 @@ function parseComposerSessions({ dbPath, limit = DEFAULT_SESSION_LIMIT } = {}) {
       let lastAtMs = null;
 
       // 气泡条数设上限：超长会话（>500 气泡）统计尾部截断，避免单会话拖垮整轮。
-      const window = conversationHeaders.slice(0, MAX_BUBBLES_PER_SESSION);
+      const window = activityOnly ? conversationHeaders : conversationHeaders.slice(0, MAX_BUBBLES_PER_SESSION);
       for (const entry of window) {
         if (!entry || typeof entry.bubbleId !== "string") continue;
         if (entry.type === 1) userTurns += 1;
@@ -95,7 +97,7 @@ function parseComposerSessions({ dbPath, limit = DEFAULT_SESSION_LIMIT } = {}) {
         if (typeof entry.completedAtMs === "number") {
           if (lastAtMs === null || entry.completedAtMs > lastAtMs) lastAtMs = entry.completedAtMs;
         }
-        if (entry.type !== 2) continue;
+        if (activityOnly || entry.type !== 2) continue;
         // KV 行的键可能按本地 bubbleId 或服务端 serverBubbleId 落库（两者常不同），
         // 先查本地 id，未命中再查 server id。
         let bubble = parseJsonObject(
@@ -117,7 +119,7 @@ function parseComposerSessions({ dbPath, limit = DEFAULT_SESSION_LIMIT } = {}) {
 
       sessions.push({
         composerId,
-        name: headerName(headerJson, composerId),
+        name: activityOnly ? null : headerName(headerJson, composerId),
         createdAtMs: Number(header.createdAt) || null,
         lastUpdatedAtMs: Number(header.lastUpdatedAt) || null,
         firstBubbleAtMs: firstAtMs,
