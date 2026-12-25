@@ -209,7 +209,8 @@ test("legacy heterogeneous fragments retain their separate model costs", async (
   const expected = fragments.reduce((sum, item) => sum + computeRowCost({ source: item.source, model: item.model, ...item.tokens }), 0);
   const rows = await buildSessionAnalytics({ home, force: true });
   assert.equal(listSessionsForBrowser(rows).sessions[0].cost_usd, expected);
-  assert.equal(readSessionArchive(home).length, 2);
+  const snapshots = readSessionArchive(home);
+  assert.equal(snapshots.length, 2, "archive sources: " + snapshots.map((r) => r.source).join(","));
 });
 
 test("a failed transcript read does not overwrite archive or the last complete sidecar", async (t) => {
@@ -331,4 +332,42 @@ test("zeroed sidecar with intact archive still triggers recovery on non-forced c
   const healedMeta = JSON.parse(fs.readFileSync(queue + ".meta.json", "utf8"));
   const healedSidecarHash = require("node:crypto").createHash("sha256").update(fs.readFileSync(queue)).digest("hex");
   assert.equal(healedMeta.hashes.sidecar, healedSidecarHash);
+});
+
+test("corrupted archive with intact sidecar recovers on non-forced warm cache read without duplication", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-archive-corrupt-warm-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(88)]));
+  await buildSessionAnalytics({ home, force: true });
+  fs.writeFileSync(file, Buffer.alloc(128));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].total_tokens, 88);
+  assert.equal(readSessionArchive(home).length, 1);
+  assert.equal(readSessionArchive(home)[0].total_tokens, 88);
+  const healedMeta = JSON.parse(fs.readFileSync(queue + ".meta.json", "utf8"));
+  const healedArchiveHash = require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  assert.equal(healedMeta.hashes.archive, healedArchiveHash);
+});
+
+test("corrupted primary and backup archive with invalid sidecar preserves damaged archive evidence", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-archive-both-corrupt-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(91)]));
+  await buildSessionAnalytics({ home, force: true });
+  const damagedArchive = Buffer.alloc(192, 0xaa);
+  const damagedBackup = Buffer.alloc(192, 0xbb);
+  fs.writeFileSync(file, damagedArchive);
+  fs.writeFileSync(file + ".previous", damagedBackup);
+  fs.writeFileSync(queue, Buffer.alloc(128, 0xcc));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.ok(Array.isArray(recovered));
+  assert.deepEqual(fs.readFileSync(file), damagedArchive);
+  assert.deepEqual(fs.readFileSync(file + ".previous"), damagedBackup);
 });

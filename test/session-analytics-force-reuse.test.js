@@ -93,3 +93,15 @@ test("a sidecar version mismatch still rebuilds on a forced refresh", async () =
   const rebuilt = await buildSessionAnalytics({ home, force: true });
   assert.notEqual(rebuilt.find((row) => row.project_key === "project-a").title, "cached-proof");
 });
+
+test("a truncated sidecar cannot be served from a warm cache with a valid archive", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-warm-truncated-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  writeClaudeSession(home, "project-a", "session-a", "claude-a");
+  const before = await buildSessionAnalytics({ home, force: true });
+  const { sidecarPath } = sidecarPaths(home);
+  fs.writeFileSync(sidecarPath, "");
+  const after = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.ok(before.some((r) => r.project_key === "project-a"));
+  assert.deepEqual(after.map((r) => r.session_hash), before.map((r) => r.session_hash));
+});
