@@ -3316,9 +3316,14 @@ function createLocalApiHandler({
 
   let _achievementsCache = null;
   let _achievementsDiskSignature = "";
+  let _achievementsRecomputeTimer = null;
   const invalidateAchievementsCache = () => {
     _achievementsCache = null;
     _achievementsDiskSignature = "";
+    if (_achievementsRecomputeTimer) {
+      clearTimeout(_achievementsRecomputeTimer);
+      _achievementsRecomputeTimer = null;
+    }
     try {
       fs.unlinkSync(path.join(path.dirname(qp), "achievements-cache.json"));
     } catch {
@@ -3343,7 +3348,6 @@ function createLocalApiHandler({
   // 都会把 _achievementsLastComputeAt 重置成 Date.now()，导致 15s 缓存过期后的延后
   // 重算永远撞上 `< 60s` 早退，且侧车冠军缓存与磁盘签名也无法跨请求复用。
   let _sessionHighlightsCache = { stamp: null, sessions: [] };
-  let _achievementsRecomputeTimer = null;
   let _achievementsRecomputeInFlight = false;
   let _achievementSkillScan = null;
   let _achievementSkillScanAt = 0;

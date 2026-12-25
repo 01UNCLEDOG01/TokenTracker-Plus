@@ -240,8 +240,10 @@ function acquireReclaimGuard(guardPath, staleMs, timeoutMs, platform = process.p
     if (snapshot && isLockSnapshotStale(snapshot, staleMs)) {
       // A crashed reclaimer can leave its short-lived guard behind. Recover it
       // with the same atomic quarantine protocol so it cannot permanently clog
-      // future reclaim attempts.
-      quarantineStaleLock(guardPath, snapshot);
+      // future reclaim attempts, while respecting the deadline if quarantine fails.
+      const quarantined = quarantineStaleLock(guardPath, snapshot);
+      if (Date.now() >= deadline) return null;
+      if (!quarantined) sleepSync(5);
       continue;
     }
     if (Date.now() >= deadline) return null;
@@ -430,6 +432,7 @@ module.exports = {
   canonicalJson,
   canonicalize,
   isLockCreateContentionError,
+  unlinkLockFileSync,
   parseJsonlText,
   readJsonlFile,
   readTextFileNoFollow,

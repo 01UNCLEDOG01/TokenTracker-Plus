@@ -387,11 +387,9 @@ test("OfficialAccountSyncService clears ghost supplement on unbind when no expli
   currentAccountId = "acct_alpha";
   currentDayTokens = 12_000;
   clockMs += 1000;
-  const origRecord = service._recordSupplement.bind(service);
   const syncA2 = await service.syncNow({ reason: "manual" });
   assert.equal(syncA2.ok, true, JSON.stringify(syncA2));
   assert.equal(service._supplementView, null, "syncNow completion must invalidate _supplementView");
-  void origRecord;
   assert.equal(service.getSupplementView().supplement_tokens, "11000");
 });
 
