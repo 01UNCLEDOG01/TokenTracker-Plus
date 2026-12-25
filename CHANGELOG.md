@@ -6,6 +6,11 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.64.1] - 2026-12-25
+
+- **Official supplement snapshot consistency (`#88`)**: Pinned a single `getSupplementView()` snapshot per local API request in `/functions/tokentracker-usage-summary` (shared across `totals`, `official_supplement`, cost estimation, and rolling `last_7d`/`last_30d` windows) and memoized it across `supplement_range` and `settlement` in `/functions/tokentracker-official-account` GET so concurrent background syncs cannot tear one response across revisions.
+- **Same-root official-account cache & snapshot fixes**: Reused inline `officialPayload.supplement` (including explicit `null`) in `/functions/tokentracker-official-account` GET to avoid a second `getDashboardPayload()` snapshot read; cleared derived supplement/fusion caches whenever `!current` in `getDashboardPayload()` (preventing ghost supplements after unbinding the last workspace without an explicit binding) and on `selectWorkspace`, `unbindWorkspace`, `rebindWorkspace`, and completed `syncNow()` state transitions; invalidated both in-memory and on-disk achievements caches on official-account mutation POST actions. No pricing, Edge function, or database schema changes are included in this release.
+
 ## [1.64.0] - 2026-12-24
 
 - **Command Code monthly credit window (`#75`)**: Added the plan-based monthly credit pool (`tertiary_window`) alongside existing 5-hour and weekly rolling windows, with six-language labels and guards for inactive or unknown plans.
