@@ -12,6 +12,7 @@ const { ensurePricingLoaded } = require("../lib/pricing");
 const { serveStaticFile } = require("../lib/static-server");
 const { openInBrowser } = require("../lib/browser-auth");
 const { maybeShowStarCta } = require("../lib/star-cta");
+const { shutdownCommandRunner } = require("../lib/command-runner");
 
 const DEFAULT_PORT = 7680;
 // Windows Delivery Optimization (DoSvc) listens on 0.0.0.0:7680 on virtually
@@ -459,11 +460,13 @@ async function cmdServe(argv, options = {}) {
     process.stdout.write("\nShutting down...\n");
     codexLocalWorkWatcher?.stop();
     nativeBackgroundSync?.stop();
+    try { shutdownCommandRunner(); } catch (_) {}
     if (officialAccountService) {
       try { void officialAccountService.shutdown(); } catch (_) {}
     }
     server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 3000);
+    const exitTimer = setTimeout(() => process.exit(0), 3000);
+    exitTimer.unref?.();
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
