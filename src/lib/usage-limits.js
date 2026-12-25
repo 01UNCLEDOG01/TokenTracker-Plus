@@ -24,6 +24,7 @@ const {
 const {
   isCursorInstalled,
   extractCursorAuth,
+  inspectCursorAuthState,
   fetchCursorUsageSummary,
   fetchCursorSandAccessStatus,
   fetchCursorSandUsageStatus,
@@ -938,12 +939,32 @@ function normalizeCursorSandUsageStatus(body, { eligible = true } = {}) {
   return buildWindow({ usedPercent, resetAt, windowSeconds });
 }
 
-async function fetchCursorLimits({ home, fetchImpl = fetch } = {}) {
+async function fetchCursorLimits({ home, fetchImpl = fetch, deps } = {}) {
   if (!isCursorInstalled({ home })) {
     return { configured: false };
   }
-  const auth = extractCursorAuth({ home });
+  const auth = await extractCursorAuth({ home, deps });
   if (!auth?.cookie || !auth?.accessToken) {
+    // Login can still be present when the stored token is encrypted or
+    // otherwise unreadable. Do not collapse that into "not connected",
+    // and do not drop a same-account last-good snapshot.
+    const state = await inspectCursorAuthState({ home, deps });
+    if (state.loggedIn && state.userId) {
+      const cached = readCursorLimitsCache({ home, identity: state.userId });
+      if (cached) {
+        return {
+          ...cached,
+          credential_unavailable: true,
+        };
+      }
+    }
+    if (state.loggedIn) {
+      return {
+        configured: true,
+        error: "Cursor login is present, but the stored credential could not be read.",
+        credential_unavailable: true,
+      };
+    }
     return { configured: false };
   }
   try {
@@ -2854,7 +2875,7 @@ async function detectAntigravityProcess({
       commandRunner,
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", script],
-      { timeout: timeoutMs, signal },
+      { timeout: timeoutMs, signal, dedupeKey: "antigravity:process-scan" },
     );
     processes = parseWindowsProcesses(result?.stdout);
   } else {
@@ -3849,7 +3870,7 @@ async function listAntigravityPorts(pid, {
       commandRunner,
       "netstat.exe",
       ["-ano", "-p", "tcp"],
-      { timeout: timeoutMs, signal },
+      { timeout: timeoutMs, signal, dedupeKey: "antigravity:netstat" },
     );
     const ports = parseWindowsListeningPorts(result?.stdout, pid);
     if (!ports.length) {
@@ -4193,8 +4214,13 @@ function isAntigravityHttpStatusError(error) {
   return /^HTTP \d{3}\b/.test(message) || message.startsWith("Invalid JSON response");
 }
 
+function antigravityHttpStatusCode(error) {
+  const match = String(error?.message || "").match(/^HTTP (\d{3})\b/);
+  return match ? Number(match[1]) : null;
+}
+
 async function probeAntigravityPortResult(port, csrfToken, { timeoutMs, requestFn, scheme = "https", signal } = {}) {
-  if (signal?.aborted) return { ok: false, responded: false };
+  if (signal?.aborted) return { ok: false, responded: false, status: null };
   try {
     await requestLocalJson({
       scheme,
@@ -4206,9 +4232,10 @@ async function probeAntigravityPortResult(port, csrfToken, { timeoutMs, requestF
       requestFn,
       signal,
     });
-    return { ok: true, responded: true };
+    return { ok: true, responded: true, status: 200 };
   } catch (error) {
-    return { ok: false, responded: isAntigravityHttpStatusError(error) };
+    const status = antigravityHttpStatusCode(error);
+    return { ok: false, responded: isAntigravityHttpStatusError(error), status };
   }
 }
 
@@ -4496,6 +4523,7 @@ function defaultAntigravityWindowsCredentialRunner(target, { timeoutMs = 2000, s
     timeout: timeoutMs,
     windowsHide: true,
     signal,
+    dedupeKey: "antigravity:windows-credential",
   });
 }
 
@@ -5013,6 +5041,8 @@ async function fetchAntigravityLimits({
     const ports = [...new Set([...hubPorts, ...scannedPorts])];
     let workingPort = null;
     let workingScheme = "https";
+    let sawAuthReject = false;
+    let sawHttpStatus = false;
     // Each probe draws from the same budget, so a long port list cannot multiply it:
     // once the guard is reached the loop stops and the cache fallback runs instead.
     for (const port of ports) {
@@ -5023,21 +5053,34 @@ async function fetchAntigravityLimits({
         workingPort = port;
         break;
       }
+      if (httpsProbe.responded) sawHttpStatus = true;
+      if (httpsProbe.status === 401 || httpsProbe.status === 403) sawAuthReject = true;
       // An HTTP status proves TLS answered; retrying the same port over HTTP
-      // only produces handshake errors. HTTP-only ports still need the fallback.
-      const tryHttp = !httpsProbe.responded && (!processInfo.csrfToken || port === processInfo.httpPort);
+      // only produces handshake errors. If HTTPS never answered, retry the same
+      // already-discovered port over HTTP and keep the CSRF context.
+      const tryHttp = !httpsProbe.responded;
       if (tryHttp) {
         const httpProbeTimeoutMs = budgetedTimeoutMs(ANTIGRAVITY_LOCAL_REQUEST_TIMEOUT_MS);
         if (httpProbeTimeoutMs <= 0) break;
-        const httpProbe = await probeAntigravityPortResult(port, null, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal });
+        // Hub-mode CSRF must ride on the HTTP fallback too. Omitting it turns a
+        // live local server into a 401, which was then misreported as "no port".
+        const httpProbe = await probeAntigravityPortResult(port, processInfo.csrfToken, { timeoutMs: httpProbeTimeoutMs, requestFn, scheme: "http", signal });
         if (httpProbe.ok) {
           workingPort = port;
           workingScheme = "http";
           break;
         }
+        if (httpProbe.responded) sawHttpStatus = true;
+        if (httpProbe.status === 401 || httpProbe.status === 403) sawAuthReject = true;
       }
     }
     if (!workingPort) {
+      if (sawAuthReject) {
+        throw new Error("Antigravity local API authentication failed");
+      }
+      if (sawHttpStatus) {
+        throw new Error("Antigravity local API probe failed");
+      }
       throw new Error("Antigravity port detection failed: no working API port found");
     }
 
@@ -5366,7 +5409,7 @@ async function fetchUsageLimitsUncached({
           (reason) => ({ status: "rejected", reason }),
         )
       : Promise.resolve(null),
-    hiddenSet.has("cursor") ? hiddenSentinel : withProviderTimeout(fetchCursorLimits({ home, fetchImpl: providerFetch }), "Cursor", providerTimeoutMs)
+    hiddenSet.has("cursor") ? hiddenSentinel : withProviderTimeout(fetchCursorLimits({ home, fetchImpl: providerFetch }), "Grok Build", providerTimeoutMs)
       .catch((reason) => ({ configured: true, error: reason?.message || "Unknown error" })),
     hiddenSet.has("kimi") ? hiddenSentinel : withProviderTimeout(fetchKimiLimits({ home, env, fetchImpl: providerFetch }), "Kimi", providerTimeoutMs)
       .catch((reason) => ({ configured: true, error: reason?.message || "Unknown error" })),
@@ -6207,6 +6250,7 @@ module.exports = {
   extractGeminiOauthClientCredentials,
   loadKimiCredentials,
   fetchKimiLimits,
+  fetchCursorLimits,
   normalizeCursorUsageSummary,
   normalizeCursorSandUsageStatus,
   cursorSandDuplicatesGrokPool,

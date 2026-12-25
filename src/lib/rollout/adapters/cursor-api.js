@@ -93,10 +93,38 @@ function createCursorApiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, i
       // record onward is identical for full exports and fail-safe for
       // partial ones.
       let earliestBucketStart = null;
+      let latestIncomingBucketStart = null;
       for (const record of csvRecords) {
         if (!record?.date) continue;
         const b = toUtcHalfHourStart(record.date);
-        if (b && (!earliestBucketStart || b < earliestBucketStart)) earliestBucketStart = b;
+        if (!b) continue;
+        if (!earliestBucketStart || b < earliestBucketStart) earliestBucketStart = b;
+        if (!latestIncomingBucketStart || b > latestIncomingBucketStart) latestIncomingBucketStart = b;
+      }
+      // A truncated export that still starts at the beginning of history but
+      // ends early would otherwise wipe every newer local bucket and upload
+      // zeros over the cloud copy. Refuse the replacement when the ledger
+      // already has newer Cursor usage than the export can rebuild.
+      let latestExistingBucketStart = null;
+      for (const [key, bucket] of Object.entries(hourlyState.buckets || {})) {
+        const parsed = parseBucketKey(key);
+        const sourceKey = normalizeSourceInput(parsed.source) || DEFAULT_SOURCE;
+        if (sourceKey !== defaultSource || isCursorGrokBot(parsed.model)) continue;
+        if (!(Number(bucket?.totals?.total_tokens) > 0) || !parsed.hourStart) continue;
+        if (!latestExistingBucketStart || parsed.hourStart > latestExistingBucketStart) {
+          latestExistingBucketStart = parsed.hourStart;
+        }
+      }
+      for (const row of await require("../../local-api").readQueueData(queuePath)) {
+        if (row?.source !== defaultSource || isCursorGrokBot(row?.model)) continue;
+        if (!(Number(row.total_tokens) > 0) || !row.hour_start) continue;
+        if (!latestExistingBucketStart || row.hour_start > latestExistingBucketStart) {
+          latestExistingBucketStart = row.hour_start;
+        }
+      }
+      if (latestIncomingBucketStart && latestExistingBucketStart
+          && latestIncomingBucketStart < latestExistingBucketStart) {
+        throw new Error("Cursor export is older than the local ledger; refusing to replace newer usage");
       }
       // No parseable record date at all means the export is malformed —
       // refilling would add nothing, so wiping would zero out (and upload
@@ -146,6 +174,7 @@ function createCursorApiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, i
           if (sourceKey !== defaultSource || isCursorGrokBot(parsed.model)) continue;
           if (!bucket?.totals) continue;
           if (parsed.hourStart && parsed.hourStart < earliestBucketStart) continue;
+          if (latestIncomingBucketStart && parsed.hourStart && parsed.hourStart > latestIncomingBucketStart) continue;
           bucket.totals = initTotals();
           touchedBuckets.add(key);
         }

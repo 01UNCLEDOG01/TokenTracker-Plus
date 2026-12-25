@@ -27,6 +27,7 @@ const SPECIAL_PROVIDER_NAMES = {
   amp: "Amp",
   "tuanjie-cowork": "Tuanjie Cowork",
   mimo: "Xiaomi MiMo",
+  cursor: "Grok Build",
 };
 
 const SPECIAL_PROVIDER_COPY_KEYS = {

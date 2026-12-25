@@ -267,4 +267,51 @@ describe("Antigravity HTTPS probe fallback", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("reuses the discovered CSRF token on the HTTP fallback probe", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-agy-http-csrf-"));
+    try {
+      const seen = [];
+      const result = await fetchAntigravityLimits({
+        home: tmp,
+        platform: "linux",
+        commandRunner: processRunner({ csrf: true }),
+        requestFn({ scheme, csrfToken, path: requestPath }) {
+          seen.push({ scheme, csrfToken: csrfToken || null });
+          if (scheme === "https") throw new Error("connect ECONNREFUSED 127.0.0.1:51234");
+          if (!csrfToken) throw new Error("HTTP 401: missing CSRF token");
+          if (requestPath.includes("RetrieveUserQuotaSummary")) throw new Error("HTTP 404: not found");
+          return quotaBody();
+        },
+        fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+      });
+      assert.equal(result.configured, true);
+      assert.equal(result.error, null);
+      assert.ok(seen.some((entry) => entry.scheme === "http" && entry.csrfToken === "abc123"));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies an HTTP 401 as authentication failure, not a missing port", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-agy-http-401-"));
+    fs.mkdirSync(path.join(tmp, ".gemini", "antigravity"), { recursive: true });
+    try {
+      const result = await fetchAntigravityLimits({
+        home: tmp,
+        platform: "linux",
+        commandRunner: processRunner({ csrf: true }),
+        requestFn({ scheme }) {
+          if (scheme === "https") throw new Error("connect ECONNREFUSED 127.0.0.1:51234");
+          throw new Error("HTTP 401: missing CSRF token");
+        },
+        fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+      });
+      assert.equal(result.configured, true);
+      assert.match(String(result.error || ""), /authentication failed/);
+      assert.doesNotMatch(String(result.error || ""), /no working API port found/);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

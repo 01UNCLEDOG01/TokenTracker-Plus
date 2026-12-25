@@ -2439,7 +2439,7 @@ async function cmdSync(argv, context = {}) {
     const cursorAuthExtractor = cursorSyncDeps.extractAuth || extractCursorAuth;
     const cursorUsageFetcher = cursorSyncDeps.fetchUsageCsv || fetchCursorUsageCsv;
     if (sourceAllowed("cursor") && cursorInstalled({ home })) {
-      const cursorAuth = cursorAuthExtractor({ home });
+      const cursorAuth = await Promise.resolve(cursorAuthExtractor({ home }));
       if (cursorAuth) {
         try {
           if (progress?.enabled) {

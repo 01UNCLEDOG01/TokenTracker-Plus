@@ -533,7 +533,7 @@ describe("UsageLimitsPanel", () => {
 
     expect(screen.getByText("Claude")).toBeInTheDocument();
     expect(screen.getByText("Codex")).toBeInTheDocument();
-    expect(screen.getByText("Cursor")).toBeInTheDocument();
+    expect(screen.getByText("Grok Build")).toBeInTheDocument();
     expect(screen.getByText(/Claude API returned 403/)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Claude API returned 403");
     expect(screen.getByText("Not connected")).toBeInTheDocument();
@@ -877,7 +877,7 @@ describe("UsageLimitsPanel", () => {
       />,
     );
 
-    const group = screen.getByText("Cursor").closest("[role='button']");
+    const group = screen.getByText("Grok Build").closest("[role='button']");
     expect(group).not.toBeNull();
     expect(within(group).getByText(copy("limits.label.cursor_grok_bot"))).toBeInTheDocument();
     expect(within(group).getByText("0%")).toBeInTheDocument();
@@ -1293,8 +1293,8 @@ describe("UsageLimitsPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Cursor Pro")).toBeInTheDocument();
-    expect(screen.queryByText("Cursor")).not.toBeInTheDocument();
+    expect(screen.getByText("Grok Build Pro")).toBeInTheDocument();
+    expect(screen.queryByText("Grok Build")).not.toBeInTheDocument();
   });
 
   it("renders just the provider name when plan_label is null or absent", () => {
@@ -1310,7 +1310,7 @@ describe("UsageLimitsPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Cursor")).toBeInTheDocument();
+    expect(screen.getByText(copy("limits.provider.cursor"))).toBeInTheDocument();
 
     rerender(
       <UsageLimitsPanel
@@ -1323,7 +1323,7 @@ describe("UsageLimitsPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Cursor")).toBeInTheDocument();
+    expect(screen.getByText(copy("limits.provider.cursor"))).toBeInTheDocument();
   });
 
   it("does not duplicate Antigravity cached status with the generic provenance badge", () => {
