@@ -153,6 +153,11 @@ function stampSentinelTitle(home) {
   const rows = fs.readFileSync(sidecarPath, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
   for (const row of rows) row.title = "cached-proof";
   fs.writeFileSync(sidecarPath, `${rows.map(JSON.stringify).join("\n")}\n`);
+  // The sentinel models a committed cache entry, not a torn write.
+  const metaPath = sidecarPath + ".meta.json";
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  meta.hashes.sidecar = require("node:crypto").createHash("sha256").update(fs.readFileSync(sidecarPath)).digest("hex");
+  fs.writeFileSync(metaPath, JSON.stringify(meta));
 }
 
 function sidecarTitles(home) {

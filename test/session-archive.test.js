@@ -209,7 +209,8 @@ test("legacy heterogeneous fragments retain their separate model costs", async (
   const expected = fragments.reduce((sum, item) => sum + computeRowCost({ source: item.source, model: item.model, ...item.tokens }), 0);
   const rows = await buildSessionAnalytics({ home, force: true });
   assert.equal(listSessionsForBrowser(rows).sessions[0].cost_usd, expected);
-  assert.equal(readSessionArchive(home).length, 2);
+  const snapshots = readSessionArchive(home);
+  assert.equal(snapshots.length, 2, "archive sources: " + snapshots.map((r) => r.source).join(","));
 });
 
 test("a failed transcript read does not overwrite archive or the last complete sidecar", async (t) => {

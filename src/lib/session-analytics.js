@@ -5466,14 +5466,14 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   const sidecarOk = !hashes || hashes.sidecar === sidecarDigest;
   const archiveOk = !hashes || hashes.archive === archiveDigest;
   const hasPreviousSnapshot = previousMeta?.version === SIDECAR_VERSION || Boolean(metaHash && sidecarDigest) || Boolean(rollbackHashes);
-  if (!sidecarOk && !archiveOk) {
-    console.warn("[sessions] Both snapshot generations failed integrity check, rebuilding");
+  if (!sidecarOk || !archiveOk) {
+    console.warn("[sessions] Snapshot integrity check failed, rebuilding");
     previousMeta = null;
   }
   if (!force) {
     const checkedAt = Date.parse(previousMeta?.checked_at || previousMeta?.generated_at || "");
     if (
-      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && archiveOk && previousMeta?.version === SIDECAR_VERSION &&
+      !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION &&
       Number.isFinite(checkedAt) &&
       Date.now() - checkedAt < Math.max(0, Number(cacheTtlMs) || 0)
     ) {
@@ -5549,7 +5549,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
   ]);
-  if (!force && archiveOk && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
+  if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`, metaHash);
     return readSidecarAsync(sidecarPath);
   }
