@@ -21,7 +21,8 @@ function resolveCursorPaths({ home, platform = process.platform, env = process.e
     appDir = pathForPlatform.join(appData, "Cursor");
   } else {
     const xdg =
-      (typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()) ||
+      ((!home || h === os.homedir() || env !== process.env) &&
+        typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()) ||
       pathForPlatform.join(h, ".config");
     appDir = pathForPlatform.join(xdg, "Cursor");
   }
@@ -536,7 +537,8 @@ function parseUnifiedCursorCsv(lines, columns) {
   const seen = new Map();
   const out = [];
   let owner;
-  for (const line of lines.slice(1)) {
+  for (const rawLine of lines.slice(1)) {
+    const line = rawLine.replace(/\r$/, "");
     const cells = parseCsvLine(line).map((s) => stripQuotes(s).replace(/""/g, '"'));
     const get = (key) => cells[columns.indexOf(key)];
     if (get("Product") !== "cursor" || get("Charge Category") !== "usage") continue;
@@ -558,7 +560,8 @@ function parseUnifiedCursorCsv(lines, columns) {
     try { usage = JSON.parse(get("Usage")); } catch { throw new Error("Invalid Cursor usage JSON"); }
     const supported = ["prompt-text-tokens", "cached-prompt-text-tokens", "cache-write-text-tokens", "completion-text-tokens"];
     if (!usage || typeof usage !== "object" || Array.isArray(usage) ||
-        Object.keys(usage).some((k) => !supported.includes(k) && Number(usage[k]) !== 0)) {
+        Object.keys(usage).some((k) => !supported.includes(k) &&
+          (!["string", "number"].includes(typeof usage[k]) || String(usage[k]) !== "0"))) {
       throw new Error("Unsupported Cursor usage fields");
     }
     const count = (name) => {

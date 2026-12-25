@@ -315,3 +315,20 @@ test("third publish interrupted before metadata swap recovers the committed gene
   assert.equal(readSessionArchive(home)[0].total_tokens,20);
   assert.ok(JSON.parse(fs.readFileSync(queue + ".meta.json")).signature);
 });
+
+test("zeroed sidecar with intact archive still triggers recovery on non-forced cache read", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-sidecar-corrupt-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(77)]));
+  await buildSessionAnalytics({ home, force: true });
+  fs.writeFileSync(queue, Buffer.alloc(256));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].total_tokens, 77);
+  const healedMeta = JSON.parse(fs.readFileSync(queue + ".meta.json", "utf8"));
+  const healedSidecarHash = require("node:crypto").createHash("sha256").update(fs.readFileSync(queue)).digest("hex");
+  assert.equal(healedMeta.hashes.sidecar, healedSidecarHash);
+});
