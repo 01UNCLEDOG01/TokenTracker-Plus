@@ -28,6 +28,7 @@ import {
   toFiniteNumber,
 } from "../lib/format";
 import { shouldShowInstallCard } from "../lib/install-status";
+import { useDashboardDay } from "../hooks/use-dashboard-day";
 import { getMockNow, isMockEnabled } from "../lib/mock-data";
 import { publishUsageLimitsPreloadState } from "../lib/dashboard-preload.js";
 import { startLocalUsageAutoRefresh } from "../lib/local-usage-auto-refresh";
@@ -41,9 +42,6 @@ import { isScreenshotModeEnabled } from "../lib/screenshot-mode";
 import {
   formatTimeZoneLabel,
   formatTimeZoneShortLabel,
-  getBrowserTimeZone,
-  getBrowserTimeZoneOffsetMinutes,
-  getLocalDayKey,
 } from "../lib/timezone";
 import {
   fetchCloudUsageDaily,
@@ -358,9 +356,8 @@ export function DashboardPage({
     };
   }, [linkCodeExpiresAt]);
 
-  const timeZone = useMemo(() => getBrowserTimeZone(), []);
-  const tzOffsetMinutes = useMemo(() => getBrowserTimeZoneOffsetMinutes(), []);
   const mockNow = useMemo(() => getMockNow(), []);
+  const { now: dayDate, todayKey, timeZone, tzOffsetMinutes } = useDashboardDay(mockNow);
   const cacheKey = publicMode ? null : auth?.userId || auth?.email || "default";
   // 打开默认「今日」（站主 2026-11-22：每次打开显示当日消耗，不再默认月）。
   const location = useLocation();
@@ -378,9 +375,9 @@ export function DashboardPage({
     return getRangeForPeriod(period, {
       timeZone,
       offsetMinutes: tzOffsetMinutes,
-      now: mockNow,
+      now: dayDate,
     });
-  }, [mockNow, period, timeZone, tzOffsetMinutes, customFrom, customTo]);
+  }, [dayDate, period, timeZone, tzOffsetMinutes, customFrom, customTo]);
   const from = range.from;
   const to = range.to;
 
@@ -475,15 +472,6 @@ export function DashboardPage({
   const trendTimeZone = timeZone;
   const trendTzOffsetMinutes = tzOffsetMinutes;
   const trendTimeZoneLabel = timeZoneLabel;
-  const todayKey = useMemo(
-    () =>
-      getLocalDayKey({
-        timeZone,
-        offsetMinutes: tzOffsetMinutes,
-        date: mockNow || new Date(),
-      }),
-    [mockNow, timeZone, tzOffsetMinutes],
-  );
   const dailyBreakdownRange = useMemo(() => {
     return buildDailyBreakdownRange({
       period,
@@ -688,7 +676,7 @@ export function DashboardPage({
     cacheKey,
     timeZone,
     tzOffsetMinutes,
-    now: mockNow,
+    now: dayDate,
     accountView,
     accountAccessToken,
     accountRevision,

@@ -401,6 +401,11 @@ class OfficialAccountSyncService {
     }
   }
 
+  _invalidateDerivedCaches() {
+    this._supplementView = null;
+    this._fusionCache = null;
+  }
+
   selectWorkspace(scopeKey) {
     if (!scopeKey) {
       throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'workspaceScopeKey is required');
@@ -411,6 +416,7 @@ class OfficialAccountSyncService {
     }
     this.adapter.setActiveWorkspace(scopeKey);
     this._abortActiveSync();
+    this._invalidateDerivedCaches();
     return { active_workspace_scope_key: scopeKey };
   }
 
@@ -420,6 +426,7 @@ class OfficialAccountSyncService {
     }
     const res = this.adapter.unbindWorkspace(scopeKey);
     this._abortActiveSync();
+    this._invalidateDerivedCaches();
     return res;
   }
 
@@ -449,15 +456,13 @@ class OfficialAccountSyncService {
       throw new OfficialAccountError(ERROR_CATEGORIES.SCHEMA_MISMATCH, 'Workspace identity is not bindable');
     }
     const saved = this.ledger.setBoundWorkspace(binding);
-    this._supplementView = null;
-    this._fusionCache = null;
+    this._invalidateDerivedCaches();
     return { binding: saved };
   }
 
   unbindLedgerBinding() {
     this.ledger.setBoundWorkspace(null);
-    this._supplementView = null;
-    this._fusionCache = null;
+    this._invalidateDerivedCaches();
     return { binding: null };
   }
 
@@ -468,6 +473,7 @@ class OfficialAccountSyncService {
     const head = this.adapter.rebindWorkspace(scopeKey);
     this._abortActiveSync();
     if (head) this.adapter.setActiveWorkspace(scopeKey);
+    this._invalidateDerivedCaches();
     return { rebound: Boolean(head), workspace_scope_key: scopeKey };
   }
 
@@ -499,6 +505,9 @@ class OfficialAccountSyncService {
       const redacted = redactSyncResult(rawResult);
       this._lastSyncResult = redacted;
       const ok = Boolean(rawResult && rawResult.ok);
+      if (rawResult && (rawResult.ok || rawResult.headChanged || rawResult.switchDetected)) {
+        this._invalidateDerivedCaches();
+      }
       if (ok || (rawResult && rawResult.discarded)) {
         this._consecutiveFailures = 0;
       } else {
@@ -850,9 +859,8 @@ class OfficialAccountSyncService {
     // A recorded binding that cannot be resolved fails closed: no fusion, no
     // supplement, and the reason is visible in `binding.status`. Falling back to
     // another workspace here would silently move the number the owner tracks.
-    if (!current && binding) {
-      this._supplementView = null;
-      this._fusionCache = null;
+    if (!current) {
+      this._invalidateDerivedCaches();
     }
     const fusion = this._buildFusionPreview(current, currentRaw, rawViews, evaluatedAt);
     const prefs = this._loadPreferences();

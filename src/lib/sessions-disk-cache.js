@@ -30,8 +30,12 @@ function createSessionsDiskCache(target, { fileSystem = fs } = {}) {
       // writes so an older scan cannot rename over a newer snapshot.
       writes = writes.catch(() => {}).then(async () => {
         await yieldToRequests();
-        await fileSystem.writeFile(`${target}.tmp`, JSON.stringify(snapshot));
-        await fileSystem.rename(`${target}.tmp`, target);
+        if (fileSystem === fs) {
+          await require("./session-persistence").writeAtomic(target, JSON.stringify(snapshot));
+        } else {
+          await fileSystem.writeFile(`${target}.tmp`, JSON.stringify(snapshot));
+          await fileSystem.rename(`${target}.tmp`, target);
+        }
       });
       return writes;
     },

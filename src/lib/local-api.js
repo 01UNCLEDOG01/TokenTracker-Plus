@@ -810,6 +810,13 @@ async function computeSpeedSessionTier({ qp, from, to, timeZoneContext }) {
 // in-place rewrite, or atomic replacement.
 const dailyAggregationCache = new WeakMap();
 const zonedPartsFormatters = new Map();
+// Half-hour buckets: 65536 keys cover 3.7 years, so one full scan stays warm.
+const MAX_ZONED_TIMESTAMP_CACHE_ENTRIES = 65536;
+const zonedTimestampCache = new Map();
+
+function compareCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 
 
@@ -1105,8 +1112,7 @@ function rowDayKey(row, timeZoneContext) {
     timeZoneContext &&
     (timeZoneContext.timeZone || Number.isFinite(timeZoneContext.offsetMinutes))
   ) {
-    const parts = getZonedParts(new Date(hs), timeZoneContext);
-    const key = formatPartsDayKey(parts);
+    const key = getZonedDayKey(hs, timeZoneContext);
     if (key) return key;
   }
   return hs.slice(0, 10);
@@ -1184,7 +1190,7 @@ async function buildDailyAggregates(normalizedRows, timeZoneContext) {
     const model = row.model || "unknown";
     a.models[model] = (a.models[model] || 0) + (row.total_tokens || 0);
   }
-  const daily = Array.from(byDay.values()).sort((a, b) => a.day.localeCompare(b.day));
+  const daily = Array.from(byDay.values()).sort((a, b) => compareCodeUnits(a.day, b.day));
   return daily;
 }
 
@@ -1537,7 +1543,7 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     rows
       .filter((row) => row && row.hour_start)
       .slice()
-      .sort((a, b) => String(a.hour_start).localeCompare(String(b.hour_start)));
+      .sort((a, b) => compareCodeUnits(String(a.hour_start), String(b.hour_start)));
 
   const trackers = {};
   for (const badgeId of Object.keys(ALL_LOCAL_BADGE_THRESHOLDS)) {
@@ -1969,7 +1975,7 @@ function computeLocalAchievements(queueRows, projectRows, { timeZoneContext, ses
     }
     const d = new Date(row.hour_start);
     const mins = d.getUTCMinutes();
-    const parts = getZonedParts(d, timeZoneContext || {});
+    const parts = getZonedParts(row.hour_start, timeZoneContext || {});
     if (mins >= 50 || (parts && parts.hour === 23)) {
       buzzerCount += 1;
       bump("buzzer_beater", buzzerCount, row.hour_start);
@@ -2513,10 +2519,27 @@ function getTimeZoneContext(url) {
   };
 }
 
-function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
+function resolveZonedEntry(date, { timeZone, offsetMinutes } = {}) {
+  const isStringKey = typeof date === "string" && date.length > 0;
+  const hasExplicitZone = Boolean(timeZone) || Number.isFinite(offsetMinutes);
+  const zoneKey = isStringKey && hasExplicitZone
+    ? `${timeZone || ""}|${Number.isFinite(offsetMinutes) ? Math.trunc(offsetMinutes) : ""}`
+    : null;
+  let zoneEntries = zoneKey ? zonedTimestampCache.get(zoneKey) : null;
+  if (zoneEntries && zoneEntries.has(date)) {
+    const hit = zoneEntries.get(date);
+    zoneEntries.delete(date);
+    zoneEntries.set(date, hit);
+    zonedTimestampCache.delete(zoneKey);
+    zonedTimestampCache.set(zoneKey, zoneEntries);
+    return hit;
+  }
+
   const dt = date instanceof Date ? date : new Date(date);
   if (!Number.isFinite(dt.getTime())) return null;
 
+  let resolvedParts = null;
+  let cacheable = false;
   if (timeZone && typeof Intl !== "undefined" && Intl.DateTimeFormat) {
     try {
       let formatter;
@@ -2546,28 +2569,37 @@ function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
           MAX_TIME_ZONE_CACHE_ENTRIES,
         );
       }
-      const parts = formatter?.formatToParts(dt) || [];
-      const values = parts.reduce((acc, part) => {
-        if (part.type && part.value) acc[part.type] = part.value;
-        return acc;
-      }, {});
-      const year = Number(values.year);
-      const month = Number(values.month);
-      const day = Number(values.day);
-      const hour = Number(values.hour);
-      const minute = Number(values.minute);
-      const second = Number(values.second);
-      if ([year, month, day, hour, minute, second].every(Number.isFinite)) {
-        return { year, month, day, hour, minute, second };
+      if (formatter) {
+        const parts = formatter.formatToParts(dt);
+        let year = NaN;
+        let month = NaN;
+        let day = NaN;
+        let hour = NaN;
+        let minute = NaN;
+        let second = NaN;
+        for (let i = 0; i < parts.length; i += 1) {
+          const part = parts[i];
+          if (!part || !part.value) continue;
+          if (part.type === "year") year = Number(part.value);
+          else if (part.type === "month") month = Number(part.value);
+          else if (part.type === "day") day = Number(part.value);
+          else if (part.type === "hour") hour = Number(part.value);
+          else if (part.type === "minute") minute = Number(part.value);
+          else if (part.type === "second") second = Number(part.value);
+        }
+        if ([year, month, day, hour, minute, second].every(Number.isFinite)) {
+          resolvedParts = { year, month, day, hour, minute, second };
+          cacheable = true;
+        }
       }
     } catch (_e) {
       // fall through
     }
   }
 
-  if (Number.isFinite(offsetMinutes)) {
-    const shifted = new Date(dt.getTime() + offsetMinutes * 60 * 1000);
-    return {
+  if (!resolvedParts && Number.isFinite(offsetMinutes)) {
+    const shifted = new Date(dt.getTime() + Math.trunc(offsetMinutes) * 60 * 1000);
+    resolvedParts = {
       year: shifted.getUTCFullYear(),
       month: shifted.getUTCMonth() + 1,
       day: shifted.getUTCDate(),
@@ -2575,16 +2607,42 @@ function getZonedParts(date, { timeZone, offsetMinutes } = {}) {
       minute: shifted.getUTCMinutes(),
       second: shifted.getUTCSeconds(),
     };
+    cacheable = true;
   }
 
-  return {
-    year: dt.getFullYear(),
-    month: dt.getMonth() + 1,
-    day: dt.getDate(),
-    hour: dt.getHours(),
-    minute: dt.getMinutes(),
-    second: dt.getSeconds(),
+  if (!resolvedParts) {
+    resolvedParts = {
+      year: dt.getFullYear(),
+      month: dt.getMonth() + 1,
+      day: dt.getDate(),
+      hour: dt.getHours(),
+      minute: dt.getMinutes(),
+      second: dt.getSeconds(),
+    };
+  }
+
+  const entry = {
+    parts: resolvedParts,
+    dayKey: `${resolvedParts.year}-${String(resolvedParts.month).padStart(2, "0")}-${String(resolvedParts.day).padStart(2, "0")}`,
   };
+  if (zoneKey && cacheable) {
+    if (!zoneEntries) {
+      zoneEntries = new Map();
+      boundedCacheSet(zonedTimestampCache, zoneKey, zoneEntries, MAX_TIME_ZONE_CACHE_ENTRIES);
+    }
+    boundedCacheSet(zoneEntries, date, entry, MAX_ZONED_TIMESTAMP_CACHE_ENTRIES);
+  }
+  return entry;
+}
+
+function getZonedParts(date, timeZoneContext = {}) {
+  const entry = resolveZonedEntry(date, timeZoneContext);
+  return entry ? { ...entry.parts } : null;
+}
+
+function getZonedDayKey(date, timeZoneContext = {}) {
+  const entry = resolveZonedEntry(date, timeZoneContext);
+  return entry ? entry.dayKey : "";
 }
 
 function formatPartsDayKey(parts) {
@@ -2598,10 +2656,9 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
   for (const row of rows) {
     if (++processed % AGGREGATION_BATCH_ROWS === 0) await yieldToRequests();
     if (!row.hour_start) continue;
-    const parts = getZonedParts(new Date(row.hour_start), timeZoneContext);
-    if (!parts) continue;
-    if (formatPartsDayKey(parts) !== dayKey) continue;
-    const hourKey = `${dayKey}T${String(parts.hour).padStart(2, "0")}:00:00`;
+    const entry = resolveZonedEntry(row.hour_start, timeZoneContext || {});
+    if (!entry || entry.dayKey !== dayKey) continue;
+    const hourKey = `${dayKey}T${String(entry.parts.hour).padStart(2, "0")}:00:00`;
     if (!byHour.has(hourKey)) {
       byHour.set(hourKey, {
         hour: hourKey,
@@ -2633,7 +2690,7 @@ async function aggregateHourlyByDay(rows, dayKey, timeZoneContext) {
     const model = row.model || "unknown";
     bucket.models[model] = (bucket.models[model] || 0) + (row.total_tokens || 0);
   }
-  const hours = Array.from(byHour.values()).sort((a, b) => a.hour.localeCompare(b.hour));
+  const hours = Array.from(byHour.values()).sort((a, b) => compareCodeUnits(a.hour, b.hour));
   return hours;
 }
 
@@ -2883,7 +2940,7 @@ function computeUsagePrecisionReport(
     components,
     by_day: Array.from(byDay.values())
       .map((entry) => ({ day: entry.day, ...describe(entry) }))
-      .sort((a, b) => a.day.localeCompare(b.day)),
+      .sort((a, b) => compareCodeUnits(a.day, b.day)),
     by_source: Array.from(bySource.values())
       .map((entry) => ({
         source: entry.source,
@@ -3083,16 +3140,21 @@ function createLocalApiHandler({
   // preview reads, counted only for local (never account-aggregate) views, and
   // only when the request's source scope still contains Codex — otherwise the
   // supplement would be added to a total that deliberately excludes Codex.
-  function officialSupplementForRequest(url, scope, from, to) {
+  function readOfficialSupplementViewForScope(scope) {
     if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
     const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
     if (!codexInScope) return null;
-    let supplement = null;
     try {
-      supplement = officialAccountService.getSupplementView();
+      return officialAccountService.getSupplementView() || null;
     } catch {
       return null;
     }
+  }
+
+  function officialSupplementForRequest(url, scope, from, to, preloadedSupplement) {
+    const supplement = preloadedSupplement !== undefined
+      ? preloadedSupplement
+      : readOfficialSupplementViewForScope(scope);
     if (!supplement) return null;
     if (supplement.status !== "computed") {
       return {
@@ -3128,16 +3190,11 @@ function createLocalApiHandler({
   // (hero includes it, the day tab does not). This returns that one derived
   // scope; callers must treat `null` as "no supplement, behave exactly as
   // before" rather than "zero supplement".
-  function officialSupplementScopeFor(scope) {
-    if (!officialAccountService || typeof officialAccountService.getSupplementView !== "function") return null;
-    const codexInScope = filterRowsByUsageScope([{ source: "codex", total_tokens: 1 }], scope).length > 0;
-    if (!codexInScope) return null;
-    let supplement = null;
-    try {
-      supplement = officialAccountService.getSupplementView();
-    } catch {
-      return null;
-    }
+  function officialSupplementScopeFor(scope, preloadedSupplement) {
+    const supplement = preloadedSupplement !== undefined
+      ? preloadedSupplement
+      : readOfficialSupplementViewForScope(scope);
+    if (!supplement) return null;
     return buildSupplementScope(supplement);
   }
 
@@ -3258,6 +3315,21 @@ function createLocalApiHandler({
   }
 
   let _achievementsCache = null;
+  let _achievementsDiskSignature = "";
+  let _achievementsRecomputeTimer = null;
+  const invalidateAchievementsCache = () => {
+    _achievementsCache = null;
+    _achievementsDiskSignature = "";
+    if (_achievementsRecomputeTimer) {
+      clearTimeout(_achievementsRecomputeTimer);
+      _achievementsRecomputeTimer = null;
+    }
+    try {
+      fs.unlinkSync(path.join(path.dirname(qp), "achievements-cache.json"));
+    } catch {
+      /* derived cache file may not exist */
+    }
+  };
   const achievementsColdReads = new Map();
   const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
   // 冷启动/满页进入成就页时，重算要重放整条队列（本机 224MB/1.5s 解析）+ 同步读
@@ -3276,8 +3348,6 @@ function createLocalApiHandler({
   // 都会把 _achievementsLastComputeAt 重置成 Date.now()，导致 15s 缓存过期后的延后
   // 重算永远撞上 `< 60s` 早退，且侧车冠军缓存与磁盘签名也无法跨请求复用。
   let _sessionHighlightsCache = { stamp: null, sessions: [] };
-  let _achievementsDiskSignature = "";
-  let _achievementsRecomputeTimer = null;
   let _achievementsRecomputeInFlight = false;
   let _achievementSkillScan = null;
   let _achievementSkillScanAt = 0;
@@ -3381,6 +3451,7 @@ function createLocalApiHandler({
   const BADGE_TIER_KEYS = ["bronze", "silver", "gold", "diamond"];
 
   let _sessionsCache = null;
+  let _sessionsStaleCache = null;
   const SESSIONS_CACHE_TTL_MS = 30000;
   // 会话浏览的磁盘二级缓存：buildSessionAnalytics 冷侧最坏 ~60s（1413 会话实测），
   // 热侧 ~3.3s，但 L1 只活 30s——每次进页面都可能白等。L2 落盘后任何缓存未命中
@@ -4434,14 +4505,27 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         };
         const rangeFrom = dayParam(requestUrl.searchParams.get("from"));
         const rangeTo = dayParam(requestUrl.searchParams.get("to"));
+        const hasInlineSupplement = Boolean(
+          officialPayload
+          && typeof officialPayload === "object"
+          && Object.prototype.hasOwnProperty.call(officialPayload, "supplement")
+        );
+        let loadedSupplementView = hasInlineSupplement;
+        let cachedSupplementView = hasInlineSupplement ? (officialPayload.supplement || null) : null;
+        const readHandlerSupplementView = () => {
+          if (!loadedSupplementView) {
+            loadedSupplementView = true;
+            try {
+              cachedSupplementView = officialAccountService.getSupplementView();
+            } catch {
+              cachedSupplementView = null;
+            }
+          }
+          return cachedSupplementView;
+        };
         let supplementRange = null;
         if (rangeFrom || rangeTo) {
-          let supplementView = null;
-          try {
-            supplementView = officialAccountService.getSupplementView();
-          } catch {
-            supplementView = null;
-          }
+          const supplementView = readHandlerSupplementView();
           const supplementScope = supplementView ? buildSupplementScope(supplementView) : null;
           if (supplementScope && supplementScope.days instanceof Map) {
             let tokens = 0;
@@ -4487,7 +4571,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // rule list. This is configuration *and* explanation: the panel shows
         // the model, ratios and price basis that produced the money column.
         try {
-          const supplementView = officialAccountService.getSupplementView();
+          const supplementView = readHandlerSupplementView();
           const settlementScopeKey = supplementView?.workspace_scope_key || null;
           const rules = settlementScopeKey ? settlementRules.listRules(settlementScopeKey) : [];
           officialPayload.settlement = {
@@ -4525,6 +4609,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             let syncResult = null;
             if (body?.sync === true) {
               syncResult = await officialAccountService.syncNow({ reason: "manual", forceDiscovery: true });
+              invalidateAchievementsCache();
             }
             json(res, {
               ok: true,
@@ -4544,6 +4629,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               reason: "manual",
               forceDiscovery: body?.forceDiscovery !== false,
             });
+            invalidateAchievementsCache();
             json(res, {
               ok: true,
               action,
@@ -4558,6 +4644,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.unbindWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4567,6 +4654,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.rebindWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4576,6 +4664,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.selectWorkspace(scopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4585,11 +4674,13 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
               return true;
             }
             const result = officialAccountService.bindWorkspace(scopeKey, { source: "api" });
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
           if (action === "unbindBinding") {
             const result = officialAccountService.unbindLedgerBinding();
+            invalidateAchievementsCache();
             json(res, { ok: true, action, result, payload: officialAccountService.getDashboardPayload({ probeDiscovery: false }) });
             return true;
           }
@@ -4620,16 +4711,19 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
                 json(res, { ok: false, error: "invalid_rule", errors: result.errors }, 400);
                 return true;
               }
+              invalidateAchievementsCache();
               json(res, { ok: true, action, rules: result.rules });
               return true;
             }
             if (action === "settlementDelete") {
               const id = typeof body?.id === "string" ? body.id : "";
               const result = settlementRules.deleteRule(targetScopeKey, id);
+              invalidateAchievementsCache();
               json(res, { ok: true, action, rules: result.rules });
               return true;
             }
             const result = settlementRules.resetRules(targetScopeKey);
+            invalidateAchievementsCache();
             json(res, { ok: true, action, rules: result.rules });
             return true;
           }
@@ -5712,7 +5806,9 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // stay local-only. It is deliberately NOT added to cost, conversation
       // counts, session rows or model breakdowns: those stay pure local
       // evidence, and the supplement itself never fabricates an event.
-      const officialSupplement = officialSupplementForRequest(url, scope, from, to);
+      const summarySupplementSnapshot = readOfficialSupplementViewForScope(scope);
+      const summarySupplementScope = officialSupplementScopeFor(scope, summarySupplementSnapshot);
+      const officialSupplement = officialSupplementForRequest(url, scope, from, to, summarySupplementSnapshot);
       if (officialSupplement && officialSupplement.included && Number(officialSupplement.tokens) > 0) {
         const supplementTokens = Number(officialSupplement.tokens);
         totals.local_total_tokens = totals.total_tokens;
@@ -5723,7 +5819,6 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // so its estimated model value has to reach the money column too. Zero
         // is not an acceptable answer; when the estimator has no price evidence
         // the field says so explicitly instead of pretending zero.
-        const summarySupplementScope = officialSupplementScopeFor(scope);
         const costPlan = officialSupplementCostPlan({ supplementScope: summarySupplementScope, rows, timeZoneContext });
         const costSummary = summarizeSupplementCost(costPlan, from, to);
         const supplementCost = costSummary ? costSummary.cost_usd : 0;
@@ -5774,7 +5869,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       // TT-OAI-V4 W07: the 7-day / 30-day tiles used to report local-only
       // usage, which is exactly the contradiction the 整改令 forbids (hero with
       // supplement, rolling window without). Same per-day map, same day basis.
-      const supplementScope = officialSupplementScopeFor(scope);
+      const supplementScope = summarySupplementScope;
       const l7Supplement = supplementTotalInRange(supplementScope, l7fromStr, todayStr);
       const l30Supplement = supplementTotalInRange(supplementScope, l30fromStr, todayStr);
       const applyRollingSupplement = (bucket, amount) => {
@@ -5968,10 +6063,18 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         return true;
       }
       if (stale) {
-        const result = listSessionsForBrowser(stale.sessions, { from, to, limit, ...tzCtx });
-        const payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
-        _sessionsCache = { key: cacheKey, timestamp: Date.now(), payload };
-        await require("./sessions-response").writeSessionsResponse(req, res, payload);
+        const rebuildActive = Boolean(_sessionsRebuildPromise) || sessionsWarmupInFlight();
+        let payload;
+        if (rebuildActive && _sessionsStaleCache?.key === cacheKey) {
+          payload = _sessionsStaleCache.payload;
+        } else {
+          const result = listSessionsForBrowser(stale.sessions, { from, to, limit, ...tzCtx });
+          payload = { from, to, stale: true, asOf: stale.savedAt, ...result };
+          _sessionsStaleCache = { key: cacheKey, payload };
+        }
+        // Start the single-flight rebuild BEFORE awaiting writeSessionsResponse so
+        // concurrent requests arriving during the response write coalesce onto the
+        // same rebuild and reuse `_sessionsStaleCache` instead of re-listing.
         if (!_sessionsRebuildPromise && !sessionsWarmupInFlight()) {
           _sessionsRebuildPromise = (async () => {
             try {
@@ -5986,10 +6089,12 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             } catch (error) {
               console.warn("[local-api] session background rebuild failed:", error?.message || error);
             } finally {
+              _sessionsStaleCache = null;
               _sessionsRebuildPromise = null;
             }
           })();
         }
+        await require("./sessions-response").writeSessionsResponse(req, res, payload);
         return true;
       }
 
@@ -6000,6 +6105,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         persistSessionsDiskCache(sessions);
         const result = listSessionsForBrowser(sessions, { from, to, limit, ...tzCtx });
         const payload = { from, to, ...result };
+        _sessionsStaleCache = null;
         _sessionsCache = {
           key: cacheKey,
           timestamp: Date.now(),

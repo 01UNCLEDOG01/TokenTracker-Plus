@@ -134,7 +134,7 @@ export interface SessionRow {
   turn_ended: boolean | null;
   last_used_at: string | null;
   status_source: string | null;
-  usage_source: "token-monitor-archive" | "qoder-credit-estimate" | "antigravity-conversation-db" | "kiro-cli-transcript" | null;
+  usage_source: "token-monitor-archive" | "qoder-credit-estimate" | "antigravity-conversation-db" | "kiro-cli-transcript" | "cursor-composer-activity" | null;
   performance_source: "wall-clock" | null;
   // TT-PRECISION-V1 P03: mirrors the backend enum exactly. `null` is a legacy
   // row and reads as `unknown` — never as `exact` or `reported`.

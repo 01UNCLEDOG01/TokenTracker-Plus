@@ -307,6 +307,10 @@ async function statAntigravityDatabase(dbPath) {
   ]) {
     const st = await fs.stat(`${dbPath}${suffix}`).catch(() => null);
     if (!st || !st.isFile()) continue;
+    // SQLite read-only opens create/touch a 0-byte -wal; it holds no committed
+    // frames, so keep its identity fields at zero rather than invalidating the
+    // database cache on timestamp churn.
+    if (suffix === "-wal" && Number(st.size) === 0) continue;
     if (suffix === "") result.dbExists = true;
     result[`${prefix}MtimeMs`] = Number.isFinite(st.mtimeMs) ? st.mtimeMs : 0;
     if (suffix === "") {

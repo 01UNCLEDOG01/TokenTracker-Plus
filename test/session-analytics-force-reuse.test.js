@@ -33,6 +33,10 @@ function stampSentinelTitle(sidecarPath, projectKey) {
   const rows = fs.readFileSync(sidecarPath, "utf8").trim().split("\n").map(JSON.parse);
   rows.find((row) => row.project_key === projectKey).title = "cached-proof";
   fs.writeFileSync(sidecarPath, `${rows.map(JSON.stringify).join("\n")}\n`);
+  // The sentinel represents a committed cache entry, not damaged bytes.
+  const meta = JSON.parse(fs.readFileSync(sidecarPath + ".meta.json"));
+  meta.hashes.sidecar = require("node:crypto").createHash("sha256").update(fs.readFileSync(sidecarPath)).digest("hex");
+  fs.writeFileSync(sidecarPath + ".meta.json", JSON.stringify(meta));
 }
 
 test("forced refresh reuses the cached row of an unchanged session file", async () => {
@@ -88,4 +92,16 @@ test("a sidecar version mismatch still rebuilds on a forced refresh", async () =
 
   const rebuilt = await buildSessionAnalytics({ home, force: true });
   assert.notEqual(rebuilt.find((row) => row.project_key === "project-a").title, "cached-proof");
+});
+
+test("a truncated sidecar cannot be served from a warm cache with a valid archive", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-warm-truncated-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  writeClaudeSession(home, "project-a", "session-a", "claude-a");
+  const before = await buildSessionAnalytics({ home, force: true });
+  const { sidecarPath } = sidecarPaths(home);
+  fs.writeFileSync(sidecarPath, "");
+  const after = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.ok(before.some((r) => r.project_key === "project-a"));
+  assert.deepEqual(after.map((r) => r.session_hash), before.map((r) => r.session_hash));
 });

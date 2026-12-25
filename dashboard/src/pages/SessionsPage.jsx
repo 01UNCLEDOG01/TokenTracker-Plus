@@ -171,6 +171,7 @@ const SessionRow = React.memo(function SessionRow({
   const duration = formatDuration(session.duration_ms);
   const command = session.resume_command;
   const projectLabel = session.project_key || copy("sessions.project.unknown");
+  const activityOnly = session.source === "cursor" && session.usage_source === "cursor-composer-activity";
   const isSubagent = nested || session.thread_kind === "subagent";
   const title = isSubagent
     ? (session.agent_nickname || session.agent_role || session.title || projectLabel)
@@ -324,14 +325,14 @@ const SessionRow = React.memo(function SessionRow({
             title={Number(session.subagent_total_tokens) ? copy("sessions.thread.tokens_summary", { own: formatTokens(session.own_total_tokens), subagents: formatTokens(session.subagent_total_tokens), combined: formatTokens(session.combined_total_tokens) }) : undefined}
             className="mt-1 text-sm tabular-nums text-oai-black dark:text-white md:mt-0"
           >
-            {isCreditEstimate ? estimatePrefix : ""}{formatTokens(session.total_tokens)}
+            {activityOnly ? "—" : <>{isCreditEstimate ? estimatePrefix : ""}{formatTokens(session.total_tokens)}</>}
             {Number(session.subagent_total_tokens) ? <span className="mt-0.5 block text-xs text-oai-gray-500 dark:text-oai-gray-400">Σ {formatTokens(session.combined_total_tokens)}</span> : null}
           </dd>
         </div>
         <div className="sessions-row-value">
           <dt className="text-xs text-oai-gray-600 dark:text-oai-gray-300 md:sr-only">{copy("sessions.col.cost")}</dt>
           <dd className="mt-1 text-sm tabular-nums text-oai-black dark:text-white md:mt-0" title={session.cost_is_partial ? copy("sessions.cost.partial_title") : undefined}>
-            {session.cost_is_partial ? "≥" : ""}{formatUsdCurrency(session.cost_usd, { currency, rate })}
+            {activityOnly ? "—" : <>{session.cost_is_partial ? "≥" : ""}{formatUsdCurrency(session.cost_usd, { currency, rate })}</>}
           </dd>
         </div>
         <div className="sessions-row-value">

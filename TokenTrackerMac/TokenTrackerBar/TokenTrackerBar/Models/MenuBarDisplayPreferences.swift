@@ -421,3 +421,29 @@ enum MenuBarSurfacePolicy {
             && isIconVisible(hideRequested: hideRequested, islandEnabled: islandEnabled)
     }
 }
+
+/// Decides which NSStatusBarButton / NSStatusItem setters actually need to run
+/// so unchanged updates do not churn AppKit layout and WindowServer scene
+/// constraints on macOS 26+.
+struct MenuBarStatusItemMutationPlan: Equatable {
+    let shouldClearTitle: Bool
+    let shouldClearAttributedTitle: Bool
+    let shouldSetImageOnly: Bool
+    let shouldSetLength: Bool
+
+    static func evaluate(
+        currentTitleIsEmpty: Bool,
+        currentAttributedTitleIsEmpty: Bool,
+        currentImagePositionIsImageOnly: Bool,
+        currentLength: CGFloat,
+        targetLength: CGFloat,
+        canResizeStatusItem: Bool
+    ) -> MenuBarStatusItemMutationPlan {
+        MenuBarStatusItemMutationPlan(
+            shouldClearTitle: !currentTitleIsEmpty,
+            shouldClearAttributedTitle: !currentAttributedTitleIsEmpty,
+            shouldSetImageOnly: !currentImagePositionIsImageOnly,
+            shouldSetLength: canResizeStatusItem && abs(currentLength - targetLength) > 0.01
+        )
+    }
+}

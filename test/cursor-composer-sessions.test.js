@@ -119,3 +119,20 @@ test("parseComposerSessions：损坏 JSON 行被跳过、dbPath 缺失报错", (
   assert.throws(() => parseComposerSessions({ dbPath: path.join(dir, "missing.vscdb") }), /not found/i);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("Cursor activity is visible without adding estimated spend or storing titles", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-cursor-activity-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { stateDbPath } = require("../src/lib/cursor-config").resolveCursorPaths({ home });
+  assert.ok(stateDbPath.startsWith(home + path.sep), "fixture must stay in the isolated home");
+  fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
+  buildFakeDb(path.dirname(stateDbPath));
+  const { buildSessionAnalytics, listSessionsForBrowser } = require("../src/lib/session-analytics");
+  for (let i = 0; i < 2; i++) {
+    const rows = await buildSessionAnalytics({ home, force: true });
+    const visible = listSessionsForBrowser(rows).sessions.filter(r => r.source === "cursor");
+    assert.ok(visible.some(r => r.turns === 2));
+    assert.ok(visible.every(r => !r.title && r.usage_is_incomplete && !r.total_tokens && !r.cost_usd));
+    assert.equal(new Set(visible.map(r => r.session_hash)).size, visible.length);
+  }
+});

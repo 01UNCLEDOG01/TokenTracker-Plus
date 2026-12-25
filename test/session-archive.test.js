@@ -209,7 +209,8 @@ test("legacy heterogeneous fragments retain their separate model costs", async (
   const expected = fragments.reduce((sum, item) => sum + computeRowCost({ source: item.source, model: item.model, ...item.tokens }), 0);
   const rows = await buildSessionAnalytics({ home, force: true });
   assert.equal(listSessionsForBrowser(rows).sessions[0].cost_usd, expected);
-  assert.equal(readSessionArchive(home).length, 2);
+  const snapshots = readSessionArchive(home);
+  assert.equal(snapshots.length, 2, "archive sources: " + snapshots.map((r) => r.source).join(","));
 });
 
 test("a failed transcript read does not overwrite archive or the last complete sidecar", async (t) => {
@@ -236,4 +237,137 @@ test("a failed transcript read does not overwrite archive or the last complete s
   const recovered = await buildSessionAnalytics({ home });
   assert.equal(recovered.find((item) => item.session_id === "session-one").total_tokens, 12);
   assert.equal(Boolean(recovered.find((item) => item.session_id === "session-one").archived), false);
+});
+
+test("verified rotation survives a zeroed archive, sidecar and metadata", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-session-recovery-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row()]));
+  await buildSessionAnalytics({ home, force: true });
+  const backup = fs.readFileSync(file + ".previous");
+  for (const f of [file, queue, queue + ".meta.json"]) fs.writeFileSync(f, Buffer.alloc(512));
+  for (let i = 0; i < 2; i++) {
+    const rows = await buildSessionAnalytics({ home, force: true });
+    assert.equal(rows.filter(r => r.session_hash === "hash-one").length, 1);
+    assert.equal(readSessionArchive(home)[0].total_tokens, 12);
+    assert.ok(JSON.parse(fs.readFileSync(queue + ".meta.json")).hashes.archive);
+  }
+  assert.equal(gunzipSync(backup).length > 0, true);
+});
+
+test("without backup a damaged archive is preserved while readable sessions remain available", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-session-preserve-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.alloc(1024));
+  fs.writeFileSync(path.join(path.dirname(file), "session.queue.jsonl"), JSON.stringify(row()) + "\n");
+  const rows = await buildSessionAnalytics({ home, force: true });
+  assert.equal(listSessionsForBrowser(rows).session_count, 1);
+  assert.deepEqual(fs.readFileSync(file), Buffer.alloc(1024));
+});
+
+test("a valid gzip with the wrong digest cannot replace a newer trusted sidecar", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-session-digest-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(45)]));
+  await buildSessionAnalytics({ home, force: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(999)]));
+  const restored = await buildSessionAnalytics({ home });
+  assert.equal(restored[0].total_tokens, 45);
+  assert.equal(readSessionArchive(home)[0].total_tokens, 45);
+});
+
+test("a concurrent replacement is preserved instead of overwritten", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-session-race-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const { publish, digest } = require("../src/lib/session-persistence");
+  const file = path.join(home, "row");
+  fs.writeFileSync(file, "other");
+  await assert.rejects(publish(file, "new", digest("old"), digest("old")), /Concurrent/);
+  assert.equal(fs.readFileSync(file, "utf8"), "other");
+});
+
+test("third publish interrupted before metadata swap recovers the committed generation", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-third-commit-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  const { publish, digest } = require("../src/lib/session-persistence");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const commit = async (n, last, interrupt) => {
+    const archive = await publish(file, serializeSessionArchive([row(n)]), last?.archive);
+    const sidecar = await publish(queue, JSON.stringify(row(n)) + "\n", last?.sidecar);
+    const hashes = { archive, sidecar };
+    if (!interrupt) await publish(queue + ".meta.json", JSON.stringify({ hashes }),
+      last && digest(fs.readFileSync(queue + ".meta.json")));
+    return hashes;
+  };
+  const one = await commit(10);
+  const two = await commit(20,one);
+  await commit(30,two,true);
+  const recovered = await buildSessionAnalytics({ home, force: true });
+  assert.equal(recovered[0].total_tokens,20);
+  assert.equal(readSessionArchive(home)[0].total_tokens,20);
+  assert.ok(JSON.parse(fs.readFileSync(queue + ".meta.json")).signature);
+});
+
+test("zeroed sidecar with intact archive still triggers recovery on non-forced cache read", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-sidecar-corrupt-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(77)]));
+  await buildSessionAnalytics({ home, force: true });
+  fs.writeFileSync(queue, Buffer.alloc(256));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].total_tokens, 77);
+  const healedMeta = JSON.parse(fs.readFileSync(queue + ".meta.json", "utf8"));
+  const healedSidecarHash = require("node:crypto").createHash("sha256").update(fs.readFileSync(queue)).digest("hex");
+  assert.equal(healedMeta.hashes.sidecar, healedSidecarHash);
+});
+
+test("corrupted archive with intact sidecar recovers on non-forced warm cache read without duplication", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-archive-corrupt-warm-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(88)]));
+  await buildSessionAnalytics({ home, force: true });
+  fs.writeFileSync(file, Buffer.alloc(128));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.equal(recovered.length, 1);
+  assert.equal(recovered[0].total_tokens, 88);
+  assert.equal(readSessionArchive(home).length, 1);
+  assert.equal(readSessionArchive(home)[0].total_tokens, 88);
+  const healedMeta = JSON.parse(fs.readFileSync(queue + ".meta.json", "utf8"));
+  const healedArchiveHash = require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  assert.equal(healedMeta.hashes.archive, healedArchiveHash);
+});
+
+test("corrupted primary and backup archive with invalid sidecar preserves damaged archive evidence", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-archive-both-corrupt-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = sessionArchivePath(home);
+  const queue = path.join(path.dirname(file), "session.queue.jsonl");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, serializeSessionArchive([row(91)]));
+  await buildSessionAnalytics({ home, force: true });
+  const damagedArchive = Buffer.alloc(192, 0xaa);
+  const damagedBackup = Buffer.alloc(192, 0xbb);
+  fs.writeFileSync(file, damagedArchive);
+  fs.writeFileSync(file + ".previous", damagedBackup);
+  fs.writeFileSync(queue, Buffer.alloc(128, 0xcc));
+  const recovered = await buildSessionAnalytics({ home, cacheTtlMs: 60000 });
+  assert.ok(Array.isArray(recovered));
+  assert.deepEqual(fs.readFileSync(file), damagedArchive);
+  assert.deepEqual(fs.readFileSync(file + ".previous"), damagedBackup);
 });

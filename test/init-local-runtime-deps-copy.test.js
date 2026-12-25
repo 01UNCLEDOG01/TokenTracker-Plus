@@ -143,11 +143,24 @@ test("removed skip env vars no longer alter cmdInit installation or first sync",
 
   const installs = [];
   const syncs = [];
-  await cmdInit(["--yes", "--no-auth", "--no-open"], {
-    home: tmp,
-    installLocalRuntime: async ({ appDir }) => { installs.push(appDir); },
-    firstSyncRunner: async (args) => { syncs.push(args); return null; },
-  });
+  const prevWrite = process.stdout.write;
+  let output = "";
+  try {
+    // Capture the multi-byte ANSI banner so it does not interleave with
+    // Node 22 child-v8 test runner IPC frames on stdout.
+    process.stdout.write = (chunk) => {
+      output += String(chunk || "");
+      return true;
+    };
+    await cmdInit(["--yes", "--no-auth", "--no-open"], {
+      home: tmp,
+      installLocalRuntime: async ({ appDir }) => { installs.push(appDir); },
+      firstSyncRunner: async (args) => { syncs.push(args); return null; },
+    });
+  } finally {
+    process.stdout.write = prevWrite;
+  }
   assert.equal(installs.length, 1, "removed env vars must not skip runtime install");
   assert.equal(syncs.length, 1, "removed env vars must not skip first sync");
+  assert.match(output, /Setup complete!/);
 });
