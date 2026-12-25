@@ -302,12 +302,13 @@ test("OfficialAccountSyncService clears ghost supplement on unbind when no expli
   );
   const dataDir = path.join(trackerDir, "official-account");
   let clockMs = Date.now();
+  const clockRealStartMs = Date.now();
   let currentAccountId = "acct_alpha";
   let currentDayTokens = 5000;
 
   const service = new OfficialAccountSyncService({
     dataDir,
-    now: () => new Date(clockMs),
+    now: () => new Date(clockMs + (Date.now() - clockRealStartMs)),
     supplementTtlMs: 60_000,
     discoverBinaryImpl: () => discoveryFixture(),
     retryOptions: { maxAttempts: 1, baseMs: 0, capMs: 0 },
