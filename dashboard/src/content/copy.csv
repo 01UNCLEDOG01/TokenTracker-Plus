@@ -836,7 +836,7 @@ limits.provider.cursor,ui,LimitsPage,UsageLimitsPanel,provider_cursor,Grok Build
 limits.provider.gemini,ui,LimitsPage,UsageLimitsPanel,provider_gemini,Gemini,,active
 limits.provider.kimi,ui,LimitsPage,UsageLimitsPanel,provider_kimi,Kimi,,active
 limits.provider.kiro,ui,LimitsPage,UsageLimitsPanel,provider_kiro,Kiro,,active
-limits.provider.grok,ui,LimitsPage,UsageLimitsPanel,provider_grok,Grok Build,,active
+limits.provider.grok,ui,LimitsPage,UsageLimitsPanel,provider_grok,Grok,,active
 limits.provider.copilot,ui,LimitsPage,UsageLimitsPanel,provider_copilot,GitHub Copilot,,active
 limits.provider.antigravity,ui,LimitsPage,UsageLimitsPanel,provider_antigravity,Antigravity,,active
 limits.provider.apigoto,ui,LimitsPage,UsageLimitsPanel,provider_apigoto,APIGOTO,,active

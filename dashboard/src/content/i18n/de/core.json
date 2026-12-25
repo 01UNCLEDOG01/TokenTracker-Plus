@@ -485,7 +485,7 @@
   "limits.provider.copilot": "GitHub Copilot",
   "limits.provider.cursor": "Grok Build",
   "limits.provider.gemini": "Gemini",
-  "limits.provider.grok": "Grok Build",
+  "limits.provider.grok": "Grok",
   "limits.provider.kimi": "Kimi",
   "limits.provider.kiro": "Kiro",
   "limits.provider.opencode_go": "OpenCode Go",

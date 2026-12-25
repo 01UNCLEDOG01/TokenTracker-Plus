@@ -7,6 +7,7 @@ const path = require("node:path");
 const { describe, it } = require("node:test");
 const { fetchCursorLimits, writeCursorLimitsCache } = require("../src/lib/usage-limits");
 const { CURSOR_SAFE_STORAGE_PREFIX } = require("../src/lib/cursor-safe-storage");
+const { resolveCursorPaths } = require("../src/lib/cursor-config");
 
 function makeJwt(userId = "user_CACHE") {
   const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
@@ -16,9 +17,9 @@ function makeJwt(userId = "user_CACHE") {
 
 function sandbox() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-cursor-auth-cache-"));
-  const appDir = path.join(home, "AppData", "Roaming", "Cursor");
-  fs.mkdirSync(path.join(appDir, "User", "globalStorage"), { recursive: true });
-  fs.writeFileSync(path.join(appDir, "User", "globalStorage", "state.vscdb"), "", "utf8");
+  const { appDir, stateDbPath } = resolveCursorPaths({ home, env: {} });
+  fs.mkdirSync(path.dirname(stateDbPath), { recursive: true });
+  fs.writeFileSync(stateDbPath, "", "utf8");
   return { home, appDir };
 }
 

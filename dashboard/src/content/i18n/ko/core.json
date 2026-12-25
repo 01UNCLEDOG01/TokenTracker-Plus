@@ -169,7 +169,7 @@
   "limits.provider.gemini": "Gemini",
   "limits.provider.kimi": "Kimi",
   "limits.provider.kiro": "Kiro",
-  "limits.provider.grok": "Grok Build",
+  "limits.provider.grok": "Grok",
   "limits.provider.copilot": "GitHub Copilot",
   "limits.provider.antigravity": "Antigravity",
   "limits.label.apigoto_subscription": "구독 기간",

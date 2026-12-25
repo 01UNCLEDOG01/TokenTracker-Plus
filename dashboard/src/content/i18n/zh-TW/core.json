@@ -185,7 +185,7 @@
   "limits.provider.gemini": "Gemini",
   "limits.provider.kimi": "Kimi",
   "limits.provider.kiro": "Kiro",
-  "limits.provider.grok": "Grok Build",
+  "limits.provider.grok": "Grok",
   "limits.provider.copilot": "GitHub Copilot",
   "provider.display.omp": "oh-my-pi",
   "provider.display.pi": "Pi",

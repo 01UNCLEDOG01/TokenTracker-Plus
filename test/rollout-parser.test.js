@@ -3573,7 +3573,7 @@ test("parseCursorApiIncremental preserves history older than a windowed/truncate
   }
 });
 
-test("parseCursorApiIncremental refuses an export that ends before newer ledger usage", async () => {
+test("parseCursorApiIncremental skips an export that ends before newer ledger usage", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tokentracker-cursor-stale-export-"));
   try {
     const queuePath = path.join(tmp, "queue.jsonl");
@@ -3599,19 +3599,30 @@ test("parseCursorApiIncremental refuses an export that ends before newer ledger 
       source: "cursor",
     });
 
-    await assert.rejects(
-      () => parseCursorApiIncremental({
-        records: [mkRecord("2026-01-05T09:00:00.000Z", 1000)],
-        cursors,
-        queuePath,
-        source: "cursor",
-      }),
-      /older than the local ledger/,
-    );
+    await parseCursorApiIncremental({
+      records: [mkRecord("2026-01-05T09:00:00.000Z", 1000)],
+      grokBotRecords: [{
+        date: "2026-04-02T11:00:00.000Z",
+        model: "grok-bot-test",
+        inputTokens: 7,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 3,
+        totalTokens: 10,
+      }],
+      cursors,
+      queuePath,
+      source: "cursor",
+    });
     assert.equal(cursors.hourly.buckets["cursor|auto|2026-04-01T10:00:00.000Z"].totals.total_tokens, 100);
     const queued = (await fs.readFile(queuePath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     const latestApril = [...queued].reverse().find((row) => row.hour_start === "2026-04-01T10:00:00.000Z");
     assert.equal(latestApril.total_tokens, 100);
+    assert.equal(
+      cursors.hourly.buckets["cursor|grok-bot-test|2026-04-02T11:00:00.000Z"].totals.total_tokens,
+      10,
+      "stale CSV replacement must not drop Grok Bot rows from the same sync",
+    );
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
