@@ -48,8 +48,8 @@
 
 ## 5. CLEAN-GOV 清理回执
 
-- **Mac**：研究临时目录 `/Users/uncledog/Doubao/chats/2026-12-18/new-chat-6/tt-oai-v3-research` 与两个隔离目录 `/var/folders/lv/ymcj80195530lr7spkx_fy200000gn/T/tt-oai-v3-iso-0l4AJC`、`.../tt-oai-v3-iso-gOBArf` 已移入 `~/.Trash/`（后缀 `-20261218-124742`）；未清空废纸篓；未创建额外 worktree；用户未跟踪文件 `dsh-go-guide-settings.md` 未触碰。
-- **Windows**：研究目录 `D:\TokenTrackerPlus\w05-v3-research`、临时 worktree `D:\TokenTrackerPlus\worktrees\tt-oai-v3`、隔离目录 `C:\Users\Administrator\AppData\Local\Temp\tt-oai-v3-win-TkNbI8` 均已移入系统回收站；worktree 内 `node_modules` junction 先行解除，`repo\node_modules\undici` 完好；`git worktree prune` 完成，`repo` 保持干净且位于 `main=673555c50`，分支 `feat/tt-oai-v3` 保留（`885f9a2e4`）。未清空回收站。
+- **Mac**：研究临时目录 `<local-research-dir>` 与两个隔离目录 `<temp-isolated-dir-1>`、`<temp-isolated-dir-2>` 已移入系统废纸篓（后缀 `-20261218-124742`）；未清空废纸篓；未创建额外 worktree；受保护未跟踪文件 `<protected-untracked-file>` 未触碰。
+- **Windows**：研究目录 `<temp-research-dir>`、临时 worktree `<win-worktree>`、隔离目录 `<temp-isolated-dir>` 均已移入系统回收站；worktree 内 `node_modules` junction 先行解除，`node_modules/undici` 完好；`git worktree prune` 完成，`repo` 保持干净且位于 `main=673555c50`，分支 `feat/tt-oai-v3` 保留（`885f9a2e4`）。未清空回收站。
 - 双端生产数据（`~/.tokentracker/tracker`）全程只读，未做历史回补、未改配置、未输出凭据/对话正文。
 - 复用现有分支与资产，未新增大型工作树/备份；`v1.61.0` Tag/Release 未改动。
 

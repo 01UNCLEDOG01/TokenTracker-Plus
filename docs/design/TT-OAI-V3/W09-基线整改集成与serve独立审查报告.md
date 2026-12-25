@@ -18,7 +18,7 @@
 | --- | --- |
 | 原提交 | `8956d9698e844b2f640358a5f0133f45d07aa721`（`test(baseline-w09): repair E3/E3-D/E4-B/serve parity baseline failures`） |
 | 父提交 | `673555c50de35cf8c533910b1410292f6e72cec3`（冻结基线 v1.61.0） |
-| 独立分支/工作副本 | `fix/tt-baseline-w09` / `/Users/uncledog/Projects/tt-baseline-w09`（保留） |
+| 独立分支/工作副本 | `fix/tt-baseline-w09` / `<baseline-worktree>`（保留） |
 | 原提交差异 | 7 files changed, 112 insertions(+), 38 deletions(-)：`src/commands/serve.js`、`test/helpers/temp-dir.js`（新增）及 5 个测试文件 |
 | 与 V3 重叠文件 | 基线 `673555c..92e8cc41` 与上述路径无交集，cherry-pick 无冲突 |
 | 集成提交 | `d1555d38fd369e5211aded431322ea8123b1c11c`（保留原作者信息） |
@@ -97,7 +97,7 @@ W07 原表登记 **72 项**，原始逐项记录不再改写，已在 `W07-全�
 
 ## 5. 完整门禁结果
 
-执行顺序与命令均在本机 Mac Mini M6、Node v22.23.2、仓库 `/Users/uncledog/Projects/TokenTracker-Plus` 完成：
+执行顺序与命令均在 macOS、Node v22.23.2、仓库 `<repo>` 完成：
 
 | 顺序 | 命令 | 结果 |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ W07 原表登记 **72 项**，原始逐项记录不再改写，已在 `W07-全�
 ## 7. CLEAN-GOV 回执
 
 - 未修改 `main`、`v1.61.0` Tag/Release；未 push 独立基线分支。
-- 保留 `fix/tt-baseline-w09` 分支及 `/Users/uncledog/Projects/tt-baseline-w09` 工作副本，未删除、未重置。
+- 保留 `fix/tt-baseline-w09` 分支及 `<baseline-worktree>` 工作副本，未删除、未重置。
 - 未执行生产 provenance 历史补采，未写入生产 queue/provenance/cursor。
 - `dashboard/dist` 为构建产物（gitignore），留在工作区供 dist 校验，未纳入提交。
 - 未触碰用户既有未跟踪文件 `dsh-go-guide-settings.md`；未永久删除任何仓库或用户文件；测试日志保留在 Agent 工作区，构建临时日志已移入 `~/.Trash/w09-integration-logs/`，未清空废纸篓。

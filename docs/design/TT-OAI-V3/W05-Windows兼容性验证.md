@@ -1,7 +1,7 @@
 # TT-OAI-V3 W05｜Windows 复杂数据兼容性验证
 
 > 环境：Windows 主机 `PC-20231215YOKN`（Windows NT）
-> 仓库：`D:\TokenTrackerPlus\repo`（基线 `673555c50`，main，干净）→ 临时 worktree `D:\TokenTrackerPlus\worktrees\tt-oai-v3`（`48c441651`，与 Mac 分支 `feat/tt-oai-v3` 同源）
+> 仓库：`<win-repo>`（基线 `673555c50`，main，干净）→ 临时 worktree `<win-worktree>`（`48c441651`，与 Mac 分支 `feat/tt-oai-v3` 同源）
 > 原则：Mac 研发成果成熟后再验证 Windows；Windows 数据复杂不作为放宽 Mac 交付的理由，也**不为通过验证放宽任何 Windows 融合守卫**。全程只读生产数据，仅在系统临时目录做隔离副本重放。
 
 ## 1. 环境与测试
@@ -75,7 +75,7 @@ Windows 本地 `queue.jsonl`（只读聚合）：`source=codex` 共 1,835 行，
 
 ## 6. 隔离重放与 V3 融合实证
 
-生产数据未写入。脚本在 `%TEMP%\tt-oai-v3-win-TkNbI8` 建立隔离副本（复制 `official-account/` 与 `queue.jsonl`，只读源），结果写入 `D:\TokenTrackerPlus\w05-v3-research\w05-windows-preview.json`（结项回收）。
+生产数据未写入。脚本在 `<temp-isolated-copy>` 建立隔离副本（复制 `official-account/` 与 `queue.jsonl`，只读源），结果写入 `<temp-research-out>/w05-windows-preview.json`（结项回收）。
 
 ### 场景 A：不重放 provenance（等价当前生产：只有 queue + 17 行 provider 快照）
 
