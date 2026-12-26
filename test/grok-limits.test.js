@@ -1216,3 +1216,45 @@ describe("deriveGrokPlanLabel", () => {
     assert.equal(normalizeGrokBillingResponse(base).plan_label, null);
   });
 });
+
+describe("Grok same-pool attribution", () => {
+  const start = "2026-07-13T00:00:00Z", end = "2026-07-20T00:00:00Z";
+  const currentPeriod = { type: "weekly", start, end };
+  const shares = [
+    { product: "GrokBuild", usagePercent: 30 },
+    { product: "GrokBuild", usagePercent: 30 },
+    { product: "GrokBot", usagePercent: 12 },
+  ];
+  it("does not count a repeated product as another usage share", () => {
+    const result = normalizeGrokBillingResponse({ config: { currentPeriod, productUsage: shares } });
+    assert.equal(result.primary_window.used_percent, 42);
+    assert.deepEqual(result.products.map(row => [row.product, row.window.used_percent]), [["GrokBuild", 30], ["GrokBot", 12]]);
+  });
+  it("preserves authoritative pool and rejects inconsistent fallback totals", () => {
+    const conflicting = [...shares, { product: "GrokBuild", usagePercent: 50 }];
+    assert.equal(sumProductUsagePercent(conflicting), null);
+    assert.equal(sumProductUsagePercent([...shares, { product: "???", usagePercent: 12 }]), null);
+    assert.throws(() => normalizeGrokBillingResponse({ config: { currentPeriod, productUsage: conflicting } }), /no quota windows/i);
+    const result = normalizeGrokBillingResponse({ config: { currentPeriod, creditUsagePercent: 42, productUsage: conflicting } });
+    assert.equal(result.primary_window.used_percent, 42);
+    assert.deepEqual(result.products.map(row => row.product), ["GrokBot"]);
+    assert.deepEqual(normalizeGrokBillingResponse({ config: { currentPeriod, creditUsagePercent: 10, productUsage: shares } }).products, []);
+    assert.equal(normalizeGrokBillingResponse({ config: { currentPeriod, creditUsagePercent: 0 } }).primary_window.used_percent, 0);
+  });
+  it("never infers a week from a two-day or explicitly unknown period", () => {
+    assert.equal(inferGrokPeriodTypeFromDates(start, "2026-07-15T00:00:00Z"), null);
+    assert.equal(normalizeGrokBillingResponse({ config: { currentPeriod: { type: "UNKNOWN", start, end }, creditUsagePercent: 5 } }).period_type, null);
+  });
+  it("does not restore product shares from another reset window", () => {
+    const { normalizeGrokCachedLimits } = require("../src/lib/grok-limits");
+    const nowMs = Date.parse("2026-07-19T00:00:00Z");
+    const primary_window = { used_percent: 42, reset_at: end };
+    const cached = normalizeGrokCachedLimits({ cached_at: "2026-07-19T00:00:00Z", primary_window,
+      products: [
+        { product: "GrokBuild", window: { used_percent: 30, reset_at: end } },
+        { product: "GrokBot", window: { used_percent: 12, reset_at: "2026-07-21T00:00:00Z" } },
+      ] }, { nowMs });
+    assert.equal(cached.primary_window.used_percent, 42);
+    assert.deepEqual(cached.products.map(row => row.product), ["GrokBuild"]);
+  });
+});

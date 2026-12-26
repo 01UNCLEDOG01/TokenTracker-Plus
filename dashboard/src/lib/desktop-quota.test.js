@@ -35,7 +35,8 @@ describe("desktop quota snapshots", () => {
 it("normalizes provider durations and preserves model labels", () => {
   const rows = desktopQuotaRows({codex:{configured:true,secondary_window:{used_percent:29,limit_window_seconds:604800}},grok:{configured:true,period_type:"weekly",primary_window:{used_percent:73}}});
   const week = new Intl.NumberFormat("zh-CN",{style:"unit",unit:"day",unitDisplay:"short"}).format(7);
-  expect(rows.map(row => quotaPeriodLabel(row,"zh-CN"))).toEqual([week,week]);
+  expect(rows.map(row => quotaPeriodLabel(row,"zh-CN"))).toEqual([week,null]);
+  expect(rows.find(row => row.provider === "grok").labelKey).toBe("limits.label.grok_week");
   expect(quotaPeriodLabel({...rows[0],periodSeconds:18000},"en")).toBe("5 hr");
   expect(quotaPeriodLabel({...rows[0],label:"Sonnet"},"zh-CN")).toBeNull();
 });
@@ -61,4 +62,21 @@ it("counts down from actual reset instead of a nominal seven day period", () => 
   expect(quotaResetCountdown(reset,reset,"en")).toBeNull();
   expect(quotaResetCountdown(NaN,now,"en")).toBeNull();
   expect(quotaResetCountdown(now+10000,now,"en")).toBe("1 min");
+});
+
+it("keeps Grok unknown periods unknown, and never reuses another account's previous Grok/Cursor bars", () => {
+  const previous = {
+    grok: { configured: true, primary_window: { used_percent: 42 } },
+    cursor: { configured: true, quaternary_window: { used_percent: 80 } },
+  };
+  const rows = desktopQuotaRows(previous);
+  expect(rows.find(row => row.provider === "grok")).toMatchObject({ labelKey: "limits.label.grok_pool", periodSeconds: null });
+  expect(quotaPeriodLabel(rows.find(row => row.provider === "grok"), "en")).toBeNull();
+  const failed = mergeQuotaSnapshot(previous, {
+    grok: { configured: true, error: "Not authenticated" },
+    cursor: { configured: true, error: "Not authenticated" },
+  });
+  expect(desktopQuotaRows(failed)).toEqual([]);
+  const authorizedStale = { grok: { configured: true, error: null, stale: true, period_type: "weekly", primary_window: { used_percent: 0 } } };
+  expect(desktopQuotaRows(mergeQuotaSnapshot(failed, authorizedStale))[0]).toMatchObject({ remaining: 100, stale: true });
 });

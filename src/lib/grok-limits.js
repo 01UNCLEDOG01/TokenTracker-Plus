@@ -127,16 +127,15 @@ function buildWindow({ usedPercent, resetAt }) {
  * into a short period key the UI can switch labels on.
  *
  * Only daily / weekly / monthly are recognized end-to-end (dashboard + macOS).
- * Hourly (and other unknown) types return null so UIs fall back to the generic
- * Month label rather than inventing an unsupported period key.
+ * Hourly (and other unknown) types return null so the UI can display an
+ * unknown period instead of inventing an unsupported period key.
  */
 function normalizeGrokPeriodType(value) {
   if (typeof value !== "string" || !value.trim()) return null;
-  const upper = value.trim().toUpperCase();
-  if (upper.includes("WEEK")) return "weekly";
-  if (upper.includes("MONTH")) return "monthly";
-  // Prefer explicit DAILY / DAY over accidental "HOUR_OF_DAY" style matches.
-  if (upper.includes("DAILY") || /(^|_)DAY($|_)/.test(upper) || upper === "DAY") return "daily";
+  const upper = value.trim().toUpperCase().replace(/^USAGE_PERIOD_TYPE_/, "");
+  if (upper === "WEEK" || upper === "WEEKLY") return "weekly";
+  if (upper === "MONTH" || upper === "MONTHLY") return "monthly";
+  if (upper === "DAY" || upper === "DAILY") return "daily";
   return null;
 }
 
@@ -154,7 +153,7 @@ function inferGrokPeriodTypeFromDates(startIso, endIso) {
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
   const days = (endMs - startMs) / 86_400_000;
   if (days > 0.5 && days <= 1.5) return "daily";
-  if (days > 1.5 && days <= 8) return "weekly";
+  if (days >= 6 && days <= 8) return "weekly";
   if (days >= 25 && days <= 35) return "monthly";
   return null;
 }
@@ -165,17 +164,10 @@ function inferGrokPeriodTypeFromDates(startIso, endIso) {
  * independent quotas — a single product entry undercounts the pool.
  */
 function sumProductUsagePercent(productUsage) {
-  if (!Array.isArray(productUsage)) return null;
-  let sum = 0;
-  let sawAny = false;
-  for (const entry of productUsage) {
-    if (!entry || typeof entry !== "object") continue;
-    const pct = clampPercent(entry.usagePercent);
-    if (pct === null) continue;
-    sawAny = true;
-    sum += pct;
-  }
-  return sawAny ? clampPercent(sum) : null;
+  const { rows, complete } = readGrokProductShares(productUsage);
+  // An incomplete or contradictory attribution list cannot establish the
+  // entire pool. The authoritative creditUsagePercent still takes precedence.
+  return complete && rows.length ? clampPercent(rows.reduce((sum, row) => sum + row.pct, 0)) : null;
 }
 
 function isGrokInstalled({ home, env } = {}) {
@@ -558,30 +550,51 @@ function humanizeGrokProductId(productId) {
   return spaced.slice(0, 40) || null;
 }
 
-/**
- * Per-product shares of the same pool as creditUsagePercent.
- * A 12% Grok Bot row is 12 points of the weekly cap, not its own 100% quota.
- * Zero and non-finite rows are omitted (grok.com hides unused products).
- * API order is preserved; a repeated product id keeps the first finite row.
- */
-function normalizeGrokProductUsage(productUsage, resetAt) {
-  if (!Array.isArray(productUsage)) return [];
-  const seen = new Set();
-  const products = [];
-  for (const entry of productUsage) {
-    if (!entry || typeof entry !== "object") continue;
-    const product = normalizeGrokProductId(entry.product);
-    if (!product || seen.has(product)) continue;
-    const raw = Number(entry.usagePercent);
-    if (!Number.isFinite(raw) || raw <= 0) continue;
-    const window = buildWindow({ usedPercent: raw, resetAt });
-    if (!window || !(window.used_percent > 0)) continue;
-    const label = GROK_PRODUCT_LABELS.get(product) || humanizeGrokProductId(product);
-    if (!label) continue;
-    seen.add(product);
-    products.push({ product, label, window });
+// Billing productUsage attributes one pool — repeated product rows cannot
+// create another allowance. Equal repeats are harmless; disagreements are
+// unknown rather than guessed. The same validated set feeds total fallback
+// and product details, including an explicit zero when supplied.
+function readGrokProductShares(productUsage) {
+  const byProduct = new Map();
+  const conflicting = new Set();
+  let complete = Array.isArray(productUsage);
+  for (const entry of Array.isArray(productUsage) ? productUsage : []) {
+    const product = normalizeGrokProductId(entry?.product);
+    const raw = entry?.usagePercent;
+    const pct = (typeof raw === "number" || (typeof raw === "string" && raw.trim())) ? clampPercent(raw) : null;
+    if (!product || pct === null || Number(raw) < 0) {
+      complete = false;
+      continue;
+    }
+    if (byProduct.has(product)) {
+      if (byProduct.get(product) !== pct) {
+        conflicting.add(product);
+        complete = false;
+      }
+      continue;
+    }
+    byProduct.set(product, pct);
   }
-  return products;
+  const rows = Array.from(byProduct, ([product, pct]) => ({ product, pct }))
+    .filter(({ product }) => !conflicting.has(product));
+  return { rows, complete };
+}
+
+/** Per-product used percentage points of the same pool, never another quota. */
+function normalizeGrokProductUsage(productUsage, resetAt) {
+  const { rows } = readGrokProductShares(productUsage);
+  return rows.filter(({ pct }) => pct > 0).map(({ product, pct }) => ({
+    product,
+    label: GROK_PRODUCT_LABELS.get(product) || humanizeGrokProductId(product),
+    window: buildWindow({ usedPercent: pct, resetAt }),
+  }));
+}
+
+function grokPoolProducts(products, primaryWindow) {
+  if (!primaryWindow) return [];
+  const total = products.reduce((sum, row) => sum + row.window.used_percent, 0);
+  // Do not draw a segmented used bar beyond the authoritative total.
+  return total <= primaryWindow.used_percent + 1e-6 ? products : [];
 }
 
 /**
@@ -605,7 +618,8 @@ function normalizeGrokBillingResponse(body) {
   const resetAt = grokIsoReset(currentPeriod?.end) || grokIsoReset(config.billingPeriodEnd);
 
   let periodType = normalizeGrokPeriodType(currentPeriod?.type);
-  if (!periodType) {
+  const rawPeriodType = currentPeriod?.type;
+  if (!periodType && (rawPeriodType == null || rawPeriodType === "")) {
     periodType = inferGrokPeriodTypeFromDates(periodStart, resetAt);
   }
 
@@ -619,7 +633,9 @@ function normalizeGrokBillingResponse(body) {
   // Legacy monthly credit counters (pre-unified / non-format=credits responses).
   const monthlyLimit = grokValNumber(config.monthlyLimit);
   const used = grokValNumber(config.used);
-  if (usedPercent === null && Number.isFinite(monthlyLimit) && monthlyLimit > 0 && Number.isFinite(used)) {
+  if (usedPercent === null && (!currentPeriod || periodType === "monthly") &&
+    (periodType === null || periodType === "monthly") &&
+    Number.isFinite(monthlyLimit) && monthlyLimit > 0 && Number.isFinite(used)) {
     usedPercent = (used / monthlyLimit) * 100;
     if (!periodType) periodType = "monthly";
   }
@@ -670,7 +686,7 @@ function normalizeGrokBillingResponse(body) {
     primary_window: primaryWindow,
     secondary_window: secondaryWindow,
     // Shares of primary_window. Do not add these on top of credit_usage_percent.
-    products: normalizeGrokProductUsage(config.productUsage, resetAt),
+    products: grokPoolProducts(normalizeGrokProductUsage(config.productUsage, resetAt), primaryWindow),
   };
 }
 
@@ -825,7 +841,8 @@ function hasGrokWindow(limits) {
 }
 
 function isGrokCacheWindowUsable(window, { nowMs } = {}) {
-  if (!window || typeof window !== "object") return false;
+  if (!window || typeof window !== "object" || typeof window.used_percent !== "number" ||
+      !Number.isFinite(window.used_percent)) return false;
   const resetAtMs = parseTimeMs(window.reset_at);
   if (resetAtMs === null) return true;
   return resetAtMs > nowMs;
@@ -842,9 +859,18 @@ function normalizeGrokCachedLimits(
 
   // Product rows attribute to the pool window, so each is gated by the same
   // reset stamp as the window it shares (upstream PR 1003).
-  const products = Array.isArray(raw?.products)
-    ? raw.products.filter((entry) => isGrokCacheWindowUsable(entry?.window, { nowMs }))
+  const primaryWindow = isGrokCacheWindowUsable(raw?.primary_window, { nowMs }) ? raw.primary_window : null;
+  const sameReset = (window) => {
+    if (!primaryWindow || !window) return false;
+    if (primaryWindow.reset_at == null && window.reset_at == null) return true;
+    const primaryReset = parseTimeMs(primaryWindow.reset_at);
+    return primaryReset !== null && primaryReset === parseTimeMs(window.reset_at);
+  };
+  const attribution = Array.isArray(raw?.products)
+    ? raw.products.filter((entry) => sameReset(entry?.window) && isGrokCacheWindowUsable(entry?.window, { nowMs }))
+      .map((entry) => ({ product: entry.product, usagePercent: entry.window.used_percent }))
     : [];
+  const products = grokPoolProducts(normalizeGrokProductUsage(attribution, primaryWindow?.reset_at), primaryWindow);
   const cached = {
     configured: true,
     error: null,
@@ -852,11 +878,11 @@ function normalizeGrokCachedLimits(
     period_type: typeof raw?.period_type === "string" ? raw.period_type : null,
     monthly_credits_limit: Number.isFinite(raw?.monthly_credits_limit) ? raw.monthly_credits_limit : null,
     monthly_credits_used: Number.isFinite(raw?.monthly_credits_used) ? raw.monthly_credits_used : null,
-    credit_usage_percent: Number.isFinite(raw?.credit_usage_percent) ? raw.credit_usage_percent : null,
+    credit_usage_percent: primaryWindow?.used_percent ?? null,
     on_demand_cap: Number.isFinite(raw?.on_demand_cap) ? raw.on_demand_cap : null,
     on_demand_used: Number.isFinite(raw?.on_demand_used) ? raw.on_demand_used : null,
     billing_period_start: typeof raw?.billing_period_start === "string" ? raw.billing_period_start : null,
-    primary_window: isGrokCacheWindowUsable(raw?.primary_window, { nowMs }) ? raw.primary_window : null,
+    primary_window: primaryWindow,
     secondary_window: isGrokCacheWindowUsable(raw?.secondary_window, { nowMs }) ? raw.secondary_window : null,
     products,
     stale: true,
@@ -980,7 +1006,7 @@ async function fetchGrokLimits({ home, env, fetchImpl = fetch, timeoutMs, nowMs 
       error: null,
       ...limits,
       // Refreshes keep the same `sub`; decode from whichever token is live.
-      cache_identity: grokTokenSubject(accessToken) || resolveGrokCacheIdentity({ home, env }),
+      cache_identity: grokTokenSubject(accessToken),
     };
   } catch (error) {
     return {

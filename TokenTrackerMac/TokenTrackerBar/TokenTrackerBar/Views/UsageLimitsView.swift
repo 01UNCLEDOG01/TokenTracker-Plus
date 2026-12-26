@@ -160,7 +160,7 @@ struct UsageLimitsView: View {
             let resetState = codexResetBankViewData(limits.codex.resetCredits)
             return toolSection(id: id, title: planTitle("Codex", limits.codex.planLabel), assetName: "CodexLogo", toolName: "Codex", specs: codexSpecs(limits.codex), resetRows: resetState.rows, resetStatus: resetState.statusText, updatedAtISO: limits.codex.cachedAt, isStale: limits.codex.stale ?? false)
         case "cursor" where limits.cursor.configured && limits.cursor.error == nil:
-            return toolSection(id: id, title: planTitle("Cursor", limits.cursor.planLabel), assetName: "CursorLogo", toolName: "Cursor", specs: cursorSpecs(limits.cursor))
+            return toolSection(id: id, title: Strings.cursorSourceLabel, assetName: "CursorLogo", toolName: "Cursor", specs: cursorSpecs(limits.cursor), statusLines: limits.cursor.quaternaryWindow == nil ? [] : [Strings.cursorSourceNote])
         case "gemini" where limits.gemini.configured && limits.gemini.error == nil:
             return toolSection(id: id, title: planTitle("Gemini", limits.gemini.planLabel), assetName: "GeminiLogo", toolName: "Gemini", specs: geminiSpecs(limits.gemini))
         case "kimi":
@@ -171,7 +171,7 @@ struct UsageLimitsView: View {
             return toolSection(id: id, title: planTitle("Kiro", limits.kiro.planLabel), assetName: "KiroLogo", toolName: "Kiro", specs: kiroSpecs(limits.kiro))
         case "grok":
             if let grok = limits.grok, grok.configured, grok.error == nil {
-                return toolSection(id: id, title: planTitle("Grok Build", grok.planLabel), assetName: "GrokLogo", toolName: "Grok Build", specs: grokSpecs(grok))
+                return toolSection(id: id, title: "Grok Build", assetName: "GrokLogo", toolName: "Grok Build", specs: grokSpecs(grok), updatedAtISO: grok.cachedAt, isStale: grok.stale ?? false)
             }
         case "antigravity" where limits.antigravity.configured && limits.antigravity.error == nil:
             return toolSection(id: id, title: planTitle("Antigravity", limits.antigravity.planLabel), assetName: "AntigravityLogo", toolName: "Antigravity", specs: antigravitySpecs(limits.antigravity))
@@ -387,7 +387,7 @@ struct UsageLimitsView: View {
                         segmentLegend(
                             spec.segments,
                             pct: spec.pct,
-                            note: settings.displayMode == .remaining && spec.productPool ? Strings.grokSharesAreUsed : nil
+                            note: spec.productPool ? Strings.grokSharesAreUsed : nil
                         )
                     }
                 }
@@ -603,12 +603,22 @@ struct UsageLimitsView: View {
             let windowSeconds: Double? = g.periodType == "weekly" ? 7 * 86400 : (g.periodType == "daily" ? 86400 : nil)
             // Products are shares of this pool, not quotas of their own, so they
             // ride on its bar as slices instead of getting rows.
-            let segments: [LimitSegment] = (g.products ?? []).compactMap { entry in
-                guard let window = entry.window, window.usedPercent > 0,
+            var seen: [String: Double] = [:]
+            var conflicting = Set<String>()
+            let attributed: [LimitSegment] = (g.products ?? []).compactMap { entry in
+                guard let window = entry.window, window.usedPercent.isFinite, window.usedPercent > 0,
+                      window.resetAt == w.resetAt,
                       let product = entry.product, !product.isEmpty else { return nil }
+                if let prior = seen[product] {
+                    if prior != window.usedPercent { conflicting.insert(product) }
+                    return nil
+                }
+                seen[product] = window.usedPercent
                 let label = Strings.grokProductLabel(product: product, fallback: entry.label)
                 return label.isEmpty ? nil : LimitSegment(id: product, label: label, pct: window.usedPercent)
             }
+            let shares = attributed.filter { !conflicting.contains($0.id) }
+            let segments = shares.reduce(0.0) { $0 + $1.pct } <= w.usedPercent + 0.000001 ? shares : []
             s.append(makeSpec(Strings.grokPrimaryLabel(periodType: g.periodType), w.usedPercent, windowSeconds: windowSeconds, iso: w.resetAt, segments: segments, productPool: true))
         }
         if let w = g.secondaryWindow { s.append(makeSpec(Strings.grokOndemandLabel, w.usedPercent, iso: w.resetAt)) }

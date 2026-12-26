@@ -898,32 +898,6 @@ function normalizeCursorUsageSummary(body) {
   };
 }
 
-/**
- * Cursor's Sand RPC reports Grok Bot usage. grok.com shows that as a weekly
- * Grok Bot limit of its own, separate from the SuperGrok pool and with its own
- * reset, so the Sand bar normally stays. It is hidden only when it is
- * indistinguishable from the Grok pool, so the same numbers are not drawn
- * twice: Grok billing lists a GrokBot product share, and the two windows reset
- * at the same instant and sit within a point of each other.
- */
-function cursorSandDuplicatesGrokPool(cursor, grok) {
-  const sand = cursor?.quaternary_window;
-  const pool = grok?.primary_window;
-  if (!sand || !pool || cursor?.error || grok?.error) return false;
-  const products = Array.isArray(grok.products) ? grok.products : [];
-  if (!products.some((entry) => entry?.product === "GrokBot" && entry.window)) return false;
-  const sandReset = Date.parse(sand.reset_at || "");
-  const poolReset = Date.parse(pool.reset_at || "");
-  // Same instant. Two seconds covers one side dropping milliseconds.
-  // A different billing window is days apart, so it still stays visible.
-  if (!Number.isFinite(sandReset) || !Number.isFinite(poolReset)) return false;
-  if (Math.abs(sandReset - poolReset) > 2000) return false;
-  const sandPct = Number(sand.used_percent);
-  const poolPct = Number(pool.used_percent);
-  if (!Number.isFinite(sandPct) || !Number.isFinite(poolPct)) return false;
-  return Math.abs(sandPct - poolPct) <= 1;
-}
-
 function normalizeCursorSandUsageStatus(body, { eligible = true } = {}) {
   if (!eligible || !body || body.includedLimitZero === true) return null;
   const usedPercent = clampPercent(body.usagePercent);
@@ -5865,9 +5839,11 @@ async function fetchUsageLimitsUncached({
     devinObj = devinPayload;
   }
 
-  const cursorLimits = cursorSandDuplicatesGrokPool(cursor, grok)
-    ? { ...cursor, quaternary_window: null }
-    : cursor;
+  // Cursor's legacy usage and Sand RPC are independent source readings.
+  // Neither response establishes the same Grok account and pool identity.
+  // Matching reset dates or percentages are not proof, so never fold them into
+  // or subtract them from the authoritative direct Grok billing window.
+  const cursorLimits = cursor;
 
   // Kimi: persist last successful windows so a transient timeout/5xx on the
   // api.kimi.com / api.kimi.ai coding routes serves stale bars instead of a
@@ -5986,23 +5962,28 @@ async function fetchUsageLimitsUncached({
   } else if (grok.auth_error === true) {
     grokWithCache = grok;
   } else if (!grok.error && hasGrokWindow(grok)) {
-    grokWithCache = {
-      ...grok,
-      stale: false,
-      cached_at: new Date(nowMs).toISOString(),
-    };
-    // A slow in-flight fetch must not clobber the on-disk entry of an account
-    // that has since been switched away (kimi snapshot-identity precedent).
+    // A slow read from a known earlier login is not the current pool. Reuse
+    // the existing local identity check for both display and cache admission;
+    // never expose the identity in the public usage snapshot.
     const currentIdentity = resolveGrokCacheIdentity({ home, env });
     const snapshotIdentity = typeof grok.cache_identity === "string"
       ? grok.cache_identity
-      : currentIdentity;
-    if (snapshotIdentity && snapshotIdentity === currentIdentity) {
-      writeGrokLimitsCache(grokWithCache, {
-        home,
-        nowMs,
-        identity: snapshotIdentity,
-      });
+      : null;
+    if (snapshotIdentity && snapshotIdentity !== currentIdentity) {
+      grokWithCache = { configured: true, error: "Grok account changed while checking usage. Refresh to confirm." };
+    } else {
+      grokWithCache = {
+        ...grok,
+        stale: false,
+        cached_at: new Date(nowMs).toISOString(),
+      };
+      if (snapshotIdentity && snapshotIdentity === currentIdentity) {
+        writeGrokLimitsCache(grokWithCache, {
+          home,
+          nowMs,
+          identity: snapshotIdentity,
+        });
+      }
     }
   } else {
     // The slot's error object loses the fetcher's identity when the outer
@@ -6253,7 +6234,6 @@ module.exports = {
   fetchCursorLimits,
   normalizeCursorUsageSummary,
   normalizeCursorSandUsageStatus,
-  cursorSandDuplicatesGrokPool,
   readCursorLimitsCache,
   writeCursorLimitsCache,
   normalizeCursorCachedLimits,

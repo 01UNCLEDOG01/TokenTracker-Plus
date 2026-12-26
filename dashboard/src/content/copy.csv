@@ -284,7 +284,8 @@ limits.zcode.grant_amount,dashboard,LimitsPage,UsageLimitsPanel,detail,{{remaini
 limits.zcode.reset_bank.title,dashboard,LimitsPage,UsageLimitsPanel,label,Quota resets,,active
 limits.zcode.reset_bank.count,dashboard,LimitsPage,UsageLimitsPanel,detail,{{count}} available,,active
 limits.zcode.reset_bank.earliest,dashboard,LimitsPage,UsageLimitsPanel,detail,Earliest expiry: {{time}},,active
-limits.grok.shares_are_used,dashboard,LimitsPage,UsageLimitsPanel,detail,Product shares are portions of the amount used.,,active
+limits.grok.shares_are_used,dashboard,LimitsPage,UsageLimitsPanel,detail,"Product values are used points of the same pool, not separate quotas.",,active
+limits.cursor.source_note,dashboard,LimitsPage,UsageLimitsPanel,detail,Legacy Cursor readings. The Grok Bot reading is not verified against the direct Grok Build pool.,,active
 leaderboard.range,dashboard,LeaderboardPage,LeaderboardPage,range,UTC {{period}} · {{from}} – {{to}},,active
 leaderboard.range_loading,dashboard,LeaderboardPage,LeaderboardPage,range_loading,UTC {{period}} · …,,active
 leaderboard.range.total,dashboard,LeaderboardPage,LeaderboardPage,range_total,All recorded history (UTC),,active
@@ -820,23 +821,24 @@ limits.reset_bank.hover_detail,ui,LimitsPage,UsageLimitsPanel,reset_bank_hover_d
 limits.reset_bank.hover_detail_today,ui,LimitsPage,UsageLimitsPanel,reset_bank_hover_detail_today,Expires {{date}} · today,,active
 limits.label.copilot_premium,ui,LimitsPage,UsageLimitsPanel,copilot_premium,Premium,,active
 limits.label.copilot_chat,ui,LimitsPage,UsageLimitsPanel,copilot_chat,Chat,,active
-limits.label.grok_month,ui,LimitsPage,UsageLimitsPanel,grok_month,Month,,active
-limits.label.grok_week,ui,LimitsPage,UsageLimitsPanel,grok_week,Weekly,,active
-limits.label.grok_day,ui,LimitsPage,UsageLimitsPanel,grok_day,Daily,,active
+limits.label.grok_month,ui,LimitsPage,UsageLimitsPanel,grok_month,Monthly pool,,active
+limits.label.grok_week,ui,LimitsPage,UsageLimitsPanel,grok_week,Weekly pool,,active
+limits.label.grok_pool,ui,LimitsPage,UsageLimitsPanel,grok_pool,Usage pool (period unknown),,active
+limits.label.grok_day,ui,LimitsPage,UsageLimitsPanel,grok_day,Daily pool,,active
 limits.label.grok_ondemand,ui,LimitsPage,UsageLimitsPanel,grok_ondemand,On-demand,,active
 limits.label.grok_build,ui,LimitsPage,UsageLimitsPanel,grok_build,Grok Build,,active
 limits.label.grok_bot,ui,LimitsPage,UsageLimitsPanel,grok_bot,Grok Bot,,active
 limits.label.grok_chat,ui,LimitsPage,UsageLimitsPanel,grok_chat,Chat,,active
 limits.label.grok_imagine,ui,LimitsPage,UsageLimitsPanel,grok_imagine,Imagine,,active
 limits.label.grok_voice,ui,LimitsPage,UsageLimitsPanel,grok_voice,Voice,,active
-limits.label.grok_cursor,ui,LimitsPage,UsageLimitsPanel,grok_cursor,Grok Build,,active
+limits.label.grok_cursor,ui,LimitsPage,UsageLimitsPanel,grok_cursor,Cursor,,active
 limits.provider.claude,ui,LimitsPage,UsageLimitsPanel,provider_claude,Claude,,active
 limits.provider.codex,ui,LimitsPage,UsageLimitsPanel,provider_codex,Codex,,active
-limits.provider.cursor,ui,LimitsPage,UsageLimitsPanel,provider_cursor,Grok Build,,active
+limits.provider.cursor,ui,LimitsPage,UsageLimitsPanel,provider_cursor,Cursor source,,active
 limits.provider.gemini,ui,LimitsPage,UsageLimitsPanel,provider_gemini,Gemini,,active
 limits.provider.kimi,ui,LimitsPage,UsageLimitsPanel,provider_kimi,Kimi,,active
 limits.provider.kiro,ui,LimitsPage,UsageLimitsPanel,provider_kiro,Kiro,,active
-limits.provider.grok,ui,LimitsPage,UsageLimitsPanel,provider_grok,Grok,,active
+limits.provider.grok,ui,LimitsPage,UsageLimitsPanel,provider_grok,Grok Build,,active
 limits.provider.copilot,ui,LimitsPage,UsageLimitsPanel,provider_copilot,GitHub Copilot,,active
 limits.provider.antigravity,ui,LimitsPage,UsageLimitsPanel,provider_antigravity,Antigravity,,active
 limits.provider.apigoto,ui,LimitsPage,UsageLimitsPanel,provider_apigoto,APIGOTO,,active

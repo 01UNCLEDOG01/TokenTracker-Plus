@@ -416,13 +416,14 @@ enum WidgetSnapshotWriter {
         }
 
         // Grok Build
-        if let grok = limits.grok, grok.configured {
+        if let grok = limits.grok, grok.configured, grok.error == nil {
             if let w = grok.primaryWindow {
                 let periodLabel: String
                 switch grok.periodType {
-                case "weekly": periodLabel = "Weekly"
-                case "daily": periodLabel = "Daily"
-                default: periodLabel = "Month"
+                case "weekly": periodLabel = "Weekly pool"
+                case "daily": periodLabel = "Daily pool"
+                case "monthly": periodLabel = "Monthly pool"
+                default: periodLabel = "Usage pool (period unknown)"
                 }
                 out.append(LimitProvider(source: "grok", label: "Grok Build · \(periodLabel)",
                                          fraction: w.usedPercent / 100.0,

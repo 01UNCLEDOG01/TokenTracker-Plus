@@ -630,15 +630,13 @@ function LimitWindowSection({ rows, mode, extra = null, expanded = false, picker
             {shareSegments ? (
               <>
                 <LimitSegmentLegend segments={shareSegments} fillColor={barColor(pct, LIMIT_DISPLAY_MODES.USED)} />
-                {rowMode === LIMIT_DISPLAY_MODES.REMAINING ? (
-                  <div
-                    data-limit-share-note=""
-                    className="-mt-0.5 text-[11px] leading-snug text-oai-gray-400 dark:text-oai-gray-500"
-                    style={{ paddingLeft: "calc(var(--tt-limits-label-w, 0px) + 0.5rem)" }}
-                  >
-                    {copy("limits.grok.shares_are_used")}
-                  </div>
-                ) : null}
+                <div
+                  data-limit-share-note=""
+                  className="-mt-0.5 text-[11px] leading-snug text-oai-gray-400 dark:text-oai-gray-500"
+                  style={{ paddingLeft: "calc(var(--tt-limits-label-w, 0px) + 0.5rem)" }}
+                >
+                  {copy("limits.grok.shares_are_used")}
+                </div>
               </>
             ) : null}
           </React.Fragment>
@@ -1286,6 +1284,11 @@ function renderConfiguredProvider(id, data, title, mode, expanded, onToggle, bad
           {copy("limits.card.usage_gap", { date: shortUsageDay(usageGap.last_usage_day) })}
         </div>
       ) : null}
+      {id === "cursor" ? (
+        <div data-cursor-source-note="" className="text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400">
+          {copy("limits.cursor.source_note")}
+        </div>
+      ) : null}
       <LimitWindowSection mode={mode} rows={rows} extra={extra} expanded={expanded}
         picker={petPicker ? { providerId: id, ...petPicker } : null} />
       {id === "opencodeGo" || id === "commandCode" ? (
@@ -1486,8 +1489,9 @@ function renderProviderGroup(id, data, mode, expanded, onToggle, now = Date.now(
   }
 
   const baseName = limitProviderName(id);
-  // Gemini Pro/Ultra is the user's subscription, not the provider brand.
-  const title = id !== "gemini" && data.plan_label ? `${baseName} ${data.plan_label}` : baseName;
+  // Grok Build's direct pool is not a Cursor membership tier.
+  const brandOnly = id === "gemini" || id === "grok" || id === "cursor";
+  const title = !brandOnly && data.plan_label ? `${baseName} ${data.plan_label}` : baseName;
   let badge = null;
   // Reauth is more actionable than a cached/live freshness badge: the bars
   // will not move again until the user signs in, even if a disk snapshot
