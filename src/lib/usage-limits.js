@@ -24,6 +24,8 @@ const {
 const {
   isCursorInstalled,
   extractCursorAuth,
+  extractUserIdFromJwt,
+  readCursorAccountIdentity,
   inspectCursorAuthState,
   fetchCursorUsageSummary,
   fetchCursorSandAccessStatus,
@@ -923,7 +925,11 @@ async function fetchCursorLimits({ home, fetchImpl = fetch, deps } = {}) {
     // otherwise unreadable. Do not collapse that into "not connected",
     // and do not drop a same-account last-good snapshot.
     const state = await inspectCursorAuthState({ home, deps });
-    if (state.loggedIn && state.userId) {
+    // A retained CLI account name alone is not evidence of a login. Keep
+    // the established encrypted-credential cache fallback only while an
+    // actual encrypted credential still exists.
+    if (state.loggedIn && state.encrypted && state.userId &&
+        readCursorAccountIdentity({ home, deps, allowCliIdentity: false }) === state.userId) {
       const cached = readCursorLimitsCache({ home, identity: state.userId });
       if (cached) {
         return {
@@ -941,21 +947,29 @@ async function fetchCursorLimits({ home, fetchImpl = fetch, deps } = {}) {
     }
     return { configured: false };
   }
-  // The initial auth identity belongs to the request, not necessarily the
-  // account selected when its asynchronous replies arrive. Re-check using
-  // the existing local auth-state contract before displaying or caching.
-  async function stillCurrentCursorAccount() {
-    try {
-      const current = await inspectCursorAuthState({ home, deps });
-      return current.loggedIn === true && Boolean(auth.userId) && current.userId === auth.userId;
-    } catch (_error) {
-      return false;
-    }
-  }
   const changedAccount = () => ({
     configured: true,
     error: "Cursor account changed or could not be confirmed while checking usage. Refresh to confirm.",
   });
+  const requestSubject = extractUserIdFromJwt(auth.accessToken);
+  // The CLI account name can lag a token update. Neither a contradictory
+  // initial cookie nor a stale identity label can authorize usage display.
+  if (requestSubject && requestSubject !== auth.userId) return changedAccount();
+
+  async function stillCurrentCursorAccount() {
+    try {
+      const current = await extractCursorAuth({ home, deps });
+      if (!current?.accessToken || !auth.userId || current.userId !== auth.userId) return false;
+      // Exact credentials are compared only in memory. A different token is
+      // accepted only when the existing JWT parser proves the same subject.
+      const currentSubject = extractUserIdFromJwt(current.accessToken);
+      if (currentSubject && currentSubject !== auth.userId) return false;
+      return current.accessToken === auth.accessToken ||
+        Boolean(requestSubject && currentSubject === requestSubject);
+    } catch (_error) {
+      return false;
+    }
+  }
   try {
     // The web summary and Grok Bot (internally "Sand") RPCs are independent.
     // Fetch them concurrently so the fourth window does not add two network

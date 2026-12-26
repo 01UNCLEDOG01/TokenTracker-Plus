@@ -9,9 +9,9 @@ const { fetchCursorLimits, writeCursorLimitsCache } = require("../src/lib/usage-
 const { CURSOR_SAFE_STORAGE_PREFIX } = require("../src/lib/cursor-safe-storage");
 const { resolveCursorPaths } = require("../src/lib/cursor-config");
 
-function makeJwt(userId = "user_CACHE") {
+function makeJwt(userId = "user_CACHE", nonce = "initial") {
   const header = Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url");
-  const payload = Buffer.from(JSON.stringify({ sub: `auth0|${userId}` })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ sub: `auth0|${userId}`, nonce })).toString("base64url");
   return `${header}.${payload}.sig`;
 }
 
@@ -180,5 +180,102 @@ describe("Cursor usage belongs to the account that initiated the request", () =>
       assert.equal(result.stale, true);
       assert.equal(result.primary_window.used_percent, 12);
     } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
+function writeCliIdentity(home, userId) {
+  const { cliConfigPath } = resolveCursorPaths({ home, env: {} });
+  fs.mkdirSync(path.dirname(cliConfigPath), { recursive: true });
+  fs.writeFileSync(cliConfigPath, JSON.stringify({ authInfo: { authId: `auth0|${userId}` } }));
+}
+function syntheticSummary() {
+  return {
+    ok: true, status: 200, headers: { get: () => null },
+    json: async () => ({ membershipType: "pro", billingCycleStart: "2098-12-01T00:00:00.000Z",
+      billingCycleEnd: "2099-01-01T00:00:00.000Z", individualUsage: {
+        plan: { totalPercentUsed: 42, autoPercentUsed: 30, apiPercentUsed: 12 },
+      } }),
+  };
+}
+describe("Cursor current credential versus stale CLI metadata", () => {
+  it("rejects stale CLI A after current JWT switches to B or is removed, on both success and failure", async () => {
+    for (const next of [makeJwt("user_B"), ""]) {
+      for (const fail of [false, true]) {
+        const { home } = sandbox();
+        try {
+          writeCliIdentity(home, "user_A");
+          writeCursorLimitsCache(LIVE, { home, identity: "user_A" });
+          const values = { "cursorAuth/accessToken": makeJwt("user_A") };
+          const result = await fetchCursorLimits({
+            home, deps: sqliteDeps(values),
+            fetchImpl: async (url) => {
+              if (!String(url).includes("/api/usage-summary")) throw new Error("synthetic Sand unavailable");
+              values["cursorAuth/accessToken"] = next;
+              if (fail) throw new Error("synthetic network failure");
+              return syntheticSummary();
+            },
+          });
+          assert.match(result.error, /account changed or could not be confirmed/i);
+          assert.equal(result.primary_window, undefined);
+          // A late successful reply must not replace the pre-existing cache.
+          const { readCursorLimitsCache } = require("../src/lib/usage-limits");
+          assert.equal(readCursorLimitsCache({ home, identity: "user_A" }).primary_window.used_percent, 12);
+        } finally { fs.rmSync(home, { recursive: true, force: true }); }
+      }
+    }
+  });
+  it("allows actual same-subject credential refresh despite CLI metadata staying the same", async () => {
+    const { home } = sandbox();
+    try {
+      writeCliIdentity(home, "user_A");
+      const values = { "cursorAuth/accessToken": makeJwt("user_A") };
+      const result = await fetchCursorLimits({
+        home, deps: sqliteDeps(values),
+        fetchImpl: async (url) => {
+          if (!String(url).includes("/api/usage-summary")) throw new Error("synthetic Sand unavailable");
+          values["cursorAuth/accessToken"] = makeJwt("user_A", "refreshed");
+          return syntheticSummary();
+        },
+      });
+      assert.equal(result.error, null);
+      assert.equal(result.primary_window.used_percent, 42);
+      assert.equal(result.stale, false);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+  it("rejects contradictory initial CLI/token identity and no-token cache reuse", async () => {
+    for (const token of [makeJwt("user_B"), ""]) {
+      const { home } = sandbox();
+      try {
+        writeCliIdentity(home, "user_A");
+        writeCursorLimitsCache(LIVE, { home, identity: "user_A" });
+        let calls = 0;
+        const result = await fetchCursorLimits({
+          home, deps: sqliteDeps({ "cursorAuth/accessToken": token }),
+          fetchImpl: async () => { calls++; return syntheticSummary(); },
+        });
+        assert.equal(calls, 0);
+        assert.ok(result.error);
+        assert.equal(result.primary_window, undefined);
+      } finally { fs.rmSync(home, { recursive: true, force: true }); }
+    }
+  });
+  it("cannot use CLI identity alone or a conflicting current DB identity for encrypted-cache fallback", async () => {
+    for (const databaseIdentity of [null, "auth0|user_B"]) {
+      const { home } = sandbox();
+      try {
+        writeCliIdentity(home, "user_A");
+        writeCursorLimitsCache(LIVE, { home, identity: "user_A" });
+        const values = {
+          "cursorAuth/accessToken": `${CURSOR_SAFE_STORAGE_PREFIX}c3ludGhldGlj`,
+          ...(databaseIdentity ? { "adminSettings.cachedAuthId": databaseIdentity } : {}),
+        };
+        const result = await fetchCursorLimits({
+          home, deps: sqliteDeps(values),
+          fetchImpl: async () => { throw new Error("no actual readable credential"); },
+        });
+        assert.ok(result.error);
+        assert.equal(result.primary_window, undefined);
+      } finally { fs.rmSync(home, { recursive: true, force: true }); }
+    }
   });
 });
