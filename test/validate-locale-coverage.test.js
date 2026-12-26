@@ -74,3 +74,14 @@ test("Dashboard remains localized while glossary terms may stay in English", () 
   assert.equal(hasUnlocalizedUiTerm({ key: "example" }, "\u6253开 Dashboard"), true);
   assert.equal(hasUnlocalizedUiTerm({ key: "example" }, "\u6253开 Skills"), false);
 });
+
+test("allows exactly the Grok Bot brand at its two source labels without widening English coverage", () => {
+  for (const key of ["limits.label.cursor_grok_bot", "limits.label.grok_bot"]) {
+    assert.equal(isAllowedSourceIdentical({ key, text: "Grok Bot" }), true);
+    assert.equal(isAllowedSourceIdentical({ key, text: "Grok Bot sign-in instructions" }), false);
+    assert.deepEqual(findTerminologyViolations({ key }, "Grok 机器人"), ["Grok Bot"]);
+    assert.deepEqual(findTerminologyViolations({ key }, "Grok 機器人"), ["Grok Bot"]);
+    assert.deepEqual(findTerminologyViolations({ key }, "Grok Bot"), []);
+  }
+  assert.equal(isAllowedSourceIdentical({ key: "limits.label.other_bot", text: "Grok Bot" }), false);
+});

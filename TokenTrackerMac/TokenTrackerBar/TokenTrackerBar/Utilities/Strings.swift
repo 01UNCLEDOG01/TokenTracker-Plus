@@ -499,6 +499,7 @@ enum Strings {
     // conversation rather than a raw monitor.
     static var petLimitAtLimit: String { t("at limit", "已达上限", "已達上限", "上限到達", "한도 도달", "am Limit") }
     static var petLimitNearLimit: String { t("near limit", "接近上限", "接近上限", "上限間近", "한도 임박", "nahe am Limit") }
+    static var petLimitSourceReading: String { t("source reading", "来源读数", "來源讀數", "参考値", "출처 수치", "Quellenwert") }
     static var petLimitWatch: String { t("watch", "注意", "注意", "注意", "주의", "beobachten") }
     static var petLimitAvailable: String { t("available", "充足", "充足", "余裕あり", "여유 있음", "verfügbar") }
     static var petLimitDepleted: String { t("depleted", "已用尽", "已用盡", "使い切り", "소진됨", "aufgebraucht") }

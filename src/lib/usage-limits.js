@@ -941,6 +941,21 @@ async function fetchCursorLimits({ home, fetchImpl = fetch, deps } = {}) {
     }
     return { configured: false };
   }
+  // The initial auth identity belongs to the request, not necessarily the
+  // account selected when its asynchronous replies arrive. Re-check using
+  // the existing local auth-state contract before displaying or caching.
+  async function stillCurrentCursorAccount() {
+    try {
+      const current = await inspectCursorAuthState({ home, deps });
+      return current.loggedIn === true && Boolean(auth.userId) && current.userId === auth.userId;
+    } catch (_error) {
+      return false;
+    }
+  }
+  const changedAccount = () => ({
+    configured: true,
+    error: "Cursor account changed or could not be confirmed while checking usage. Refresh to confirm.",
+  });
   try {
     // The web summary and Grok Bot (internally "Sand") RPCs are independent.
     // Fetch them concurrently so the fourth window does not add two network
@@ -966,9 +981,11 @@ async function fetchCursorLimits({ home, fetchImpl = fetch, deps } = {}) {
       stale: false,
       cached_at: new Date(Date.now()).toISOString(),
     };
-    writeCursorLimitsCache(limits, { home, identity: auth?.userId || null });
+    if (!(await stillCurrentCursorAccount())) return changedAccount();
+    writeCursorLimitsCache(limits, { home, identity: auth.userId });
     return limits;
   } catch (error) {
+    if (!(await stillCurrentCursorAccount())) return changedAccount();
     // An auth failure (session expired) is actionable — surface it instead of
     // hiding behind stale last-good windows (upstream PR 985 semantics, same
     // discipline as opencode-go's auth errors).
@@ -5969,7 +5986,7 @@ async function fetchUsageLimitsUncached({
     const snapshotIdentity = typeof grok.cache_identity === "string"
       ? grok.cache_identity
       : null;
-    if (snapshotIdentity && snapshotIdentity !== currentIdentity) {
+    if (snapshotIdentity !== currentIdentity) {
       grokWithCache = { configured: true, error: "Grok account changed while checking usage. Refresh to confirm." };
     } else {
       grokWithCache = {

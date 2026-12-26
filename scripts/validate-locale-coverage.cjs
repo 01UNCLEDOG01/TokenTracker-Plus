@@ -71,6 +71,12 @@ const SOURCE_IDENTICAL_KEY_ALLOWLIST = [
 // concept remain valid.
 const PRODUCT_TERMINOLOGY_GLOSSARY = [
   {
+    term: "Grok Bot",
+    translatedTerm: /Grok\s*(?:机器人|機器人)/iu,
+    sourceIdentical: /^Grok Bot$/,
+    keyPatterns: [/^limits[.]label[.](?:cursor_grok_bot|grok_bot)$/],
+  },
+  {
     term: "Skill",
     translatedTerm: /技能/u,
     sourceIdentical: /^Skills?$/i,

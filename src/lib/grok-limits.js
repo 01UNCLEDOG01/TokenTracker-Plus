@@ -1001,12 +1001,24 @@ async function fetchGrokLimits({ home, env, fetchImpl = fetch, timeoutMs, nowMs 
         fetchImpl, env, timeoutMs: remainingMs,
       });
     }
+    // The billing reply belongs to the token that made the request. For a
+    // known subject allow a same-account refresh; for opaque credentials
+    // require the exact same local token without exporting or caching it.
+    const snapshotIdentity = grokTokenSubject(accessToken);
+    const currentToken = readGrokAccessToken({ home, env });
+    if (snapshotIdentity !== grokTokenSubject(currentToken) ||
+        (!snapshotIdentity && currentToken !== accessToken)) {
+      return {
+        configured: true,
+        error: "Grok account changed or could not be confirmed while checking usage. Refresh to confirm.",
+        auth_error: true,
+      };
+    }
     return {
       configured: true,
       error: null,
       ...limits,
-      // Refreshes keep the same `sub`; decode from whichever token is live.
-      cache_identity: grokTokenSubject(accessToken),
+      cache_identity: snapshotIdentity,
     };
   } catch (error) {
     return {

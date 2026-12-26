@@ -21,13 +21,13 @@ function fakeGrokJwt(sub) {
   return `${b64url({ alg: "none", typ: "JWT" })}.${b64url({ sub })}.${b64url({ sig: 1 })}`;
 }
 
-function writeGrokAuth(home, sub, { expiresAt = Date.now() + 3_600_000, refreshToken = "grok-refresh" } = {}) {
+function writeGrokAuth(home, sub, { expiresAt = Date.now() + 3_600_000, refreshToken = "grok-refresh", accessToken = fakeGrokJwt(sub) } = {}) {
   fs.mkdirSync(path.join(home, ".grok"), { recursive: true });
   fs.writeFileSync(
     path.join(home, ".grok", "auth.json"),
     JSON.stringify({
       default: {
-        key: fakeGrokJwt(sub),
+        key: accessToken,
         refresh_token: refreshToken,
         expires_at: new Date(expiresAt).toISOString(),
       },
@@ -229,5 +229,43 @@ describe("Grok limits disk-cache fallback", () => {
       resetUsageLimitsCache();
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Grok live account boundary", () => {
+  it("does not display or persist a slow successful reply from a former known or opaque login", async () => {
+    for (const oldOpaque of [false, true]) {
+      for (const change of ["known", "opaque", "logout"]) {
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-grok-late-"));
+        try {
+          resetUsageLimitsCache();
+          writeGrokAuth(home, "grok-sub-a", oldOpaque ? { accessToken: "opaque-synthetic-a" } : {});
+          const result = await getUsageLimits(baseOptions(home, {
+            fetchImpl: grokFetchImpl({ billing: () => {
+              if (change === "logout") fs.unlinkSync(path.join(home, ".grok", "auth.json"));
+              else writeGrokAuth(home, "grok-sub-b", change === "opaque" ? { accessToken: "opaque-synthetic-b" } : {});
+              return okResponse(billingBody());
+            }}),
+          }));
+          assert.match(result.grok.error, /account changed or could not be confirmed/i);
+          assert.equal(result.grok.primary_window, undefined);
+          assert.equal(fs.existsSync(cachePath(home)), false);
+        } finally { resetUsageLimitsCache(); fs.rmSync(home, { recursive: true, force: true }); }
+      }
+    }
+  });
+  it("allows an unchanged opaque login to return live usage without assigning it a cache identity", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "tokentracker-grok-opaque-"));
+    try {
+      resetUsageLimitsCache();
+      writeGrokAuth(home, "unused", { accessToken: "opaque-synthetic-a" });
+      const result = await getUsageLimits(baseOptions(home, {
+        fetchImpl: grokFetchImpl({ billing: () => okResponse(billingBody()) }),
+      }));
+      assert.equal(result.grok.error, null);
+      assert.equal(result.grok.primary_window.used_percent, 42);
+      assert.equal(result.grok.stale, false);
+      assert.equal(fs.existsSync(cachePath(home)), false);
+    } finally { resetUsageLimitsCache(); fs.rmSync(home, { recursive: true, force: true }); }
   });
 });

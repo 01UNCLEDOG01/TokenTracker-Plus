@@ -136,3 +136,49 @@ describe("fetchCursorLimits auth and cache", () => {
     }
   });
 });
+
+describe("Cursor usage belongs to the account that initiated the request", () => {
+  it("rejects success and failure from A after switching to B or signing out", async () => {
+    for (const next of ["user_B", null]) {
+      for (const fail of [false, true]) {
+        const { home } = sandbox();
+        try {
+          const values = { "cursorAuth/accessToken": makeJwt("user_A") };
+          writeCursorLimitsCache(LIVE, { home, identity: "user_A" });
+          const result = await fetchCursorLimits({
+            home, deps: sqliteDeps(values),
+            fetchImpl: async (url) => {
+              if (!String(url).includes("/api/usage-summary")) throw new Error("synthetic Sand unavailable");
+              values["cursorAuth/accessToken"] = next ? makeJwt(next) : "";
+              if (fail) throw new Error("synthetic network failure");
+              return {
+                ok: true, status: 200, headers: { get: () => null },
+                json: async () => ({ membershipType: "pro", billingCycleStart: "2098-12-01T00:00:00.000Z",
+                  billingCycleEnd: "2099-01-01T00:00:00.000Z", individualUsage: {
+                    plan: { totalPercentUsed: 42, autoPercentUsed: 30, apiPercentUsed: 12 },
+                  } }),
+              };
+            },
+          });
+          assert.equal(result.configured, true);
+          assert.match(result.error, /account changed or could not be confirmed/i);
+          assert.equal(result.primary_window, undefined);
+          assert.equal(result.quaternary_window, undefined);
+        } finally { fs.rmSync(home, { recursive: true, force: true }); }
+      }
+    }
+  });
+  it("preserves same-account last-good bars on temporary network failure", async () => {
+    const { home } = sandbox();
+    try {
+      const values = { "cursorAuth/accessToken": makeJwt("user_CACHE") };
+      writeCursorLimitsCache(LIVE, { home, identity: "user_CACHE" });
+      const result = await fetchCursorLimits({
+        home, deps: sqliteDeps(values), fetchImpl: async () => { throw new Error("synthetic timeout"); },
+      });
+      assert.equal(result.error, null);
+      assert.equal(result.stale, true);
+      assert.equal(result.primary_window.used_percent, 12);
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
+});
