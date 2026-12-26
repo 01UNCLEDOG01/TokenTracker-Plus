@@ -79,7 +79,7 @@ enum Strings {
     static var allProvidersHidden: String { t("All providers hidden", "所有提供方均已隐藏", "所有提供方均已隱藏", "すべてのプロバイダーが非表示です", "모든 제공자가 숨겨졌습니다", "Alle Anbieter ausgeblendet") }
     static var cursorPlanLabel: String { t("Plan", "套餐", "套餐", "プラン", "플랜", "Plan") }
     static var cursorAutoLabel: String { t("Auto", "自动", "自動", "自動", "자동", "Auto") }
-    static var cursorGrokBotLabel: String { t("Grok Bot", "Grok Bot", "Grok Bot", "Grok Bot", "Grok Bot", "Grok-Bot") }
+    static var cursorGrokBotLabel: String { t("Grok Bot", "Grok Bot", "Grok Bot", "Grok Bot", "Grok Bot", "Grok Bot") }
     static var codexCreditsLabel: String { t("Credits", "额度", "額度", "クレジット", "크레딧", "Credits") }
 
     static func limitCreditsDetail(used: Double, total: Double, remaining: Double) -> String {
@@ -287,9 +287,12 @@ enum Strings {
     static func raccoonWalletsLine(wallets: String, total: String, unit: String) -> String {
         t("(wallets) · (total) (unit) in total", "(wallets)，合计 (total) (unit)", "(wallets)，合計 (total) (unit)", "(wallets)、合計 (total) (unit)", "(wallets), 총 (total) (unit)", "(wallets), insgesamt (total) (unit)")
     }
-    static var grokMonthLabel: String { t("Month", "月度", "月度", "月間", "월간", "Monat") }
-    static var grokWeekLabel: String { t("Weekly", "周", "週", "週間", "주간", "Woche") }
-    static var grokDayLabel: String { t("Daily", "日", "日", "日", "일", "Täglich") }
+    static var grokMonthLabel: String { t("Monthly pool", "每月额度池", "每月額度池", "月間利用枠", "월간 사용량 풀", "Monatspool") }
+    static var grokWeekLabel: String { t("Weekly pool", "每周共享额度", "每週共用額度", "週間共有枠", "주간 공유 한도", "Wochenpool") }
+    static var grokDayLabel: String { t("Daily pool", "每日额度池", "每日額度池", "日次利用枠", "일간 사용량 풀", "Tagespool") }
+    static var grokPoolLabel: String { t("Usage pool (period unknown)", "使用额度（周期未知）", "使用額度（週期未知）", "利用枠（期間不明）", "사용량 풀(기간 미확인)", "Nutzungspool (Zeitraum unbekannt)") }
+    static var cursorSourceLabel: String { t("Cursor source", "Cursor 旧来源", "Cursor 舊來源", "Cursor の旧ソース", "Cursor 기존 출처", "Cursor-Altquelle") }
+    static var cursorSourceNote: String { t("Legacy Cursor readings. The Grok Bot reading is not verified against the direct Grok Build pool.", "旧 Cursor 来源读数。Grok Bot 与官方 Grok Build 额度是否同池尚未确认。", "舊 Cursor 來源讀數。Grok Bot 與官方 Grok Build 額度是否同池尚未確認。", "旧 Cursor ソースの測定値です。Grok Bot が直接取得した Grok Build 枠と同じかは未確認です。", "기존 Cursor 출처의 수치입니다. Grok Bot이 직접 조회한 Grok Build 한도와 같은 풀인지 확인되지 않았습니다.", "Alte Cursor-Messwerte. Ob Grok Bot zum direkt ermittelten Grok-Build-Pool gehört, ist unbestätigt.") }
     static var grokOndemandLabel: String { t("On-demand", "按需", "按需", "オンデマンド", "온디맨드", "On-Demand") }
 
     /// Primary Grok Build window label, driven by `period_type` from the billing API.
@@ -297,7 +300,8 @@ enum Strings {
         switch periodType {
         case "weekly": return grokWeekLabel
         case "daily": return grokDayLabel
-        default: return grokMonthLabel
+        case "monthly": return grokMonthLabel
+        default: return grokPoolLabel
         }
     }
 
@@ -320,14 +324,7 @@ enum Strings {
     /// Shown under the product legend in Remaining mode. The shares are points
     /// of the amount used, so they do not add up to the remaining headline.
     static var grokSharesAreUsed: String {
-        t(
-            "Product shares are portions of the amount used.",
-            "各产品百分比是已用部分的份额。",
-            "各產品百分比是已用部分的份額。",
-            "各製品の割合は、使用した分の内訳です。",
-            "제품별 비율은 사용한 양의 몫입니다.",
-            "Die Produktanteile sind Teile der verbrauchten Menge."
-        )
+        t("Product values are used points of the same pool, not separate quotas.", "产品明细是同一额度池的已用百分点，不是独立额度。", "產品明細是同一額度池的已用百分點，不是獨立額度。", "製品別の値は同じ利用枠の使用済み割合（ポイント）で、個別の上限ではありません。", "제품별 수치는 같은 한도에서 사용한 퍼센트 포인트이며 별도 한도가 아닙니다.", "Produktwerte sind verbrauchte Prozentpunkte desselben Pools und keine getrennten Kontingente.")
     }
     static var limitResetNow: String { t("now", "现在", "現在", "今", "지금", "jetzt") }
     static func kimiParallelLabel(_ count: Int) -> String {
@@ -502,6 +499,7 @@ enum Strings {
     // conversation rather than a raw monitor.
     static var petLimitAtLimit: String { t("at limit", "已达上限", "已達上限", "上限到達", "한도 도달", "am Limit") }
     static var petLimitNearLimit: String { t("near limit", "接近上限", "接近上限", "上限間近", "한도 임박", "nahe am Limit") }
+    static var petLimitSourceReading: String { t("source reading", "来源读数", "來源讀數", "参考値", "출처 수치", "Quellenwert") }
     static var petLimitWatch: String { t("watch", "注意", "注意", "注意", "주의", "beobachten") }
     static var petLimitAvailable: String { t("available", "充足", "充足", "余裕あり", "여유 있음", "verfügbar") }
     static var petLimitDepleted: String { t("depleted", "已用尽", "已用盡", "使い切り", "소진됨", "aufgebraucht") }

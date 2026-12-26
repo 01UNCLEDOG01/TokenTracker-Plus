@@ -19,6 +19,7 @@
 import { copy } from "./copy";
 import { MAX_PET_LIMIT_ROWS } from "./pet-limit-selection.js";
 import { formatChineseNumber } from "./format";
+import { grokPoolWindowSpec } from "./grok-pool.js";
 
 const QUIPS = {
   "en": {
@@ -304,11 +305,11 @@ export function formatCompactTokens(n, { unitSystem } = {}) {
 const PET_LIMIT_PROVIDER_NAMES = {
   claude: "Claude",
   codex: "Codex",
-  cursor: "Grok Build",
+  cursor: "Cursor source",
   gemini: "Gemini",
   kimi: "Kimi",
   kiro: "Kiro",
-  grok: "Grok",
+  grok: "Grok Build",
   copilot: "GitHub Copilot",
   antigravity: "Antigravity",
   apigoto: "APIGOTO",
@@ -332,6 +333,8 @@ const PET_LIMIT_PROVIDER_NAMES = {
 // Ark Agent Plan and Command Code resolve through the copy registry (reviews
 // 563 / 594) so the pet row always matches the Limits page naming.
 const PET_LIMIT_PROVIDER_COPY_NAME_KEYS = {
+  cursor: "limits.provider.cursor",
+  grok: "limits.provider.grok",
   agentPlan: "limits.provider.ark_agent_plan",
   commandCode: "limits.provider.command_code",
   devin: "limits.provider.devin",
@@ -418,23 +421,6 @@ const petLimitProviderName = (providerId) =>
   PET_LIMIT_PROVIDER_COPY_NAME_KEYS[providerId]
     ? copy(PET_LIMIT_PROVIDER_COPY_NAME_KEYS[providerId])
     : PET_LIMIT_PROVIDER_NAMES[providerId] || providerId;
-const GROK_PRODUCT_LABEL_KEYS = {
-  GrokBuild: "limits.label.grok_build",
-  GrokBot: "limits.label.grok_bot",
-  GrokChat: "limits.label.grok_chat",
-  GrokImagine: "limits.label.grok_imagine",
-  GrokVoice: "limits.label.grok_voice",
-  Cursor: "limits.label.grok_cursor",
-};
-
-/** Limits-page label for a Grok product share. Known ids use copy(); a new id uses the server label. */
-function grokProductPetLabel(entry) {
-  const product = typeof entry?.product === "string" ? entry.product : "";
-  const key = GROK_PRODUCT_LABEL_KEYS[product];
-  if (key) return copy(key);
-  return typeof entry?.label === "string" ? entry.label.trim() : "";
-}
-
 function collectPetLimitRows(limits) {
   if (!limits || typeof limits !== "object") return [];
 
@@ -499,25 +485,22 @@ function collectPetLimitRows(limits) {
   // Window keys below are the Limits page's spec keys (usage-limits-provider-specs.js):
   // the pet picker stores `<providerId>::<spec.key>`, so a label change can
   // never silently unmatch a picked row. Labels stay display-only.
-  addGeneric("cursor", limits.cursor, [["Plan", limits.cursor?.primary_window, "plan"], ["Auto", limits.cursor?.secondary_window, "auto"], ["API", limits.cursor?.tertiary_window, "api"], [copy("limits.label.cursor_grok_bot"), limits.cursor?.quaternary_window, "grok-bot"]]);
+  addGeneric("cursor", limits.cursor, [["Plan", limits.cursor?.primary_window, "plan"], ["Auto", limits.cursor?.secondary_window, "auto"], ["API", limits.cursor?.tertiary_window, "api"]]);
+  // Keep user-pinned legacy readings, but do not treat an unverified Sand
+  // reading as a second Grok limit or a default urgency alert.
+  addWindow("cursor", copy("limits.label.cursor_grok_bot"), limits.cursor, limits.cursor?.quaternary_window,
+    (w) => w?.used_percent, (w) => w?.reset_at, "grok-bot", { unverifiedRelation: true });
   addGeneric("gemini", limits.gemini, [["Pro", limits.gemini?.primary_window, "pro"], ["Flash", limits.gemini?.secondary_window, "flash"], ["Lite", limits.gemini?.tertiary_window, "lite"]]);
   addGeneric("kimi", limits.kimi, [["Weekly", limits.kimi?.primary_window, "weekly"], ["5h", limits.kimi?.secondary_window, "5h"], ["Total", limits.kimi?.tertiary_window, "total"]]);
   addGeneric("kiro", limits.kiro, [["Month", limits.kiro?.primary_window, "month"], ["Bonus", limits.kiro?.secondary_window, "bonus"]]);
   // Grok's pool row key follows the billing period exactly like the panel spec
   // (week/day/month); products are shares of that pool, not separate quotas.
   if (limits.grok?.configured === true && limits.grok?.error == null) {
-    const grokPeriod = limits.grok?.period_type === "weekly" ? "week" : limits.grok?.period_type === "daily" ? "day" : "month";
-    const grokLabel = grokPeriod === "week" ? copy("limits.label.grok_week") : grokPeriod === "day" ? copy("limits.label.grok_day") : copy("limits.label.grok_month");
-    addWindow("grok", grokLabel, limits.grok, limits.grok?.primary_window, (w) => w?.used_percent, (w) => w?.reset_at, grokPeriod);
+    const spec = grokPoolWindowSpec(limits.grok);
+    addWindow("grok", copy(spec.labelKey), limits.grok, spec.window, (w) => w?.used_percent, (w) => w?.reset_at, spec.key);
   }
   addGeneric("grok", limits.grok, [["On-demand", limits.grok?.secondary_window, "ondemand"]]);
-  if (limits.grok?.configured === true && limits.grok?.error == null && Array.isArray(limits.grok.products)) {
-    for (const entry of limits.grok.products) {
-      const label = grokProductPetLabel(entry);
-      if (!label) continue;
-      addWindow("grok", label, limits.grok, entry?.window, (w) => w?.used_percent, (w) => w?.reset_at, undefined, { share: true });
-    }
-  }
+  // Product shares belong in the expanded pool legend, not pet quota alerts.
   addGeneric("copilot", limits.copilot, [["Premium", limits.copilot?.primary_window, "premium"], ["Chat", limits.copilot?.secondary_window, "chat"]]);
   addGeneric("antigravity", limits.antigravity, [
     ["Gemini weekly", limits.antigravity?.tertiary_window, "gemini-weekly"],
@@ -721,7 +704,7 @@ export function buildPetLimitSummaries(limits, selection = null) {
     kept = rows.filter((row) => pickedAt(row) !== -1);
   } else {
     kept = rows.filter((row) =>
-      (!row.wallet && (isPinnedPetLimitRow(row.providerId, row.windowKey)
+      (!row.wallet && !row.unverifiedRelation && (isPinnedPetLimitRow(row.providerId, row.windowKey)
         || (row.usedPercent > 0 && row.usedPercent < 100))));
   }
   const rank = (row) => {
@@ -764,6 +747,11 @@ export function getPetLimitDisplay(locale, reading, displayMode = "used") {
   // card speaks "used" and the status words keep one meaning.
   const usedPct = Number(reading.usedPercent) || 0;
   const raw = Math.min(100, Math.max(0, reading.wallet ? 100 - usedPct : usedPct));
+  if (reading.unverifiedRelation) {
+    const labels = { en: "source reading", "zh-CN": "来源读数", "zh-TW": "來源讀數", ja: "参考値", ko: "출처 수치" };
+    return { usedPercent: raw, value: Math.round(raw), statusKey: "sourceReading", tone: "warning",
+      label: labels[loc] || labels.en, resetText: petLimitResetDistance(reading.resetAt) };
+  }
   // A product share stays the used percent. 13 points of the pool is not 87 left.
   const remaining = displayMode === "remaining" && reading.share !== true;
   const value = Math.round(remaining ? 100 - raw : raw);

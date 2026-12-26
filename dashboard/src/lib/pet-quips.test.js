@@ -5,6 +5,7 @@ import {
   formatCompactTokens,
   buildPetLimitSummary,
   buildPetLimitSummaries,
+  getPetLimitDisplay,
   buildQuipPool,
   formatPetLimitSummary,
   petLabels,
@@ -172,7 +173,7 @@ describe("desktop pet limit dialogue", () => {
       "Antigravity Gemini 5h 0",
       "Antigravity Claude weekly 62",
       "APIGOTO weekly 98",
-      "Grok Build Plan 99",
+      "Cursor source Plan 99",
       "Antigravity Claude 5h 8",
     ]);
   });
@@ -357,4 +358,16 @@ describe("pet card picked-row semantics", () => {
     const picked = buildPetLimitSummaries(limits, ["trae::credits", "antigravity::gemini-5h"]);
     expect(picked[0]).toMatchObject({ providerId: "trae", windowKey: "credits", wallet: true, usedPercent: 36 });
   });
+});
+
+it("keeps shared pool product points out of independent pet limits and labels a pinned legacy Bot reading", () => {
+  const limits = {
+    grok: { configured: true, period_type: "weekly", primary_window: { used_percent: 42 },
+      products: [{ product: "GrokBuild", window: { used_percent: 30 } }, { product: "GrokBot", window: { used_percent: 12 } }] },
+    cursor: { configured: true, quaternary_window: { used_percent: 100 } },
+  };
+  expect(buildPetLimitSummaries(limits).map(r => [r.providerId, r.windowKey, r.usedPercent])).toEqual([["grok", "week", 42]]);
+  const [legacy] = buildPetLimitSummaries(limits, ["cursor::grok-bot"]);
+  expect(legacy).toMatchObject({ usedPercent: 100, unverifiedRelation: true });
+  expect(getPetLimitDisplay("en", legacy, "remaining")).toMatchObject({ value: 100, statusKey: "sourceReading" });
 });

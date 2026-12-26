@@ -15,6 +15,7 @@ export function desktopQuotaRows(snapshot) {
         labelKey: window.labelKey, label: window.label,
         periodSeconds: resolveWindowSeconds(window, window.window),
         periodKey: window.key,
+        ...(window.productPool ? { productPool: true } : {}),
         remaining: 100 - Math.max(0, Math.min(100, raw)),
         resetMs: resetToMs(window.window?.[window.resetField || "reset_at"]),
         stale: Boolean(data.error || data.stale || data.cached),
@@ -41,7 +42,10 @@ export function mergeQuotaSnapshot(previous, incoming) {
   const result = { ...incoming };
   for (const provider of Object.keys(PROVIDER_LIMIT_SPECS)) {
     const data = incoming[provider];
-    if (data?.configured === true && data.error && previous?.[provider]?.configured === true)
+    // These sources already perform account-bound last-good recovery in the
+    // backend. An unverified error is not permission to reuse an old UI frame.
+    if (provider !== "grok" && provider !== "cursor" &&
+        data?.configured === true && data.error && previous?.[provider]?.configured === true)
       result[provider] = { ...previous[provider], error: data.error, stale: true };
   }
   return result;
@@ -49,7 +53,7 @@ export function mergeQuotaSnapshot(previous, incoming) {
 
 /** Normalize plain time windows only; preserve model and credit labels. */
 export function quotaPeriodLabel(row, locale = "en") {
-  if (row.label || !/^(5h|7d|week|weekly|day|month)$/.test(row.periodKey || "")) return null;
+  if (row.productPool || row.label || !/^(5h|7d|week|weekly|day|month)$/.test(row.periodKey || "")) return null;
   const seconds = row.periodSeconds;
   const unit = seconds ? (seconds % 86400 === 0 ? "day" : "hour") : row.periodKey === "month" ? "month" : null;
   if (!unit) return null;

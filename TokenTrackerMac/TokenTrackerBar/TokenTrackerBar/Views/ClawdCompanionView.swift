@@ -1470,8 +1470,8 @@ struct ClawdCompanionView: View {
         let window: String
         let usedPercent: Double
         let resetAt: Date?
-        /// A share of another window. Remaining mode must not redraw it as 100 − used.
-        var share: Bool = false
+        /// A legacy source reading without a verified relation to the official pool.
+        var unverifiedRelation: Bool = false
     }
 
     private enum PetLimitTone {
@@ -1504,17 +1504,19 @@ struct ClawdCompanionView: View {
         var readings: [PetLimitReading] = []
 
         func providerName(_ id: String) -> String {
-            LimitsSettingsStore.displayNames[id] ?? id.capitalized
+            if id == "cursor" { return Strings.cursorSourceLabel }
+            if id == "grok" { return "Grok Build" }
+            return LimitsSettingsStore.displayNames[id] ?? id.capitalized
         }
 
-        func add(_ id: String, _ label: String, _ used: Double, _ resetAt: Date?, share: Bool = false) {
+        func add(_ id: String, _ label: String, _ used: Double, _ resetAt: Date?, unverifiedRelation: Bool = false) {
             guard !hidden.contains(id), used.isFinite else { return }
             readings.append(PetLimitReading(
                 provider: providerName(id),
                 window: label,
                 usedPercent: min(max(used, 0), 100),
                 resetAt: resetAt,
-                share: share
+                unverifiedRelation: unverifiedRelation
             ))
         }
 
@@ -1557,8 +1559,11 @@ struct ClawdCompanionView: View {
         }
 
         generic("cursor", configured: limits.cursor.configured, error: limits.cursor.error, windows: [
-            (Strings.cursorPlanLabel, limits.cursor.primaryWindow), (Strings.cursorAutoLabel, limits.cursor.secondaryWindow), ("API", limits.cursor.tertiaryWindow), (Strings.cursorGrokBotLabel, limits.cursor.quaternaryWindow)
+            (Strings.cursorPlanLabel, limits.cursor.primaryWindow), (Strings.cursorAutoLabel, limits.cursor.secondaryWindow), ("API", limits.cursor.tertiaryWindow)
         ])
+        if limits.cursor.configured, limits.cursor.error == nil, let window = limits.cursor.quaternaryWindow {
+            add("cursor", Strings.cursorGrokBotLabel, window.usedPercent, isoDate(window.resetAt), unverifiedRelation: true)
+        }
         generic("gemini", configured: limits.gemini.configured, error: limits.gemini.error, windows: [
             ("Pro", limits.gemini.primaryWindow), ("Flash", limits.gemini.secondaryWindow), ("Lite", limits.gemini.tertiaryWindow)
         ])
@@ -1575,14 +1580,7 @@ struct ClawdCompanionView: View {
                 (Strings.grokPrimaryLabel(periodType: grok.periodType), grok.primaryWindow),
                 (Strings.grokOndemandLabel, grok.secondaryWindow),
             ])
-            if grok.configured, grok.error == nil {
-                for entry in grok.products ?? [] {
-                    guard let product = entry.product, !product.isEmpty, let window = entry.window else { continue }
-                    let label = Strings.grokProductLabel(product: product, fallback: entry.label)
-                    guard !label.isEmpty else { continue }
-                    add("grok", label, window.usedPercent, isoDate(window.resetAt), share: true)
-                }
-            }
+            // Product points are details of the primary pool, not extra Pet limits.
         }
         if let copilot = limits.copilot {
             generic("copilot", configured: copilot.configured, error: copilot.error, windows: [
@@ -1636,7 +1634,11 @@ struct ClawdCompanionView: View {
     }
 
     private func petLimitDisplay(for reading: PetLimitReading) -> PetLimitDisplay {
-        let isRemaining = limitsStore.displayMode == .remaining && !reading.share
+        if reading.unverifiedRelation {
+            return PetLimitDisplay(value: reading.usedPercent, label: Strings.petLimitSourceReading,
+                                   tone: .warning, resetText: petLimitResetText(reading.resetAt))
+        }
+        let isRemaining = limitsStore.displayMode == .remaining
         let value = isRemaining ? 100 - reading.usedPercent : reading.usedPercent
         let label: String
         let tone: PetLimitTone

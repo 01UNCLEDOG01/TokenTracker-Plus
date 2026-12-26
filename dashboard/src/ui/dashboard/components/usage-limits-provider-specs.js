@@ -1,4 +1,5 @@
 import { copy } from "../../../lib/copy";
+import { grokPoolWindowSpec, grokProductSegments } from "../../../lib/grok-pool.js";
 
 /** Window + optional extra metadata for UsageLimitsPanel (no JSX — keeps hardcode scan clean). */
 
@@ -131,31 +132,10 @@ export const PROVIDER_LIMIT_SPECS = {
     },
   },
   grok: {
-    // Grok unified billing is weekly for SuperGrok / free-tier accounts and
-    // monthly for legacy credit counters. period_type comes from the billing
-    // API (USAGE_PERIOD_TYPE_WEEKLY / MONTHLY) via grok-limits.js.
-    // Products are shares of that same pool, not separate quotas, so they ride
-    // on the pool row as `segments` (one stacked bar, like grok.com) instead
-    // of rows of their own that read as independent 100% quotas.
+    // Direct billing: one primary pool, product slices are attribution.
     windows(data) {
-      const period = typeof data.period_type === "string" ? data.period_type : null;
-      const primaryLabelKey =
-        period === "weekly"
-          ? "limits.label.grok_week"
-          : period === "daily"
-            ? "limits.label.grok_day"
-            : "limits.label.grok_month";
-      const windowSeconds =
-        period === "weekly" ? 7 * 86400 : period === "daily" ? 86400 : undefined;
       return [
-        {
-          key: period === "weekly" ? "week" : period === "daily" ? "day" : "month",
-          labelKey: primaryLabelKey,
-          window: data.primary_window,
-          windowSeconds,
-          productPool: true,
-          segments: grokProductSegments(data),
-        },
+        { ...grokPoolWindowSpec(data), segments: grokProductSegments(data) },
         { key: "ondemand", labelKey: "limits.label.grok_ondemand", window: data.secondary_window },
       ];
     },
@@ -617,35 +597,6 @@ export const PROVIDER_LIMIT_SPECS = {
   },
 };
 
-const GROK_PRODUCT_LABEL_KEYS = {
-  GrokBuild: "limits.label.grok_build",
-  GrokBot: "limits.label.grok_bot",
-  GrokChat: "limits.label.grok_chat",
-  GrokImagine: "limits.label.grok_imagine",
-  GrokVoice: "limits.label.grok_voice",
-  Cursor: "limits.label.grok_cursor",
-};
-
-/**
- * Per-product slices of the pool bar, in API order. Known ids use copy keys; a
- * future product uses the server label. Null when there is nothing to split,
- * so the pool falls back to a plain bar.
- */
-function grokProductSegments(data) {
-  if (!Array.isArray(data?.products)) return null;
-  const segments = [];
-  for (const entry of data.products) {
-    const product = typeof entry?.product === "string" ? entry.product : "";
-    const pct = Number(entry?.window?.used_percent);
-    if (!product || !(pct > 0)) continue;
-    const labelKey = GROK_PRODUCT_LABEL_KEYS[product];
-    const label = typeof entry.label === "string" ? entry.label.trim() : "";
-    if (!labelKey && !label) continue;
-    segments.push({ key: product, ...(labelKey ? { labelKey } : { label }), pct });
-  }
-  return segments.length > 0 ? segments : null;
-}
-
 /** Static copy() anchors for validate:copy — labels resolve at runtime via spec.labelKey. */
 export function usageLimitsLabelCopyAnchor() {
   return [
@@ -675,6 +626,7 @@ export function usageLimitsLabelCopyAnchor() {
     copy("limits.label.kiro_bonus"),
     copy("limits.label.grok_month"),
     copy("limits.label.grok_week"),
+    copy("limits.label.grok_pool"),
     copy("limits.label.grok_day"),
     copy("limits.label.grok_ondemand"),
     copy("limits.label.grok_build"),

@@ -533,7 +533,7 @@ describe("UsageLimitsPanel", () => {
 
     expect(screen.getByText("Claude")).toBeInTheDocument();
     expect(screen.getByText("Codex")).toBeInTheDocument();
-    expect(screen.getByText("Grok Build")).toBeInTheDocument();
+    expect(screen.getByText(copy("limits.provider.cursor"))).toBeInTheDocument();
     expect(screen.getByText(/Claude API returned 403/)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Claude API returned 403");
     expect(screen.getByText("Not connected")).toBeInTheDocument();
@@ -877,7 +877,7 @@ describe("UsageLimitsPanel", () => {
       />,
     );
 
-    const group = screen.getByText("Grok Build").closest("[role='button']");
+    const group = screen.getByText(copy("limits.provider.cursor")).closest("[role='button']");
     expect(group).not.toBeNull();
     expect(within(group).getByText(copy("limits.label.cursor_grok_bot"))).toBeInTheDocument();
     expect(within(group).getByText("0%")).toBeInTheDocument();
@@ -1280,21 +1280,34 @@ describe("UsageLimitsPanel", () => {
     expect(screen.queryByText(copy("limits.label.qoder_cn_addon_credits"))).not.toBeInTheDocument();
   });
 
-  it("appends plan_label to the provider title when present", () => {
+  it("keeps the official pool and legacy Cursor source distinct without membership suffixes", () => {
     render(
       <UsageLimitsPanel
         cursor={{
           configured: true,
           error: null,
-          plan_label: "Pro",
-          primary_window: { used_percent: 50, reset_at: "2026-05-10T10:39:54.000Z" },
+          plan_label: "Premium",
+          primary_window: { used_percent: 0, reset_at: "2026-05-10T10:39:54.000Z" },
+          secondary_window: { used_percent: 0, reset_at: "2026-05-10T10:39:54.000Z" },
+          tertiary_window: { used_percent: 0, reset_at: "2026-05-10T10:39:54.000Z" },
+          quaternary_window: { used_percent: 100, reset_at: "2026-05-06T10:39:54.000Z" },
         }}
-        order={["cursor"]}
+        grok={{
+          configured: true, error: null, plan_label: "Premium", period_type: "weekly",
+          primary_window: { used_percent: 42, reset_at: "2026-05-10T10:39:54.000Z" },
+        }}
+        order={["cursor", "grok"]}
       />,
     );
 
-    expect(screen.getByText("Grok Build Pro")).toBeInTheDocument();
-    expect(screen.queryByText("Grok Build")).not.toBeInTheDocument();
+    const official = screen.getByText("Grok Build").closest("[role='button']");
+    const legacy = screen.getByText(copy("limits.provider.cursor")).closest("[role='button']");
+    expect(official.querySelectorAll("[data-limit-label]")).toHaveLength(1);
+    expect(within(official).getByText(copy("limits.label.grok_week"))).toBeInTheDocument();
+    expect(within(legacy).getByText(copy("limits.cursor.source_note"))).toBeInTheDocument();
+    expect(legacy.querySelectorAll("[data-limit-label]")).toHaveLength(4);
+    expect(within(legacy).getByText("100%")).toBeInTheDocument();
+    expect(screen.queryByText("Grok Build Premium")).not.toBeInTheDocument();
   });
 
   it("renders just the provider name when plan_label is null or absent", () => {

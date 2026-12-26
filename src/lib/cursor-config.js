@@ -126,10 +126,12 @@ async function resolveCursorAccessToken(raw, { appDir, deps } = {}) {
   return looksLikeJwt(decrypted) ? decrypted : null;
 }
 
-function readCursorAccountIdentity({ home, platform, env, deps } = {}) {
+function readCursorAccountIdentity({ home, platform, env, deps, allowCliIdentity = true } = {}) {
   const { stateDbPath, cliConfigPath } = resolveCursorPaths({ home, platform, env });
-  const fromCli = extractUserIdFromCliConfig(cliConfigPath);
-  if (fromCli) return fromCli;
+  if (allowCliIdentity) {
+    const fromCli = extractUserIdFromCliConfig(cliConfigPath);
+    if (fromCli) return fromCli;
+  }
   if (!fs.existsSync(stateDbPath)) return null;
   for (const sql of CURSOR_ACCOUNT_ID_SQLS) {
     const subject = readCursorStateValue(stateDbPath, sql, deps);
@@ -827,6 +829,7 @@ module.exports = {
   readCursorAccessTokenFromStateDb,
   extractCursorAuth,
   extractCursorSessionToken,
+  extractUserIdFromJwt,
   readCursorAccountIdentity,
   inspectCursorAuthState,
   fetchCursorUsageCsv,

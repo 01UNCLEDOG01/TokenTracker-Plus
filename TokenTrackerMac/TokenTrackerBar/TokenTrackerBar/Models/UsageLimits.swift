@@ -556,13 +556,16 @@ struct GrokLimits: Codable, Equatable {
     let secondaryWindow: GenericLimitWindow?
     /// Absent on payloads from older servers.
     let products: [GrokProductUsage]?
+    var stale: Bool? = nil
+    var cachedAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case configured, error, products
+        case configured, error, products, stale
         case planLabel = "plan_label"
         case periodType = "period_type"
         case primaryWindow = "primary_window"
         case secondaryWindow = "secondary_window"
+        case cachedAt = "cached_at"
     }
 }
 
