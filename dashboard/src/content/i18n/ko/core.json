@@ -163,7 +163,7 @@
   "limits.label.grok_imagine": "Imagine",
   "limits.label.grok_voice": "음성",
   "limits.grok.shares_are_used": "제품별 수치는 같은 한도에서 사용한 퍼센트 포인트이며 별도 한도가 아닙니다.",
-  "limits.cursor.source_note": "기존 Cursor 출처의 수치입니다. Grok Bot이 직접 조회한 Grok Build 한도와 같은 풀인지 확인되지 않았습니다.",
+  "limits.cursor.source_note": "이전 Cursor 출처의 수치입니다. X 구독에서 Grok Build와 Grok Bot이 공유하는 주간 한도는 Grok 사용량 페이지에서 확인하세요.",
   "limits.label.grok_cursor": "Cursor",
   "limits.provider.claude": "Claude",
   "limits.provider.codex": "Codex",
