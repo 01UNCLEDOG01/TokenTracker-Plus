@@ -20,6 +20,7 @@ const { parseAntigravityIncremental } = require("../src/lib/rollout");
 const {
   analyticsEntryStatKey,
   scanClaudeSession,
+  buildSessionAnalytics,
 } = require("../src/lib/session-analytics");
 
 const tmpDirs = [];
@@ -475,4 +476,197 @@ test("session-analytics statKey links Antigravity to ANTIGRAVITY_EXTRACTOR_REVIS
   );
   const aiOnlyRow = await scanClaudeSession(aiOnlyFile);
   assert.equal(aiOnlyRow.title, "Fallback AI Title");
+});
+
+test("readAntigravityConversationDb fails closed when steps read throws, while tolerating missing steps/metadata", () => {
+  const root = mkTmp("tt-ag-steps-fail-");
+  const fork = createConversationSession(root, UUID_B, {
+    gens: [
+      { idx: 0, lastStepIndex: 0, responseId: "r-parent", input: 900, output: 100, reasoning: 0 },
+      { idx: 1, lastStepIndex: 2, responseId: "r-child", input: 50, output: 10, reasoning: 0 },
+    ],
+    steps: [
+      { idx: 1, status: 5, timestampMs: T0, origin: UUID_A, generationIndex: 0 },
+      { idx: 3, status: 3, timestampMs: T0 + 60_000, origin: UUID_B, generationIndex: 1 },
+    ],
+    transcriptLines: [],
+  });
+
+  const busyStepsRequire = (id) => {
+    if (id === "node:sqlite") {
+      return {
+        DatabaseSync: class BusyStepsDb extends DatabaseSync {
+          prepare(sql) {
+            const stmt = super.prepare(sql);
+            if (/FROM\s+steps\b/i.test(String(sql))) {
+              return {
+                all() {
+                  const err = new Error("database is locked");
+                  err.code = "ERR_SQLITE_ERROR";
+                  throw err;
+                },
+              };
+            }
+            return stmt;
+          }
+        },
+      };
+    }
+    return require(id);
+  };
+  assert.equal(
+    readAntigravityConversationDb(fork.dbPath, { requireFn: busyStepsRequire }),
+    null,
+    "steps read failure must fail closed rather than silently disabling fork dedup",
+  );
+
+  // Missing steps table succeeds cleanly (legacy DB schema).
+  const noStepsDb = path.join(root, "conversations", `${UUID_C}.db`);
+  const d1 = new DatabaseSync(noStepsDb);
+  d1.exec("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)");
+  d1.prepare("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)").run(
+    encodeGenMetadata({ lastStepIndex: 0, responseId: "r0", input: 10, output: 5, reasoning: 0 }),
+  );
+  d1.close();
+  const noStepsMap = readAntigravityConversationDb(noStepsDb);
+  assert.ok(noStepsMap && noStepsMap.get(1)?.uncachedInput === 10);
+
+  // steps table present without metadata column succeeds cleanly (legacy DB schema).
+  const noMetaUuid = "44444444-4444-4444-8444-444444444444";
+  const noMetaDb = path.join(root, "conversations", `${noMetaUuid}.db`);
+  const d2 = new DatabaseSync(noMetaDb);
+  d2.exec("CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps (idx INTEGER PRIMARY KEY, status INTEGER);");
+  d2.prepare("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)").run(
+    encodeGenMetadata({ lastStepIndex: 0, responseId: "r1", input: 20, output: 5, reasoning: 0 }),
+  );
+  d2.close();
+  const noMetaMap = readAntigravityConversationDb(noMetaDb);
+  assert.ok(noMetaMap && noMetaMap.get(1)?.uncachedInput === 20);
+});
+
+test("mixed own + borrowed generation at same step bills only owned generation without ambiguity", async () => {
+  const root = mkTmp("tt-ag-mixed-step-");
+  const child = createConversationSession(root, UUID_B, {
+    gens: [
+      { idx: 0, lastStepIndex: 0, responseId: "r-borrowed", input: 4000, output: 400, reasoning: 0 },
+      { idx: 1, lastStepIndex: 0, responseId: "r-owned", input: 150, output: 30, reasoning: 0 },
+    ],
+    steps: [
+      // Borrowed step metadata has idx=0 referencing parent; child's own step 1 references idx=1.
+      { idx: 99, status: 5, timestampMs: T0 - 1000, origin: UUID_A, generationIndex: 0 },
+      { idx: 1, status: 3, timestampMs: T0, origin: UUID_B, generationIndex: 1 },
+    ],
+    transcriptLines: [
+      { type: "PLANNER_RESPONSE", step_index: 1, created_at: new Date(T0).toISOString(), content: "owned" },
+    ],
+  });
+  const parsed = await parseAntigravityFile({ filePath: child.transcriptPath, source: "antigravity" });
+  assert.equal(parsed.usagePrecision, "exact");
+  assert.equal(parsed.eventsAggregated, 1);
+  assert.equal(parsed.usageBuckets[0].total_tokens, 180);
+});
+
+test("pure-inherited fork returns nonTokenModelEnum null", async () => {
+  const root = mkTmp("tt-ag-pure-enum-");
+  const side = createConversationSession(root, UUID_B, {
+    gens: [
+      { idx: 0, lastStepIndex: 0, responseId: "r-parent", input: 500, output: 50, reasoning: 0 },
+    ],
+    steps: [
+      { idx: 1, status: 5, timestampMs: T0, origin: UUID_A, generationIndex: 0 },
+    ],
+    transcriptLines: [
+      { type: "PLANNER_RESPONSE", step_index: 1, created_at: new Date(T0).toISOString(), content: "copied" },
+    ],
+  });
+  const parsed = await parseAntigravityFile({ filePath: side.transcriptPath, source: "antigravity" });
+  assert.equal(parsed.eventsAggregated, 0);
+  assert.equal(parsed.nonTokenModelEnum, null);
+});
+
+test("legacy v1 Antigravity cursor without SQLite DB migrates as estimated and bills appended turns", async () => {
+  const root = mkTmp("tt-ag-legacy-nodb-");
+  const transcriptPath = path.join(root, "brain", UUID_A, ".system_generated", "logs", "transcript.jsonl");
+  fs.mkdirSync(path.dirname(transcriptPath), { recursive: true });
+  const queuePath = path.join(root, "queue.jsonl");
+  const line1 = JSON.stringify({ type: "USER_INPUT", created_at: new Date(T0).toISOString(), content: "hello world" });
+  const line2 = JSON.stringify({ type: "PLANNER_RESPONSE", created_at: new Date(T0 + 1000).toISOString(), content: "first reply" });
+  fs.writeFileSync(transcriptPath, `${line1}\n${line2}\n`);
+  const st1 = await fsp.stat(transcriptPath);
+
+  const cursors = {
+    version: 1,
+    files: {
+      [transcriptPath]: {
+        inode: st1.ino,
+        size: st1.size,
+        mtimeMs: st1.mtimeMs,
+        lastLine: 2,
+        contextTokens: 3,
+        previousContextTokens: 0,
+        currentModel: "gemini-3.5-flash",
+        lastPlannerModel: "gemini-3.5-flash",
+      },
+    },
+  };
+  await parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath, source: "antigravity" });
+  assert.equal(cursors.files[transcriptPath].usageSource, "estimated");
+
+  // Append a new planner turn; it must be billed, never deferred forever.
+  const line3 = JSON.stringify({ type: "USER_INPUT", created_at: new Date(T0 + 2000).toISOString(), content: "follow up question for billing" });
+  const line4 = JSON.stringify({ type: "PLANNER_RESPONSE", created_at: new Date(T0 + 3000).toISOString(), content: "second reply text" });
+  fs.appendFileSync(transcriptPath, `${line3}\n${line4}\n`);
+  const res = await parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath, source: "antigravity" });
+  assert.equal(res.eventsAggregated, 1);
+  assert.ok(readQueueTotals(queuePath) > 0);
+});
+
+test("buildSessionAnalytics invalidates pre-upgrade signature without force and refreshes Claude custom-title", async () => {
+  const home = mkTmp("tt-sa-sig-upgrade-");
+  const claudeDir = path.join(home, ".claude", "projects", "demo");
+  fs.mkdirSync(claudeDir, { recursive: true });
+  const claudeFile = path.join(claudeDir, "sess-1.jsonl");
+  fs.writeFileSync(
+    claudeFile,
+    [
+      { type: "ai-title", aiTitle: "Old Auto Title", sessionId: "sess-1", timestamp: "2026-12-20T01:00:00Z" },
+      { type: "custom-title", customTitle: "New Manual Title", sessionId: "sess-1", timestamp: "2026-12-20T01:01:00Z" },
+      {
+        type: "assistant",
+        sessionId: "sess-1",
+        timestamp: "2026-12-20T01:02:00Z",
+        message: { id: "m1", model: "claude-sonnet-4-5", usage: { input_tokens: 100, output_tokens: 20 } },
+      },
+    ].map((r) => JSON.stringify(r)).join("\n") + "\n",
+  );
+
+  // First build writes current signature (ending in |ag:7|ct:1).
+  const initialRows = await buildSessionAnalytics({ home, force: true, cacheTtlMs: 0 });
+  const claudeRow1 = initialRows.find((r) => r.source === "claude");
+  assert.equal(claudeRow1?.title, "New Manual Title");
+
+  // Simulate a pre-upgrade sidecar: strip |ag:7|ct:1 from meta signature and restore old title in sidecar.
+  const trackerDir = path.join(home, ".tokentracker", "tracker");
+  const sidecarPath = path.join(trackerDir, "session.queue.jsonl");
+  const metaPath = `${sidecarPath}.meta.json`;
+  const crypto = require("node:crypto");
+  const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
+  const staleRows = fs.readFileSync(sidecarPath, "utf8").trim().split("\n").map((l) => {
+    const r = JSON.parse(l);
+    if (r.source === "claude") r.title = "Old Auto Title";
+    return JSON.stringify(r);
+  }).join("\n") + "\n";
+  fs.writeFileSync(sidecarPath, staleRows);
+  const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  meta.signature = String(meta.signature).replace(/\|ag:\d+\|ct:\d+$/, "");
+  for (const key of Object.keys(meta.files || {})) {
+    meta.files[key] = String(meta.files[key]).replace(/\|ct:\d+$/, "");
+  }
+  meta.hashes.sidecar = sha(fs.readFileSync(sidecarPath));
+  fs.writeFileSync(metaPath, JSON.stringify(meta));
+
+  // Refresh without force=true (after TTL): must detect signature mismatch and refresh title!
+  const refreshedRows = await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
+  const claudeRow2 = refreshedRows.find((r) => r.source === "claude");
+  assert.equal(claudeRow2?.title, "New Manual Title");
 });

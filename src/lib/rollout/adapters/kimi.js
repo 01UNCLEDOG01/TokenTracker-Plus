@@ -293,11 +293,17 @@ function createKimiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, enqueu
 
       let postStat = stat;
       try { postStat = fssync.statSync(filePath); } catch {}
-      fileOffsets[filePath] = {
-        size: Math.min(committedEndOffset, postStat.size),
-        mtimeMs: postStat.mtimeMs,
-        ino: postStat.ino,
-      };
+      const inodeReplaced =
+        typeof postStat.ino === "number" &&
+        typeof stat.ino === "number" &&
+        postStat.ino !== stat.ino;
+      fileOffsets[filePath] = inodeReplaced
+        ? { size: 0, mtimeMs: 0, ino: postStat.ino }
+        : {
+            size: Math.min(committedEndOffset, postStat.size),
+            mtimeMs: postStat.mtimeMs,
+            ino: postStat.ino,
+          };
     }
 
     // Cap seenIds to last 10k to bound cursor state size
@@ -457,12 +463,18 @@ function createKimiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, enqueu
 
       let postStat = stat;
       try { postStat = fssync.statSync(filePath); } catch {}
-      fileOffsets[filePath] = {
-        size: Math.min(committedEndOffset, postStat.size),
-        mtimeMs: postStat.mtimeMs,
-        ino: postStat.ino,
-        model: fileModel,
-      };
+      const inodeReplaced =
+        typeof postStat.ino === "number" &&
+        typeof stat.ino === "number" &&
+        postStat.ino !== stat.ino;
+      fileOffsets[filePath] = inodeReplaced
+        ? { size: 0, mtimeMs: 0, ino: postStat.ino, model: fileModel }
+        : {
+            size: Math.min(committedEndOffset, postStat.size),
+            mtimeMs: postStat.mtimeMs,
+            ino: postStat.ino,
+            model: fileModel,
+          };
     }
 
     const seenArr = Array.from(seenIds);

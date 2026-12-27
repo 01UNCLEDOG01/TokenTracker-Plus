@@ -7,6 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { listRolloutFilesDeep, parseRolloutIncremental } = require("../src/lib/rollout");
+const { cmdSync } = require("../src/commands/sync");
 
 const tmpDirs = [];
 test.afterEach(() => {
@@ -133,6 +134,7 @@ test("session moved from sessions/ to archived_sessions/ after append bills only
 
   // Simulate background sync where the old day shard cursor was NOT loaded into cursors.files
   // (only the persisted event dedup set knows t1 was already counted).
+  delete cursors.files[livePath];
   const dirCache = {};
   const archivedFiles = await listRolloutFilesDeep(archiveDir, { dirInventoryCache: dirCache });
   assert.deepEqual(archivedFiles, [archivedPath]);
@@ -155,4 +157,78 @@ test("session moved from sessions/ to archived_sessions/ after append bills only
   const archivedFiles2 = await listRolloutFilesDeep(archiveDir, { dirInventoryCache: dirCache });
   await parseRolloutIncremental({ rolloutFiles: archivedFiles2, cursors, queuePath });
   assert.equal(readQueueTotal(queuePath), 430);
+});
+
+test("listRolloutFilesDeep preserves cached descendants on transient readdir error", async () => {
+  const root = mkTmp();
+  const archiveDir = path.join(root, "archived_sessions");
+  const nestedDir = path.join(archiveDir, "2026", "12");
+  const leafDir = path.join(nestedDir, "27");
+  fs.mkdirSync(leafDir, { recursive: true });
+  const leafFile = path.join(leafDir, "rollout-leaf.jsonl");
+  fs.writeFileSync(leafFile, "");
+
+  const cache = {};
+  const initial = await listRolloutFilesDeep(archiveDir, { dirInventoryCache: cache });
+  assert.deepEqual(initial, [leafFile]);
+  assert.ok(Object.hasOwn(cache.dirs, leafDir));
+
+  // Force a cache miss on nestedDir and make readdir fail while stat still succeeds.
+  cache.dirs[nestedDir].statKey = "stale-stat-key";
+  const fsp = require("node:fs/promises");
+  const origReaddir = fsp.readdir;
+  fsp.readdir = async (target, ...args) => {
+    if (String(target) === nestedDir) {
+      const err = new Error("EACCES: transient unreadable dir");
+      err.code = "EACCES";
+      throw err;
+    }
+    return origReaddir.call(fsp, target, ...args);
+  };
+  try {
+    await listRolloutFilesDeep(archiveDir, { dirInventoryCache: cache });
+  } finally {
+    fsp.readdir = origReaddir;
+  }
+  assert.ok(Object.hasOwn(cache.dirs, nestedDir), "unreadable dir cache entry must remain");
+  assert.ok(Object.hasOwn(cache.dirs, leafDir), "descendants of unreadable dir must not be pruned");
+});
+
+test("v2 background no-op sync commits dirty codexArchiveInventoryCache then skips unchanged sync", async () => {
+  const home = mkTmp("tt-codex-v2-arch-cache-");
+  const prevHome = process.env.HOME;
+  const prevUserProfile = process.env.USERPROFILE;
+  const prevCodexHome = process.env.CODEX_HOME;
+  const codexHome = path.join(home, ".codex");
+  const nestedArchive = path.join(codexHome, "archived_sessions", "2026", "12", "27");
+  fs.mkdirSync(path.join(codexHome, "sessions"), { recursive: true });
+  fs.mkdirSync(nestedArchive, { recursive: true });
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.CODEX_HOME = codexHome;
+
+  try {
+    const firstDiag = {};
+    await cmdSync(
+      ["--auto", "--background", "--source=codex"],
+      { diagnostics: firstDiag, cursorStoreOptions: { forceV2: true } },
+    );
+    assert.equal(firstDiag.cursor_commits, 1, "dirty archive inventory cache must commit even when no files were parsed");
+    const coreAfterFirst = JSON.parse(fs.readFileSync(firstDiag.cursor_path, "utf8"));
+    assert.ok(
+      Object.hasOwn(coreAfterFirst.codexArchiveInventoryCache?.dirs || {}, nestedArchive),
+      "persisted v2 cursor must contain newly indexed archive subdir",
+    );
+
+    const secondDiag = {};
+    await cmdSync(
+      ["--auto", "--background", "--source=codex"],
+      { diagnostics: secondDiag, cursorStoreOptions: { forceV2: true } },
+    );
+    assert.equal(secondDiag.cursor_commits, 0, "unchanged archive inventory cache must skip commit on next v2 no-op sync");
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUserProfile;
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prevCodexHome;
+  }
 });

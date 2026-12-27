@@ -1798,11 +1798,17 @@ function createCopilotAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
       try {
         postStat = fssync.statSync(filePath);
       } catch (_e) {}
-      fileOffsets[filePath] = {
-        size: Math.min(committedEndOffset, postStat.size),
-        mtimeMs: postStat.mtimeMs,
-        ino: postStat.ino,
-      };
+      const inodeReplaced =
+        typeof postStat.ino === "number" &&
+        typeof stat.ino === "number" &&
+        postStat.ino !== stat.ino;
+      fileOffsets[filePath] = inodeReplaced
+        ? { size: 0, mtimeMs: 0, ino: postStat.ino }
+        : {
+            size: Math.min(committedEndOffset, postStat.size),
+            mtimeMs: postStat.mtimeMs,
+            ino: postStat.ino,
+          };
     }
 
     // Cap dedup set to last 10k IDs to bound state size

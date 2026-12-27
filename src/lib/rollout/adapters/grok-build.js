@@ -378,19 +378,32 @@ async function readGrokUpdateTokenEvents(updatesPath, fallbackTimestamp, prevOff
       maxRecordBytes: OMP_LIKE_MAX_RECORD_BYTES,
     })) {
       scannedEndOffset += rec.physicalBytes;
-      if (!rec.terminated) {
-        // Leave an unterminated final record unconsumed so a partial write (or
-        // truncated UTF-8 sequence) is re-read cleanly once complete.
-        break;
-      }
-      committedSize = scannedEndOffset;
-      lineIndex++;
-      if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
       let record;
-      try {
-        record = JSON.parse(rec.line);
-      } catch {
-        continue;
+      if (!rec.terminated) {
+        if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) {
+          // Leave an incomplete, oversized, or invalid-UTF-8 unterminated tail
+          // unconsumed so it is re-read cleanly once complete.
+          break;
+        }
+        try {
+          record = JSON.parse(rec.line);
+        } catch {
+          break;
+        }
+        if (!record || typeof record !== "object") {
+          break;
+        }
+        committedSize = scannedEndOffset;
+        lineIndex++;
+      } else {
+        committedSize = scannedEndOffset;
+        lineIndex++;
+        if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
+        try {
+          record = JSON.parse(rec.line);
+        } catch {
+          continue;
+        }
       }
       const turns = extractGrokTurnUsageEvents(
         record,

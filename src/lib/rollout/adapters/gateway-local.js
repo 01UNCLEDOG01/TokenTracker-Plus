@@ -523,16 +523,28 @@ function createGatewayLocalAdapter({
           maxRecordBytes: OMP_LIKE_MAX_RECORD_BYTES,
         })) {
           scannedEndOffset += rec.physicalBytes;
-          if (!rec.terminated) {
-            break;
-          }
-          committedSize = scannedEndOffset;
-          if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
           let record;
-          try {
-            record = JSON.parse(rec.line);
-          } catch {
-            continue;
+          if (!rec.terminated) {
+            if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) {
+              break;
+            }
+            try {
+              record = JSON.parse(rec.line);
+            } catch {
+              break;
+            }
+            if (!record || typeof record !== "object") {
+              break;
+            }
+            committedSize = scannedEndOffset;
+          } else {
+            committedSize = scannedEndOffset;
+            if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
+            try {
+              record = JSON.parse(rec.line);
+            } catch {
+              continue;
+            }
           }
           recordsProcessed += 1;
           if (!record || typeof record !== "object") continue;

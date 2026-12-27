@@ -674,6 +674,7 @@ function readAntigravityDbTables(effectiveDbPath, { requireFn = require } = {}) 
   if (DatabaseSync) {
     const db = new DatabaseSync(effectiveDbPath, { readOnly: true });
     try {
+      try { db.exec("PRAGMA busy_timeout = 1500"); } catch { /* ignore pragma error */ }
       const tables = new Set(
         db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => String(row.name)),
       );
@@ -681,27 +682,30 @@ function readAntigravityDbTables(effectiveDbPath, { requireFn = require } = {}) 
       const genRows = db
         .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx")
         .all()
-        .map((row) => ({ idx: Number(row.idx), buf: toBlobBuffer(row.data) }));
+        .map((row) => ({
+          idx: row.idx == null ? NaN : Number(row.idx),
+          buf: toBlobBuffer(row.data),
+        }));
       let hasSteps = tables.has("steps");
       let hasStepType = false;
       let stepRows = [];
       if (hasSteps) {
-        try {
-          const cols = new Set(
-            db.prepare("PRAGMA table_info(steps)").all().map((col) => String(col.name)),
-          );
+        const cols = new Set(
+          db.prepare("PRAGMA table_info(steps)").all().map((col) => String(col.name)),
+        );
+        if (!cols.has("metadata")) {
+          hasSteps = false;
+          stepRows = [];
+        } else {
           hasStepType = cols.has("step_type");
           const stepSql = hasStepType
             ? "SELECT idx, step_type, metadata FROM steps ORDER BY idx"
             : "SELECT idx, metadata FROM steps ORDER BY idx";
           stepRows = db.prepare(stepSql).all().map((row) => ({
-            idx: Number(row.idx),
-            stepType: hasStepType ? Number(row.step_type) : null,
+            idx: row.idx == null ? NaN : Number(row.idx),
+            stepType: hasStepType && row.step_type != null ? Number(row.step_type) : null,
             buf: toBlobBuffer(row.metadata),
           }));
-        } catch {
-          hasSteps = false;
-          stepRows = [];
         }
       }
       return { genRows, stepRows, hasStepType, hasSteps };
@@ -729,28 +733,26 @@ function readAntigravityDbTables(effectiveDbPath, { requireFn = require } = {}) 
   );
   if (!Array.isArray(rawGenRows)) return null;
   const genRows = rawGenRows.map((row) => ({
-    idx: Number(row?.idx),
+    idx: row?.idx == null ? NaN : Number(row.idx),
     buf: decodeHex(row?.hex),
   }));
   let hasSteps = false;
   let hasStepType = false;
   let stepRows = [];
-  try {
-    const cols = readSqliteJsonRows(effectiveDbPath, "PRAGMA table_info(steps)", cliOpts);
-    if (Array.isArray(cols) && cols.length > 0) {
-      hasSteps = true;
-      hasStepType = cols.some((col) => String(col?.name) === "step_type");
-      const stepSql = hasStepType
-        ? "SELECT idx, step_type, quote(metadata) AS hex FROM steps ORDER BY idx"
-        : "SELECT idx, quote(metadata) AS hex FROM steps ORDER BY idx";
-      const rawStepRows = readSqliteJsonRows(effectiveDbPath, stepSql, cliOpts);
-      stepRows = (rawStepRows || []).map((row) => ({
-        idx: Number(row?.idx),
-        stepType: hasStepType ? Number(row?.step_type) : null,
-        buf: decodeHex(row?.hex),
-      }));
-    }
-  } catch { /* Older databases can omit steps table or metadata column. */ }
+  const cols = readSqliteJsonRows(effectiveDbPath, "PRAGMA table_info(steps)", cliOpts);
+  if (Array.isArray(cols) && cols.length > 0 && cols.some((col) => String(col?.name) === "metadata")) {
+    hasSteps = true;
+    hasStepType = cols.some((col) => String(col?.name) === "step_type");
+    const stepSql = hasStepType
+      ? "SELECT idx, step_type, quote(metadata) AS hex FROM steps ORDER BY idx"
+      : "SELECT idx, quote(metadata) AS hex FROM steps ORDER BY idx";
+    const rawStepRows = readSqliteJsonRows(effectiveDbPath, stepSql, cliOpts);
+    stepRows = (rawStepRows || []).map((row) => ({
+      idx: row?.idx == null ? NaN : Number(row.idx),
+      stepType: hasStepType && row?.step_type != null ? Number(row.step_type) : null,
+      buf: decodeHex(row?.hex),
+    }));
+  }
   return { genRows, stepRows, hasStepType, hasSteps };
 }
 
@@ -838,7 +840,7 @@ function readAntigravityConversationDb(dbPath, { requireFn } = {}) {
       // Own step reference outranks a copied step whose omitted generation index
       // defaults to 0, preventing accidental loss of this session's generation 0.
       const isInherited = Boolean(
-        producedBy ?? (
+        producedBy === true || (
           Number.isFinite(r.idx) &&
           inheritedGenerationIndexes.has(r.idx) &&
           !ownedGenerationIndexes.has(r.idx)
@@ -1243,6 +1245,7 @@ async function parseAntigravityFile({
     lastCompletedLine = i + 1;
   }
 
+  const ownStepInfos = stepMap ? [...stepMap.values()].filter((v) => v && !v.inherited) : [];
   return {
     lastLine: lastCompletedLine,
     eventsAggregated,
@@ -1253,7 +1256,7 @@ async function parseAntigravityFile({
     usageSource: usagePrecision === "exact" ? "sqlite" : "estimated",
     usagePrecision,
     usageIsIncomplete: usagePrecision !== "exact",
-    nonTokenModelEnum: stepMap?.size === 1 ? [...stepMap.values()][0].modelEnum : null,
+    nonTokenModelEnum: ownStepInfos.length === 1 ? ownStepInfos[0].modelEnum : null,
     coverage,
     usageBuckets: Object.values(contributions).map((c) => ({
       timestamp: c.bucketStart, bucketStart: c.bucketStart, source: c.source,
@@ -1685,7 +1688,7 @@ function createAntigravityAdapter({
           previousContextTokens: Number(prev.previousContextTokens || 0),
           currentModel: prev.currentModel,
           lastPlannerModel: prev.lastPlannerModel,
-          usageSource: prev.usageSource || (dbIdentity ? "sqlite" : "estimated"),
+          usageSource: prev.usageSource || (dbIdentity?.dbExists ? "sqlite" : "estimated"),
           dbReadOk: prev.dbReadOk !== false,
           contributions: contributionState.contributions,
           contributionsComplete: contributionState.complete,

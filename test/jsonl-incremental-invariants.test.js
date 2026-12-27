@@ -86,6 +86,7 @@ test("property: parseKimiIncremental matches full-file parse under arbitrary UTF
   fs.writeFileSync(fullFile, payload);
   await parseKimiIncremental({ wireFiles: [fullFile], cursors: {}, queuePath: fullQueue });
   const expected = readLatestTotals(fullQueue);
+  assert.ok(expected.total > 0, "Kimi fixture must produce non-zero expected tokens");
 
   const incFile = path.join(root, "inc.jsonl");
   const incQueue = path.join(root, "inc-queue.jsonl");
@@ -115,6 +116,7 @@ test("property: parseKimiCodeIncremental matches full-file parse under arbitrary
   fs.writeFileSync(fullFile, payload);
   await parseKimiCodeIncremental({ wireFiles: [fullFile], cursors: {}, queuePath: fullQueue });
   const expected = readLatestTotals(fullQueue);
+  assert.ok(expected.total > 0, "KimiCode fixture must produce non-zero expected tokens");
 
   const incFile = path.join(root, "inc-kc.jsonl");
   const incQueue = path.join(root, "inc-kc-queue.jsonl");
@@ -163,17 +165,18 @@ test("property: parseCopilotIncremental matches full-file parse under arbitrary 
   const fullFile = path.join(root, "full-cp.jsonl");
   const fullQueue = path.join(root, "full-cp-queue.jsonl");
   fs.writeFileSync(fullFile, payload);
-  await parseCopilotIncremental({ otelFiles: [fullFile], cursors: {}, queuePath: fullQueue });
+  await parseCopilotIncremental({ otelPaths: [fullFile], env: {}, cursors: {}, queuePath: fullQueue });
   const expected = readLatestTotals(fullQueue);
+  assert.ok(expected.total > 0, "Copilot fixture must produce non-zero expected tokens");
 
   const incFile = path.join(root, "inc-cp.jsonl");
   const incQueue = path.join(root, "inc-cp-queue.jsonl");
   const cursors = {};
   for (const end of [...randomSplitPoints(payload, 7), payload.length]) {
     fs.writeFileSync(incFile, payload.subarray(0, end));
-    await parseCopilotIncremental({ otelFiles: [incFile], cursors, queuePath: incQueue });
+    await parseCopilotIncremental({ otelPaths: [incFile], env: {}, cursors, queuePath: incQueue });
   }
-  const again = await parseCopilotIncremental({ otelFiles: [incFile], cursors, queuePath: incQueue });
+  const again = await parseCopilotIncremental({ otelPaths: [incFile], env: {}, cursors, queuePath: incQueue });
   assert.equal(again.eventsAggregated, 0);
   assert.deepEqual(readLatestTotals(incQueue), expected);
 });
@@ -186,12 +189,24 @@ test("regression: grok-build and gateway-local never shift committed offset back
   const grokQueue = path.join(root, "grok-queue.jsonl");
   const line1 = JSON.stringify({
     timestamp: "2026-12-20T01:00:00Z",
-    update: { sessionUpdate: "usage", model: "grok-4", usage: { input_tokens: 100, output_tokens: 10 } },
+    params: {
+      update: {
+        sessionUpdate: "turn_completed",
+        model: "grok-4",
+        usage: { input_tokens: 100, output_tokens: 10 },
+      },
+    },
   }) + "\n";
   const line2 = JSON.stringify({
     timestamp: "2026-12-20T01:01:00Z",
     note: "好",
-    update: { sessionUpdate: "usage", model: "grok-4", usage: { input_tokens: 200, output_tokens: 20 } },
+    params: {
+      update: {
+        sessionUpdate: "turn_completed",
+        model: "grok-4",
+        usage: { input_tokens: 200, output_tokens: 20 },
+      },
+    },
   }) + "\n";
   const line2Buf = Buffer.from(line2, "utf8");
   const line1Len = Buffer.byteLength(line1, "utf8");
@@ -204,6 +219,25 @@ test("regression: grok-build and gateway-local never shift committed offset back
     queuePath: grokQueue,
   });
   assert.equal(gCursors.grok.updateOffsets[grokFile].size, line1Len, "grok offset must stop cleanly at end of line1, never step backward");
+  assert.equal(readLatestTotals(grokQueue).total, 110);
+
+  // Complete line2 without trailing newline first, then append newline: counted once.
+  const line2NoNl = line2Buf.subarray(0, line2Buf.length - 1);
+  fs.writeFileSync(grokFile, Buffer.concat([Buffer.from(line1, "utf8"), line2NoNl]));
+  await parseGrokBuildIncremental({
+    sessions: [{ sessionId: "grok-sess-1", dir: grokSessionDir, summaryPath: null, updatesPath: grokFile }],
+    cursors: gCursors,
+    queuePath: grokQueue,
+  });
+  assert.equal(readLatestTotals(grokQueue).total, 330);
+  fs.writeFileSync(grokFile, Buffer.concat([Buffer.from(line1, "utf8"), line2Buf]));
+  const gAgain = await parseGrokBuildIncremental({
+    sessions: [{ sessionId: "grok-sess-1", dir: grokSessionDir, summaryPath: null, updatesPath: grokFile }],
+    cursors: gCursors,
+    queuePath: grokQueue,
+  });
+  assert.equal(gAgain.eventsAggregated, 0);
+  assert.equal(readLatestTotals(grokQueue).total, 330);
 
   const magpieFile = path.join(root, "usage.jsonl");
   const magpieQueue = path.join(root, "magpie-queue.jsonl");
@@ -216,9 +250,16 @@ test("regression: grok-build and gateway-local never shift committed offset back
   fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2Buf.subarray(0, mCjkIdx + 1)]));
   await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
   assert.equal(mCursors.magpie.size, m1Len, "magpie offset must stop cleanly at end of m1, never step backward");
+  assert.equal(readLatestTotals(magpieQueue).total, 110);
 
-  // Complete m2 and verify exact total (no double-count, no missing row)
-  fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2Buf]));
+  // Complete m2 without trailing newline, then append newline: counted once.
+  const m2NoNl = m2Buf.subarray(0, m2Buf.length - 1);
+  fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2NoNl]));
   await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
+  assert.equal(readLatestTotals(magpieQueue).total, 330);
+
+  fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2Buf]));
+  const mAgain = await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
+  assert.equal(mAgain.eventsAggregated, 0);
   assert.equal(readLatestTotals(magpieQueue).total, 330);
 });

@@ -334,6 +334,7 @@ async function listRolloutFilesDeep(
       : rawDir;
   const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
   const visitedDirs = new Set();
+  const unreadableDirs = new Set();
 
   async function walkCached(d) {
     const st = await fs.stat(d).catch(() => null);
@@ -370,6 +371,8 @@ async function listRolloutFilesDeep(
         // inventory for a directory whose contents could not be listed.
         if (!(await fs.stat(d).catch(() => null))) {
           visitedDirs.delete(d);
+        } else {
+          unreadableDirs.add(d);
         }
         return;
       }
@@ -418,7 +421,13 @@ async function listRolloutFilesDeep(
   await walkCached(rootDir);
 
   for (const cachedDir of Object.keys(cacheDirs)) {
+    const protectedByUnreadable =
+      unreadableDirs.size > 0 &&
+      [...unreadableDirs].some(
+        (u) => cachedDir === u || cachedDir.startsWith(`${u}${path.sep}`),
+      );
     if (
+      !protectedByUnreadable &&
       (cachedDir === rootDir || cachedDir.startsWith(rootPrefix)) &&
       !visitedDirs.has(cachedDir)
     ) {

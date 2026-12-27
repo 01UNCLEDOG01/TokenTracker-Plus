@@ -5516,7 +5516,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
   // in the signature; otherwise a fresh conversation would never be noticed.
   const opencodeDbPath = resolveOpencodeDatabase(home);
   const { stateDbPath: composerDb } = require("./cursor-config").resolveCursorPaths({ home });
-  const signature = filesSignature([
+  const signature = `${filesSignature([
     composerDb, composerDb + "-wal",
     opencodeDbPath,
     opencodeDbPath + "-wal",
@@ -5562,7 +5562,7 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
     ]),
     ...(discovered.qoder || []),
     ...(discovered.qoderCn || []),
-  ]);
+  ])}|ag:${ANTIGRAVITY_EXTRACTOR_REVISION}|ct:1`;
   if (!force && !retryZcodeScan && !retryOpencodeScan && !retryKimiScan && !retryOmpScan && !retryAstudioScan && !retryAntigravityScan && previousMeta?.version === SIDECAR_VERSION && previousMeta.signature === signature) {
     await writeAtomic(metaPath, `${JSON.stringify({ ...previousMeta, checked_at: new Date().toISOString() })}\n`, metaHash);
     return readSidecarAsync(sidecarPath);

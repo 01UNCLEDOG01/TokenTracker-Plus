@@ -914,12 +914,14 @@ async function cmdSync(argv, context = {}) {
       cursors[cursorKey] = archiveInventoryCache;
       archiveInventoryCaches.set(cursorKey, archiveInventoryCache);
     }
+    const archiveInventoryStats = { dirInventoryCacheDirty: false };
     const sourceFileGroups = await Promise.all(uniqueSources.map((entry) => (
       entry.deep
         ? listRolloutFilesDeep(entry.sessionsDir, entry.archiveInventoryCacheKey
           ? {
               dirInventoryCache: archiveInventoryCaches.get(entry.archiveInventoryCacheKey),
               bypassCache: bypassArchiveInventoryCache,
+              stats: archiveInventoryStats,
             }
           : undefined)
         : listRolloutFiles(entry.sessionsDir, entry.inventoryCacheKey
@@ -4131,6 +4133,7 @@ async function cmdSync(argv, context = {}) {
       !commandCodeResult.schemaMigrated &&
       !codexColdAuditDue &&
       !codexFallbackRetryRan &&
+      !archiveInventoryStats.dirInventoryCacheDirty &&
       !grokHookSignalConsumed &&
       !cursors.migrations?.[KIMI_MODEL_REPAIR_KEY]?.pendingCompaction &&
       !codexLegacyUnknownRepair &&
