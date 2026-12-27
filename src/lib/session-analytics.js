@@ -50,6 +50,7 @@ const { readRaccoonAggregate, raccoonRecordFromAggregate, resolveRaccoonSessionF
 const { qoderIntlRouterNames, qoderCnRouterNames } = require("./qoder-intl-credits");
 const readline = require("node:readline");
 const {
+  ANTIGRAVITY_EXTRACTOR_REVISION,
   claudeMessageDedupKey,
   claudeMessageDedupKeys,
   claudeMessageAlreadySeen,
@@ -922,6 +923,7 @@ async function scanClaudeSession(filePath, options = {}) {
   let cwd = null;
   let model = "unknown";
   let aiTitle = null;
+  let customTitle = null;
   let turns = 0;
   let editTurns = 0;
   let retryTurns = 0;
@@ -1004,6 +1006,12 @@ async function scanClaudeSession(filePath, options = {}) {
           if (cleaned) aiTitle = cleaned;
           continue;
         }
+        // Manual Claude `/rename` writes a `custom-title` record; prefer the latest over ai-title.
+        if (obj.type === "custom-title" && typeof obj.customTitle === "string") {
+          const cleaned = cleanSessionTitle(obj.customTitle);
+          if (cleaned) customTitle = cleaned;
+          continue;
+        }
         if (obj.type === "user") {
           const prompt = extractClaudePrompt(obj);
           if (!prompt) continue;
@@ -1072,7 +1080,7 @@ async function scanClaudeSession(filePath, options = {}) {
     // authored metadata, never the raw prompt body. Local-only: stripped in
     // summarizeSessions before any cloud/CSV export. Null when Claude never
     // wrote one — the UI then falls back to the project name.
-    title: aiTitle,
+    title: customTitle || aiTitle,
     source,
     ...sessionStorageUsage(filePaths),
 
@@ -4600,7 +4608,13 @@ function analyticsEntryStatKey(source, filePath) {
     const chunkPaths = antigravityTranscriptPathsFor(dbPath);
     // Match statAntigravityDatabase: track db, non-empty -wal, -journal, and
     // transcript chunks; omit -shm because read-only WAL opens churn -shm.
-    return `${sessionStat}|wal:${sqliteWalStatKey(`${dbPath}-wal`)}|journal:${sessionFileStatKey(`${dbPath}-journal`) || "missing"}|chunks:${filesSignature(chunkPaths)}`;
+    // Include ANTIGRAVITY_EXTRACTOR_REVISION so extractor upgrades refresh
+    // cached Antigravity session rows without invalidating other providers.
+    return `${sessionStat}|wal:${sqliteWalStatKey(`${dbPath}-wal`)}|journal:${sessionFileStatKey(`${dbPath}-journal`) || "missing"}|chunks:${filesSignature(chunkPaths)}|ext:${ANTIGRAVITY_EXTRACTOR_REVISION}`;
+  }
+  if (source === "claude") {
+    // Invalidate only Claude rows when Claude title resolution changes (prefer /rename custom-title).
+    return `${sessionStat}|ct:1`;
   }
   if (source === "zcode" || source === "devin" || source === "trae" || source === "trae-cn" || isOpencodeFamilySource(source)) {
     // A WAL-mode db can absorb writes without touching the main file's mtime,

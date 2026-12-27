@@ -27,8 +27,12 @@ const {
 } = require("../core/shared");
 
 const ANTIGRAVITY_CURSOR_VERSION = 2;
-const ANTIGRAVITY_EXTRACTOR_REVISION = 6;
+// Revision 7: exclude planner steps and generation metadata inherited from a
+// parent cascade (forks and /btw side questions) and read BLOBs directly via
+// node:sqlite when available.
+const ANTIGRAVITY_EXTRACTOR_REVISION = 7;
 const ANTIGRAVITY_MAX_CONTRIBUTIONS = 4096;
+const ANTIGRAVITY_UUID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function antigravityProjectAssignmentChanged(previous, projectContext) {
   const projectKey = projectContext?.projectKey || null;
@@ -612,7 +616,145 @@ function resolveAntigravityDbPath(transcriptPath) {
   return path.join(m[1], "conversations", `${m[2]}.db`);
 }
 
-function readAntigravityConversationDb(dbPath) {
+function extractAntigravityStepLineage(buf, sessionId) {
+  try {
+    if (!Buffer.isBuffer(buf) || typeof sessionId !== "string" || !sessionId) return null;
+    const fields = findAntigravityProtoFields(buf);
+    const reference = fields.find((field) => field.num === 20)?.val;
+    if (!Buffer.isBuffer(reference)) return null;
+    const genFields = findAntigravityProtoFields(reference);
+    const originBuf = genFields.find((field) => field.num === 4)?.val;
+    if (!Buffer.isBuffer(originBuf)) return null;
+    const origin = originBuf.toString("utf8");
+    if (!ANTIGRAVITY_UUID_PATTERN.test(origin)) return null;
+    const rawGenIdx = genFields.find((field) => field.num === 3)?.val;
+    const generationIndex = rawGenIdx === undefined
+      ? 0
+      : (Number.isSafeInteger(rawGenIdx) && rawGenIdx >= 0 ? rawGenIdx : null);
+    return {
+      borrowed: origin.toLowerCase() !== sessionId.toLowerCase(),
+      generationIndex,
+    };
+  } catch (_error) {
+    return null;
+  }
+}
+
+function isNodeSqliteUnavailableError(err) {
+  const message = String(err?.message || err || "").toLowerCase();
+  return (
+    message.includes("no such built-in module") ||
+    message.includes("cannot find module 'node:sqlite'") ||
+    message.includes('cannot find module "node:sqlite"') ||
+    message.includes("node:sqlite databasesync is unavailable")
+  );
+}
+
+function toBlobBuffer(value) {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return null;
+}
+
+function readAntigravityDbTables(effectiveDbPath, { requireFn = require } = {}) {
+  let DatabaseSync = null;
+  try {
+    const sqliteMod = requireFn("node:sqlite");
+    DatabaseSync = sqliteMod?.DatabaseSync;
+    if (typeof DatabaseSync !== "function") {
+      throw new Error("node:sqlite DatabaseSync is unavailable");
+    }
+  } catch (err) {
+    if (!isNodeSqliteUnavailableError(err)) throw err;
+    DatabaseSync = null;
+  }
+
+  if (DatabaseSync) {
+    const db = new DatabaseSync(effectiveDbPath, { readOnly: true });
+    try {
+      const tables = new Set(
+        db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((row) => String(row.name)),
+      );
+      if (!tables.has("gen_metadata")) return null;
+      const genRows = db
+        .prepare("SELECT idx, data FROM gen_metadata ORDER BY idx")
+        .all()
+        .map((row) => ({ idx: Number(row.idx), buf: toBlobBuffer(row.data) }));
+      let hasSteps = tables.has("steps");
+      let hasStepType = false;
+      let stepRows = [];
+      if (hasSteps) {
+        try {
+          const cols = new Set(
+            db.prepare("PRAGMA table_info(steps)").all().map((col) => String(col.name)),
+          );
+          hasStepType = cols.has("step_type");
+          const stepSql = hasStepType
+            ? "SELECT idx, step_type, metadata FROM steps ORDER BY idx"
+            : "SELECT idx, metadata FROM steps ORDER BY idx";
+          stepRows = db.prepare(stepSql).all().map((row) => ({
+            idx: Number(row.idx),
+            stepType: hasStepType ? Number(row.step_type) : null,
+            buf: toBlobBuffer(row.metadata),
+          }));
+        } catch {
+          hasSteps = false;
+          stepRows = [];
+        }
+      }
+      return { genRows, stepRows, hasStepType, hasSteps };
+    } finally {
+      try { db.close(); } catch { /* ignore close error */ }
+    }
+  }
+
+  // Fallback for Node runtimes without built-in node:sqlite (e.g., Node 20):
+  // use sqlite3 CLI with hex encoding through readSqliteJsonRows.
+  const cliOpts = {
+    readOnly: true,
+    throwOnReadFailure: true,
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 15_000,
+    requireFn,
+  };
+  const decodeHex = (hex) => (typeof hex === "string" && /^X'(?:[0-9a-f]{2})*'$/i.test(hex)
+    ? Buffer.from(hex.slice(2, -1), "hex")
+    : null);
+  const rawGenRows = readSqliteJsonRows(
+    effectiveDbPath,
+    "SELECT idx, quote(data) as hex FROM gen_metadata ORDER BY idx",
+    cliOpts,
+  );
+  if (!Array.isArray(rawGenRows)) return null;
+  const genRows = rawGenRows.map((row) => ({
+    idx: Number(row?.idx),
+    buf: decodeHex(row?.hex),
+  }));
+  let hasSteps = false;
+  let hasStepType = false;
+  let stepRows = [];
+  try {
+    const cols = readSqliteJsonRows(effectiveDbPath, "PRAGMA table_info(steps)", cliOpts);
+    if (Array.isArray(cols) && cols.length > 0) {
+      hasSteps = true;
+      hasStepType = cols.some((col) => String(col?.name) === "step_type");
+      const stepSql = hasStepType
+        ? "SELECT idx, step_type, quote(metadata) AS hex FROM steps ORDER BY idx"
+        : "SELECT idx, quote(metadata) AS hex FROM steps ORDER BY idx";
+      const rawStepRows = readSqliteJsonRows(effectiveDbPath, stepSql, cliOpts);
+      stepRows = (rawStepRows || []).map((row) => ({
+        idx: Number(row?.idx),
+        stepType: hasStepType ? Number(row?.step_type) : null,
+        buf: decodeHex(row?.hex),
+      }));
+    }
+  } catch { /* Older databases can omit steps table or metadata column. */ }
+  return { genRows, stepRows, hasStepType, hasSteps };
+}
+
+function readAntigravityConversationDb(dbPath, { requireFn } = {}) {
   if (!dbPath) return null;
   let snapshot = null;
   let effectiveDbPath = dbPath;
@@ -631,35 +773,90 @@ function readAntigravityConversationDb(dbPath) {
   }
   try {
     if (!fssync.existsSync(effectiveDbPath)) return null;
-    const rows = readSqliteJsonRows(
-      effectiveDbPath,
-      "SELECT idx, quote(data) as hex FROM gen_metadata ORDER BY idx",
-      {
-        readOnly: true,
-        throwOnReadFailure: true,
-        maxBuffer: 64 * 1024 * 1024,
-        timeout: 15_000,
-      },
-    );
-    if (!Array.isArray(rows)) return null;
+    const loaded = readAntigravityDbTables(effectiveDbPath, requireFn ? { requireFn } : undefined);
+    if (!loaded) return null;
+
+    const sessionId = path.basename(dbPath, ".db");
+    const stepBorrowed = new Map();
+    const inheritedSteps = new Set();
+    const inheritedGenerationIndexes = new Set();
+    const ownedGenerationIndexes = new Set();
+    const stepTimestamps = new Map();
+
+    // Resolve step lineage first so every generation's ownership can be settled
+    // accurately (including unlinked generations and cleared status=5 copies).
+    for (const row of loaded.stepRows) {
+      if (!row || !Buffer.isBuffer(row.buf)) continue;
+      if (Number.isFinite(row.idx)) {
+        try {
+          const metadata = findAntigravityProtoFields(row.buf);
+          const stamp = metadata.find((field) => field.num === 1)?.val;
+          if (Buffer.isBuffer(stamp)) {
+            const parts = findAntigravityProtoFields(stamp);
+            const seconds = parts.find((field) => field.num === 1)?.val;
+            const nanos = parts.find((field) => field.num === 2)?.val || 0;
+            if (Number.isSafeInteger(seconds) && Number.isSafeInteger(nanos) && nanos >= 0 && nanos < 1e9) {
+              const ms = seconds * 1000 + Math.floor(nanos / 1e6);
+              if (Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000) {
+                stepTimestamps.set(row.idx, ms);
+              }
+            }
+          }
+        } catch { /* Malformed step timestamp must not abort metadata read. */ }
+      }
+      const isPlanner = !loaded.hasStepType || row.stepType === 15;
+      if (!isPlanner || !Number.isFinite(row.idx)) continue;
+      const lineage = extractAntigravityStepLineage(row.buf, sessionId);
+      if (!lineage) continue;
+      stepBorrowed.set(row.idx, lineage.borrowed === true);
+      if (lineage.borrowed) {
+        inheritedSteps.add(row.idx);
+        if (lineage.generationIndex != null) inheritedGenerationIndexes.add(lineage.generationIndex);
+      } else if (lineage.generationIndex != null) {
+        ownedGenerationIndexes.add(lineage.generationIndex);
+      }
+    }
 
     const stepMap = new Map();
     stepMap.generations = new Map();
+    stepMap.inheritedSteps = inheritedSteps;
     stepMap.unmappedGenerations = 0;
-    for (const r of rows) {
-      if (!r || typeof r.hex !== "string" || !/^X'(?:[0-9a-f]{2})*'$/i.test(r.hex)) {
+    const inheritedByStep = new Map();
+
+    for (const r of loaded.genRows) {
+      if (!r || !Buffer.isBuffer(r.buf)) {
         stepMap.unmappedGenerations += 1;
         continue;
       }
-      const buf = Buffer.from(r.hex.slice(2, -1), "hex");
-      const info = extractAntigravityGenInfo(buf);
-      if (!info || info.lastStepIndex == null) {
+      const info = extractAntigravityGenInfo(r.buf);
+      if (!info) {
         stepMap.unmappedGenerations += 1;
         continue;
       }
-      const step = info.lastStepIndex + 1;
+      const step = info.lastStepIndex != null ? info.lastStepIndex + 1 : null;
+      const producedBy = step != null ? stepBorrowed.get(step) : undefined;
+      // Own step reference outranks a copied step whose omitted generation index
+      // defaults to 0, preventing accidental loss of this session's generation 0.
+      const isInherited = Boolean(
+        producedBy ?? (
+          Number.isFinite(r.idx) &&
+          inheritedGenerationIndexes.has(r.idx) &&
+          !ownedGenerationIndexes.has(r.idx)
+        ),
+      );
+      if (isInherited) {
+        info.inherited = true;
+        if (step != null && !inheritedByStep.has(step)) {
+          inheritedByStep.set(step, info);
+        }
+        continue;
+      }
+      if (step == null) {
+        stepMap.unmappedGenerations += 1;
+        continue;
+      }
       const generations = stepMap.generations.get(step) || [];
-      const fingerprint = hashAntigravityTranscript(buf);
+      const fingerprint = hashAntigravityTranscript(r.buf);
       // Only byte-identical metadata is a duplicate. Distinct responses/retries
       // at one step have no proven transcript join: retain them and report
       // ambiguity instead of silently keeping the last row or inventing sums.
@@ -671,25 +868,16 @@ function readAntigravityConversationDb(dbPath) {
         lastStepIndex: info.lastStepIndex, ambiguous: true, usageIsIncomplete: true,
       });
     }
-    try {
-      const stepRows = readSqliteJsonRows(effectiveDbPath, "SELECT idx, quote(metadata) AS hex FROM steps", {
-        readOnly: true, throwOnReadFailure: true, maxBuffer: 64 * 1024 * 1024, timeout: 15_000,
-      });
-      for (const row of stepRows || []) {
-        if (!/^X'(?:[0-9a-f]{2})*'$/i.test(row.hex || "")) continue;
-        const metadata = findAntigravityProtoFields(Buffer.from(row.hex.slice(2, -1), "hex"));
-        const stamp = metadata.find((field) => field.num === 1)?.val;
-        if (!Buffer.isBuffer(stamp)) continue;
-        const parts = findAntigravityProtoFields(stamp);
-        const seconds = parts.find((field) => field.num === 1)?.val;
-        const nanos = parts.find((field) => field.num === 2)?.val || 0;
-        if (!Number.isSafeInteger(seconds) || !Number.isSafeInteger(nanos) || nanos < 0 || nanos >= 1e9) continue;
-        const ms = seconds * 1000 + Math.floor(nanos / 1e6);
-        if (!Number.isSafeInteger(ms) || ms <= 0 || ms > 8640000000000000) continue;
-        const info = stepMap.get(row.idx);
-        if (info) info.generatedAtMs = ms;
-      }
-    } catch { /* Older databases can omit step timestamps. */ }
+
+    for (const [step, inheritedInfo] of inheritedByStep) {
+      if (!stepMap.has(step)) stepMap.set(step, inheritedInfo);
+    }
+
+    for (const [stepIdx, ms] of stepTimestamps) {
+      const info = stepMap.get(stepIdx);
+      if (info && !info.inherited) info.generatedAtMs = ms;
+    }
+
     return stepMap;
   } catch (_) {
     return null;
@@ -698,12 +886,18 @@ function readAntigravityConversationDb(dbPath) {
   }
 }
 
+function isAntigravityStepInherited(step, stepMap) {
+  if (!stepMap || !Number.isFinite(step)) return false;
+  return Boolean(stepMap.inheritedSteps?.has(step) || stepMap.get(step)?.inherited);
+}
+
 function includeAntigravityGenerations(lines, stepMap) {
   const entries = lines.map((line) => {
     try { return { line, event: JSON.parse(line) }; } catch { return { line, event: null }; }
   });
   const observed = new Set(entries.filter(({ event }) => event?.type === "PLANNER_RESPONSE").map(({ event }) => event.step_index));
   for (const [step, info] of stepMap || []) {
+    if (isAntigravityStepInherited(step, stepMap)) continue;
     if (observed.has(step) || !info.hasUsageMetadata || info.ambiguous || !Number.isFinite(info.generatedAtMs)) continue;
     const event = { type: "PLANNER_RESPONSE", step_index: step, created_at: new Date(info.generatedAtMs).toISOString(), content: "" };
     const index = entries.findIndex(({ event }) => Number.isFinite(event?.step_index) && event.step_index > step);
@@ -722,6 +916,7 @@ function antigravityObservedCoverage(lines, stepMap) {
     let event;
     try { event = JSON.parse(lines[i]); } catch { coverage.unmatchedGenerations += 1; break; }
     if (event?.type !== "PLANNER_RESPONSE") continue;
+    if (isAntigravityStepInherited(event.step_index, stepMap)) continue;
     planners.push([i, event]);
     stepCounts.set(event.step_index, (stepCounts.get(event.step_index) || 0) + 1);
   }
@@ -869,13 +1064,32 @@ async function parseAntigravityFile({
     }
 
     const eventContextTokens = antigravityContextTokens(parsed);
+    const isInheritedPlanner =
+      parsed.type === "PLANNER_RESPONSE" &&
+      isAntigravityStepInherited(parsed.step_index, stepMap);
     const observed = perLine.get(i);
     const dbTurn = parsed.type === "PLANNER_RESPONSE" && !observed?.ambiguousResponses
       ? stepMap?.get(parsed.step_index) : null;
     const dbContextTokens = dbTurn && dbTurn.contextTokens > 0 ? dbTurn.contextTokens : 0;
-    if (dbTurn && dbTurn.model) {
+    if (dbTurn && dbTurn.model && !isInheritedPlanner) {
       const norm = normalizeAntigravityTranscriptModel(dbTurn.model);
       if (norm && !selectionNonGemini) currentModel = norm;
+    }
+    // Turns copied from a parent cascade (forks and /btw side questions) are
+    // owned and billed by the origin cascade, never by the copy. Still advance
+    // the context baseline so subsequent estimated turns in the child do not
+    // re-bill inherited context as new input.
+    if (isInheritedPlanner) {
+      if (dbContextTokens > 0) {
+        contextTokens = dbContextTokens;
+      } else if (dbTurn?.hasUsageMetadata) {
+        contextTokens = (dbTurn.uncachedInput || 0) + (dbTurn.cachedInput || 0);
+      }
+      previousContextTokens = contextTokens;
+      lastPlannerModel = currentModel;
+      contextTokens += eventContextTokens;
+      lastCompletedLine = i + 1;
+      continue;
     }
     // The shared-channel flag (used_non_gemini_model / used_claude) is NOT
     // model evidence and must not name buckets. It fires on steps whose own
@@ -1194,6 +1408,9 @@ function createAntigravityAdapter({
     // queue failure can leave a committed cursor pointing at already-mutated
     // hourly totals.
     const hourlyState = structuredClone(normalizeHourlyState(cursors?.hourly));
+    const prevHourlyTotals = new Map(
+      Object.entries(hourlyState.buckets || {}).map(([k, b]) => [k, b?.totals?.total_tokens || 0]),
+    );
     const projectEnabled = typeof projectQueuePath === "string" && projectQueuePath.length > 0;
     const projectState = projectEnabled
       ? structuredClone(normalizeProjectState(cursors?.projectHourly))
@@ -1787,7 +2004,7 @@ function createAntigravityAdapter({
       }
       bucket.antigravityCoverage = counts;
       tagAntigravityBucket(bucket, counts);
-      const previousTokens = cursors.hourly?.buckets?.[key]?.totals?.total_tokens || 0;
+      const previousTokens = prevHourlyTotals.get(key) || 0;
       bucket.usage_retracted = bucket.totals.total_tokens === 0 && previousTokens > 0;
     }
     const bucketsQueued = await enqueueTouchedBuckets({ queuePath, hourlyState, touchedBuckets });
@@ -1818,7 +2035,9 @@ module.exports = {
   antigravityWorkspaceFromBlobText,
   readAntigravityWorkspace,
   extractAntigravityGenInfo,
+  extractAntigravityStepLineage,
   resolveAntigravityDbPath,
+  readAntigravityDbTables,
   readAntigravityConversationDb,
   parseAntigravityFile,
   estimateAntigravityTokens,

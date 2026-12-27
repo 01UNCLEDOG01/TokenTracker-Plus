@@ -29,14 +29,14 @@ async function scanOmpLikeTranscript(filePath, startOffset, maxRecordBytes, onEn
       if (record.oversized || !record.utf8Valid || !record.line || !record.line.trim()) continue;
       let entry;
       try { entry = JSON.parse(record.line); } catch { continue; }
-      onEntry(entry);
+      await onEntry(entry, record.line);
       continue;
     }
     // A final incomplete record may still be in the process of being written.
     if (record.oversized || !record.utf8Valid || !record.line || !record.line.trim()) break;
     let entry;
     try { entry = JSON.parse(record.line); } catch { break; }
-    onEntry(entry);
+    await onEntry(entry, record.line);
     committedEndOffset = scannedEndOffset;
     break;
   }

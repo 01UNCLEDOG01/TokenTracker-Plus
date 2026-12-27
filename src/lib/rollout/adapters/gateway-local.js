@@ -6,6 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const readline = require("node:readline");
 const { ensureDir } = require("../../fs");
+const { physicalJsonlRecords } = require("../../jsonl-lines");
+const { OMP_LIKE_MAX_RECORD_BYTES } = require("../core/jsonl-scan");
 const { readSqliteJsonRows, readSqliteJsonRowsAsync } = require("../../sqlite-reader");
 const {
   BUCKET_SEPARATOR,
@@ -320,27 +322,6 @@ function stageMagpieBuckets(buckets) {
   return staged;
 }
 
-function magpieFileEndsWithNewline(filePath, size) {
-  if (!(size > 0)) return false;
-  let fd;
-  try {
-    fd = fssync.openSync(filePath, "r");
-    const buf = Buffer.alloc(1);
-    const read = fssync.readSync(fd, buf, 0, 1, size - 1);
-    return read === 1 && buf[0] === 0x0a;
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fssync.closeSync(fd);
-      } catch {
-        /* ignore close failure */
-      }
-    }
-  }
-}
-
 const GATEWAY_ATTRIBUTION_REPAIR_KEY = "gatewayClientAttribution_2026_10";
 const AGENT2API_CARD_REBUILD_KEY = "gatewayAgent2ApiCardRebuild_2026_11";
 
@@ -527,21 +508,29 @@ function createGatewayLocalAdapter({
     let eventsAggregated = 0;
 
     if (stat.size > startOffset) {
-      const endsWithNewline = magpieFileEndsWithNewline(resolvedLog, stat.size);
-      let lastLine = "";
+      let scannedEndOffset = startOffset;
+      let committedSize = startOffset;
       const input = fssync.createReadStream(resolvedLog, {
-        encoding: "utf8",
         start: startOffset,
         end: stat.size - 1,
       });
-      const rl = readline.createInterface({ input, crlfDelay: Infinity });
       try {
-        for await (const line of rl) {
-          lastLine = line;
-          if (!line || !line.trim()) continue;
+        // Track exact physical bytes via physicalJsonlRecords so a half-written
+        // tail line or truncated multi-byte UTF-8 sequence cannot step the
+        // committed offset backward (Buffer.byteLength of U+FFFD is 3 bytes).
+        for await (const rec of physicalJsonlRecords(input, {
+          invalidUtf8: "record",
+          maxRecordBytes: OMP_LIKE_MAX_RECORD_BYTES,
+        })) {
+          scannedEndOffset += rec.physicalBytes;
+          if (!rec.terminated) {
+            break;
+          }
+          committedSize = scannedEndOffset;
+          if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
           let record;
           try {
-            record = JSON.parse(line);
+            record = JSON.parse(rec.line);
           } catch {
             continue;
           }
@@ -612,8 +601,6 @@ function createGatewayLocalAdapter({
         cursors.magpie = { ...priorState, version: 1, updatedAt: new Date().toISOString() };
         return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
       }
-      const trailingPartialBytes = endsWithNewline ? 0 : Buffer.byteLength(lastLine, "utf8");
-      const committedSize = Math.max(startOffset, stat.size - trailingPartialBytes);
       const bucketsQueued = await enqueueTouchedBuckets({
         queuePath,
         hourlyState,

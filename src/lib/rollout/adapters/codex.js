@@ -253,6 +253,26 @@ async function readCodexRolloutSnapshot(filePath, { maxOutputBytes = CODEX_ROLLO
   }
 }
 
+function isValidInventorySubdirName(name) {
+  if (typeof name !== "string" || name.length === 0) return false;
+  if (name === "." || name === "..") return false;
+  if (name.includes("/") || name.includes("\\")) return false;
+  return name === path.basename(name);
+}
+
+function sameStringArray(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function isArchivedRolloutPath(filePath) {
+  if (typeof filePath !== "string" || !filePath) return false;
+  return filePath.split(/[\\/]+/).includes("archived_sessions");
+}
+
 function directoryInventoryStatKey(st) {
   return [
     Number(st.ino || 0),
@@ -268,21 +288,149 @@ function directoryInventoryStatKey(st) {
 // scanner misses them. This recursive variant handles both flat and nested
 // layouts; safe because the codex event dedup keys on sessionUUID + timestamp,
 // so an archived copy of an already-counted session re-reads as a no-op.
-
-async function listRolloutFilesDeep(dir) {
+//
+// When `dirInventoryCache` is supplied, every directory visited caches its own
+// immediate `files` and `subdirs` keyed by that directory's statKey — and we
+// ALWAYS recurse into every cached `subdir` so nested additions/deletions and
+// downstream per-file mtime/size checks are never hidden behind a root stat.
+async function listRolloutFilesDeep(
+  dir,
+  { dirInventoryCache = null, bypassCache = false, stats = null } = {},
+) {
   const out = [];
-  async function walk(d) {
-    const entries = await safeReadDir(d);
-    for (const e of entries) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) {
-        await walk(p);
-      } else if (e.isFile() && isRolloutFileName(e.name)) {
-        out.push(p);
+  if (!dirInventoryCache || typeof dirInventoryCache !== "object") {
+    async function walk(d) {
+      const entries = await safeReadDir(d);
+      for (const e of entries) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) {
+          await walk(p);
+        } else if (e.isFile() && isRolloutFileName(e.name)) {
+          out.push(p);
+        }
       }
     }
+    await walk(dir);
+    out.sort((a, b) => a.localeCompare(b));
+    return out;
   }
-  await walk(dir);
+
+  let cacheDirty = false;
+  if (
+    dirInventoryCache.version !== 1 ||
+    !dirInventoryCache.dirs ||
+    typeof dirInventoryCache.dirs !== "object" ||
+    Array.isArray(dirInventoryCache.dirs)
+  ) {
+    dirInventoryCache.version = 1;
+    dirInventoryCache.dirs = {};
+    cacheDirty = true;
+  }
+  const cacheDirs = dirInventoryCache.dirs;
+  const rawDir = String(dir || "");
+  const rootDir =
+    rawDir.length > 1 && !/^[a-zA-Z]:[\\/]$/.test(rawDir)
+      ? rawDir.replace(/[\\/]+$/, "") || rawDir
+      : rawDir;
+  const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
+  const visitedDirs = new Set();
+
+  async function walkCached(d) {
+    const st = await fs.stat(d).catch(() => null);
+    if (!st || !st.isDirectory()) return;
+    visitedDirs.add(d);
+
+    const statKey = directoryInventoryStatKey(st);
+    const cached = Object.prototype.hasOwnProperty.call(cacheDirs, d) ? cacheDirs[d] : null;
+    const cacheValid = Boolean(
+      !bypassCache &&
+      cached &&
+      typeof cached === "object" &&
+      !Array.isArray(cached) &&
+      cached.statKey === statKey &&
+      Array.isArray(cached.files) &&
+      cached.files.every(isRolloutFileName) &&
+      Array.isArray(cached.subdirs) &&
+      cached.subdirs.every(isValidInventorySubdirName),
+    );
+
+    let files;
+    let subdirs;
+    if (cacheValid) {
+      if (stats) stats.dirInventoryCacheHits = Number(stats.dirInventoryCacheHits || 0) + 1;
+      files = cached.files;
+      subdirs = cached.subdirs;
+    } else {
+      if (stats) stats.dirInventoryCacheMisses = Number(stats.dirInventoryCacheMisses || 0) + 1;
+      let entries;
+      try {
+        entries = await fs.readdir(d, { withFileTypes: true });
+      } catch (_error) {
+        // Unreadable or concurrently removed directory: avoid caching an empty
+        // inventory for a directory whose contents could not be listed.
+        if (!(await fs.stat(d).catch(() => null))) {
+          visitedDirs.delete(d);
+        }
+        return;
+      }
+      files = [];
+      subdirs = [];
+      for (const e of entries) {
+        if (e.isDirectory()) {
+          if (isValidInventorySubdirName(e.name)) subdirs.push(e.name);
+        } else if (e.isFile() && isRolloutFileName(e.name)) {
+          files.push(e.name);
+        }
+      }
+      files.sort((a, b) => a.localeCompare(b));
+      subdirs.sort((a, b) => a.localeCompare(b));
+      const unchanged = Boolean(
+        cached &&
+        typeof cached === "object" &&
+        !Array.isArray(cached) &&
+        cached.statKey === statKey &&
+        sameStringArray(cached.files, files) &&
+        sameStringArray(cached.subdirs, subdirs),
+      );
+      if (!unchanged) {
+        cacheDirs[d] = {
+          statKey,
+          files,
+          subdirs,
+          updatedAt: new Date().toISOString(),
+        };
+        cacheDirty = true;
+      }
+    }
+
+    for (const fileName of files) {
+      out.push(path.join(d, fileName));
+    }
+    if (subdirs.length > 0) {
+      await mapConcurrent(
+        subdirs,
+        FILE_METADATA_CONCURRENCY,
+        (subdirName) => walkCached(path.join(d, subdirName)),
+      );
+    }
+  }
+
+  await walkCached(rootDir);
+
+  for (const cachedDir of Object.keys(cacheDirs)) {
+    if (
+      (cachedDir === rootDir || cachedDir.startsWith(rootPrefix)) &&
+      !visitedDirs.has(cachedDir)
+    ) {
+      delete cacheDirs[cachedDir];
+      cacheDirty = true;
+    }
+  }
+
+  if (stats && cacheDirty) {
+    stats.dirInventoryCacheDirty = true;
+  }
+
   out.sort((a, b) => a.localeCompare(b));
   return out;
 }
@@ -1669,6 +1817,7 @@ function createCodexAdapter({
     };
     const needsHistoricalRolloutDedup = ({
       filePath,
+      fileSource,
       prev,
       sameInode,
       truncated,
@@ -1698,6 +1847,12 @@ function createCodexAdapter({
       // Steady state: one path, already read past, not rotated. Everything after
       // our own offset is genuinely new, so skip the persisted-set construction.
       if (sameInode && !truncated && startOffset > 0) return false;
+      // A newly discovered file under archived_sessions/ (or any unseen Codex
+      // path backed by the day-sharded v2 event store) may have been moved from a
+      // sessions/YYYY/MM/DD/ shard not loaded into cursors.files in this run.
+      // Always consult persisted event dedup so only unseen turns are counted.
+      if (isArchivedRolloutPath(filePath)) return true;
+      if (!prev && fileSource === DEFAULT_SOURCE && externalCodexEventStore) return true;
       if (prev?.lastTotal) return true;
       return false;
     };
@@ -1834,6 +1989,7 @@ function createCodexAdapter({
         ? (compressedSnapshotRescan
             || needsHistoricalRolloutDedup({
             filePath,
+            fileSource,
             prev,
             sameInode,
             truncated,

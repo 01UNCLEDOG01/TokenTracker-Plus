@@ -2,9 +2,12 @@
 // TT-ENG-V1 E3-A.2 Batch 7: Kimi + KimiCode wire readers (verbatim).
 const fssync = require("node:fs");
 const path = require("node:path");
-const readline = require("node:readline");
 const wsl = require("../../wsl-probe");
 const { ensureDir } = require("../../fs");
+const {
+  OMP_LIKE_MAX_RECORD_BYTES,
+  scanOmpLikeTranscript,
+} = require("../core/jsonl-scan");
 const {
   expandHomePath, toNonNegativeInt, normalizeModelInput,
   toUtcHalfHourStart, getHourlyBucket, addTotals, bucketKey,
@@ -188,114 +191,113 @@ function createKimiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, enqueu
       const startOffset = stat.size < prevSize || inodeChanged ? 0 : prevSize;
       if (stat.size <= startOffset) continue;
 
-      let stream;
-      try {
-        stream = fssync.createReadStream(filePath, { encoding: "utf8", start: startOffset });
-      } catch { continue; }
-      const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
-
       let fileCwd = null;
       let fileProjectScope = null;
-      for await (const line of rl) {
-        if (!line || !line.trim()) continue;
-        let entry;
-        try { entry = JSON.parse(line); } catch { continue; }
-
-        // The loop event stamps the workspace cwd; the first one seen wins and
-        // attributes every delta this file contributes to the project queue.
-        if (!fileCwd) {
-          const recordCwd = entry?.event?.display?.cwd || entry?.cwd || null;
-          if (typeof recordCwd === "string" && recordCwd) {
-            fileCwd = recordCwd;
-            if (projectEnabled && projectState) {
-              const cached = projectContextByCwd.get(fileCwd);
-              if (cached !== undefined) {
-                fileProjectScope = cached;
-              } else {
-                const projectContext = await resolveProjectContextForPath({
-                  startDir: wsl.mapWslCwdToUnc(fileCwd, filePath),
-                  projectMetaCache,
-                  publicRepoCache,
-                  publicRepoResolver,
-                  projectState,
-                });
-                fileProjectScope = {
-                  projectRef: projectContext?.projectRef || null,
-                  projectKey: projectContext?.projectKey || null,
-                };
-                projectContextByCwd.set(fileCwd, fileProjectScope);
+      const committedEndOffset = await scanOmpLikeTranscript(
+        filePath,
+        startOffset,
+        OMP_LIKE_MAX_RECORD_BYTES,
+        async (entry) => {
+          // The loop event stamps the workspace cwd; the first one seen wins and
+          // attributes every delta this file contributes to the project queue.
+          if (!fileCwd) {
+            const recordCwd = entry?.event?.display?.cwd || entry?.cwd || null;
+            if (typeof recordCwd === "string" && recordCwd) {
+              fileCwd = recordCwd;
+              if (projectEnabled && projectState) {
+                const cached = projectContextByCwd.get(fileCwd);
+                if (cached !== undefined) {
+                  fileProjectScope = cached;
+                } else {
+                  const projectContext = await resolveProjectContextForPath({
+                    startDir: wsl.mapWslCwdToUnc(fileCwd, filePath),
+                    projectMetaCache,
+                    publicRepoCache,
+                    publicRepoResolver,
+                    projectState,
+                  });
+                  fileProjectScope = {
+                    projectRef: projectContext?.projectRef || null,
+                    projectKey: projectContext?.projectKey || null,
+                  };
+                  projectContextByCwd.set(fileCwd, fileProjectScope);
+                }
               }
             }
           }
-        }
 
-        const msg = entry.message;
-        if (!msg || msg.type !== "StatusUpdate") continue;
+          const msg = entry.message;
+          if (!msg || msg.type !== "StatusUpdate") return;
 
-        const payload = msg.payload;
-        if (!payload) continue;
-        const { token_usage, message_id } = payload;
-        if (!token_usage || !message_id) continue;
-        if (seenIds.has(message_id)) continue;
+          const payload = msg.payload;
+          if (!payload) return;
+          const { token_usage, message_id } = payload;
+          if (!token_usage || !message_id) return;
+          if (seenIds.has(message_id)) return;
 
-        recordsProcessed++;
+          recordsProcessed++;
 
-        const input = toNonNegativeInt(token_usage.input_other);
-        const output = toNonNegativeInt(token_usage.output);
-        const cacheRead = toNonNegativeInt(token_usage.input_cache_read);
-        const cacheCreation = toNonNegativeInt(token_usage.input_cache_creation);
-        if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
+          const input = toNonNegativeInt(token_usage.input_other);
+          const output = toNonNegativeInt(token_usage.output);
+          const cacheRead = toNonNegativeInt(token_usage.input_cache_read);
+          const cacheCreation = toNonNegativeInt(token_usage.input_cache_creation);
+          if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
+            seenIds.add(message_id);
+            return;
+          }
+
+          const epochSec = entry.timestamp ?? payload.timestamp;
+          if (epochSec == null || !Number.isFinite(Number(epochSec))) return;
+          const tsIso = new Date(Number(epochSec) * 1000).toISOString();
+          const bucketStart = toUtcHalfHourStart(tsIso);
+          if (!bucketStart) return;
+
+          const delta = {
+            input_tokens: input,
+            cached_input_tokens: cacheRead,
+            cache_creation_input_tokens: cacheCreation,
+            output_tokens: output,
+            reasoning_output_tokens: 0,
+            total_tokens: input + output + cacheRead + cacheCreation,
+            conversation_count: 1,
+          };
+
+          const bucket = getHourlyBucket(hourlyState, "kimi", kimiModel, bucketStart);
+          addTotals(bucket.totals, delta);
+          touchedBuckets.add(bucketKey("kimi", kimiModel, bucketStart));
+          if (fileProjectScope?.projectRef && fileProjectScope?.projectKey) {
+            const projectBucket = getProjectBucket(
+              projectState,
+              fileProjectScope.projectKey,
+              "kimi",
+              bucketStart,
+              fileProjectScope.projectRef,
+            );
+            addTotals(projectBucket.totals, delta);
+            projectTouchedBuckets.add(projectBucketKey(fileProjectScope.projectKey, "kimi", bucketStart));
+          }
           seenIds.add(message_id);
-          continue;
-        }
+          eventsAggregated++;
 
-        const epochSec = entry.timestamp ?? payload.timestamp;
-        if (epochSec == null || !Number.isFinite(Number(epochSec))) continue;
-        const tsIso = new Date(Number(epochSec) * 1000).toISOString();
-        const bucketStart = toUtcHalfHourStart(tsIso);
-        if (!bucketStart) continue;
-
-        const delta = {
-          input_tokens: input,
-          cached_input_tokens: cacheRead,
-          cache_creation_input_tokens: cacheCreation,
-          output_tokens: output,
-          reasoning_output_tokens: 0,
-          total_tokens: input + output + cacheRead + cacheCreation,
-          conversation_count: 1,
-        };
-
-        const bucket = getHourlyBucket(hourlyState, "kimi", kimiModel, bucketStart);
-        addTotals(bucket.totals, delta);
-        touchedBuckets.add(bucketKey("kimi", kimiModel, bucketStart));
-        if (fileProjectScope?.projectRef && fileProjectScope?.projectKey) {
-          const projectBucket = getProjectBucket(
-            projectState,
-            fileProjectScope.projectKey,
-            "kimi",
-            bucketStart,
-            fileProjectScope.projectRef,
-          );
-          addTotals(projectBucket.totals, delta);
-          projectTouchedBuckets.add(projectBucketKey(fileProjectScope.projectKey, "kimi", bucketStart));
-        }
-        seenIds.add(message_id);
-        eventsAggregated++;
-
-        if (cb) {
-          cb({
-            index: fileIdx + 1,
-            total: files.length,
-            recordsProcessed,
-            eventsAggregated,
-            bucketsQueued: touchedBuckets.size,
-          });
-        }
-      }
+          if (cb) {
+            cb({
+              index: fileIdx + 1,
+              total: files.length,
+              recordsProcessed,
+              eventsAggregated,
+              bucketsQueued: touchedBuckets.size,
+            });
+          }
+        },
+      );
 
       let postStat = stat;
       try { postStat = fssync.statSync(filePath); } catch {}
-      fileOffsets[filePath] = { size: postStat.size, mtimeMs: postStat.mtimeMs, ino: postStat.ino };
+      fileOffsets[filePath] = {
+        size: Math.min(committedEndOffset, postStat.size),
+        mtimeMs: postStat.mtimeMs,
+        ino: postStat.ino,
+      };
     }
 
     // Cap seenIds to last 10k to bound cursor state size
@@ -353,114 +355,114 @@ function createKimiAdapter({ normalizeHourlyState, enqueueTouchedBuckets, enqueu
       let fileModel = (typeof prevEntry.model === "string" && prevEntry.model) || fallbackModel;
       if (stat.size <= startOffset) continue;
 
-      let stream;
-      try {
-        stream = fssync.createReadStream(filePath, { encoding: "utf8", start: startOffset });
-      } catch { continue; }
-      const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
-
-      for await (const line of rl) {
-        if (!line || !line.trim()) continue;
-        let entry;
-        try { entry = JSON.parse(line); } catch { continue; }
-
-        // Kimi Code 2.x can bind or reroute the model without config.update.
-        // These records precede step.end and carry the model actually requested.
-        if (["config.update", "profile.bind", "llm.request"].includes(entry.type)) {
-          const alias = kimiCodeModelAlias(entry.modelAlias || entry.model);
-          if (alias) fileModel = alias;
-          continue;
-        }
-
-        const evt =
-          entry.type === "context.append_loop_event" && entry.event && typeof entry.event === "object"
-            ? entry.event
-            : entry;
-        if (!evt || evt.type !== "step.end") continue;
-        const usage = evt.usage;
-        if (!usage || typeof usage !== "object") continue;
-        const id = evt.uuid;
-        if (!id || seenIds.has(id)) continue;
-
-        recordsProcessed++;
-
-        // kimi-code's wire usage comes in two shapes across versions:
-        //  - camelCase (proto 0.6.0+, current): { inputOther, inputCacheRead,
-        //    inputCacheCreation, output } where inputOther is already fresh
-        //    (non-cached) input — this is `response.usage` straight from the LLM
-        //    adapter (verified in @moonshot-ai/kimi-code 0.6.0/0.7.0/0.9.0).
-        //  - Anthropic-style (older): { input_tokens, output_tokens,
-        //    cache_read_input_tokens, cache_creation_input_tokens }. OpenAI-compat
-        //    models fold cached reads into input_tokens and expose them via
-        //    input_tokens_details.cached_tokens — subtract so we never double-count.
-        // step.end and usage.record carry the SAME per-step usage object, so we
-        // read only step.end here (reading both would double-count ~2x).
-        let cacheCreation;
-        let cacheRead;
-        let input;
-        let output;
-        if (usage.inputOther != null) {
-          input = toNonNegativeInt(usage.inputOther);
-          cacheRead = toNonNegativeInt(usage.inputCacheRead);
-          cacheCreation = toNonNegativeInt(usage.inputCacheCreation);
-          output = toNonNegativeInt(usage.output);
-        } else {
-          cacheCreation = toNonNegativeInt(usage.cache_creation_input_tokens);
-          if (usage.cache_read_input_tokens != null) {
-            cacheRead = toNonNegativeInt(usage.cache_read_input_tokens);
-            input = toNonNegativeInt(usage.input_tokens);
-          } else {
-            const details =
-              usage.input_tokens_details && typeof usage.input_tokens_details === "object"
-                ? usage.input_tokens_details
-                : null;
-            const cached = toNonNegativeInt(details ? details.cached_tokens : 0);
-            cacheRead = cached;
-            input = Math.max(0, toNonNegativeInt(usage.input_tokens) - cached);
+      const committedEndOffset = await scanOmpLikeTranscript(
+        filePath,
+        startOffset,
+        OMP_LIKE_MAX_RECORD_BYTES,
+        (entry) => {
+          // Kimi Code 2.x can bind or reroute the model without config.update.
+          // These records precede step.end and carry the model actually requested.
+          if (["config.update", "profile.bind", "llm.request"].includes(entry.type)) {
+            const alias = kimiCodeModelAlias(entry.modelAlias || entry.model);
+            if (alias) fileModel = alias;
+            return;
           }
-          output = toNonNegativeInt(usage.output_tokens);
-        }
-        if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
+
+          const evt =
+            entry.type === "context.append_loop_event" && entry.event && typeof entry.event === "object"
+              ? entry.event
+              : entry;
+          if (!evt || evt.type !== "step.end") return;
+          const usage = evt.usage;
+          if (!usage || typeof usage !== "object") return;
+          const id = evt.uuid;
+          if (!id || seenIds.has(id)) return;
+
+          recordsProcessed++;
+
+          // kimi-code's wire usage comes in two shapes across versions:
+          //  - camelCase (proto 0.6.0+, current): { inputOther, inputCacheRead,
+          //    inputCacheCreation, output } where inputOther is already fresh
+          //    (non-cached) input — this is `response.usage` straight from the LLM
+          //    adapter (verified in @moonshot-ai/kimi-code 0.6.0/0.7.0/0.9.0).
+          //  - Anthropic-style (older): { input_tokens, output_tokens,
+          //    cache_read_input_tokens, cache_creation_input_tokens }. OpenAI-compat
+          //    models fold cached reads into input_tokens and expose them via
+          //    input_tokens_details.cached_tokens — subtract so we never double-count.
+          // step.end and usage.record carry the SAME per-step usage object, so we
+          // read only step.end here (reading both would double-count ~2x).
+          let cacheCreation;
+          let cacheRead;
+          let input;
+          let output;
+          if (usage.inputOther != null) {
+            input = toNonNegativeInt(usage.inputOther);
+            cacheRead = toNonNegativeInt(usage.inputCacheRead);
+            cacheCreation = toNonNegativeInt(usage.inputCacheCreation);
+            output = toNonNegativeInt(usage.output);
+          } else {
+            cacheCreation = toNonNegativeInt(usage.cache_creation_input_tokens);
+            if (usage.cache_read_input_tokens != null) {
+              cacheRead = toNonNegativeInt(usage.cache_read_input_tokens);
+              input = toNonNegativeInt(usage.input_tokens);
+            } else {
+              const details =
+                usage.input_tokens_details && typeof usage.input_tokens_details === "object"
+                  ? usage.input_tokens_details
+                  : null;
+              const cached = toNonNegativeInt(details ? details.cached_tokens : 0);
+              cacheRead = cached;
+              input = Math.max(0, toNonNegativeInt(usage.input_tokens) - cached);
+            }
+            output = toNonNegativeInt(usage.output_tokens);
+          }
+          if (input === 0 && output === 0 && cacheRead === 0 && cacheCreation === 0) {
+            seenIds.add(id);
+            return;
+          }
+
+          const ms = entry.time ?? evt.time;
+          if (ms == null || !Number.isFinite(Number(ms))) return;
+          const tsIso = new Date(Number(ms)).toISOString();
+          const bucketStart = toUtcHalfHourStart(tsIso);
+          if (!bucketStart) return;
+
+          const delta = {
+            input_tokens: input,
+            cached_input_tokens: cacheRead,
+            cache_creation_input_tokens: cacheCreation,
+            output_tokens: output,
+            reasoning_output_tokens: 0,
+            total_tokens: input + output + cacheRead + cacheCreation,
+            conversation_count: 1,
+          };
+
+          const bucket = getHourlyBucket(hourlyState, "kimi", fileModel, bucketStart);
+          addTotals(bucket.totals, delta);
+          touchedBuckets.add(bucketKey("kimi", fileModel, bucketStart));
           seenIds.add(id);
-          continue;
-        }
+          eventsAggregated++;
 
-        const ms = entry.time ?? evt.time;
-        if (ms == null || !Number.isFinite(Number(ms))) continue;
-        const tsIso = new Date(Number(ms)).toISOString();
-        const bucketStart = toUtcHalfHourStart(tsIso);
-        if (!bucketStart) continue;
-
-        const delta = {
-          input_tokens: input,
-          cached_input_tokens: cacheRead,
-          cache_creation_input_tokens: cacheCreation,
-          output_tokens: output,
-          reasoning_output_tokens: 0,
-          total_tokens: input + output + cacheRead + cacheCreation,
-          conversation_count: 1,
-        };
-
-        const bucket = getHourlyBucket(hourlyState, "kimi", fileModel, bucketStart);
-        addTotals(bucket.totals, delta);
-        touchedBuckets.add(bucketKey("kimi", fileModel, bucketStart));
-        seenIds.add(id);
-        eventsAggregated++;
-
-        if (cb) {
-          cb({
-            index: fileIdx + 1,
-            total: files.length,
-            recordsProcessed,
-            eventsAggregated,
-            bucketsQueued: touchedBuckets.size,
-          });
-        }
-      }
+          if (cb) {
+            cb({
+              index: fileIdx + 1,
+              total: files.length,
+              recordsProcessed,
+              eventsAggregated,
+              bucketsQueued: touchedBuckets.size,
+            });
+          }
+        },
+      );
 
       let postStat = stat;
       try { postStat = fssync.statSync(filePath); } catch {}
-      fileOffsets[filePath] = { size: postStat.size, mtimeMs: postStat.mtimeMs, ino: postStat.ino, model: fileModel };
+      fileOffsets[filePath] = {
+        size: Math.min(committedEndOffset, postStat.size),
+        mtimeMs: postStat.mtimeMs,
+        ino: postStat.ino,
+        model: fileModel,
+      };
     }
 
     const seenArr = Array.from(seenIds);

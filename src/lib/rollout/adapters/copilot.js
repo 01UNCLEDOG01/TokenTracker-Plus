@@ -22,6 +22,7 @@ const {
   OMP_LIKE_MAX_RECORD_BYTES,
   scanOmpLikeTranscript,
 } = require("../core/jsonl-scan");
+const { physicalJsonlRecords } = require("../../jsonl-lines");
 const {
   addTotals,
   bucketKey,
@@ -1655,14 +1656,40 @@ function createCopilotAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
 
       let stream;
       try {
-        stream = fssync.createReadStream(filePath, { encoding: "utf8", start: startOffset });
+        stream = fssync.createReadStream(filePath, { start: startOffset });
       } catch (_e) {
         continue;
       }
-      const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
-      for await (const line of rl) {
-        if (!line || !line.trim()) continue;
+      // Track physical bytes actually consumed so a half-written tail line, a
+      // truncated UTF-8 sequence, or records appended after EOF are left for
+      // the next sync instead of being skipped past `postStat.size`.
+      let scannedEndOffset = startOffset;
+      let committedEndOffset = startOffset;
+      for await (const rec of physicalJsonlRecords(stream, {
+        invalidUtf8: "record",
+        maxRecordBytes: OMP_LIKE_MAX_RECORD_BYTES,
+      })) {
+        scannedEndOffset += rec.physicalBytes;
+        const isTerminated = rec.terminated;
+        if (!isTerminated) {
+          if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) break;
+        } else if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) {
+          committedEndOffset = scannedEndOffset;
+          continue;
+        }
+        const line = rec.line;
+        let record;
+        try {
+          record = JSON.parse(line);
+        } catch (_e) {
+          if (!isTerminated) break;
+          committedEndOffset = scannedEndOffset;
+          continue;
+        }
+        if (isTerminated) {
+          committedEndOffset = scannedEndOffset;
+        }
         const skipLineHashes = migrationSkipLineHashes.get(filePath);
         if (skipLineHashes && skipLineHashes.size > 0) {
           const lineHash = copilotLineHash(line);
@@ -1670,32 +1697,52 @@ function createCopilotAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
           if (skipCount > 0) {
             if (skipCount === 1) skipLineHashes.delete(lineHash);
             else skipLineHashes.set(lineHash, skipCount - 1);
+            if (!isTerminated) {
+              committedEndOffset = scannedEndOffset;
+              break;
+            }
             continue;
           }
         }
-        let record;
-        try {
-          record = JSON.parse(line);
-        } catch (_e) {
+        recordsProcessed++;
+        if (!isCopilotChatSpan(record)) {
+          if (!isTerminated) {
+            committedEndOffset = scannedEndOffset;
+            break;
+          }
           continue;
         }
-        recordsProcessed++;
-        if (!isCopilotChatSpan(record)) continue;
 
         const attrs = record.attributes || {};
         // Dedup: CLI puts traceId/spanId at the top level; the Chat extension
         // file exporter writes LogRecord-shaped entries without either, but
         // gen_ai.response.id is per-LLM-call unique.
         const dedupKey = getCopilotDedupKey(record, attrs);
-        if (dedupKey && seenIds.has(dedupKey)) continue;
+        if (dedupKey && seenIds.has(dedupKey)) {
+          if (!isTerminated) {
+            committedEndOffset = scannedEndOffset;
+            break;
+          }
+          continue;
+        }
         const cliSpan = isCopilotV1ChatSpan(record);
         if (skipCliSpans && cliSpan) {
           if (dedupKey) seenIds.add(dedupKey);
+          if (!isTerminated) {
+            committedEndOffset = scannedEndOffset;
+            break;
+          }
           continue;
         }
 
         const usage = extractCopilotOtelUsage(record);
-        if (!usage) continue;
+        if (!usage) {
+          if (!isTerminated) {
+            committedEndOffset = scannedEndOffset;
+            break;
+          }
+          continue;
+        }
         if (usage.cliSpan && !usage.cliSessionId) usageClaimsComplete = false;
         const matchedStoreUsage =
           usage.cliSpan &&
@@ -1705,6 +1752,10 @@ function createCopilotAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
           });
         if (matchedStoreUsage) {
           if (dedupKey) seenIds.add(dedupKey);
+          if (!isTerminated) {
+            committedEndOffset = scannedEndOffset;
+            break;
+          }
           continue;
         }
 
@@ -1735,17 +1786,23 @@ function createCopilotAdapter({ normalizeHourlyState, enqueueTouchedBuckets }) {
             bucketsQueued: touchedBuckets.size,
           });
         }
+        if (!isTerminated) {
+          committedEndOffset = scannedEndOffset;
+          break;
+        }
       }
 
-      // Re-stat after readline drains: file may have been appended during the
-      // parse loop. Without this, those new lines would be replayed next run
-      // (dedup catches records with traceId+spanId, but spans missing either
-      // would be double-counted).
+      // Clamp to postStat.size in case the file was truncated during read; never
+      // advance past bytes we actually decoded and processed.
       let postStat = stat;
       try {
         postStat = fssync.statSync(filePath);
       } catch (_e) {}
-      fileOffsets[filePath] = { size: postStat.size, mtimeMs: postStat.mtimeMs, ino: postStat.ino };
+      fileOffsets[filePath] = {
+        size: Math.min(committedEndOffset, postStat.size),
+        mtimeMs: postStat.mtimeMs,
+        ino: postStat.ino,
+      };
     }
 
     // Cap dedup set to last 10k IDs to bound state size
