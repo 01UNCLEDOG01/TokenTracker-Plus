@@ -592,30 +592,36 @@ test("legacy v1 Antigravity cursor without SQLite DB migrates as estimated and b
   const line1 = JSON.stringify({ type: "USER_INPUT", created_at: new Date(T0).toISOString(), content: "hello world" });
   const line2 = JSON.stringify({ type: "PLANNER_RESPONSE", created_at: new Date(T0 + 1000).toISOString(), content: "first reply" });
   fs.writeFileSync(transcriptPath, `${line1}\n${line2}\n`);
-  const st1 = await fsp.stat(transcriptPath);
-
-  const cursors = {
-    version: 1,
-    files: {
-      [transcriptPath]: {
-        inode: st1.ino,
-        size: st1.size,
-        mtimeMs: st1.mtimeMs,
-        lastLine: 2,
-        contextTokens: 3,
-        previousContextTokens: 0,
-        currentModel: "gemini-3.5-flash",
-        lastPlannerModel: "gemini-3.5-flash",
+  let cursors;
+  const fh = await fsp.open(transcriptPath, "a+");
+  try {
+    const st1 = await fh.stat();
+    cursors = {
+      version: 1,
+      files: {
+        [transcriptPath]: {
+          inode: st1.ino,
+          size: st1.size,
+          mtimeMs: st1.mtimeMs,
+          lastLine: 2,
+          contextTokens: 3,
+          previousContextTokens: 0,
+          currentModel: "gemini-3.5-flash",
+          lastPlannerModel: "gemini-3.5-flash",
+        },
       },
-    },
-  };
-  await parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath, source: "antigravity" });
-  assert.equal(cursors.files[transcriptPath].usageSource, "estimated");
+    };
+    await parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath, source: "antigravity" });
+    assert.equal(cursors.files[transcriptPath].usageSource, "estimated");
 
-  // Append a new planner turn; it must be billed, never deferred forever.
-  const line3 = JSON.stringify({ type: "USER_INPUT", created_at: new Date(T0 + 2000).toISOString(), content: "follow up question for billing" });
-  const line4 = JSON.stringify({ type: "PLANNER_RESPONSE", created_at: new Date(T0 + 3000).toISOString(), content: "second reply text" });
-  fs.appendFileSync(transcriptPath, `${line3}\n${line4}\n`);
+    // Append a new planner turn via the same descriptor (no TOCTOU race); it must be billed, never deferred forever.
+    const line3 = JSON.stringify({ type: "USER_INPUT", created_at: new Date(T0 + 2000).toISOString(), content: "follow up question for billing" });
+    const line4 = JSON.stringify({ type: "PLANNER_RESPONSE", created_at: new Date(T0 + 3000).toISOString(), content: "second reply text" });
+    await fh.write(`${line3}\n${line4}\n`, null, "utf8");
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
   const res = await parseAntigravityIncremental({ sessionFiles: [transcriptPath], cursors, queuePath, source: "antigravity" });
   assert.equal(res.eventsAggregated, 1);
   assert.ok(readQueueTotals(queuePath) > 0);
