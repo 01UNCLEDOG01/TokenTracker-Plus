@@ -6,6 +6,10 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.64.4] - 2026-12-27
+
+- Keep the account heatmap on account data during fallback, show daily average cost for historical months, and hide unverified standalone Grok Bot quota readings.
+
 ## [1.64.3] - 2026-12-27
 
 - **Grok shared quotas and account cache isolation (`#96`)**: Report the official shared Grok Build/Grok Bot usage pool once, separate legacy and on-demand readings, and prevent stale quota from crossing account switches.

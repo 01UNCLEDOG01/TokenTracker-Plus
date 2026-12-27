@@ -282,6 +282,23 @@ describe("TrendMonitor", () => {
     ]);
   });
 
+  it("shows a past month's daily average without marking it in progress", () => {
+    const { container } = render(
+      <TrendMonitor
+        period="total"
+        rows={[{ month: "2024-02", total_tokens: 1000, total_cost_usd: 290 }]}
+        zoomConfig={{ timeZone: "UTC", now: new Date("2024-03-02T12:00:00Z") }}
+      />,
+    );
+    const bar = container.querySelector('[role="button"][aria-label*="2024"]');
+    bar.getBoundingClientRect = () => ({ left: 30, bottom: 160, width: 30 });
+    fireEvent.mouseEnter(bar);
+
+    const tooltip = container.querySelector("[data-trend-tooltip]");
+    expect(tooltip.textContent).toMatch(/(?:Daily avg|日均).*10\.00/i);
+    expect(tooltip.textContent).not.toMatch(/In progress|在途/i);
+  });
+
   it("renders in-progress badge and daily average for current month in monthly view", () => {
     const now = new Date();
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;

@@ -183,7 +183,11 @@ export function useActivityHeatmap({
           timeZone,
           tzOffsetMinutes,
         });
-        const isFallback = useCloud && Boolean(res?.account_view_fallback);
+        // The local mirror can return HTTP 200 with this machine's data.
+        // Try the account daily endpoint before rendering any fallback.
+        if (useCloud && res?.account_view_fallback) {
+          throw new Error("Account heatmap unavailable");
+        }
         const weeksData = Array.isArray(res?.weeks) ? res.weeks : [];
         if (!isCurrent()) return;
         if (!weeksData.length && cacheAllowed) {
@@ -235,8 +239,8 @@ export function useActivityHeatmap({
               to: res?.to || range.to,
             }),
           });
-          setSource(isFallback ? "fallback" : "client");
-          if (cacheAllowed && !isFallback) {
+          setSource("client");
+          if (cacheAllowed) {
             writeCache({
               heatmap: {
                 ...localHeatmap,
@@ -261,9 +265,9 @@ export function useActivityHeatmap({
         if (!isCurrent()) return;
         setHeatmap(res || null);
         setDaily([]);
-        setSource(isFallback ? "fallback" : "edge");
+        setSource("edge");
         setFetchedAt(new Date().toISOString());
-        if (res && cacheAllowed && !isFallback) {
+        if (res && cacheAllowed) {
           writeCache({
             heatmap: res,
             daily: [],
@@ -293,9 +297,11 @@ export function useActivityHeatmap({
         timeZone,
         tzOffsetMinutes,
       });
-      const rows = Array.isArray(dailyRes?.data) ? dailyRes.data : [];
-      const isDailyFallback = useCloud && Boolean(dailyRes?.account_view_fallback);
       if (!isCurrent()) return;
+      if (useCloud && dailyRes?.account_view_fallback) {
+        throw new Error("Account daily usage unavailable");
+      }
+      const rows = Array.isArray(dailyRes?.data) ? dailyRes.data : [];
       setFetchedAt(new Date().toISOString());
       setDaily(rows);
       const localHeatmap = buildActivityHeatmap({
@@ -313,8 +319,8 @@ export function useActivityHeatmap({
         ).length,
         streak_days: computeActiveStreakDays({ dailyRows: rows, to: range.to }),
       });
-      setSource(isDailyFallback ? "fallback" : "client");
-      if (cacheAllowed && !isDailyFallback) {
+      setSource("client");
+      if (cacheAllowed) {
         writeCache({
           heatmap: {
             ...localHeatmap,

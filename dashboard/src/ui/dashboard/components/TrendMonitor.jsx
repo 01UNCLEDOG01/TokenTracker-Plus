@@ -6,6 +6,7 @@ import { cn } from "../../../lib/cn";
 import { useCurrency } from "../../../hooks/useCurrency.js";
 import { useTokenFormat } from "../../../hooks/useTokenFormat.js";
 import { formatUsdCurrency } from "../../../lib/format";
+import { getLocalDateParts } from "../../../lib/timezone";
 import {
   formatBucketRange,
   formatTickLabel,
@@ -632,15 +633,25 @@ export function TrendMonitor({
     setHoveredBar(null);
   }, [series, granularity, locale]);
 
-  const currentMonthInfo = React.useMemo(() => {
+  const monthInfo = React.useMemo(() => {
     if (granularity !== "monthly" && granularity !== "month") return null;
-    const now = new Date();
-    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    const rowMonth = String(hoveredBar?.row?.month || hoveredBar?.row?.day || "");
-    if (!rowMonth.startsWith(currentMonthKey)) return null;
-    const daysElapsed = Math.max(1, now.getDate());
-    return { daysElapsed };
-  }, [granularity, hoveredBar]);
+    const row = hoveredBar?.row;
+    if (!row || row.future) return null;
+    const match = /^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/.exec(String(row.month || row.day || ""));
+    const today = getLocalDateParts({
+      timeZone: zoomConfig?.timeZone,
+      offsetMinutes: zoomConfig?.tzOffsetMinutes,
+      date: zoomConfig?.now,
+    });
+    if (!match || !today) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const difference = (year - today.year) * 12 + month - today.month;
+    if (difference > 0) return null;
+    const inProgress = difference === 0;
+    const days = inProgress ? today.day : new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return { inProgress, days };
+  }, [granularity, hoveredBar, zoomConfig?.timeZone, zoomConfig?.tzOffsetMinutes, zoomConfig?.now]);
 
   return (
     <div
@@ -814,7 +825,7 @@ export function TrendMonitor({
                 </Link>
               )}
               <div className="flex items-center gap-1.5">
-                {currentMonthInfo && (
+                {monthInfo?.inProgress && (
                   <span className="text-[9px] font-medium px-1.5 py-0.5 rounded bg-blue-500/10 dark:bg-blue-400/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
                     {copy("trend.monitor.in_progress")}
                   </span>
@@ -872,10 +883,10 @@ export function TrendMonitor({
                         </span>
                       )}
                     </div>
-                    {currentMonthInfo && hoveredBar.row?.total_cost_usd != null && (
+                    {monthInfo && hoveredBar.row?.total_cost_usd != null && (
                       <div className="text-[10px] text-oai-gray-400 dark:text-oai-gray-450">
                         {copy("trend.monitor.daily_avg", {
-                          cost: formatUsdCurrency(hoveredBar.row.total_cost_usd / currentMonthInfo.daysElapsed, { currency, rate }),
+                          cost: formatUsdCurrency(hoveredBar.row.total_cost_usd / monthInfo.days, { currency, rate }),
                         })}
                       </div>
                     )}
@@ -959,7 +970,7 @@ export function TrendMonitor({
           timeZoneLabel={timeZoneLabel}
           onClose={() => setIsZoomOpen(false)}
           renderChart={(chartProps) => (
-            <TrendMonitor embedded isZoom chartHeightClass="h-full" {...chartProps} />
+            <TrendMonitor embedded isZoom chartHeightClass="h-full" zoomConfig={zoomConfig} {...chartProps} />
           )}
         />
       )}
