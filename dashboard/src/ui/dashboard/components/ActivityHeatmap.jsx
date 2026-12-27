@@ -119,6 +119,7 @@ export function ActivityHeatmap({
   // 会变——把抓取时间摆到台面上，让「数字变了」可对账。null = 尚无成功抓取。
   snapshotAt = null,
   snapshotFromCache = false,
+  emptyMessage,
   // When `true`, the heatmap renders bare: no outer card chrome (rounded
   // border + bg + padding), no inner title row (heading + 2D/3D toggle +
   // timezone label). Use this when the host already provides a section
@@ -374,7 +375,7 @@ export function ActivityHeatmap({
           day: cell.day,
           total_tokens: cell.total_tokens ?? cell.value ?? 0,
           billable_total_tokens: cell.billable_total_tokens ?? cell.value ?? cell.total_tokens ?? 0,
-          total_cost_usd: cell.total_cost_usd ?? 0,
+          total_cost_usd: cell.total_cost_usd ?? cell.cost ?? 0,
           models: cell.models ?? null,
         });
       }
@@ -487,7 +488,7 @@ export function ActivityHeatmap({
   if (!weeks.length) {
     return (
       <div className="py-8 text-center text-sm text-oai-gray-500">
-        {copy("heatmap.empty")}
+        {emptyMessage || copy("heatmap.empty")}
       </div>
     );
   }

@@ -71,6 +71,25 @@ describe("useActivityHeatmap request ordering", () => {
     expect(result.current.loading).toBe(false);
   });
 
+  it("uses account daily rows when the heatmap response falls back to this device", async () => {
+    vi.mocked(fetchCloudUsageHeatmap).mockResolvedValue({
+      account_view_fallback: "transient-timeout",
+      weeks: [[{ day: "2026-12-26", level: 1, total_tokens: 100 }]],
+    });
+    vi.mocked(fetchCloudUsageDaily).mockResolvedValue({
+      data: [{ day: "2026-12-26", total_tokens: 500, total_cost_usd: 3,
+        models: { openai: 400 } }],
+    });
+    const { result } = renderHook(() => useActivityHeatmap({
+      accountView: true, accountAccessToken: "jwt-token", weeks: 4,
+      now: new Date("2026-12-27T12:00:00Z"),
+    }));
+
+    await waitFor(() => expect(result.current.daily).toHaveLength(1));
+    expect(result.current.heatmap.weeks.flat().find((cell: any) => cell?.day === "2026-12-26"))
+      .toMatchObject({ value: 500, cost: 3, models: { openai: 400 } });
+  });
+
   it("only applies the newest of overlapping manual refreshes", async () => {
     const resolvers: Array<(value: any) => void> = [];
     vi.mocked(fetchCloudUsageHeatmap).mockImplementation(
@@ -188,11 +207,15 @@ describe("useActivityHeatmap 数据快照时间（2026-11-16：跨设备数据�
     expect(result.current.error).toBe(null);
   });
 
-  it("marks account_view_fallback responses as source=fallback and never caches them", async () => {
+  it("hides and never caches local figures when both account endpoints fall back", async () => {
     vi.mocked(fetchCloudUsageHeatmap).mockResolvedValueOnce({
       weeks: [[{ day: "2026-08-20", level: 1, total_tokens: 100 }]],
       active_days: 1,
       account_view_fallback: true,
+    });
+    vi.mocked(fetchCloudUsageDaily).mockResolvedValueOnce({
+      account_view_fallback: true,
+      data: [{ day: "2026-08-20", total_tokens: 100 }],
     });
     const { result } = renderHook(() =>
       useActivityHeatmap({
@@ -205,7 +228,9 @@ describe("useActivityHeatmap 数据快照时间（2026-11-16：跨设备数据�
         now: new Date("2026-08-20T12:00:00Z"),
       }),
     );
-    await waitFor(() => expect(result.current.source).toBe("fallback"));
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.heatmap).toBeNull();
+    expect(result.current.daily).toEqual([]);
     const cachedKeys = Object.keys(window.localStorage).filter((k) => k.includes("heatmap-fallback-nocache"));
     expect(cachedKeys).toHaveLength(0);
   });

@@ -665,6 +665,7 @@ export function DashboardPage({
     daily: heatmapDaily,
     heatmap,
     loading: heatmapLoading,
+    error: heatmapError,
     source: heatmapSource,
     fetchedAt: heatmapFetchedAt,
     refresh: refreshHeatmap,
@@ -1349,6 +1350,7 @@ export function DashboardPage({
   const activityHeatmapBlock = (
     <ActivityHeatmap
       heatmap={heatmap}
+      emptyMessage={accountView && heatmapError ? copy("usage.account_load_error") : undefined}
       snapshotAt={heatmapFetchedAt}
       snapshotFromCache={heatmapSource === "cache"}
       costByDay={heatmapCostByDay}

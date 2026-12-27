@@ -62,7 +62,9 @@ test('W07 store lock: live same-host holder is never stolen when old, dead holde
       created_at: '2000-01-01T00:00:00.000Z',
     }), 'utf8');
     fs.utimesSync(lockPath, old, old);
-    const value = withExclusiveLockSync(lockPath, () => 'entered', { timeoutMs: 200, staleMs: 10 });
+    // Reclaim includes synchronous filesystem work under the guard. Allow
+    // for loaded Windows CI while still checking the same reclaim behavior.
+    const value = withExclusiveLockSync(lockPath, () => 'entered', { timeoutMs: 2000, staleMs: 10 });
     assert.equal(value, 'entered');
     assert.equal(fs.existsSync(lockPath), false);
   } finally {

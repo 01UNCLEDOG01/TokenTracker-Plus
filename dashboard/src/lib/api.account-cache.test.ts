@@ -152,6 +152,20 @@ describe("compact heatmap browser routes", () => {
     expect(dense.weeks[0][3].level).toBe(4);
   });
 
+  it("keeps per-day cost when expanding the compact account heatmap", () => {
+    const dense = expandHeatmapCompact({
+      ...compact,
+      days: [
+        ["2026-09-28", 25, [0, 25], 1.25],
+        ["2026-09-29", 10, [0, 10], 0],
+        ["2026-09-30", 9, [0, 9]],
+      ],
+    });
+    expect(dense.weeks[0][0].total_cost_usd).toBe(1.25);
+    expect(dense.weeks[0][1].total_cost_usd).toBe(0);
+    expect(dense.weeks[0][2].total_cost_usd).toBeUndefined();
+  });
+
   it("an older edge's dense heatmap remains compatible", async () => {
     const dense = expandHeatmapCompact(compact);
     vi.stubGlobal("fetch", vi.fn(async () => json(dense)));
