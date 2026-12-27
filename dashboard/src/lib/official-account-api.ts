@@ -127,6 +127,11 @@ export type OfficialAccountPayload = {
   }>;
   active_workspace_scope_key: string | null;
   fusion?: OfficialAccountFusionPreview | null;
+  comparison_range?: {
+    local_codex_tokens: string;
+    official_tokens: string | null;
+    official_observed_days: number;
+  };
   isolation: Record<string, boolean>;
 };
 

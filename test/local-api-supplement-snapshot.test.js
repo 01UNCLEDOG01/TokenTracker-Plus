@@ -226,6 +226,40 @@ test("usage-summary handles thrown getSupplementView, personal scope, and unavai
   assert.equal(unavail.payload.rolling.last_30d.totals.official_supplement_tokens, undefined);
 });
 
+test("official-account range separates raw totals and distinguishes missing official days from zero supplement", async (t) => {
+  const day = "2026-12-26";
+  const supplement = makeSupplement({ tokens: 0, day });
+  supplement.days[0].official_tokens = "100";
+  supplement.days[0].local_overlap_tokens = "120";
+  const { get } = makeHarness(t, {
+    getDashboardPayload: () => ({
+      current: { daily: [{ date: "2026-12-25", tokens: "900" }, { date: day, tokens: "100" }] },
+      supplement,
+    }),
+  }, [
+    { source: "codex", model: "gpt-6", hour_start: "2026-12-25T17:00:00.000Z", total_tokens: 115 },
+    { source: "codex", model: "gpt-6", hour_start: "2026-12-25T17:00:00.000Z", total_tokens: 120 },
+    { source: "codex", model: "gpt-6", hour_start: "2026-12-26T17:00:00.000Z", total_tokens: 40 },
+    { source: "codex", model: "gpt-6", hour_start: "2026-12-26T09:00:00.000Z" },
+    { source: "openai", model: "official", hour_start: "2026-12-26T00:00:00.000Z", total_tokens: 800 },
+  ]);
+  const readDay = (date) => get(
+    `/functions/tokentracker-official-account?from=${date}&to=${date}&tz=Asia%2FShanghai`,
+  );
+
+  const observed = (await readDay(day)).payload;
+  assert.deepEqual(observed.comparison_range, {
+    local_codex_tokens: "120", official_tokens: "100", official_observed_days: 1,
+  });
+  assert.equal(observed.supplement_range.tokens, "0");
+
+  const missing = (await readDay("2026-12-27")).payload;
+  assert.deepEqual(missing.comparison_range, {
+    local_codex_tokens: "40", official_tokens: null, official_observed_days: 0,
+  });
+  assert.equal(missing.supplement_range.tokens, null);
+});
+
 test("official-account GET reads getSupplementView at most once across supplement_range and settlement", async (t) => {
   let calls = 0;
   const views = [

@@ -641,6 +641,36 @@ describe("CodexOfficialAccountPanel (TT-OAI-V3 W10 visual rework)", () => {
 describe("CodexOfficialAccountPanel · range scoping (W11)", () => {
   beforeEach(() => {
     fetchOfficialAccountStatus.mockReset();
+    postOfficialAccountAction.mockReset();
+  });
+
+  it("keeps refresh in the selected period and displays the separate raw totals", async () => {
+    const range = { from: "2026-12-26", to: "2026-12-26" };
+    const cached = { ...makePayload(), comparison_range: { local_codex_tokens: "103991985", official_tokens: null } };
+    const refreshed = {
+      ...cached,
+      comparison_range: { local_codex_tokens: "103991985", official_tokens: "1531226970" },
+      supplement_range: { ...range, tokens: "90000000", days: 1 },
+    };
+    fetchOfficialAccountStatus.mockResolvedValueOnce(cached).mockResolvedValueOnce(refreshed);
+    postOfficialAccountAction.mockResolvedValue({ ok: true, result: { ok: true }, payload: makePayload() });
+    renderPanel({ range });
+    expect((await screen.findByTestId("codex-metric-local")).title).toContain("103,991,985");
+    expect(screen.getByTestId("codex-metric-supplement").textContent).toBe(copy("official_account.codex.supplement_unavailable"));
+    fireEvent.click(screen.getByRole("button", { name: copy("official_account.action.refresh") }));
+    await waitFor(() => expect(screen.getByTestId("codex-metric-supplement").title).toContain("90,000,000"));
+    expect(screen.getByTestId("codex-metric-official-range").title).toContain("1,531,226,970");
+    expect(fetchOfficialAccountStatus.mock.calls).toEqual([[range], [range]]);
+  });
+
+  it("reports a provider failure returned inside a successful HTTP request", async () => {
+    fetchOfficialAccountStatus.mockResolvedValue(makePayload());
+    postOfficialAccountAction.mockResolvedValue({ ok: true, result: { ok: false, error: { category: "timeout" } } });
+    renderPanel();
+    await screen.findByTestId("codex-metric-supplement");
+    fireEvent.click(screen.getByRole("button", { name: copy("official_account.action.refresh") }));
+    await screen.findByText(copy("official_account.error.unknown"));
+    expect(screen.getByTestId("codex-metric-supplement").textContent).toBe("2B");
   });
 
   it("prices and scopes the supplement to the page's own window", async () => {

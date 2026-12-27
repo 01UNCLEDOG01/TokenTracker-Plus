@@ -295,6 +295,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
   const [expanded, setExpanded] = useState(false);
   const [acting, setActing] = useState(null);
   const [actionNotice, setActionNotice] = useState(null);
+  const [refreshRevision, setRefreshRevision] = useState(0);
   const [settlementOpen, setSettlementOpen] = useState(false);
   const [settlementForm, setSettlementForm] = useState({
     model: "",
@@ -328,15 +329,19 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 
   useEffect(() => {
     void loadStatus();
-  }, [loadStatus]);
+  }, [loadStatus, refreshRevision]);
 
   const runAction = useCallback(async (action, options = {}) => {
     setActing(action);
     setActionNotice(null);
     try {
       const result = await postOfficialAccountAction(action, options);
-      if (result?.payload) setPayload(result.payload);
-      setFailed(false);
+      // POST returns the unscoped service status. Re-read the active range,
+      // including any range the user selected while the refresh was in flight.
+      setRefreshRevision((revision) => revision + 1);
+      if (result?.result?.ok === false) {
+        setActionNotice({ variant: "error", text: copy("official_account.error.unknown") });
+      }
     } catch (error) {
       setActionNotice({
         variant: "error",
@@ -435,18 +440,18 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
       thirdPartyTotal: sumBreakdownKeys(localBreakdown, THIRD_PARTY_KEYS),
     };
   }, [localBreakdown]);
-  // Codex-only total: prefer the fused breakdown's Codex components and never
-  // use `fusion.local_total_tokens` (that is all local rows, including
-  // OTHER_TOOLS). `provider.usage` is the CODEX provider card's own local
-  // usage, so it is the only fallback when source breakdown is unavailable.
-  // `provider.localTokens` is the CODEX total before the official supplement
-  // was folded in (TT-OAI-V4 W07); `provider.usage` already includes it, so it
-  // must never be used as the local ledger number once the supplement is on.
-  const localTotal = breakdownTotals.codexTotal != null
+  // The fusion breakdown describes the whole ledger. The selected range
+  // instead uses the folded Codex rows returned by the local API.
+  const rangeScoped = Boolean(rangeFrom || rangeTo);
+  const comparisonRange = rangeScoped ? payload?.comparison_range : null;
+  const lifetimeLocalTotal = breakdownTotals.codexTotal != null
     ? breakdownTotals.codexTotal
     : (provider?.localTokens != null
       ? String(provider.localTokens)
       : (provider?.usage != null ? String(provider.usage) : null));
+  const localTotal = rangeScoped
+    ? (comparisonRange?.local_codex_tokens ?? null)
+    : lifetimeLocalTotal;
   const officialTotal = fusion?.official_total_tokens != null
     ? fusion.official_total_tokens
     : (summary.lifetime_tokens != null ? String(summary.lifetime_tokens) : null);
@@ -466,7 +471,6 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
   // one-day total is what made "today" read as 6 B tokens, so any page that
   // states a window gets the window's supplement from the API and the lifetime
   // value survives only inside the ledger reconciliation block below.
-  const rangeScoped = Boolean(rangeFrom || rangeTo);
   const supplementRange = rangeScoped && payload?.supplement_range
     && payload.supplement_range.tokens != null
     ? payload.supplement_range
@@ -695,12 +699,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
 
       {payload && enabled && (current || fusion) ? (
         <>
-          {/* 1. Default view: two figures only — the local ledger and the
-              deduplicated official supplement. There is deliberately no
-              pre-summed "local + supplement" number here: the two figures come
-              from different scopes (the page range vs the official account
-              lifetime), and any sum of them was read as a total. The real
-              combined figure lives on the home hero and the statistics pages. */}
+          {/* Keep the local ledger, official ledger and supplement distinct. */}
           <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-3">
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
@@ -749,7 +748,20 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
             className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-oai-gray-400 dark:text-oai-gray-500"
             data-testid="codex-evidence-caption"
           >
-            <span className="tabular-nums">{copy("official_account.codex.official_raw", { total: fmtCompact(officialTotal) })}</span>
+            <span
+              className="tabular-nums"
+              data-testid={rangeScoped ? "codex-metric-official-range" : undefined}
+              title={rangeScoped && comparisonRange?.official_tokens != null
+                ? formatTokensTooltip(comparisonRange.official_tokens)
+                : undefined}
+            >
+              {copy("official_account.codex.official_raw", {
+                total: fmtCompact(rangeScoped ? comparisonRange?.official_tokens : officialTotal),
+              })}
+            </span>
+            {rangeScoped && current && current.official_timezone_status !== "verified" ? (
+              <span>{copy("official_account.fusion.reason.timezone")}</span>
+            ) : null}
             {supplementPrecision ? (
               <span data-testid="codex-precision" data-level={supplementPrecision}>
                 {copy(`official_account.codex.precision.${supplementPrecision}`)}
@@ -877,7 +889,7 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
               </span>
               {composition ? (
                 <span className="text-[10px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
-                  {copy("official_account.codex.composition_total", { total: fmt(localTotal) })}
+                  {copy("official_account.codex.composition_total", { total: fmt(lifetimeLocalTotal) })}
                 </span>
               ) : null}
             </div>
@@ -1190,8 +1202,8 @@ export function CodexOfficialAccountPanel({ provider = null, range = null, class
                   </ul>
                 ) : (
                   <div className="tabular-nums">
-                    {localTotal != null
-                      ? copy("official_account.codex.local_total_value", { total: fmt(localTotal) })
+                    {lifetimeLocalTotal != null
+                      ? copy("official_account.codex.local_total_value", { total: fmt(lifetimeLocalTotal) })
                       : copy("official_account.codex.local_total_unknown")}
                   </div>
                 )}

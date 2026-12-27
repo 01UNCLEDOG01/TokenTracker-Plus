@@ -4525,34 +4525,54 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         };
         let supplementRange = null;
         if (rangeFrom || rangeTo) {
+          const inRange = (day) => Boolean(day)
+            && (!rangeFrom || day >= rangeFrom) && (!rangeTo || day <= rangeTo);
+          const timeZoneContext = getTimeZoneContext(requestUrl);
+          const localRows = await readQueueData(qp);
+          let localCodexTokens = 0n;
+          for (const row of localRows) {
+            if (row.source === "codex" && /^\d+$/.test(String(row.total_tokens))
+                && inRange(rowDayKey(row, timeZoneContext))) {
+              localCodexTokens += BigInt(row.total_tokens);
+            }
+          }
+          let officialTokens = 0n;
+          let officialObservedDays = 0;
+          for (const bucket of officialPayload.current?.daily || []) {
+            if (!inRange(bucket.date)) continue;
+            officialTokens += BigInt(bucket.tokens);
+            officialObservedDays += 1;
+          }
+          officialPayload.comparison_range = {
+            local_codex_tokens: String(localCodexTokens),
+            official_tokens: officialObservedDays > 0 ? String(officialTokens) : null,
+            official_observed_days: officialObservedDays,
+          };
           const supplementView = readHandlerSupplementView();
           const supplementScope = supplementView ? buildSupplementScope(supplementView) : null;
           if (supplementScope && supplementScope.days instanceof Map) {
-            let tokens = 0;
+            let tokens = 0n;
             let days = 0;
             for (const [day, entry] of supplementScope.days) {
-              if (rangeFrom && day < rangeFrom) continue;
-              if (rangeTo && day > rangeTo) continue;
-              // `days` maps a UTC day to a BigInt token count, not an object.
-              const value = Number(entry || 0);
-              if (value <= 0) continue;
-              tokens += value;
+              if (!inRange(day)) continue;
+              tokens += entry;
               days += 1;
             }
+            const hasObservation = days > 0 || [...supplementScope.officialDays.keys()].some(inRange);
             let costSummary = null;
-            if (tokens > 0) {
+            if (tokens > 0n) {
               const { allRows } = await scopedRowsForUrl(requestUrl);
               const costPlan = officialSupplementCostPlan({
                 supplementScope,
                 rows: allRows,
-                timeZoneContext: getTimeZoneContext(requestUrl),
+                timeZoneContext,
               });
               costSummary = summarizeSupplementCost(costPlan, rangeFrom, rangeTo);
             }
             supplementRange = {
               from: rangeFrom,
               to: rangeTo,
-              tokens: tokens > 0 ? String(tokens) : "0",
+              tokens: hasObservation ? String(tokens) : null,
               days,
               cost_usd: costSummary ? costSummary.cost_usd : null,
               cost_state: costSummary && costSummary.unpriced_days && costSummary.unpriced_days.length
