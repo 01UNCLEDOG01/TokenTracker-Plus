@@ -179,7 +179,7 @@
   "limits.label.grok_imagine": "Imagine",
   "limits.label.grok_voice": "语音",
   "limits.grok.shares_are_used": "产品明细是同一额度池的已用百分点，不是独立额度。",
-  "limits.cursor.source_note": "旧 Cursor 来源读数。Grok Bot 与官方 Grok Build 额度是否同池尚未确认。",
+  "limits.cursor.source_note": "旧 Cursor 来源读数。X 订阅的 Grok Build 和 Grok Bot 共用每周额度，详见 Grok 用量页。",
   "limits.label.grok_cursor": "Cursor",
   "limits.provider.claude": "Claude",
   "limits.provider.codex": "Codex",
