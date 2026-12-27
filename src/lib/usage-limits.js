@@ -5874,7 +5874,9 @@ async function fetchUsageLimitsUncached({
   // Neither response establishes the same Grok account and pool identity.
   // Matching reset dates or percentages are not proof, so never fold them into
   // or subtract them from the authoritative direct Grok billing window.
-  const cursorLimits = cursor;
+  // The legacy Sand reading cannot establish an independent Grok Bot allowance.
+  // Only the Grok billing provider reports the shared pool and its product shares.
+  const cursorLimits = cursor.quaternary_window ? { ...cursor, quaternary_window: null } : cursor;
 
   // Kimi: persist last successful windows so a transient timeout/5xx on the
   // api.kimi.com / api.kimi.ai coding routes serves stale bars instead of a

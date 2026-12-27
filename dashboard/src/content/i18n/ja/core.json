@@ -163,7 +163,7 @@
   "limits.label.grok_imagine": "Imagine",
   "limits.label.grok_voice": "ボイス",
   "limits.grok.shares_are_used": "製品別の値は同じ利用枠の使用済み割合（ポイント）で、個別の上限ではありません。",
-  "limits.cursor.source_note": "旧 Cursor ソースの測定値です。Grok Bot が直接取得した Grok Build 枠と同じかは未確認です。",
+  "limits.cursor.source_note": "旧 Cursor の使用量です。X サブスクリプションの Grok Build と Grok Bot が共有する週次枠は Grok の使用量ページで確認できます。",
   "limits.label.grok_cursor": "Cursor",
   "limits.provider.claude": "Claude",
   "limits.provider.codex": "Codex",

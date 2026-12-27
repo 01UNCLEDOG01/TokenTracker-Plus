@@ -439,7 +439,7 @@
   "limits.label.grok_imagine": "Imagine",
   "limits.label.grok_voice": "Voice",
   "limits.grok.shares_are_used": "Produktwerte sind verbrauchte Prozentpunkte desselben Pools und keine getrennten Kontingente.",
-  "limits.cursor.source_note": "Alte Cursor-Messwerte. Ob Grok Bot zum direkt ermittelten Grok-Build-Pool gehört, ist unbestätigt.",
+  "limits.cursor.source_note": "Alte Cursor-Messwerte. Das wöchentliche Kontingent, das Grok Build und Grok Bot im X-Abonnement teilen, steht auf der Grok-Nutzungsseite.",
   "limits.label.grok_cursor": "Cursor",
   "limits.label.opencode_go_5h": "5h",
   "limits.label.opencode_go_monthly": "Monatlich",
