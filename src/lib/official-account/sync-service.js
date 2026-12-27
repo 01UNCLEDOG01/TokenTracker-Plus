@@ -21,7 +21,7 @@ const { buildFusionDataContract } = require('./data-contract');
 const { trustedNowDate } = require('./non-overlap-evidence');
 
 const DASHBOARD_SCHEMA_VERSION = 'official-account-dashboard/v1';
-const DEFAULT_AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000;
+const DEFAULT_AUTO_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_AUTO_START_DELAY_MS = 15 * 1000;
 const DEFAULT_DISCOVERY_CACHE_MS = 5 * 60 * 1000;
 const MAX_AUTO_BACKOFF_MS = 4 * 60 * 60 * 1000;
@@ -138,6 +138,7 @@ class OfficialAccountSyncService {
     this.autoSyncIntervalMs = Number.isFinite(options.autoSyncIntervalMs)
       ? options.autoSyncIntervalMs
       : DEFAULT_AUTO_SYNC_INTERVAL_MS;
+    this.maxAutoBackoffMs = Math.max(MAX_AUTO_BACKOFF_MS, this.autoSyncIntervalMs);
     this.autoStartDelayMs = Number.isFinite(options.autoStartDelayMs)
       ? options.autoStartDelayMs
       : DEFAULT_AUTO_START_DELAY_MS;
@@ -377,15 +378,22 @@ class OfficialAccountSyncService {
     if (ok) return this.autoSyncIntervalMs;
     const failures = Math.max(1, this._consecutiveFailures);
     const exp = Math.min(4, failures);
-    return Math.min(MAX_AUTO_BACKOFF_MS, this.autoSyncIntervalMs * Math.pow(2, exp));
+    return Math.min(this.maxAutoBackoffMs, this.autoSyncIntervalMs * Math.pow(2, exp));
   }
 
   start() {
     if (this._started) return;
     this._started = true;
-    if (this.ledger.isEnabled()) {
-      this._scheduleAutoSync(this.autoStartDelayMs);
-    }
+    const state = this.ledger.loadState();
+    if (!state.enabled) return;
+    const lastAttempt = Date.parse(state.last_attempt_at);
+    const now = Date.now();
+    // Failed reads count too, so restarting after a failure cannot trigger
+    // another automatic read before the next interval.
+    const remaining = Number.isFinite(lastAttempt)
+      ? this.autoSyncIntervalMs - Math.max(0, now - lastAttempt)
+      : 0;
+    this._scheduleAutoSync(Math.max(this.autoStartDelayMs, remaining));
   }
 
   stop() {
@@ -882,7 +890,7 @@ class OfficialAccountSyncService {
           interval_ms: this.autoSyncIntervalMs,
           next_at: toIsoOrNull(this._nextAutoSyncAtMs),
           backoff_ms: this._nextAutoDelayMs(false),
-          max_backoff_ms: MAX_AUTO_BACKOFF_MS
+          max_backoff_ms: this.maxAutoBackoffMs
         },
         capability: this._capabilityView(),
         binary_preference: prefs.binary_preference,
