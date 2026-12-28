@@ -39,3 +39,24 @@ test("UpdateChecker is a read-only upstream version check", () => {
   assert.doesNotMatch(source, /LaunchSilentInstaller/, "no silent installer launcher may exist");
   assert.doesNotMatch(source, /QuitRequested|IntegrityCheckFailed/, "no install hand-off events may exist");
 });
+
+test("app-update installer waits for the original tray before copying and uses success-only relaunch", () => {
+  const source = readSource("TokenTrackerWin/installer/TokenTracker.iss");
+  const program = readSource("TokenTrackerWin/Program.cs");
+  const mutex = /SingleInstanceMutexName = "([^"]+)"/.exec(program)?.[1];
+  assert.ok(mutex);
+  assert.match(source, /function PrepareToInstall\(var NeedsRestart: Boolean\): String/);
+  assert.ok(source.includes("CheckForMutexes('" + mutex + "')"));
+  assert.match(source, /if not IsAppUpdate then\s+Exit;/);
+  assert.match(source, /for Attempt := 1 to 120 do[\s\S]*Sleep\(250\);/);
+  assert.match(source, /Result := CustomMessage\('UpdateWaitFailed'\)/);
+  assert.match(source, /Filename:.*Flags: postinstall nowait skipifnotsilent; Check: IsAppUpdate/);
+  assert.match(source, /if CurStep = ssDone then\s+UpdateCompleted := True;/);
+  assert.match(source, /IsAppUpdate and not UpdateCompleted[\s\S]*?MsgBox\(/);
+  assert.match(source, /BeforeInstall: MarkRelaunchAttempted/);
+  assert.match(source, /procedure MarkRelaunchAttempted;\s*begin\s*RelaunchAttempted := True;\s*end;/);
+  assert.match(source, /IsAppUpdate and UpdateCompleted and not RelaunchAttempted[\s\S]*?MsgBox\(CustomMessage\('UpdateNotRelaunched'\)/);
+  assert.doesNotMatch(source, /UPDATECLEANUP|update-cleanup|UpdateCleanupArgument/i);
+  assert.doesNotMatch(program, /UpdateDownloadReceipt/);
+  assert.doesNotMatch(source, /taskkill|Stop-Process|TerminateProcess/i);
+});

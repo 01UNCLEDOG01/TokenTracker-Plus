@@ -1336,7 +1336,25 @@
   "official_account.settlement.tier_source.sample": "由本機同模型樣本推斷",
   "official_account.settlement.tier_source.standard": "按標準價，無高於標準的證據",
   "official_account.settlement.preview": "預覽 {{rate}}/百萬 · 本區間約 {{amount}}（儲存後按規則重算）",
-  "official_account.settlement.preview_unavailable": "儲存規則後即重算本區間金額。"
+  "official_account.settlement.preview_unavailable": "儲存規則後即重算本區間金額。",
+  "gateway_observations.title": "閘道觀測（不計入合計）",
+  "gateway_observations.refresh": "重新整理",
+  "gateway_observations.explanation": "本機閘道讀數可能與用戶端用量或其他閘道重疊。新口徑下無法核實歸屬的觀測單獨顯示，不計入 Token 合計、費用及排行榜。已入帳歷史保留，歷史合計仍可能存在重疊。",
+  "gateway_observations.loading": "正在讀取觀測…",
+  "gateway_observations.unavailable": "目前讀數無法使用，不代表用量為零。",
+  "gateway_observations.unknown": "尚無觀測，實際用量未知。",
+  "gateway_observations.as_of": "最近一次觀測：{{time}}",
+  "gateway_observations.segment": "來源區段 {{number}}（不可相加）",
+  "gateway_observations.overlap": "來源記錄已變化，與先前區段是否重疊未知。",
+  "gateway_observations.no_rows": "此區間無觀測記錄，舊用量可能不在覆蓋範圍內。",
+  "gateway_observations.invalid_records": "部分記錄無法可靠計量。",
+  "gateway_observations.unknown_client": "用戶端歸屬未知",
+  "gateway_observations.client_not_scanned": "本輪未掃描對應用戶端",
+  "gateway_observations.tracked_client_unverified": "用戶端已識別，請求關聯未核實",
+  "gateway_observations.claude_output_only": "Claude 有 {{tokens}} 個已測輸出 Token 缺少可靠輸入讀數。已測輸出已計入用量，輸入仍然未知。",
+  "gateway_observations.claude_unattributed_output": "Claude 回報了 {{tokens}} 個輸出 Token，但缺少可核實的請求身分；僅供觀察，不計入總量。",
+  "gateway_observations.legacy_repair_deferred": "歷史 Claude 修復已暫緩：舊閘道補量無法可靠區分，既有合計未被重寫。",
+  "gateway_observations.legacy_sessions_unverified": "歷史會話的閘道輸入無法與原始帳本可靠核實。保留原生用量，不將不確定的歷史輸入計入會話合計。"
 }
 
 

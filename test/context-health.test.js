@@ -7,9 +7,11 @@ const os = require("node:os");
 const path = require("node:path");
 const { computeContextHealth, estimateTokens } = require("../src/lib/context-health");
 
-test("context health returns counts and estimates without file content", () => {
+test("context health returns counts and estimates without file content", (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-context-home-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "tt-context-project-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   fs.mkdirSync(path.join(home, ".claude", "skills", "demo"), { recursive: true });
   fs.writeFileSync(path.join(cwd, "CLAUDE.md"), "PRIVATE INSTRUCTION CONTENT");
   fs.writeFileSync(path.join(home, ".claude", "skills", "demo", "SKILL.md"), "skill words");

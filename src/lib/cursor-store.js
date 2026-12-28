@@ -131,10 +131,44 @@ async function openCursorStore({
   return opened;
 }
 
-async function readCursorStateSummary({ trackerDir, cursorsPath } = {}) {
+// Windows can report ENOENT for a child of an ordinary file. In strict
+// observational reads that is corruption, not an absent cursor/manifest.
+async function isReallyMissingSummaryJson(filePath, result) {
+  if (result.status !== "missing" || result.error?.code !== "ENOENT") return false;
+  let candidate = path.resolve(filePath);
+  let leaf = true;
+  for (;;) {
+    let stat;
+    try { stat = await fs.lstat(candidate); }
+    catch (error) { if (error?.code !== "ENOENT") return false; }
+    if (stat) {
+      if (leaf) return false;
+      if (stat.isSymbolicLink()) {
+        try { return (await fs.stat(candidate)).isDirectory(); }
+        catch { return false; }
+      }
+      return stat.isDirectory();
+    }
+    const parent = path.dirname(candidate);
+    if (parent === candidate) return false;
+    candidate = parent;
+    leaf = false;
+  }
+}
+
+async function readCursorStateSummary({ trackerDir, cursorsPath, strictCurrentGeneration = false } = {}) {
   const resolvedCursorsPath = cursorsPath || path.join(trackerDir, "cursors.json");
   const storeRoot = path.join(path.dirname(resolvedCursorsPath), STORE_DIRNAME);
-  const manifest = await readJson(path.join(storeRoot, MANIFEST_FILENAME));
+  const manifestPath = path.join(storeRoot, MANIFEST_FILENAME);
+  let manifest;
+  if (strictCurrentGeneration) {
+    const current = await readJsonStrict(manifestPath);
+    if (!(await isReallyMissingSummaryJson(manifestPath, current)) &&
+        (current.status !== "ok" || !isManifest(current.value))) {
+      throw cursorStoreCorruption("Current cursor manifest is unavailable", current.error);
+    }
+    manifest = current.value;
+  } else manifest = await readJson(manifestPath);
   if (isManifest(manifest)) {
     const legacyFingerprint = await fingerprintFile(resolvedCursorsPath);
     if (
@@ -146,11 +180,14 @@ async function readCursorStateSummary({ trackerDir, cursorsPath } = {}) {
         { legacyDrift: true },
       );
     }
-    const opened = await readGeneration({ storeRoot, generationId: manifest.current }) ||
-      await readGeneration({
-        storeRoot,
-        generationId: manifest.rollback || manifest.previous,
-      });
+    let opened = await readGeneration({ storeRoot, generationId: manifest.current });
+    if (!opened && strictCurrentGeneration) {
+      throw cursorStoreCorruption("Current cursor generation is unavailable");
+    }
+    if (!opened) opened = await readGeneration({
+      storeRoot,
+      generationId: manifest.rollback || manifest.previous,
+    });
     if (opened) {
       return {
         cursors: opened.core,
@@ -162,6 +199,14 @@ async function readCursorStateSummary({ trackerDir, cursorsPath } = {}) {
         opencodeMessageCount: Number(opened.metadata?.counts?.opencodeMessages || 0),
       };
     }
+  }
+  if (strictCurrentGeneration) {
+    const legacy = await readJsonStrict(resolvedCursorsPath);
+    if (!(await isReallyMissingSummaryJson(resolvedCursorsPath, legacy)) &&
+        (legacy.status !== "ok" || !isCursorStateRoot(legacy.value))) {
+      throw cursorStoreCorruption("Legacy cursor state is unavailable", legacy.error);
+    }
+    return summarizeLegacyCursorState(legacy.value);
   }
   return summarizeLegacyCursorState(await readJson(resolvedCursorsPath));
 }

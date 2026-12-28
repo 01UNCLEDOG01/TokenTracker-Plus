@@ -138,3 +138,123 @@ test('W08 day boundary: the probe measures candidate offsets without moving any 
     assert.equal(sum, 2000);
   }
 });
+
+function boundaryFixture(t) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { spawnSync } = require('node:child_process');
+  const { makeTempDir, rmTempDir, ledgerInput } = require('./helpers/official-account-fixtures');
+  const { OfficialAccountLedger } = require('../src/lib/official-account/ledger');
+  const home = makeTempDir('tt-boundary-cli-');
+  t.after(() => rmTempDir(home));
+  const tracker = path.join(home, 'tracker');
+  const ledger = new OfficialAccountLedger({ dataDir: path.join(tracker, 'official-account') });
+  const queue = path.join(tracker, 'queue.jsonl');
+  return {
+    ledger, queue,
+    add(id, dates = [['2026-01-01', 180], ['2026-01-02', 20]]) {
+      return ledger.appendSnapshot(ledgerInput({
+        identityOptions: { chatgptAccountId: id },
+        usageOptions: { dates }
+      })).workspaceScopeKey;
+    },
+    run(json = true) {
+      const args = ['official-account', 'boundary', ...(json ? ['--json'] : [])];
+      return spawnSync(process.execPath, ['-e', `require('./src/cli').run(${JSON.stringify(args)})`], {
+        cwd: path.resolve(__dirname, '..'), encoding: 'utf8', timeout: 15000,
+        env: { ...process.env, TOKENTRACKER_HOME: home, HOME: home, USERPROFILE: home }
+      });
+    },
+    write(data) { fs.writeFileSync(queue, data); }
+  };
+}
+
+test('boundary CLI folds snapshots before comparing daily totals without changing the source', (t) => {
+  const fx = boundaryFixture(t);
+  fx.add('synthetic-boundary');
+  const at = '2026-01-01T01:00:00Z';
+  const late = '2026-01-01T17:00:00Z';
+  const row = (n, model = 'A', hour_start = at, extra = {}) =>
+    ({ source: 'codex', model, hour_start, total_tokens: n, ...extra });
+  const data = [row(40), row(100), row(8, 'B'), row(9, 'C'), row(0, 'C'),
+    row(3, 'A', late), row(999, 'A', at, { source: 'openai' }),
+    row(999, 'A', at, { kind: 'account_sync_watermark' })].map(JSON.stringify).join('\n') + '\n';
+  fx.write(data);
+  const result = fx.run();
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.official_total_tokens, 200);
+  assert.ok(report.notes.includes('local_codex_all_accounts_not_verified_workspace_overlap'));
+  assert.deepEqual(report.candidates.find((c) => c.offset_minutes === 0).days.map((d) => [d.local, d.residual]),
+    [[111, 69], [0, 20]]);
+  assert.deepEqual(report.candidates.find((c) => c.offset_minutes === 480).days.map((d) => d.local), [108, 3]);
+  assert.equal(require('node:fs').readFileSync(fx.queue, 'utf8'), data);
+});
+
+test('boundary CLI honors the tracked or active workspace and rejects identity drift', (t) => {
+  const { buildBinding } = require('../src/lib/official-account/binding');
+  const fx = boundaryFixture(t);
+  const [first, active] = [fx.add('synthetic-one'), fx.add('synthetic-two')].sort();
+  assert.notEqual(first, active);
+  fx.ledger.setActiveWorkspace(active);
+  fx.write('');
+  function current() {
+    const result = fx.run();
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).workspace_scope_key;
+  }
+  assert.equal(current(), active, 'active is not the lexicographically first scope');
+  const binding = buildBinding(fx.ledger.getCurrentView(first));
+  fx.ledger.setBoundWorkspace(binding);
+  assert.equal(current(), first, 'bound overrides active');
+  fx.ledger.setBoundWorkspace({ ...binding, workspace_alias: 'mismatched-synthetic-alias' });
+  const rejected = fx.run();
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.equal(rejected.stdout.trim(), '');
+});
+
+test('boundary CLI reports an active or tracked empty official day list without inventing totals', (t) => {
+  const { buildBinding } = require('../src/lib/official-account/binding');
+  const fx = boundaryFixture(t);
+  const populated = fx.add('synthetic-populated');
+  const empty = fx.add('synthetic-empty', []);
+  fx.write('');
+  function check() {
+    const json = fx.run();
+    assert.equal(json.status, 0, json.stderr);
+    const report = JSON.parse(json.stdout);
+    assert.equal(report.workspace_scope_key, empty);
+    assert.equal(report.status, 'no_official_days');
+    assert.deepEqual(report.offsets, []);
+    assert.ok(report.notes.includes('local_codex_all_accounts_not_verified_workspace_overlap'));
+    assert.equal(report.official_total_tokens, undefined, 'missing days is not zero measured usage');
+    const plain = fx.run(false);
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.match(plain.stdout, /no official daily buckets/i);
+    assert.match(plain.stdout, /not verified workspace overlap/i);
+    assert.doesNotMatch(plain.stdout, /official total:|best fit|undefined/);
+  }
+  fx.ledger.setActiveWorkspace(empty);
+  check();
+  fx.ledger.setActiveWorkspace(populated);
+  fx.ledger.setBoundWorkspace(buildBinding(fx.ledger.getCurrentView(empty)));
+  check();
+});
+
+test('boundary CLI labels coverage of an observed zero total as unavailable', (t) => {
+  const fx = boundaryFixture(t);
+  fx.add('synthetic-zero', [['2026-01-01', 0]]);
+  fx.write('');
+  const json = fx.run();
+  assert.equal(json.status, 0, json.stderr);
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.official_total_tokens, 0);
+  assert.equal(report.candidates[0].coverage_ratio, null);
+  assert.ok(report.notes.includes('local_codex_all_accounts_not_verified_workspace_overlap'));
+  const plain = fx.run(false);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /official total: 0/);
+  assert.match(plain.stdout, /^\+0m\s+.*\s+n\/a$/m);
+  assert.match(plain.stdout, /not verified workspace overlap/i);
+  assert.doesNotMatch(plain.stdout, /0\.0%/);
+});

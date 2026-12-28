@@ -27,21 +27,22 @@ async function callTelemetryPref(queuePath) {
   return JSON.parse(chunks.join(""));
 }
 
-async function makeQueueDir() {
+async function makeQueueDir(t) {
   const tmp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "tt-telemetry-pref-"));
+  t.after(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const queuePath = path.join(tmp, "queue.jsonl");
   await fs.promises.writeFile(queuePath, "");
   return queuePath;
 }
 
-test("telemetry-pref reports enabled by default", async () => {
-  const queuePath = await makeQueueDir();
+test("telemetry-pref reports enabled by default", async (t) => {
+  const queuePath = await makeQueueDir(t);
   const body = await callTelemetryPref(queuePath);
   assert.deepEqual(body, { disabled: false });
 });
 
-test("telemetry-pref reflects config.json telemetry:false", async () => {
-  const queuePath = await makeQueueDir();
+test("telemetry-pref reflects config.json telemetry:false", async (t) => {
+  const queuePath = await makeQueueDir(t);
   await fs.promises.writeFile(
     path.join(path.dirname(queuePath), "config.json"),
     JSON.stringify({ telemetry: false }),
@@ -50,8 +51,8 @@ test("telemetry-pref reflects config.json telemetry:false", async () => {
   assert.deepEqual(body, { disabled: true });
 });
 
-test("telemetry-pref reflects TOKENTRACKER_NO_TELEMETRY env", async () => {
-  const queuePath = await makeQueueDir();
+test("telemetry-pref reflects TOKENTRACKER_NO_TELEMETRY env", async (t) => {
+  const queuePath = await makeQueueDir(t);
   const prev = process.env.TOKENTRACKER_NO_TELEMETRY;
   process.env.TOKENTRACKER_NO_TELEMETRY = "1";
   try {
@@ -63,8 +64,8 @@ test("telemetry-pref reflects TOKENTRACKER_NO_TELEMETRY env", async () => {
   }
 });
 
-test("telemetry-pref survives corrupt config.json", async () => {
-  const queuePath = await makeQueueDir();
+test("telemetry-pref survives corrupt config.json", async (t) => {
+  const queuePath = await makeQueueDir(t);
   await fs.promises.writeFile(path.join(path.dirname(queuePath), "config.json"), "{not json");
   const body = await callTelemetryPref(queuePath);
   assert.deepEqual(body, { disabled: false });

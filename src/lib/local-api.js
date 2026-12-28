@@ -218,12 +218,18 @@ async function streamSessionSidecarLines(sidecarPath, onRow, { yieldEvery = 100 
   }
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let processed = 0;
+  let zcodePolicy;
   try {
     for await (const line of rl) {
       if (!line) continue;
       let session;
       try { session = JSON.parse(line); } catch { continue; }
       if (!session || typeof session !== "object") continue;
+      if (session.source === "zcode") {
+        const { readZcodeGatewayPolicy, projectZcodeGatewayRow } = require("./session-analytics");
+        zcodePolicy ||= await readZcodeGatewayPolicy({ trackerDir: path.dirname(sidecarPath) });
+        session = projectZcodeGatewayRow(session, zcodePolicy);
+      }
       onRow(session);
       if (++processed % yieldEvery === 0) await yieldToRequests();
     }
@@ -5764,6 +5770,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
         // "this is this machine's data, not the account aggregate".
         res.accountViewFallback = result;
       }
+    }
+
+    // Gateway evidence is local and non-additive. Never project it through
+    // scopedQueueRows, account views, cloud upload or leaderboard statistics.
+    if (p === "/functions/tokentracker-gateway-observations") {
+      if (!["GET", "HEAD"].includes(String(req.method || "GET").toUpperCase()) ||
+          url.searchParams.get("account") === "1") {
+        json(res, { available: false, included_in_totals: false }, 405);
+        return true;
+      }
+      try {
+        const { readCursorStateSummary } = require("./cursor-store");
+        const { gatewayObservationView } = require("./gateway-observations");
+        const state = await readCursorStateSummary({ trackerDir: trackerDataDir, strictCurrentGeneration: true });
+        if (state?.legacyDrift) throw new Error("Gateway observation snapshot unavailable");
+        const tz = getTimeZoneContext(url);
+        const from = url.searchParams.get("from") || "";
+        const to = url.searchParams.get("to") || "";
+        json(res, gatewayObservationView(state?.cursors, (start) => {
+          const date = new Date(start);
+          if (!Number.isFinite(date.getTime())) return false;
+          const day = formatPartsDayKey(getZonedParts(date, tz));
+          return (!from || day >= from) && (!to || day <= to);
+        }));
+      } catch {
+        json(res, { available: false, included_in_totals: false, gateways: [] }, 503);
+      }
+      return true;
     }
 
     // --- usage-summary ---

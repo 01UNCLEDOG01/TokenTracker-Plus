@@ -97,6 +97,8 @@ internal static class SignedWindowsUpdate
         }
         finally
         {
+            // Keep a launched installer for manual recovery/cleanup. Process
+            // launch is not evidence that installation completed successfully.
             if (!launched)
             {
                 try { File.Delete(installer); Directory.Delete(directory); }
@@ -110,7 +112,7 @@ internal static class SignedWindowsUpdate
     {
         var info = new ProcessStartInfo(installer) { UseShellExecute = false };
         foreach (var argument in new[] {
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+            "/SILENT", "/NORESTART", "/CLOSEAPPLICATIONS",
             "/NORESTARTAPPLICATIONS", "/RELAUNCHAFTERUPDATE=1",
             $"/DIR={Path.GetDirectoryName(executable)}",
         })
