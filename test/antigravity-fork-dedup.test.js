@@ -629,14 +629,58 @@ test("legacy v1 Antigravity cursor without SQLite DB migrates as estimated and b
 
 test("buildSessionAnalytics invalidates pre-upgrade signature without force and refreshes Claude custom-title", async (t) => {
   const home = mkTmp("tt-sa-sig-upgrade-");
-  const restoreHome = require("./helpers/with-home").withHome(home);
-  const previousWslMode = process.env.TOKENTRACKER_WSL_MODE;
-  process.env.TOKENTRACKER_WSL_MODE = "native-only";
+  // Deliberately provide valid external *synthetic* roots before isolation.
+  // HOME alone is insufficient when provider roots or Token Monitor are
+  // explicitly configured. A narrow allowlist also protects newly supported
+  // providers without maintaining a growing blacklist of path overrides.
+  const external = mkTmp("tt-sa-title-external-fixture-");
+  const externalCodex = path.join(external, "codex"), externalClaude = path.join(external, "claude");
+  const codexSessions = path.join(externalCodex, "sessions", "2026", "12", "20");
+  const externalProjects = path.join(externalClaude, "projects", "demo");
+  fs.mkdirSync(codexSessions, { recursive: true });
+  fs.mkdirSync(externalProjects, { recursive: true });
+  fs.writeFileSync(path.join(codexSessions, "rollout-2026-12-20T01-00-00-external-id.jsonl"), [
+    { timestamp: "2026-12-20T01:00:00Z", type: "session_meta", payload: { id: "external-codex", cwd: external } },
+    { timestamp: "2026-12-20T01:01:00Z", type: "turn_context", payload: { model: "gpt-6" } },
+    { timestamp: "2026-12-20T01:02:00Z", type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 9000, output_tokens: 1000 } } } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  fs.writeFileSync(path.join(externalProjects, "external.jsonl"), JSON.stringify({ type: "assistant",
+    sessionId: "external-claude", timestamp: "2026-12-20T01:02:00Z", message: { id: "external-message",
+      model: "claude-sonnet-4-5", usage: { input_tokens: 9000, output_tokens: 1000 } } }) + "\n");
+  const externalTm = path.join(external, "tm.sqlite");
+  const db = new DatabaseSync(externalTm);
+  try {
+    db.exec("CREATE TABLE sessions(session_key TEXT PRIMARY KEY, entry_json TEXT)");
+    db.prepare("INSERT INTO sessions VALUES (?,?)").run("claude:sess-1", JSON.stringify({ sessionId: "sess-1",
+      periods: { allTime: { inputTokens: 9000, outputTokens: 1000 } } }));
+  } finally { db.close(); }
+
+  const originalEnv = { ...process.env };
   t.after(() => {
-    if (previousWslMode === undefined) delete process.env.TOKENTRACKER_WSL_MODE;
-    else process.env.TOKENTRACKER_WSL_MODE = previousWslMode;
-    restoreHome();
+    for (const name of Object.keys(process.env)) delete process.env[name];
+    Object.assign(process.env, originalEnv);
+    // A failed comparison must not print real environment values.
+    assert.ok(Object.keys(process.env).length === Object.keys(originalEnv).length &&
+      Object.keys(originalEnv).every(name => process.env[name] === originalEnv[name]), "restore environment exactly");
   });
+  Object.assign(process.env, { CODEX_HOME: externalCodex, CLAUDE_CONFIG_DIR: externalClaude,
+    TOKENTRACKER_TOKEN_MONITOR_DB: externalTm, TOKENTRACKER_DISABLE_TOKEN_MONITOR: "0",
+    OPENCODE_HOME: external, XDG_DATA_HOME: external });
+  const inheritedRuntimeKeys = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "NODE_PATH", "NODE_TEST_CONTEXT", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ"]);
+  for (const name of Object.keys(process.env)) {
+    if (!inheritedRuntimeKeys.has(name.toUpperCase())) delete process.env[name];
+  }
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: path.join(home, "AppData", "Local"), TMPDIR: home, TMP: home, TEMP: home,
+    CODEX_HOME: path.join(home, ".codex"), XDG_DATA_HOME: path.join(home, ".local", "share"),
+    XDG_CONFIG_HOME: path.join(home, ".config"), XDG_STATE_HOME: path.join(home, ".local", "state"),
+    XDG_CACHE_HOME: path.join(home, ".cache"), TOKENTRACKER_WSL_MODE: "native-only",
+    TOKENTRACKER_DISABLE_TOKEN_MONITOR: "1" });
+  assert.equal(os.homedir(), home, "the runtime home is the synthetic fixture");
+  assert.equal(process.env.CODEX_HOME, path.join(home, ".codex"));
+  assert.equal(process.env.CLAUDE_CONFIG_DIR, undefined);
+  assert.equal(process.env.TOKENTRACKER_TOKEN_MONITOR_DB, undefined);
+  assert.equal(process.env.OPENCODE_HOME, undefined);
   const claudeDir = path.join(home, ".claude", "projects", "demo");
   fs.mkdirSync(claudeDir, { recursive: true });
   const claudeFile = path.join(claudeDir, "sess-1.jsonl");
@@ -656,8 +700,10 @@ test("buildSessionAnalytics invalidates pre-upgrade signature without force and 
 
   // First build writes the current AG and Claude-title revisions plus the independent gateway revision.
   const initialRows = await buildSessionAnalytics({ home, force: true, cacheTtlMs: 0 });
+  assert.equal(initialRows.length, 1, "neither valid external synthetic provider root may be scanned");
   const claudeRow1 = initialRows.find((r) => r.source === "claude");
   assert.equal(claudeRow1?.title, "New Manual Title");
+  assert.equal(claudeRow1?.total_tokens, 120, "the external Token Monitor totals must not replace fixture usage");
 
   // Simulate the pre-title-upgrade sidecar with the independent gateway revision intact.
   const trackerDir = path.join(home, ".tokentracker", "tracker");
@@ -688,6 +734,8 @@ test("buildSessionAnalytics invalidates pre-upgrade signature without force and 
 
   // Refresh without force=true (after TTL): must detect signature mismatch and refresh title!
   const refreshedRows = await buildSessionAnalytics({ home, force: false, cacheTtlMs: 0 });
+  assert.equal(refreshedRows.length, 1);
   const claudeRow2 = refreshedRows.find((r) => r.source === "claude");
   assert.equal(claudeRow2?.title, "New Manual Title");
+  assert.equal(claudeRow2?.total_tokens, 120);
 });
