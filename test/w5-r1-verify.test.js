@@ -412,6 +412,7 @@ function assertPublicBillingRedacted(value, label, field = "") {
       const childLabel = `${label}.${key}`;
       const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
       assert.ok(!["credits", "costcny"].includes(normalizedKey), `${childLabel}: private billing field exposed`);
+      assert.ok(!PUBLIC_BILLING_VALUES.some((amount) => key.includes(String(amount))), `${childLabel}: private billing key exposed`);
       assertPublicBillingRedacted(child, childLabel, key);
     }
     return;
@@ -445,8 +446,9 @@ function assertPublicBillingFixtureControls() {
     { nested: [{ renamed_amount: 1234 }] }, { nested: [{ renamed_amount: 5678 }] },
     { nested: [{ renamed_amount: "1234.00" }] }, { nested: [{ renamed_amount: "5678" }] },
     { nested: [{ display_name: "Credits: 1234" }] },
+    { nested: [{ renamed_1234: null }] }, { nested: [{ "5678": true }] },
   ]) {
-    assert.throws(() => assertPublicBillingRedacted(leak, "leak fixture"), /private billing (field|amount|text) exposed/);
+    assert.throws(() => assertPublicBillingRedacted(leak, "leak fixture"), /private billing (field|amount|text|key) exposed/);
   }
 }
 
