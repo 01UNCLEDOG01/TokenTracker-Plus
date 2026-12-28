@@ -328,3 +328,51 @@ test("TeleAgent does not treat a future capture time as a useful cache", async (
   const failure = await fetchTeleagentLimits({ ...fixture, nowMs, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
   assert.ok(failure.error, "future cache age must not qualify as fresh");
 });
+
+test("teleagent-limits observes a concurrently refreshed cache at fallback time", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const started = Date.parse("2026-12-28T10:00:00Z");
+  let clock = started;
+  t.mock.method(Date, "now", () => clock);
+  const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner };
+  let newer;
+  const failed = await fetchTeleagentLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 1000;
+      newer = await fetchTeleagentLimits({
+        ...fixture,
+        fetchImpl: async () => {
+          clock = started + 2000;
+          return mockFetch()();
+        },
+      });
+      clock = started + 3000;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.equal(failed.error, undefined);
+  assert.equal(failed.stale_reason, "request_failed");
+  assert.equal(failed.stale, true);
+  assert.equal(failed.teleagent_points_balance, 5396.66);
+  assert.equal(newer.cached_at, new Date(started + 2000).toISOString());
+  assert.equal(failed.captured_at, newer.cached_at);
+  const fixed = await fetchTeleagentLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch() });
+  assert.equal(fixed.cached_at, new Date(started).toISOString());
+  const replay = await fetchTeleagentLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.equal(replay.error, undefined);
+  assert.equal(replay.captured_at, fixed.cached_at);
+
+  // Cache age can also cross the upper bound while a refresh is in flight.
+  clock = started + 24 * 3600_000 - 500;
+  const aged = await fetchTeleagentLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 24 * 3600_000 + 500;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.ok(aged.error, "cache must not remain usable beyond its age budget");
+  assert.equal(aged.captured_at, fixed.cached_at);
+});

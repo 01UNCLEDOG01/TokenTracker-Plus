@@ -336,10 +336,14 @@ async function fetchTeleagentLimits({
   platform = process.platform,
   fetchImpl = fetch,
   keyRunner,
-  nowMs = Date.now(),
+  nowMs,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   signal,
 } = {}) {
+  // A fixed clock is useful for deterministic callers/tests. Otherwise observe
+  // time where data is actually read or captured, not when the poll began.
+  const clock = () => Number.isFinite(nowMs) ? nowMs : Date.now();
+  const startedAtMs = clock();
   if (platform !== "win32" && typeof keyRunner !== "function") {
     return { configured: false, error: null };
   }
@@ -351,7 +355,8 @@ async function fetchTeleagentLimits({
     const lastGood = readLastGood(home);
     if (lastGood) {
       const capturedMs = Date.parse(lastGood.captured_at || "");
-      const fresh = Number.isFinite(capturedMs) && capturedMs <= nowMs && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
+      const observedAtMs = clock();
+      const fresh = Number.isFinite(capturedMs) && capturedMs <= observedAtMs && observedAtMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
       return { configured: true, ...lastGood, stale: true, stale_reason: staleReason, ...(fresh ? {} : { error }) };
     }
     return { configured: true, error, stale_reason: staleReason };
@@ -366,7 +371,7 @@ async function fetchTeleagentLimits({
 
   let data;
   try {
-    const headers = buildHeaders(token, { deviceId: readDeviceId(paths.deviceIdFile), nowMs });
+    const headers = buildHeaders(token, { deviceId: readDeviceId(paths.deviceIdFile), nowMs: startedAtMs });
     data = await fetchPointsDetail(fetchImpl, token, headers, timeoutMs);
   } catch (error) {
     // Only the locally constructed, fixed HTTP status message can indicate a
@@ -380,6 +385,7 @@ async function fetchTeleagentLimits({
   if (!windows.length && !Number.isFinite(balance)) {
     return serveLastGood("invalid_response", "TeleAgent points/detail carries no pools");
   }
+  const capturedAt = new Date(clock()).toISOString();
   const result = {
     configured: true,
     plan_name: null,
@@ -388,13 +394,13 @@ async function fetchTeleagentLimits({
     teleagent_user_role: typeof data?.userRole === "string" ? data.userRole : null,
     source: "provider-api",
     stale: false,
-    cached_at: new Date(nowMs).toISOString(),
+    cached_at: capturedAt,
   };
   writeLastGood(home, {
     teleagent_points_windows: result.teleagent_points_windows,
     teleagent_points_balance: result.teleagent_points_balance,
     teleagent_user_role: result.teleagent_user_role,
-    captured_at: new Date(nowMs).toISOString(),
+    captured_at: capturedAt,
   });
   return result;
 }

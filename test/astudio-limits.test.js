@@ -251,3 +251,52 @@ test("AStudio does not treat a future capture time as a useful cache", async (t)
   const failure = await fetchAStudioLimits({ ...fixture, nowMs, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
   assert.ok(failure.error, "future cache age must not qualify as fresh");
 });
+
+test("astudio-limits observes a concurrently refreshed cache at fallback time", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const started = Date.parse("2026-12-28T10:00:00Z");
+  let clock = started;
+  t.mock.method(Date, "now", () => clock);
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  let newer;
+  const failed = await fetchAStudioLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 1000;
+      newer = await fetchAStudioLimits({
+        ...fixture,
+        fetchImpl: async () => {
+          clock = started + 2000;
+          return okBalance()();
+        },
+      });
+      clock = started + 3000;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.equal(failed.error, undefined);
+  assert.equal(failed.stale_reason, "request_failed");
+  assert.equal(failed.stale, true);
+  assert.equal(failed.astudio_points_balance, 780);
+  assert.equal(failed.astudio_consumed_points, 118);
+  assert.equal(newer.cached_at, new Date(started + 2000).toISOString());
+  assert.equal(failed.captured_at, newer.cached_at);
+  const fixed = await fetchAStudioLimits({ ...fixture, nowMs: started, fetchImpl: okBalance() });
+  assert.equal(fixed.cached_at, new Date(started).toISOString());
+  const replay = await fetchAStudioLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.equal(replay.error, undefined);
+  assert.equal(replay.captured_at, fixed.cached_at);
+
+  // Cache age can also cross the upper bound while a refresh is in flight.
+  clock = started + 24 * 3600_000 - 500;
+  const aged = await fetchAStudioLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 24 * 3600_000 + 500;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.ok(aged.error, "cache must not remain usable beyond its age budget");
+  assert.equal(aged.captured_at, fixed.cached_at);
+});

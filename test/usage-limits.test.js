@@ -6198,3 +6198,38 @@ it("aggregate uses completion time for provenance when a parallel provider captu
   assert.equal(result.workbuddy.provenance.captured_at, captureAt);
   assert.equal(result.workbuddy.provenance.age_seconds, 2);
 });
+
+it("aggregate forwards only an explicitly injected clock to TeleAgent and AStudio", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-provenance-clock-forward-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const seen = [];
+  const teleagent = require("../src/lib/teleagent-limits");
+  const astudio = require("../src/lib/astudio-limits");
+  const modulePath = require.resolve("../src/lib/usage-limits");
+  const originalModule = require.cache[modulePath];
+  const stub = (name) => async ({ nowMs }) => {
+    seen.push([name, nowMs]);
+    return { configured: false };
+  };
+  t.mock.method(teleagent, "fetchTeleagentLimits", stub("teleagent"));
+  t.mock.method(astudio, "fetchAStudioLimits", stub("astudio"));
+  delete require.cache[modulePath];
+  let isolated;
+  try {
+    isolated = require(modulePath);
+  } finally {
+    require.cache[modulePath] = originalModule;
+  }
+  const options = {
+    home, env: {}, platform: "linux",
+    hiddenProviders: isolated.USAGE_LIMITS_PROVIDER_IDS.filter((id) => !["teleagent", "astudio"].includes(id)),
+    fetchImpl: async () => assert.fail("must not fetch external data"),
+  };
+  await isolated.getUsageLimits(options);
+  assert.deepEqual(seen, [["teleagent", undefined], ["astudio", undefined]]);
+  isolated.resetUsageLimitsCache();
+  seen.length = 0;
+  const fixed = Date.parse("2026-12-28T10:00:00Z");
+  await isolated.getUsageLimits({ ...options, nowMs: fixed });
+  assert.deepEqual(seen, [["teleagent", fixed], ["astudio", fixed]]);
+});

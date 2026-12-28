@@ -285,10 +285,14 @@ async function fetchAStudioLimits({
   sessionPath,
   studioVersion,
   clientType,
-  nowMs = Date.now(),
+  nowMs,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   signal,
 } = {}) {
+  // A fixed clock is useful for deterministic callers/tests. Otherwise observe
+  // time where data is actually read or captured, not when the poll began.
+  const clock = () => Number.isFinite(nowMs) ? nowMs : Date.now();
+  const startedAtMs = clock();
   const paths = await resolveAStudioPaths({ home, env, platform, registryRunner, signal });
   const effectiveDb = dbPath || paths?.dbPath || "";
   const effectiveSession = sessionPath || paths?.sessionPath || "";
@@ -296,13 +300,14 @@ async function fetchAStudioLimits({
   const session = effectiveSession ? readSession(effectiveSession) : null;
   if (!dbPresent && !session) return { configured: false, error: null };
 
-  const local = dbPresent ? await readLocalConsumption(effectiveDb, { nowMs }) : null;
+  const local = dbPresent ? await readLocalConsumption(effectiveDb, { nowMs: startedAtMs }) : null;
 
   const serveLastGood = (staleReason) => {
     const lastGood = readLastGood(home);
     if (lastGood && Array.isArray(lastGood.astudio_points_breakdown)) {
       const capturedMs = Date.parse(lastGood.captured_at || "");
-      const fresh = Number.isFinite(capturedMs) && capturedMs <= nowMs && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
+      const observedAtMs = clock();
+      const fresh = Number.isFinite(capturedMs) && capturedMs <= observedAtMs && observedAtMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
       return {
         configured: true,
         ...lastGood,
@@ -361,6 +366,7 @@ async function fetchAStudioLimits({
     };
   }
 
+  const capturedAt = new Date(clock()).toISOString();
   const result = {
     configured: true,
     plan_name: null,
@@ -372,13 +378,13 @@ async function fetchAStudioLimits({
     astudio_session_state: "ok",
     source: "provider-api",
     stale: false,
-    cached_at: new Date(nowMs).toISOString(),
+    cached_at: capturedAt,
   };
   writeLastGood(home, {
     astudio_points_balance: result.astudio_points_balance,
     astudio_points_total: result.astudio_points_total,
     astudio_points_breakdown: result.astudio_points_breakdown,
-    captured_at: new Date(nowMs).toISOString(),
+    captured_at: capturedAt,
   });
   return result;
 }
