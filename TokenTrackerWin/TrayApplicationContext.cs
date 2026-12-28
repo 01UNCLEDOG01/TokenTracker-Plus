@@ -311,8 +311,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _refreshTimer.Start();
         _ = _server.EnsureServerRunningAsync();
 
-        // Read-only upstream check: the manual tray action is the only entry point.
-        // Background checks are skipped, and nothing is ever downloaded or installed.
+        // Only explicit user actions check or install updates.
         _updateChecker.Changed += () => PostToUi(() =>
         {
             RefreshUpdateMenuItem();
@@ -937,7 +936,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (_dashboard is null) return;
 
-        string? updateStatus = _updateChecker.State switch
+        string? updateStatus = _updateInstallBusy ? _updateStrings.PreparingInstall : _updateChecker.State switch
         {
             UpdateChecker.UpdateState.Checking => _updateStrings.Checking,
             UpdateChecker.UpdateState.UpdateAvailable => string.Format(
@@ -953,7 +952,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             // macOS-specific settings row out of the Windows page.
             launchAtLoginSupported = false,
             updateStatus,
-            updateBusy = _updateChecker.State is UpdateChecker.UpdateState.Checking,
+            updateBusy = _updateInstallBusy || _updateChecker.State is UpdateChecker.UpdateState.Checking,
             isSyncing = _isSyncing,
             version = _updateChecker.CurrentVersion,
             // These capabilities are macOS-only. Omitting their controls keeps the
@@ -1029,12 +1028,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _startupItem.Checked = LaunchAtStartup.IsEnabled;
     }
 
-    /// <summary>
-    /// Tray "Check upstream updates". The check is read-only: it compares the fork
-    /// against the latest upstream release and never downloads or installs anything.
-    /// </summary>
+    private bool _updateInstallBusy;
+
     private void OnCheckUpdatesClicked()
     {
+        if (_updateInstallBusy) return;
         _ = RunManualCheckAsync();
     }
 
@@ -1044,6 +1042,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         switch (outcome)
         {
             case UpdateChecker.CheckOutcome.UpdateAvailable:
+                if (SignedWindowsUpdate.PublicKey is { Length: > 0 } publicKey &&
+                    Environment.ProcessPath is { } executable &&
+                    SignedWindowsUpdate.IsInstalled(executable) &&
+                    _updateChecker.LatestVersion is { } version)
+                {
+                    var install = MessageBox.Show(
+                        string.Format(_updateStrings.InstallPrompt, version),
+                        _updateStrings.UpdateFoundTitle,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2);
+                    if (install == DialogResult.Yes)
+                        await InstallSignedUpdateAsync(version, executable, publicKey);
+                    break;
+                }
                 var openReleasePage = MessageBox.Show(
                     string.Format(_updateStrings.UpdateFoundPrompt, _updateChecker.LatestVersion, _updateChecker.CurrentVersion),
                     _updateStrings.UpdateFoundTitle,
@@ -1073,9 +1084,41 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    /// <summary>Reflect the read-only upstream check in the menu item label and enabled state.</summary>
+    private async Task InstallSignedUpdateAsync(string version, string executable, string publicKey)
+    {
+        _updateInstallBusy = true;
+        RefreshUpdateMenuItem();
+        PushDashboardNativeSettings();
+        try
+        {
+            await SignedWindowsUpdate.DownloadAndLaunchAsync(version, _updateChecker.CurrentVersion, executable, publicKey);
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("update", $"signed update could not start: {ex.GetType().Name}");
+            var open = MessageBox.Show(
+                _updateStrings.InstallError, _updateStrings.ErrorTitle,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (open == DialogResult.Yes) OpenInBrowser(UpdateReleaseClient.ReleasePageUrl);
+            return;
+        }
+        finally
+        {
+            _updateInstallBusy = false;
+            RefreshUpdateMenuItem();
+            PushDashboardNativeSettings();
+        }
+        Quit();
+    }
+
     private void RefreshUpdateMenuItem()
     {
+        if (_updateInstallBusy)
+        {
+            _checkUpdatesItem.Text = _updateStrings.PreparingInstall;
+            _checkUpdatesItem.Enabled = false;
+            return;
+        }
         switch (_updateChecker.State)
         {
             case UpdateChecker.UpdateState.Checking:
