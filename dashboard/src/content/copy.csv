@@ -510,19 +510,19 @@ settings.labs.sessions.hint,ui,SettingsPage,LabsSection,sessions_hint,"Analyze m
 settings.labs.sessions.aria,ui,SettingsPage,LabsSection,sessions_aria,Toggle session efficiency analysis,,active
 settings.section.labs,ui,SettingsPage,LabsSection,sec_labs,Labs,,active
 settings.section.labs.description,ui,SettingsPage,LabsSection,sec_labs_description,Try experimental insights before they become standard features.,,active
-qpd.card.title,ui,DashboardView,QualityPerDollarCard,title,Quality & Avg Cost/PR,,active
+qpd.card.title,ui,DashboardView,QualityPerDollarCard,title,Development Cost Estimates,,active
 qpd.card.badge,ui,DashboardView,QualityPerDollarCard,badge,BETA,,active
-qpd.card.subtitle,ui,DashboardView,QualityPerDollarCard,subtitle,"Avg token cost per delivery, from merged PRs and AI-attributed commits.",,active
+qpd.card.subtitle,ui,DashboardView,QualityPerDollarCard,subtitle,"Estimated from merged PRs and local commits attributed to AI sessions. Git attribution indicates a commit was made.",,active
 qpd.card.updating,ui,DashboardView,QualityPerDollarCard,updating,Updating…,,active
 qpd.card.col_model,ui,DashboardView,QualityPerDollarCard,col_model,Model,,active
 qpd.card.col_cost,ui,DashboardView,QualityPerDollarCard,col_cost,Spend,,active
-qpd.card.col_accepted,ui,DashboardView,QualityPerDollarCard,col_accepted,PRs/Total,,active
-qpd.card.col_rate,ui,DashboardView,QualityPerDollarCard,col_rate,Rate,,active
-qpd.card.col_qpd,ui,DashboardView,QualityPerDollarCard,col_qpd,Cost/PR,,active
-qpd.card.qpd_tooltip,ui,DashboardView,QualityPerDollarCard,qpd_tooltip,Average token cost per accepted outcome (Total Spend ÷ Accepted Outcomes),,active
-qpd.card.totals,ui,DashboardView,QualityPerDollarCard,totals,Merged {{accepted}}/{{outcomes}} PRs · Cost {{cost}},,active
+qpd.card.col_accepted,ui,DashboardView,QualityPerDollarCard,col_accepted,Counted/Total,,active
+qpd.card.col_rate,ui,DashboardView,QualityPerDollarCard,col_rate,Counted %,,active
+qpd.card.col_qpd,ui,DashboardView,QualityPerDollarCard,col_qpd,Estimated cost/item,,active
+qpd.card.qpd_tooltip,ui,DashboardView,QualityPerDollarCard,qpd_tooltip,Total spend divided by the number of records counted.,,active
+qpd.card.totals,ui,DashboardView,QualityPerDollarCard,totals,Counted {{accepted}}/{{outcomes}} · Spend {{cost}},,active
 qpd.card.et,ui,DashboardView,QualityPerDollarCard,et,Effective: {{tokens}} ({{rate}}),,active
-qpd.card.et_tooltip,ui,DashboardView,QualityPerDollarCard,et_tooltip,Effective Tokens — the share of tokens that produced accepted work vs rework,,active
+qpd.card.et_tooltip,ui,DashboardView,QualityPerDollarCard,et_tooltip,Estimated effective tokens from total tokens multiplied by the share of records counted.,,active
 qpd.card.sparse_notice,ui,DashboardView,QualityPerDollarCard,sparse_notice,"Tip: Sparse outcomes dataset might skew ratios. For precise metrics, select a narrower time window.",,active
 settings.appearance.theme.label,ui,SettingsPage,SettingsPage,theme_label,Theme,,active
 settings.appearance.theme.hint,ui,SettingsPage,SettingsPage,theme_hint,Choose how TokenTracker Plus looks across the dashboard.,,active

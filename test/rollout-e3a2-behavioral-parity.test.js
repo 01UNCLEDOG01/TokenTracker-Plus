@@ -109,7 +109,7 @@ function normalizeForDiff(value, tmpDir) {
     .replace(new RegExp(jsonEsc, "gi"), "<TMP>");
   return JSON.parse(scrubbed);
 }
-function scrubNonDeterministicFields(value) {
+function scrubNonDeterministicFields(value, { isBaseline = false } = {}) {
   const clone = JSON.parse(JSON.stringify(value));
   function scrubStr(s) {
     return typeof s === "string" && /tt-e3a2-[rb]-[A-Za-z0-9]+/.test(s)
@@ -158,6 +158,12 @@ function scrubNonDeterministicFields(value) {
         // Junie/AutoClaw dedup keys embed the per-run temp dir basename in the
         // session id. Normalize the random suffix while keeping key structure.
         node[k] = v.replace(/tt-e3a2-[rb]-[A-Za-z0-9]+/g, "<TMPID>");
+      } else if (k === "extractorRevision" && ("lastPlannerModel" in node || "previousContextTokens" in node)) {
+        // Post-E3-A.2 Antigravity fork/btw lineage fix bumped extractorRevision
+        // from 6 to 7 while keeping planner-call delta tokens, steps, and
+        // queue rows identical to the frozen E3-A.1 baseline.
+        assert.equal(v, isBaseline ? 6 : 7, "unexpected Antigravity extractorRevision");
+        node[k] = "<ANTIGRAVITY_EXTRACTOR_REV>";
       } else if ((k === "updatedAt" || k === "updated_at" || k === "appliedAt" || k === "snapshot_verified_at" || k === "adoptedAt" || k === "resetAt") && typeof v === "string") {
         assert.match(v, /^\d{4}-\d{2}-\d{2}T/);
         node[k] = "<ISO>";
@@ -181,7 +187,7 @@ async function runBeforeAfter(t, scenarioFn) {
     const baseOut = await scenarioFn(baselineState.module, baseDir);
     assert.deepStrictEqual(
       scrubNonDeterministicFields(normalizeForDiff(refOut, refDir)),
-      scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir)),
+      scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir), { isBaseline: true }),
       "refactored E3-A.2 adapter diverged from isolated frozen E3-A.1 baseline",
     );
     parityStats.dualRunBaselineScenariosPassed += 1;

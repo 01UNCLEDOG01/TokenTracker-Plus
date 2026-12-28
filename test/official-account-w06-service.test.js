@@ -190,6 +190,44 @@ test('W06 service: auto sync timer is low-frequency, bounded and backs off on fa
   }
 });
 
+test('W06 service: daily automatic sync survives restart and leaves manual refresh available', async (t) => {
+  const dir = makeTempDir('tt-oai-w06-svc-daily-');
+  try {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const hourMs = 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const scheduled = [];
+    const timers = {
+      setTimeout(fn, ms) {
+        const handle = { fn, ms };
+        scheduled.push(handle);
+        return handle;
+      },
+      clearTimeout() {}
+    };
+    const { service: previous } = createService(dir);
+    previous.enable();
+    previous.ledger.markAttempt({ ok: false, errorCategory: 'timeout', at: new Date(nowMs - hourMs) });
+    previous.stop();
+
+    const { service, fake } = createService(dir, {}, { timers });
+    const clock = t.mock.method(Date, 'now', () => nowMs);
+    service.start();
+    clock.mock.restore();
+    assert.equal(fake.state.spawnCalls.length, 0);
+    assert.equal(scheduled[0].ms, dayMs - hourMs);
+    assert.equal(service.getDashboardPayload().service.auto_sync.interval_ms, dayMs);
+    assert.equal(service.getDashboardPayload().service.auto_sync.backoff_ms, dayMs);
+
+    assert.equal((await service.syncNow({ reason: 'manual' })).ok, true);
+    assert.equal(fake.state.spawnCalls.length, 1);
+    assert.equal(scheduled.at(-1).ms, dayMs);
+    service.stop();
+  } finally {
+    rmTempDir(dir);
+  }
+});
+
 test('W06 service: concurrent manual/auto sync is merged into one App Server spawn', async () => {
   const dir = makeTempDir('tt-oai-w06-svc-singleflight-');
   try {

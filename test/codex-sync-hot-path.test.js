@@ -762,6 +762,7 @@ test("source-scoped sync preserves audit state and reports the actual cursor com
       files: {},
       codexColdScanAudit: expectedAuditState,
       codexDayInventoryCache: { version: 2, days: {} },
+      codexArchiveInventoryCache: { version: 1, dirs: {} },
       hourly: {
         version: 3,
         buckets: {},

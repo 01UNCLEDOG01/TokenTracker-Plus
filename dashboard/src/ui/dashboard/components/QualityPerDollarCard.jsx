@@ -19,8 +19,7 @@ function pct(rate) {
   return rate == null ? "—" : `${Math.round(rate * 100)}%`;
 }
 
-// Calculate the average token cost per accepted outcome (PR).
-// Highly intuitive alternative to raw Qual/$.
+// Divide spend by the outcomes counted by the reporting API.
 function avgCostPerAcc(cost_usd, accepted, fmt) {
   if (accepted == null || accepted === 0) return "—";
   if (cost_usd == null || cost_usd === 0) return "—";

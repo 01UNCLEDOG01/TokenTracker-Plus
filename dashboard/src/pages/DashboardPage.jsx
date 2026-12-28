@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useNavigationType } from "react-router-dom";
+import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useAccountView } from "../contexts/AccountViewContext.jsx";
 import { useActivityHeatmap } from "../hooks/use-activity-heatmap.js";
 import { useDashboardCardOrder } from "../hooks/use-dashboard-card-order.js";
@@ -21,6 +21,7 @@ import { useTokenFormat } from "../hooks/useTokenFormat.js";
 import { TOKEN_FORMAT_MODES } from "../lib/token-format.js";
 import { getDetailsSortColumns, sortDailyRows } from "../lib/daily";
 import { getRangeForPeriod } from "../lib/date-range";
+import { readOverviewRange, writeOverviewRange } from "../lib/overview-range-link";
 import { DETAILS_PAGE_SIZE, paginateRows, trimLeadingZeroMonths } from "../lib/details";
 import {
   formatUsdCurrency,
@@ -361,11 +362,30 @@ export function DashboardPage({
   const cacheKey = publicMode ? null : auth?.userId || auth?.email || "default";
   // 打开默认「今日」（站主 2026-11-22：每次打开显示当日消耗，不再默认月）。
   const location = useLocation();
+  const navigate = useNavigate();
   const navigationType = useNavigationType();
   const [trendReturn] = useState(() => navigationType === "POP" && trendReturnEntry?.key === location.key ? trendReturnEntry : null);
-  const [selectedPeriod, setSelectedPeriod] = useState(trendReturn?.period ?? "day");
-  const [customFrom, setCustomFrom] = useState(trendReturn?.from ?? null);
-  const [customTo, setCustomTo] = useState(trendReturn?.to ?? null);
+  const linkedRange = useMemo(() => {
+    return publicMode || screenshotMode ? null : readOverviewRange(location.search);
+  }, [location.search, publicMode, screenshotMode]);
+  const [selectedPeriod, setSelectedPeriod] = useState(linkedRange?.period ?? trendReturn?.period ?? "day");
+  const [customFrom, setCustomFrom] = useState(linkedRange?.from ?? trendReturn?.from ?? null);
+  const [customTo, setCustomTo] = useState(linkedRange?.to ?? trendReturn?.to ?? null);
+  useEffect(() => {
+    if (!linkedRange) return;
+    setSelectedPeriod(linkedRange.period);
+    if (linkedRange.period === "custom") {
+      setCustomFrom(linkedRange.from);
+      setCustomTo(linkedRange.to);
+    }
+  }, [linkedRange]);
+  const replaceOverviewRange = useCallback((next) => {
+    if (publicMode || screenshotMode) return;
+    const search = writeOverviewRange(location.search, next);
+    if (search && search !== location.search) {
+      navigate({ search, hash: location.hash }, { replace: true, state: location.state });
+    }
+  }, [location.search, location.hash, location.state, navigate, publicMode, screenshotMode]);
   const [customRangeOpen, setCustomRangeOpen] = useState(false);
   const period = screenshotMode ? "total" : selectedPeriod;
   const range = useMemo(() => {
@@ -935,26 +955,27 @@ export function DashboardPage({
     if (accountView && !publicMode) recordCloudPromptIntent(auth?.userId, "history");
     if (p === "custom") {
       setPrevPeriod((prev) => (prev === "custom" ? "month" : prev));
-      setSelectedPeriod((cur) => {
-        // If already have custom dates, switch to custom immediately
-        if (customFrom && customTo) return "custom";
-        return cur;
-      });
+      if (customFrom && customTo) {
+        setSelectedPeriod("custom");
+        replaceOverviewRange({ period: "custom", from: customFrom, to: customTo });
+      }
       setCustomRangeOpen(true);
     } else {
       setSelectedPeriod(p);
+      replaceOverviewRange({ period: p });
       setPrevPeriod(p);
       setCustomRangeOpen(false);
     }
-  }, [customFrom, customTo, accountView, publicMode, auth?.userId]);
+  }, [customFrom, customTo, accountView, publicMode, auth?.userId, replaceOverviewRange]);
 
   const handleCustomRangeApply = useCallback((fromDate, toDate) => {
     if (accountView && !publicMode) recordCloudPromptIntent(auth?.userId, "history");
     setCustomFrom(fromDate);
     setCustomTo(toDate);
     setSelectedPeriod("custom");
+    replaceOverviewRange({ period: "custom", from: fromDate, to: toDate });
     setCustomRangeOpen(false);
-  }, [accountView, publicMode, auth?.userId]);
+  }, [accountView, publicMode, auth?.userId, replaceOverviewRange]);
 
   const handleCustomRangeOpenChange = useCallback((open) => {
     setCustomRangeOpen(open);

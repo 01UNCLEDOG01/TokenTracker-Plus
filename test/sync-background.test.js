@@ -380,42 +380,51 @@ async function syncAfterObservedContention(t, home, args, lockWaitOptions) {
   }
 }
 
-test("background auto sync skips deep Codex archives", async () => {
+test("background auto sync scans deep Codex archives with persistent per-directory cache", async () => {
   await withTempSyncEnv(async (home) => {
     const codexHome = process.env.CODEX_HOME;
     await writeCodexRollout(codexHome, "2026-06-30", "019f16bd-1000-7000-8000-aaaaaaaaaaaa", 31);
     await writeArchivedCodexRollout(codexHome, "2026-06-30", "019f16bd-1001-7000-8000-aaaaaaaaaaaa", 47);
 
     const archiveRoot = path.join(codexHome, "archived_sessions");
-    const archiveReads = await countReaddir(
+    const firstReads = await countReaddir(
       () => cmdSync(["--auto", "--background"]),
       (target) => target === archiveRoot || target.startsWith(`${archiveRoot}${path.sep}`),
     );
-
-    assert.equal(archiveReads, 0);
+    assert.ok(firstReads >= 1);
     const queue = await readQueue(home);
     assert.match(queue, /"source":"codex"/);
-    assert.match(queue, /"total_tokens":31/);
-    assert.doesNotMatch(queue, /"total_tokens":47/);
+    assert.match(queue, /"total_tokens":78/);
+
+    const secondReads = await countReaddir(
+      () => cmdSync(["--auto", "--background"]),
+      (target) => target === archiveRoot || target.startsWith(`${archiveRoot}${path.sep}`),
+    );
+    assert.equal(secondReads, 0);
   });
 });
 
-test("background drain skips deep Codex archives while retaining drain semantics", async () => {
+test("background drain scans deep Codex archives with cache while retaining drain semantics", async () => {
   await withTempSyncEnv(async (home) => {
     const codexHome = process.env.CODEX_HOME;
     await writeCodexRollout(codexHome, "2026-06-30", "019f16bd-1002-7000-8000-aaaaaaaaaaaa", 53);
     await writeArchivedCodexRollout(codexHome, "2026-06-30", "019f16bd-1003-7000-8000-aaaaaaaaaaaa", 59);
 
     const archiveRoot = path.join(codexHome, "archived_sessions");
-    const archiveReads = await countReaddir(
+    const firstReads = await countReaddir(
       () => cmdSync(["--auto", "--background", "--drain"]),
       (target) => target === archiveRoot || target.startsWith(`${archiveRoot}${path.sep}`),
     );
-
-    assert.equal(archiveReads, 0);
+    assert.ok(firstReads >= 1);
     const queue = await readQueue(home);
-    assert.match(queue, /"total_tokens":53/);
-    assert.doesNotMatch(queue, /"total_tokens":59/);
+    assert.match(queue, /"source":"codex"/);
+    assert.match(queue, /"total_tokens":112/);
+
+    const secondReads = await countReaddir(
+      () => cmdSync(["--auto", "--background", "--drain"]),
+      (target) => target === archiveRoot || target.startsWith(`${archiveRoot}${path.sep}`),
+    );
+    assert.equal(secondReads, 0);
   });
 });
 
@@ -552,7 +561,7 @@ test("background auto sync still includes Every Code sessions", async () => {
   });
 });
 
-test("background auto sync includes live Acode sessions but skips archives", async () => {
+test("background auto sync includes live and archived Acode sessions", async () => {
   await withTempSyncEnv(async (home) => {
     const acodeHome = process.env.TOKENTRACKER_ACODE_HOME;
     await writeAcodeRollout(acodeHome, "2026-06-30", "019f16bd-1100-7000-8000-aaaaaaaaaaaa", 43);
@@ -564,7 +573,7 @@ test("background auto sync includes live Acode sessions but skips archives", asy
     const acodeRows = rows.filter((row) => row.source === "acode");
     assert.equal(acodeRows.length, 1);
     assert.equal(acodeRows[0].model, "xopglm52");
-    assert.equal(acodeRows[0].total_tokens, 43);
+    assert.equal(acodeRows[0].total_tokens, 90);
   });
 });
 
@@ -1035,8 +1044,7 @@ test("lightweight flag aliases bounded background sync", async () => {
     await cmdSync(["--auto", "--lightweight"]);
 
     const queue = await readQueue(home);
-    assert.match(queue, /"total_tokens":36/);
-    assert.doesNotMatch(queue, /"total_tokens":58/);
+    assert.match(queue, /"total_tokens":94/);
   });
 });
 

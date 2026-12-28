@@ -6,6 +6,10 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.64.6] - 2026-12-28
+
+- Improve usage accuracy for Antigravity forks, partial session records and Codex archives, preserve dashboard date links, exclude transient Git entries from outcome estimates, and refresh official Codex usage daily.
+
 ## [1.64.5] - 2026-12-28
 
 - Keep official OpenAI and local Codex totals in the selected date range, preserve the range when refreshing, and distinguish missing official usage from zero supplement.

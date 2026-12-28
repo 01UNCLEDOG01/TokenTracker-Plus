@@ -799,26 +799,20 @@ async function cmdSync(argv, context = {}) {
       });
       if (codexPaths.native) {
         sources.push({ source: "codex", sessionsDir: path.join(codexPaths.native, "sessions"), inventoryCacheKey: "codexDayInventoryCache" });
-        if (!isBackgroundLightweightSync || backgroundCodexUsageRepair) {
-          sources.push({ source: "codex", sessionsDir: path.join(codexPaths.native, "archived_sessions"), deep: true });
-        }
+        sources.push({ source: "codex", sessionsDir: path.join(codexPaths.native, "archived_sessions"), deep: true, archiveInventoryCacheKey: "codexArchiveInventoryCache" });
       }
       if (codexPaths.wsl) {
         sources.push({ source: "codex", sessionsDir: path.join(codexPaths.wsl, "sessions"), inventoryCacheKey: "codexDayInventoryCache" });
-        if (!isBackgroundLightweightSync || backgroundCodexUsageRepair) {
-          sources.push({ source: "codex", sessionsDir: path.join(codexPaths.wsl, "archived_sessions"), deep: true });
-        }
+        sources.push({ source: "codex", sessionsDir: path.join(codexPaths.wsl, "archived_sessions"), deep: true, archiveInventoryCacheKey: "codexArchiveInventoryCache" });
       }
       // Extra Codex roots (#657) from config.scanRoots.codex. Same populated-
       // root rule as requireAnyChild above so an empty shell dir is not walked;
-      // the day-inventory cache is keyed by day directory, so sharing it across
-      // roots is safe.
+      // the day-inventory and archive-inventory caches are keyed by directory
+      // path, so sharing them across roots is safe.
       for (const extraRoot of extraScanRootPaths(scanRoots.codex)) {
         if (!hasAnyScanChild(extraRoot, ["sessions", "archived_sessions"])) continue;
         sources.push({ source: "codex", sessionsDir: path.join(extraRoot, "sessions"), inventoryCacheKey: "codexDayInventoryCache" });
-        if (!isBackgroundLightweightSync || backgroundCodexUsageRepair) {
-          sources.push({ source: "codex", sessionsDir: path.join(extraRoot, "archived_sessions"), deep: true });
-        }
+        sources.push({ source: "codex", sessionsDir: path.join(extraRoot, "archived_sessions"), deep: true, archiveInventoryCacheKey: "codexArchiveInventoryCache" });
       }
     }
     if (sourceAllowed("acode")) {
@@ -836,13 +830,12 @@ async function cmdSync(argv, context = {}) {
           sessionsDir: path.join(acodePaths.native, "sessions"),
           inventoryCacheKey: "acodeDayInventoryCache",
         });
-        if (!isBackgroundLightweightSync) {
-          sources.push({
-            source: "acode",
-            sessionsDir: path.join(acodePaths.native, "archived_sessions"),
-            deep: true,
-          });
-        }
+        sources.push({
+          source: "acode",
+          sessionsDir: path.join(acodePaths.native, "archived_sessions"),
+          deep: true,
+          archiveInventoryCacheKey: "acodeArchiveInventoryCache",
+        });
       }
       if (acodePaths.wsl) {
         sources.push({
@@ -850,13 +843,12 @@ async function cmdSync(argv, context = {}) {
           sessionsDir: path.join(acodePaths.wsl, "sessions"),
           inventoryCacheKey: "acodeDayInventoryCache",
         });
-        if (!isBackgroundLightweightSync) {
-          sources.push({
-            source: "acode",
-            sessionsDir: path.join(acodePaths.wsl, "archived_sessions"),
-            deep: true,
-          });
-        }
+        sources.push({
+          source: "acode",
+          sessionsDir: path.join(acodePaths.wsl, "archived_sessions"),
+          deep: true,
+          archiveInventoryCacheKey: "acodeArchiveInventoryCache",
+        });
       }
     }
     if (sourceAllowed("every-code")) {
@@ -872,6 +864,17 @@ async function cmdSync(argv, context = {}) {
         sources.push({ source: "every-code", sessionsDir: path.join(codePaths.wsl, "sessions") });
       }
     }
+
+    const codexColdSkipEnabled = opts.auto && sourceAllowed("codex");
+    const deferredCodexAuditSyncs = codexColdSkipEnabled
+      ? await cursorStore.readDeferredCodexAuditSyncs()
+      : 0;
+    const codexColdAuditDue = codexColdSkipEnabled
+      ? isCodexColdScanAuditDue(cursors, Date.now(), deferredCodexAuditSyncs)
+      : false;
+    const bypassArchiveInventoryCache = Boolean(
+      !opts.auto || isFullSourceScan || codexColdAuditDue || backgroundCodexUsageRepair,
+    );
 
     const rolloutFiles = [];
     const seenSessions = new Set();
@@ -892,9 +895,35 @@ async function cmdSync(argv, context = {}) {
       cursors[cursorKey] = inventoryCache;
       inventoryCaches.set(cursorKey, inventoryCache);
     }
+    const archiveInventoryCaches = new Map();
+    const archiveInventoryCacheKeys = new Set(
+      uniqueSources.map((entry) => entry.archiveInventoryCacheKey).filter(Boolean),
+    );
+    for (const cursorKey of archiveInventoryCacheKeys) {
+      const existing = cursors[cursorKey];
+      const archiveInventoryCache =
+        existing &&
+        typeof existing === "object" &&
+        !Array.isArray(existing) &&
+        existing.version === 1 &&
+        existing.dirs &&
+        typeof existing.dirs === "object" &&
+        !Array.isArray(existing.dirs)
+          ? existing
+          : { version: 1, dirs: {} };
+      cursors[cursorKey] = archiveInventoryCache;
+      archiveInventoryCaches.set(cursorKey, archiveInventoryCache);
+    }
+    const archiveInventoryStats = { dirInventoryCacheDirty: false };
     const sourceFileGroups = await Promise.all(uniqueSources.map((entry) => (
       entry.deep
-        ? listRolloutFilesDeep(entry.sessionsDir)
+        ? listRolloutFilesDeep(entry.sessionsDir, entry.archiveInventoryCacheKey
+          ? {
+              dirInventoryCache: archiveInventoryCaches.get(entry.archiveInventoryCacheKey),
+              bypassCache: bypassArchiveInventoryCache,
+              stats: archiveInventoryStats,
+            }
+          : undefined)
         : listRolloutFiles(entry.sessionsDir, entry.inventoryCacheKey
           ? { dayInventoryCache: inventoryCaches.get(entry.inventoryCacheKey) }
           : undefined)
@@ -976,13 +1005,6 @@ async function cmdSync(argv, context = {}) {
       }
     }
 
-    const codexColdSkipEnabled = opts.auto && sourceAllowed("codex");
-    const deferredCodexAuditSyncs = codexColdSkipEnabled
-      ? await cursorStore.readDeferredCodexAuditSyncs()
-      : 0;
-    const codexColdAuditDue = codexColdSkipEnabled
-      ? isCodexColdScanAuditDue(cursors, Date.now(), deferredCodexAuditSyncs)
-      : false;
     let codexColdFilter = codexColdSkipEnabled
       ? await filterColdCodexRolloutFiles({
           rolloutFiles,
@@ -4111,6 +4133,7 @@ async function cmdSync(argv, context = {}) {
       !commandCodeResult.schemaMigrated &&
       !codexColdAuditDue &&
       !codexFallbackRetryRan &&
+      !archiveInventoryStats.dirInventoryCacheDirty &&
       !grokHookSignalConsumed &&
       !cursors.migrations?.[KIMI_MODEL_REPAIR_KEY]?.pendingCompaction &&
       !codexLegacyUnknownRepair &&
