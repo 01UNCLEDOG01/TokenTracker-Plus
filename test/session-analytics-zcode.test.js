@@ -1327,10 +1327,34 @@ sqliteTest("warm ZCode v53 session cache and CSV cannot retain an unproved legac
   assert.equal(current.length,1);
   assert.equal(current[0].total_tokens,10);
   assert.equal(current[0].gateway_usage_status,"unverified");
-  const csv=sessionsToCsv(summarizeSessions(current,{includeSessions:true}).sessions);
-  assert.match(csv,/gateway_usage_status/);
-  assert.match(csv,/"unverified"/);
+  const rows=summarizeSessions(current,{includeSessions:true}).sessions;
+  const legacyHeader="session_hash,source,project_key,model,model_usage_json,started_at,ended_at,duration_ms,turns,edit_turns,retry_turns,subagent_calls,total_tokens,cost_usd,productive,first_pass,one_shot";
+  const legacyCsv=sessionsToCsv(rows);
+  assert.equal(legacyCsv.split("\n")[0],legacyHeader,"default schema remains compatible with old consumers");
+  assert.equal(sessionsToCsv([]),legacyHeader+"\n");
+  assert.equal(sessionsToCsv(rows,null),legacyCsv);
+  assert.equal(sessionsToCsv(rows,{includePrecision:"true"}),legacyCsv);
+  assert.equal(legacyCsv.includes('"110"'),false,"legacy format must not add the unknown gateway amount");
+  assert.match(legacyCsv,/"10"/);
+  const csv=sessionsToCsv(rows,{includePrecision:true});
+  assert.equal(csv.split("\n")[0],legacyHeader+",usage_precision,gateway_usage_status");
+  assert.match(csv,/"reported_incomplete","unverified"/);
   assert.equal(csv.includes('"110"'),false);
+  assert.equal(csv.split("\n")[1].replace(/,"reported_incomplete","unverified"$/,""),legacyCsv.split("\n")[1],"extension changes attribution columns, never usage or cost");
+  // Exercise the actual local HTTP consumer: old/default and explicit false
+  // keep the original bytes, while an explicit request adds the precision.
+  const {handleSessionInsights}=require("../src/lib/local-api/sessions");
+  const exportHttp=async (query)=>{
+    const headers={};let content="";const res={setHeader(key,value){headers[key]=value;},end(body){content=body;}};
+    await handleSessionInsights({url:new URL(`http://localhost/functions/tokentracker-session-insights?format=csv${query}`),res,
+      json(){throw new Error("expected a CSV response");},qp:path.join(trackerDir,"queue.jsonl"),sessionsWarmupInFlight:()=>true,
+      readSessionSidecarRows:async()=>structuredClone(current),loadSessionQueueRows:async()=>[],getTimeZoneContext:()=>({})});
+    assert.equal(res.statusCode,200);assert.equal(headers["Content-Type"],"text/csv; charset=utf-8");
+    return content;
+  };
+  assert.equal(await exportHttp(""),legacyCsv);
+  assert.equal(await exportHttp("&include_precision=0"),legacyCsv);
+  assert.equal(await exportHttp("&include_precision=1"),csv);
 });
 
 sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A's applied legacy credit during an unreadable native DB warm fallback", async t => {
@@ -1374,8 +1398,20 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
   assert.equal(current["fixture-A"].gateway_usage_status,"unverified_cached_input");
   assert.equal(current["fixture-B"].total_tokens,90,"B never used a gateway credit, so losing A's proof must not reduce B");
   assert.deepEqual(current["fixture-B"].tokens,before["fixture-B"].tokens);
-  const csv=sessionsToCsv(summarizeSessions(after,{includeSessions:true}).sessions);
+  const rows=summarizeSessions(after,{includeSessions:true}).sessions;
+  const csv=sessionsToCsv(rows);
+  const extendedCsv=sessionsToCsv(rows,{includePrecision:true});
   assert.match(csv,/"110"/);assert.match(csv,/"90"/);assert.equal(csv.includes('"210"'),false);
+  assert.match(extendedCsv,/"reported_incomplete","unverified_cached_input"/);
+  assert.equal(extendedCsv.includes('"210"'),false);
+  // The real CLI entry point also preserves the legacy default and opts in to
+  // precise metadata. The output files stay inside this synthetic test home.
+  const {cmdSessions}=require("../src/commands/sessions");
+  const cliLegacy=path.join(home,"legacy.csv"),cliExtended=path.join(home,"precision.csv");
+  await cmdSessions(["--format","csv","--no-git","--out",cliLegacy]);
+  await cmdSessions(["--format","csv","--include-precision","--no-git","--out",cliExtended]);
+  assert.equal(fs.readFileSync(cliLegacy,"utf8"),csv);
+  assert.equal(fs.readFileSync(cliExtended,"utf8"),extendedCsv);
   // A healthy subsequent re-read still has a missing input for A's first
   // request even though its second request has measured input of its own.
   fs.writeFileSync(dbPath,nativeBytes);
