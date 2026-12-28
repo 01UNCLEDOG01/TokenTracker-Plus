@@ -87,6 +87,13 @@ function gatewayObservationView(cursors, dayInRange = () => true) {
       if (dayInRange(start)) { sum.requests += row.requests; sum.output_tokens += row.output_tokens; }
       return sum;
     }, { requests: 0, output_tokens: 0 }),
+    claude_unattributed_output: Object.entries(state?.claudeOutputOnly || {}).reduce((sum, [start, row]) => {
+      if (dayInRange(start)) {
+        sum.requests += row.unattributed_requests || 0;
+        sum.output_tokens += row.unattributed_output_tokens || 0;
+      }
+      return sum;
+    }, { requests: 0, output_tokens: 0 }),
     gateways: GATEWAYS.map((gateway) => {
       const entry = state?.gateways?.[gateway];
       if (!entry) return { gateway, status: "not_observed", segments: [] };

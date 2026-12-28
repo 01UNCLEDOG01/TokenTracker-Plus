@@ -30,7 +30,7 @@ const {
 } = require("./categorizer-utils");
 const { claudeMessageDedupKeys, claudeMessageAlreadySeen, rememberClaudeMessage, normalizeClaudeUsage } = require("./rollout");
 const { normalizeModelInput } = require("./rollout/core/shared");
-const { nativeUsagePlan, applyNativeUsagePlan, retainNativePartials } = require("./claude-partial-usage");
+const { nativeClaudeIdentity, nativeUsagePlan, applyNativeUsagePlan, retainNativePartials, canReplaceNativeContribution } = require("./claude-partial-usage");
 
 const CATEGORY_KEYS = [
   "system_prefix",
@@ -1280,16 +1280,31 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       if (!hourStart) continue;
       let delta = totals;
       let bookedStart = hourStart;
+      let bookedModel = model;
       let plan = null;
+      let rememberedKeys = keys;
       if (captureOutputOnly) {
-        plan = nativeUsagePlan({ totals, keys, alreadySeen, partials: partialRequests,
+        const identity = nativeClaudeIdentity(obj, keys, seenHashes, true);
+        plan = nativeUsagePlan({ totals, ...identity, partials: partialRequests,
           allowPartial: true, model, bucketStart: hourStart });
         if (!plan) continue;
+        if (plan.unattributed) {
+          applyNativeUsagePlan(plan, partialRequests, outputOnly);
+          continue;
+        }
         delta = plan.delta;
         bookedStart = plan.bucketStart;
+        bookedModel = plan.model;
+        rememberedKeys = identity.rememberKeys || keys;
+        if (plan.prior && plan.prior.model !== bookedModel) {
+          const prior = buckets.get(`${plan.prior.model}|${bookedStart}`);
+          if (!canReplaceNativeContribution({ totals: prior }, plan.prior)) throw new Error("Missing Claude native partial model bucket");
+          for (const field of Object.keys(plan.prior.totals)) prior[field] -= plan.prior.totals[field];
+          delta = totals;
+        }
       } else if (alreadySeen) continue;
-      rememberClaudeMessage(seenHashes, keys);
-      const key = `${model}|${bookedStart}`;
+      rememberClaudeMessage(seenHashes, rememberedKeys);
+      const key = `${bookedModel}|${bookedStart}`;
       let acc = buckets.get(key);
       if (!acc) {
         acc = bucketAccumulator();

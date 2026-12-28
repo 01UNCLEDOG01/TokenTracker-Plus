@@ -2996,7 +2996,7 @@ async function scanZcodeSessions(dbPaths, deps = {}) {
       }
       inputs.push(readZcodeSessionInputs(effectiveDbPath));
     }
-    return buildZcodeSessionRecords(inputs, paths[0], gatewayRows);
+    return buildZcodeSessionRecords(inputs, paths[0], gatewayRows, deps.gatewayPolicy);
   } finally {
     for (const snapshot of snapshots) snapshot.cleanup();
   }
@@ -3056,7 +3056,7 @@ function uniqueZcodeRows(rows, keyFor) {
   });
 }
 
-function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = []) {
+function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = [], gatewayPolicy = null) {
   const collect = (key) => inputs.flatMap((input) => input[key] || []);
   const eventKey = (row, sessionKey, idKey) => row?.[sessionKey] && row?.[idKey]
     ? `${row[sessionKey]}\u0000${row[idKey]}` : null;
@@ -3207,6 +3207,7 @@ function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = []) {
     const usageBuckets = new Map();
     const messagePoints = [];
     let messageCwd = null;
+    let inputlessNativeMessages = 0;
     for (const message of messages) {
       const data = message?.data || {};
       // OpenCode v1 messages carry a flat modelID; v2 (session_message era)
@@ -3215,6 +3216,8 @@ function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = []) {
       // attribution and pricing match the usage sync on v2-layout databases.
       const model = normalizeSessionModel(normalizeOpencodeModelFields(data).modelId) || "unknown";
       const delta = zcodeMessageTotals(data);
+      if (delta.output_tokens + delta.reasoning_output_tokens > 0 &&
+          !delta.input_tokens && !delta.cached_input_tokens && !delta.cache_creation_input_tokens) inputlessNativeMessages++;
       addTotals(tokens, delta);
       let usage = modelUsageByModel.get(model);
       if (!usage) {
@@ -3248,7 +3251,17 @@ function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = []) {
     // input side. Booked as tokens only — no usage_events, no new model rows'
     // request counts, no performance samples — under the anchor request's
     // model and minute so day-scoped views attribute it like any other usage.
-    for (const credit of gatewayCredits.get(sessionId) || []) {
+    const appliedGatewayCredits = gatewayCredits.get(sessionId) || [];
+    // Only sessions that actually consume a legacy credit need an alternate
+    // projection. Freeze native measurements before that credit (and before
+    // finalizeRecord may supplement from another archive) so losing the proof
+    // cannot discard unrelated native input or subtract an unproved amount.
+    const nativeUsage = gatewayPolicy && appliedGatewayCredits.length ? {
+      tokens: { ...tokens },
+      model_usage: [...modelUsageByModel.values()].map(row => ({ ...row })),
+      usage_buckets: [...usageBuckets.values()].map(row => ({ ...row })),
+    } : null;
+    for (const credit of appliedGatewayCredits) {
       const model = normalizeSessionModel(normalizeOpencodeModelFields({ modelID: credit.modelId }).modelId) || "unknown";
       const delta = {
         input_tokens: credit.inputTokens,
@@ -3370,6 +3383,12 @@ function buildZcodeSessionRecords(inputs, displayPath, gatewayRows = []) {
       error_count: signals ? signals.errorCount : 0,
       compaction_count: signals ? signals.compactionCount : 0,
       performance: zcodePerf,
+      ...(gatewayPolicy ? { gateway_usage_policy: {
+        key: gatewayPolicy.key, native_only: appliedGatewayCredits.length === 0,
+        // Do not let another complete request in this model hide an input gap.
+        native_input_incomplete: inputlessNativeMessages > appliedGatewayCredits.length,
+        ...(nativeUsage ? { native: nativeUsage } : {}),
+      } } : {}),
       provenance: {
         source: "local-session-log",
         confidence: "observed",
@@ -5441,7 +5460,7 @@ async function readZcodeGatewayPolicy({ home = os.homedir(), trackerDir } = {}) 
   } catch {
     proof = { status: "unavailable", bound: 0 };
   }
-  const key = "zcode-gateway-v2:" + crypto.createHash("sha256").update(JSON.stringify(proof)).digest("hex");
+  const key = "zcode-gateway-v3:" + crypto.createHash("sha256").update(JSON.stringify(proof)).digest("hex");
   return { key, proof, cursors };
 }
 
@@ -5451,9 +5470,9 @@ function projectZcodeGatewayRow(row, policy) {
   // credits remain usable only with the exact proof that booked them.
   if (row.gateway_usage_policy?.native_only === true ||
       (policy.proof.status === "verified" && row.gateway_usage_policy?.key === policy.key)) return row;
-  // Old or stale rows cannot separate native input/cache from weak credits.
-  // Preserve the independently measured output, reasoning and cache creation;
-  // keep raw historical evidence in the archive, not in authority or CSV.
+  // R3 mixed rows retain their exact native projection below. Older mixed
+  // caches lack that separation: preserve independently measured output,
+  // reasoning and cache creation without claiming their ambiguous input.
   const lowerBound = (totals) => {
     const total = finite(totals?.output_tokens) + finite(totals?.reasoning_output_tokens) + finite(totals?.cache_creation_input_tokens);
     const out = { ...totals, input_tokens: 0, cached_input_tokens: 0,
@@ -5470,13 +5489,26 @@ function projectZcodeGatewayRow(row, policy) {
       }
       return totals;
     }, {}) : row);
-  const tokens = lowerBound(tokenEvidence);
+  const native = row.gateway_usage_policy?.native;
+  const fields = ["input_tokens", "cached_input_tokens", "cache_creation_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"];
+  const validTotals = (totals) => totals && fields.every(field => Number.isSafeInteger(totals[field] ?? 0) && (totals[field] ?? 0) >= 0) &&
+    fields.slice(0, -1).reduce((sum, field) => sum + finite(totals[field]), 0) === totals.total_tokens;
+  const hasNativeProof = typeof row.gateway_usage_policy?.key === "string" && row.gateway_usage_policy.key.startsWith("zcode-gateway-v3:") &&
+    validTotals(native?.tokens) && Array.isArray(native?.model_usage) && native.model_usage.every(validTotals) &&
+    Array.isArray(native?.usage_buckets) && native.usage_buckets.every(validTotals) &&
+    native.model_usage.reduce((sum, model) => sum + model.total_tokens, 0) === native.tokens.total_tokens;
+  const tokens = hasNativeProof ? { ...native.tokens, billable_total_tokens: native.tokens.total_tokens } : lowerBound(tokenEvidence);
+  const nativeModelRows = hasNativeProof ? native.model_usage.map(model => ({
+    ...model, ...(row.model_usage?.find(old => old.model === model.model)?.performance ? { performance: row.model_usage.find(old => old.model === model.model).performance } : {}),
+  })) : null;
   const projected = {
     ...row, tokens, total_tokens: tokens.total_tokens,
-    ...(Array.isArray(row.model_usage) ? { model_usage: row.model_usage.map(lowerBound) } : {}),
-    ...(Array.isArray(row.usage_buckets) ? { usage_buckets: row.usage_buckets.map(lowerBound) } : {}),
+    ...(hasNativeProof ? { model_usage: nativeModelRows, usage_buckets: native.usage_buckets.map(bucket => ({ ...bucket })) } : {
+      ...(Array.isArray(row.model_usage) ? { model_usage: row.model_usage.map(lowerBound) } : {}),
+      ...(Array.isArray(row.usage_buckets) ? { usage_buckets: row.usage_buckets.map(lowerBound) } : {}),
+    }),
     usage_precision: "reported_incomplete", usage_is_incomplete: true, cost_is_partial: true,
-    usage_precision_by_component: { input: "unavailable", cache_read: "unavailable",
+    usage_precision_by_component: { input: hasNativeProof ? "reported_incomplete" : "unavailable", cache_read: hasNativeProof ? "reported_incomplete" : "unavailable",
       output: "reported", cache_write: "reported", reasoning: "reported", cost: "estimated" },
     usage_source: "zcode-native-lower-bound-gateway-unverified",
     cost_source: "model_pricing", provider_cost_usd: null,
@@ -5716,13 +5748,17 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
         try {
           if (!failed) gatewayRows = legacyGatewaySessionRows(gatewayPolicy.cursors, "zcode", process.env, gatewayPolicy.proof);
         } catch { failed = true; }
-        const rows = await scanZcodeSessions(paths, { gatewayRows });
+        const rows = await scanZcodeSessions(paths, { gatewayRows, gatewayPolicy });
         for (const row of rows) {
-          row.gateway_usage_policy = { key: gatewayPolicy.key, native_only: gatewayRows.length === 0 };
-          row.gateway_usage_status = failed ? "unavailable" : gatewayPolicy.proof.status;
-          if (failed || gatewayPolicy.proof.status === "unverified") {
+          const incomplete = row.gateway_usage_policy.native_input_incomplete;
+          row.gateway_usage_status = incomplete ? (failed ? "unavailable" : "unverified") :
+            row.gateway_usage_policy.native_only ? "native_only" : gatewayPolicy.proof.status;
+          if (incomplete) {
             row.usage_is_incomplete = true;
             row.usage_precision = "reported_incomplete";
+            row.cost_is_partial = true;
+            row.usage_precision_by_component = { input: "reported_incomplete", cache_read: "reported_incomplete",
+              output: "reported", cache_write: "reported", reasoning: "reported", cost: "estimated" };
           }
         }
         if (failed) Object.defineProperty(rows, "gatewayUnavailable", { value: true });

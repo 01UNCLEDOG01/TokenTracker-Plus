@@ -288,6 +288,108 @@ test("same-pass repeated Claude partial, then complete snapshot, adds neither du
   assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:0,output_tokens:0});
 });
 
+test("Claude resolves an unknown model into the verified model and newly proven project across a committed cursor generation", async t => {
+  const f=fixture(t), repo=path.join(f.root,"fixture-project");
+  fs.mkdirSync(path.join(repo,".git"),{recursive:true});
+  fs.writeFileSync(path.join(repo,".git","config"),'[remote "origin"]\nurl=https://github.com/example/fixture.git\n');
+  const transcript=path.join(f.root,"fixture-unknown-model.jsonl"), projectQueuePath=path.join(f.root,"project.queue.jsonl");
+  const row=(input,output,model,cwd,ts=TS)=>JSON.stringify({...(cwd?{cwd}:{}),timestamp:new Date(ts).toISOString(),requestId:"known-call",message:{id:"known-message",...(model?{model}:{}),usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  let store=await openCursorStore({trackerDir:f.root,forceV2:true});ensureGatewayObservationPolicy(store.cursors,new Date(TS-1000).toISOString());
+  const parse=()=>parseClaudeIncremental({projectFiles:[transcript],cursors:store.cursors,queuePath:f.queuePath,projectQueuePath,source:"claude"});
+  fs.writeFileSync(transcript,row(0,10,null,null));await parse();await store.commit();
+  assert.equal(queueTotal(f),10);assert.equal(queueTotal({queuePath:projectQueuePath}),0);
+  fs.appendFileSync(transcript,row(100,10,MODEL,repo,TS+40*60000));
+  store=await openCursorStore({trackerDir:f.root,forceV2:true});await parse();await store.commit();
+  assert.equal(queueTotal(f),110);
+  assert.equal(queueTotal({queuePath:projectQueuePath}),110);
+  const lastByModel=new Map(fs.readFileSync(f.queuePath,"utf8").trim().split(/\n/).map(line=>{const r=JSON.parse(line);return [r.model,r.total_tokens];}));
+  assert.equal(lastByModel.get("unknown"),0,"the original bucket is explicitly replaced, not duplicated");
+  assert.equal(lastByModel.get(MODEL),110);
+  assert.equal(Object.keys(store.cursors.gatewayObservations.claudePartialRequests || {}).length,0);
+  fs.appendFileSync(transcript,row(100,10,MODEL,repo,TS+40*60000));
+  store=await openCursorStore({trackerDir:f.root,forceV2:true});await parse();assert.equal(queueTotal(f),110);
+  assert.equal(queueTotal({queuePath:projectQueuePath}),110);
+});
+
+test("a later reliable snapshot cannot move a previously attributed native request into another project", async t => {
+  const f=fixture(t), dirs=["a","b"].map(name=>path.join(f.root,name));
+  for(const [i,dir] of dirs.entries()){
+    fs.mkdirSync(path.join(dir,".git"),{recursive:true});
+    fs.writeFileSync(path.join(dir,".git","config"),`[remote "origin"]\nurl=https://github.com/example/fixture-${i}.git\n`);
+  }
+  const paths=dirs.map((dir,i)=>path.join(dir,`fixture-${i}.jsonl`));
+  const row=(cwd,input,output)=>JSON.stringify({cwd,timestamp:new Date(TS).toISOString(),requestId:"same-call",message:{id:"same-msg",model:MODEL,usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  const opts={trackerDir:f.root,forceV2:true};let store=await openCursorStore(opts);ensureGatewayObservationPolicy(store.cursors,new Date(TS-1000).toISOString());
+  const projectQueuePath=path.join(f.root,"projects.jsonl");
+  const parse=files=>parseClaudeIncremental({projectFiles:files,cursors:store.cursors,queuePath:f.queuePath,projectQueuePath,source:"claude"});
+  fs.writeFileSync(paths[0],row(dirs[0],0,10));await parse([paths[0]]);await store.commit();
+  const first=JSON.parse(fs.readFileSync(projectQueuePath,"utf8").trim());assert.equal(first.total_tokens,10);
+  fs.writeFileSync(paths[1],row(dirs[1],100,10));store=await openCursorStore(opts);await parse(paths);await store.commit();
+  const lastByProject=new Map(fs.readFileSync(projectQueuePath,"utf8").trim().split(/\n/).map(line=>{let r=JSON.parse(line);return [r.project_key,r.total_tokens];}));
+  assert.equal(lastByProject.size,1);assert.equal(lastByProject.get(first.project_key),110);
+  assert.equal(queueTotal(f),110);
+});
+
+test("native request-only identity acquires a message id without double counting; the same known identity may correct output downward", async t => {
+  const f=fixture(t), transcript=path.join(f.root,"fixture-request-only.jsonl");
+  const row=(requestId,id,input,output,model=MODEL)=>JSON.stringify({timestamp:new Date(TS).toISOString(),...(requestId?{requestId}:{}),message:{...(id?{id}:{}),model,usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  let store=await openCursorStore({trackerDir:f.root,forceV2:true});ensureGatewayObservationPolicy(store.cursors,new Date(TS-1000).toISOString());
+  const parse=()=>parseClaudeIncremental({projectFiles:[transcript],cursors:store.cursors,queuePath:f.queuePath,source:"claude"});
+  fs.writeFileSync(transcript,row("request-a",null,0,10)+row("request-a",null,0,10));await parse();await store.commit();
+  assert.equal(queueTotal(f),10);
+  fs.appendFileSync(transcript,row("request-a","msg-a",100,10)+row("request-a",null,100,10)+row("request-a","msg-a",100,10));
+  store=await openCursorStore({trackerDir:f.root,forceV2:true});await parse();await store.commit();assert.equal(queueTotal(f),110);
+  // Reverse order: an explicit message, followed by the same request-only full snapshot.
+  fs.appendFileSync(transcript,row("request-b","msg-b",0,10)+row("request-b",null,100,8));
+  store=await openCursorStore({trackerDir:f.root,forceV2:true});await parse();assert.equal(queueTotal(f),218);
+  // Explicit identity disagreement is not a valid completion; neither guess nor rebook it.
+  fs.appendFileSync(transcript,row("request-c","msg-c",0,10)+row("request-d","msg-c",100,10)+row("request-c","other-msg",100,10));
+  await parse();assert.equal(queueTotal(f),228);
+  assert.deepEqual(gatewayObservationView(store.cursors).claude_output_only,{requests:1,output_tokens:10});
+});
+
+test("output-only snapshots with no native identity remain observation-only and do not disable normal identity-less complete records", async t => {
+  const f=fixture(t), transcript=path.join(f.root,"fixture-unattributed.jsonl");
+  const row=(input,output)=>JSON.stringify({timestamp:new Date(TS).toISOString(),message:{model:MODEL,usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  const c={};ensureGatewayObservationPolicy(c,new Date(TS-1000).toISOString());
+  fs.writeFileSync(transcript,row(0,10)+row(100,10));
+  await parseClaudeIncremental({projectFiles:[transcript],cursors:c,queuePath:f.queuePath,source:"claude"});
+  assert.equal(queueTotal(f),110);
+  assert.deepEqual(gatewayObservationView(c).claude_unattributed_output,{requests:1,output_tokens:10});
+  assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:0,output_tokens:0});
+  await parseClaudeIncremental({projectFiles:[transcript],cursors:c,queuePath:f.queuePath,source:"claude"});
+  assert.equal(queueTotal(f),110);assert.deepEqual(gatewayObservationView(c).claude_unattributed_output,{requests:1,output_tokens:10});
+});
+
+test("fresh Claude ground-truth initialization uses the same partial identity and model migration contract", async t => {
+  const f=fixture(t), dir=path.join(f.root,"fresh-fixtures");fs.mkdirSync(dir);
+  const transcript=path.join(dir,"native.jsonl");
+  const row=(id,input,output,model)=>JSON.stringify({timestamp:new Date(TS-1000).toISOString(),requestId:"fresh-request",message:{...(id?{id}:{}),...(model?{model}:{}),usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  const {repairClaudeQueueFromGroundTruth}=require("../src/commands/sync");
+  fs.writeFileSync(transcript,row(null,0,10,null)+row("fresh-message",100,8,MODEL));
+  const c={migrations:{},gatewayObservations:{version:1,policyStartedAt:new Date(TS).toISOString(),preserveLegacyHistory:false,legacyGatewayRisk:false,gateways:{}}};
+  await repairClaudeQueueFromGroundTruth({cursors:c,queuePath:f.queuePath,rootDirs:[dir]});
+  assert.equal(queueTotal(f),108);assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:0,output_tokens:0});
+  assert.equal(Object.keys(c.gatewayObservations.claudePartialRequests || {}).length,0);
+  await parseClaudeIncremental({projectFiles:[transcript],cursors:c,queuePath:f.queuePath,source:"claude"});assert.equal(queueTotal(f),108);
+});
+
+test("strict legacy cursor summary distinguishes real absence, malformed content and unreadable path", async t => {
+  const f=fixture(t), cursorsPath=path.join(f.root,"cursors.json");
+  assert.equal((await readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true})).cursors,null);
+  fs.writeFileSync(cursorsPath,JSON.stringify({files:{},agent2api:{lastRowId:3}}));
+  assert.equal((await readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true})).cursors.agent2api.lastRowId,3);
+  fs.writeFileSync(cursorsPath,"{broken");
+  await assert.rejects(readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true}),/Legacy cursor state is unavailable/);
+  fs.writeFileSync(cursorsPath,"null");
+  await assert.rejects(readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true}),/Legacy cursor state is unavailable/);
+  fs.unlinkSync(cursorsPath);fs.mkdirSync(cursorsPath);
+  await assert.rejects(readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true}),/Legacy cursor state is unavailable/);
+  // A non-directory at the manifest parent is corruption, not true absence.
+  fs.writeFileSync(path.join(f.root,"cursor-store-v2"),"blocked manifest directory");
+  await assert.rejects(readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true}),/Current cursor manifest is unavailable/);
+});
+
 test("pending Claude historical repair is deferred only for plausible old gateway overlap; old marker and bytes remain unchanged", async t => {
   const f=fixture(t);
   const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=require("../src/commands/sync");

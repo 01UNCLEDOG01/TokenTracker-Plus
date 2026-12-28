@@ -746,7 +746,7 @@
   "sessions.badge.estimated": "token 估算",
   "sessions.badge.estimated_partial": "估算与实测混合",
   "sessions.estimate.prefix": "≈",
-  "sessions.cost.partial_title": "下限值 — 本会话中部分模型没有公开费率，其 token 在此按 $0 计。",
+  "sessions.cost.partial_title": "下限值 — 部分用量缺少可靠计量或公开费率，其不确定费用不计入此处。",
   "sessions.grok.runtime_breakdown": "模型调用 {{calls}} 次 · API {{seconds}} 秒 · 工具调用 {{tools}} 次 · 错误 {{errors}} 个",
   "sessions.grok.context_breakdown": "上下文 {{used}} / {{window}}（{{percent}}%）",
   "sessions.badge.subagent": "子代理",

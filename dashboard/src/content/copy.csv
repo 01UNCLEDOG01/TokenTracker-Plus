@@ -1684,7 +1684,7 @@ sessions.badge.partial_usage,ui,SessionsPage,SessionsPage,badge_partial_usage,Pa
 sessions.badge.partial_cost,ui,SessionsPage,SessionsPage,badge_partial_cost,Partial cost,Tokens are fully observed but at least one model in the session has no public rate.,active
 sessions.badge.estimated,ui,SessionsPage,SessionsPage,badge_estimated,Estimated tokens,,active
 sessions.estimate.prefix,ui,SessionsPage,SessionsPage,estimate_prefix,≈,,active
-sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,"Lower bound - some models in this session have no public rate, so their tokens cost $0 here.",Tooltip on the greater-or-equal cost marker.,active
+sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,"Lower bound - some usage lacks reliable measurement or a public rate; its uncertain cost is not counted here.",Tooltip on the greater-or-equal cost marker.,active
 sessions.grok.runtime_breakdown,ui,SessionsPage,SessionsPage,grok_runtime_breakdown,Model calls {{calls}} · API {{seconds}}s · Tools {{tools}} · Errors {{errors}},,active
 sessions.grok.context_breakdown,ui,SessionsPage,SessionsPage,grok_context_breakdown,Context {{used}} / {{window}} ({{percent}}%),,active
 sessions.badge.subagent,ui,SessionsPage,SessionRow,badge_subagent,Subagent,,active
@@ -2705,5 +2705,6 @@ gateway_observations.unknown_client,dashboard,DashboardPage,GatewayObservationCa
 gateway_observations.client_not_scanned,dashboard,DashboardPage,GatewayObservationCard,client_not_scanned,Client not scanned this run,,active
 gateway_observations.tracked_client_unverified,dashboard,DashboardPage,GatewayObservationCard,tracked_client_unverified,"Known client, request unverified",,active
 gateway_observations.claude_output_only,dashboard,DashboardPage,GatewayObservationCard,claude_output_only,Claude reported {{tokens}} output tokens without reliable input counters. Measured output is already in usage; input remains unknown.,,active
+gateway_observations.claude_unattributed_output,dashboard,DashboardPage,GatewayObservationCard,claude_unattributed_output,Claude reported {{tokens}} output tokens without a reliable request identity. They are observations only and excluded from totals.,,active
 gateway_observations.legacy_repair_deferred,dashboard,DashboardPage,GatewayObservationCard,legacy_repair_deferred,Historical Claude repair is deferred: older gateway credits cannot be separated reliably. Previous totals have not been rewritten.,,active
 gateway_observations.legacy_sessions_unverified,dashboard,DashboardPage,GatewayObservationCard,legacy_sessions_unverified,Older session gateway input cannot be verified against the original ledger. Native usage is preserved; ambiguous historical input is not added to session totals.,,active

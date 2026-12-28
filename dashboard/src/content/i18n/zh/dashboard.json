@@ -1321,6 +1321,7 @@
   "gateway_observations.client_not_scanned": "本轮未扫描对应客户端",
   "gateway_observations.tracked_client_unverified": "客户端已识别，请求关联未核实",
   "gateway_observations.claude_output_only": "Claude 有 {{tokens}} 个已测输出 Token 缺少可靠输入读数。已测输出已计入用量，输入仍然未知。",
+  "gateway_observations.claude_unattributed_output": "Claude 报告了 {{tokens}} 个输出 Token，但缺少可核实请求身份；仅供观察，不计入总量。",
   "gateway_observations.legacy_repair_deferred": "历史 Claude 修复已暂缓：旧网关补量无法可靠区分，既有合计未被重写。",
   "gateway_observations.legacy_sessions_unverified": "历史会话的网关输入无法与原始账本可靠核实。保留原生用量，不将不确定的历史输入计入会话合计。"
 }

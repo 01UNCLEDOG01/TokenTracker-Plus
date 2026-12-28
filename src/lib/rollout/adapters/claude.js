@@ -12,7 +12,7 @@ const { once } = require("node:events");
 const wsl = require("../../wsl-probe");
 const { ensureDir } = require("../../fs");
 const { claudeUserIdentity, collectClaudeForkAliases } = require("../../claude-user-identity");
-const { nativeUsagePlan, applyNativeUsagePlan, retainNativePartials, canReplaceNativeContribution } = require("../../claude-partial-usage");
+const { nativeClaudeIdentity, nativeUsagePlan, applyNativeUsagePlan, retainNativePartials, canReplaceNativeContribution } = require("../../claude-partial-usage");
 const { isUncPath } = require("../core/sqlite");
 const {
   DEFAULT_MODEL,
@@ -155,7 +155,6 @@ async function parseClaudeFile({
     if (!usage || typeof usage !== "object") continue;
 
     const dedupKeys = seenMessageHashes ? claudeMessageDedupKeys(obj) : [];
-    const alreadySeen = claudeMessageAlreadySeen(seenMessageHashes, dedupKeys);
     const model = normalizeModelInput(obj?.message?.model || obj?.model) || DEFAULT_MODEL;
     const tokenTimestamp = typeof obj?.timestamp === "string" ? obj.timestamp : null;
     if (!tokenTimestamp) continue;
@@ -165,37 +164,57 @@ async function parseClaudeFile({
     if (!observedStart) continue;
     const allowPartial = source === "claude" && Number.isFinite(outputOnlyAfter) &&
       Date.parse(tokenTimestamp) >= outputOnlyAfter;
-    const plan = nativeUsagePlan({ totals, keys: dedupKeys, alreadySeen,
+    const identity = nativeClaudeIdentity(obj, dedupKeys, seenMessageHashes, allowPartial);
+    const plan = nativeUsagePlan({ totals, ...identity,
       partials: source === "claude" ? partialRequests : null, allowPartial, model, bucketStart: observedStart,
       projectKey: projectState && projectTouchedBuckets ? projectKey : null });
     if (!plan) continue;
+    if (plan.unattributed) {
+      if (partialOutputBuckets && partialRequests) applyNativeUsagePlan(plan, partialRequests, partialOutputBuckets);
+      continue;
+    }
     const bucketStart = plan.bucketStart;
-    const usageKey = bucketKey(source, model, bucketStart);
-    const priorBucket = hourlyState.buckets[usageKey];
+    const usageKey = bucketKey(source, plan.model, bucketStart);
+    const priorKey = plan.prior ? bucketKey(source, plan.prior.model, bucketStart) : usageKey;
+    const priorBucket = hourlyState.buckets[priorKey];
     if (plan.prior && !canReplaceNativeContribution(priorBucket, plan.prior)) {
       throw new Error("Cannot reconcile Claude native partial without its booked contribution");
     }
-    if (priorBucket) hourlyState.buckets[usageKey] = { ...priorBucket, totals: { ...priorBucket.totals } };
-    const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
+    const cloneHourly = (key) => {
+      const old = hourlyState.buckets[key];
+      if (old) hourlyState.buckets[key] = { ...old, totals: { ...old.totals } };
+    };
+    const movedModel = priorKey !== usageKey;
+    if (movedModel) {
+      cloneHourly(priorKey);
+      addTotals(hourlyState.buckets[priorKey].totals,
+        Object.fromEntries(Object.entries(plan.prior.totals).map(([key, value]) => [key, -value])));
+      touchedBuckets.add(priorKey);
+    }
+    cloneHourly(usageKey);
+    const bucket = getHourlyBucket(hourlyState, source, plan.model, bucketStart);
     const delta = { ...plan.delta, conversation_count: 0 };
-    addTotals(bucket.totals, delta);
+    addTotals(bucket.totals, movedModel ? plan.totals : delta);
     touchedBuckets.add(usageKey);
-    const previousProjectKey = plan.projectKey;
-    if (previousProjectKey && projectState && projectTouchedBuckets) {
-      const projectUsageKey = projectBucketKey(previousProjectKey, source, bucketStart);
+    const resolvedProjectKey = plan.projectKey;
+    if (resolvedProjectKey && projectState && projectTouchedBuckets) {
+      const projectUsageKey = projectBucketKey(resolvedProjectKey, source, bucketStart);
       const previousProject = projectState.buckets[projectUsageKey];
-      if (plan.prior && !canReplaceNativeContribution(previousProject, plan.prior)) {
+      const hadProject = Boolean(plan.prior?.projectKey);
+      if (hadProject && !canReplaceNativeContribution(previousProject, plan.prior)) {
         throw new Error("Cannot reconcile Claude native partial without its booked project contribution");
       }
       if (previousProject) projectState.buckets[projectUsageKey] = { ...previousProject, totals: { ...previousProject.totals } };
-      const pb = getProjectBucket(projectState, previousProjectKey, source, bucketStart, previousProject?.project_ref || projectRef);
-      addTotals(pb.totals, delta);
+      const pb = getProjectBucket(projectState, resolvedProjectKey, source, bucketStart, previousProject?.project_ref || projectRef);
+      // If the first snapshot had no proven project, book the whole request
+      // only once when its reliable project context becomes available.
+      addTotals(pb.totals, plan.prior && !hadProject ? plan.totals : delta);
       projectTouchedBuckets.add(projectUsageKey);
-    } else if (plan.prior && previousProjectKey) {
+    } else if (plan.prior?.projectKey) {
       throw new Error("Claude native partial project queue is unavailable");
     }
     if (source === "claude" && partialOutputBuckets && partialRequests) applyNativeUsagePlan(plan, partialRequests, partialOutputBuckets);
-    rememberClaudeMessage(seenMessageHashes, dedupKeys);
+    rememberClaudeMessage(seenMessageHashes, identity.rememberKeys || dedupKeys);
     eventsAggregated += 1;
   }
 

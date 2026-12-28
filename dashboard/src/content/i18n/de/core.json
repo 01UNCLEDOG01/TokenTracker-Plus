@@ -607,7 +607,7 @@
   "sessions.badge.partial_cost": "Teilkosten",
   "sessions.badge.estimated": "Tokens geschätzt",
   "sessions.estimate.prefix": "≈",
-  "sessions.cost.partial_title": "Untergrenze — für einige Modelle dieser Sitzung gibt es keinen öffentlichen Tarif, ihre Tokens zählen hier $0.",
+  "sessions.cost.partial_title": "Untergrenze — für einen Teil der Nutzung fehlen verlässliche Messwerte oder öffentliche Tarife; unsichere Kosten sind hier nicht enthalten.",
   "sessions.grok.runtime_breakdown": "Modellaufrufe {{calls}} · API {{seconds}} s · Tools {{tools}} · Fehler {{errors}}",
   "sessions.grok.context_breakdown": "Kontext {{used}} / {{window}} ({{percent}} %)",
   "sessions.badge.subagent": "Subagent",

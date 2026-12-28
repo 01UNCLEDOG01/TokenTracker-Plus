@@ -43,6 +43,10 @@ export function GatewayObservationCard({ from, to, timeZone, tzOffsetMinutes, re
         ? <p className="mt-2 text-sm">{copy("gateway_observations.claude_output_only", {
           tokens: Number(current.data.claude_output_only.output_tokens).toLocaleString(getCopyLocale()),
         })}</p> : null}
+      {current?.data?.included_in_totals === false && Boolean(current.data.claude_unattributed_output?.requests)
+        ? <p className="mt-2 text-sm">{copy("gateway_observations.claude_unattributed_output", {
+          tokens: Number(current.data.claude_unattributed_output.output_tokens).toLocaleString(getCopyLocale()),
+        })}</p> : null}
       {Array.isArray(gateways) ? gateways.filter((row) => names[row.gateway]).map((row) => (
         <section key={row.gateway} className="mt-3 border-t pt-3">
           <h4 className="text-sm font-medium">{names[row.gateway]}</h4>

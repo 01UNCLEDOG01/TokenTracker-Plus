@@ -1333,6 +1333,61 @@ sqliteTest("warm ZCode v53 session cache and CSV cannot retain an unproved legac
   assert.equal(csv.includes('"110"'),false);
 });
 
+sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A's applied legacy credit during an unreadable native DB warm fallback", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    insertSession(db,{id:"fixture-A",directory:"fixture/a",created:T0,updated:T0+120000});
+    insertSession(db,{id:"fixture-B",directory:"fixture/b",created:T0+60000,updated:T0+120000});
+    insertModelUsage(db,{id:"a-inputless",sessionId:"fixture-A",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"a-native",sessionId:"fixture-A",startedAt:T0+60000,input:80,output:20,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"b-native",sessionId:"fixture-B",startedAt:T0+60000,input:70,output:20,durationMs:2000,model:"glm-5.3"});
+  });
+  const restoreHome=withHome(home);t.after(restoreHome);
+  const previous={ZCODE_HOME:process.env.ZCODE_HOME,TOKENTRACKER_WSL_MODE:process.env.TOKENTRACKER_WSL_MODE,TOKENTRACKER_AGENT2API_DB:process.env.TOKENTRACKER_AGENT2API_DB,TOKENTRACKER_TRASH_DIR:process.env.TOKENTRACKER_TRASH_DIR};
+  const gatewayDb=path.join(home,"fixture-agent2api.db");
+  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
+  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");
+  let db=new DatabaseSync(gatewayDb);
+  db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(1,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);db.close();
+  const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});store.cursors.agent2api={lastRowId:1,fingerprint:sqliteSidecarFingerprint(gatewayDb)};await store.commit();
+  const first=await buildSessionAnalytics({home,force:true});
+  const byID=rows=>Object.fromEntries(rows.filter(row=>row.source==="zcode").map(row=>[row.session_id,row]));
+  const before=byID(first);
+  assert.equal(before["fixture-A"].total_tokens,210);assert.equal(before["fixture-A"].gateway_usage_policy.native_only,false);
+  assert.equal(before["fixture-A"].gateway_usage_policy.native.tokens.total_tokens,110);
+  assert.equal(before["fixture-B"].total_tokens,90);assert.equal(before["fixture-B"].gateway_usage_policy.native_only,true);
+  // New bytes invalidate the complete historical gateway fingerprint. The native
+  // database temporarily becomes unreadable, forcing the actual warm fallback.
+  db=new DatabaseSync(gatewayDb);db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(2,T0+999999,"ZCode","glm-5.3","glm-5.3",50,2,0,200);db.close();
+  const nativeBytes=fs.readFileSync(dbPath);
+  fs.writeFileSync(dbPath,"not a sqlite database");
+  const {sessionsToCsv}=require("../src/lib/session-analytics");
+  const after=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});
+  assert.equal(after.skippedFiles,1);
+  const current=byID(after);
+  assert.equal(current["fixture-A"].total_tokens,110,"keep A's independently measured native input and output, not just output");
+  assert.equal(current["fixture-A"].tokens.input_tokens,80);
+  assert.equal(current["fixture-A"].model_usage[0].total_tokens,110);
+  assert.equal(current["fixture-A"].usage_buckets.reduce((sum,row)=>sum+row.total_tokens,0),110);
+  assert.equal(current["fixture-A"].gateway_usage_status,"unverified_cached_input");
+  assert.equal(current["fixture-B"].total_tokens,90,"B never used a gateway credit, so losing A's proof must not reduce B");
+  assert.deepEqual(current["fixture-B"].tokens,before["fixture-B"].tokens);
+  const csv=sessionsToCsv(summarizeSessions(after,{includeSessions:true}).sessions);
+  assert.match(csv,/"110"/);assert.match(csv,/"90"/);assert.equal(csv.includes('"210"'),false);
+  // A healthy subsequent re-read still has a missing input for A's first
+  // request even though its second request has measured input of its own.
+  fs.writeFileSync(dbPath,nativeBytes);
+  const recovered=byID(await buildSessionAnalytics({home,force:true}));
+  assert.equal(recovered["fixture-A"].total_tokens,110);
+  assert.equal(recovered["fixture-A"].gateway_usage_policy.native_only,true);
+  assert.equal(recovered["fixture-A"].usage_precision,"reported_incomplete");
+  assert.equal(recovered["fixture-A"].cost_is_partial,true);
+  assert.equal(recovered["fixture-B"].total_tokens,90);
+  assert.equal(recovered["fixture-B"].usage_precision,"reported");
+});
+
 sqliteTest("ZCODE_HOME discovery feeds buildSessionAnalytics with stable per-session cache keys", async (t) => {
   const { home, dbPath } = buildDb(t, (db) => {
     insertSession(db, { id: "sess-a", directory: "C:\\repo\\a", title: "Root", created: T0, updated: T0 + 60000 });
