@@ -46,6 +46,7 @@ export function GatewayObservationCard({ from, to, timeZone, tzOffsetMinutes, re
       {Array.isArray(gateways) ? gateways.filter((row) => names[row.gateway]).map((row) => (
         <section key={row.gateway} className="mt-3 border-t pt-3">
           <h4 className="text-sm font-medium">{names[row.gateway]}</h4>
+          {row.legacy_session_status === "unverified" ? <p className="text-xs">{copy("gateway_observations.legacy_sessions_unverified")}</p> : null}
           {row.status === "not_observed" ? <p className="text-xs opacity-75">{copy("gateway_observations.unknown")}</p> : (
             <>
               <p className="text-xs opacity-75">{copy("gateway_observations.as_of", { time: row.observed_at ? new Date(row.observed_at).toLocaleString() : "?" })}</p>

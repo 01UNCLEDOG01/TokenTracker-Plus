@@ -95,12 +95,15 @@ test("legacy usage stays byte-identical; no new gateway row or replacement ledge
   fs.writeFileSync(f.queuePath,oldQueue);
   const st=fs.statSync(f.logPath);
   const c={agent2api:{lastRowId:1,fingerprint:sqliteSidecarFingerprint(f.dbPath)},magpie:{size:st.size,ino:st.ino,mtimeMs:st.mtimeMs}};
+  // Establish an unchanged original fingerprint before new rows arrive.
+  await a2(f,c); await mp(f,c);
+  const env={TOKENTRACKER_AGENT2API_DB:f.dbPath};
+  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,1);
   writeDb(f,{append:true}); writeLog(f,{append:true});
   await a2(f,c); await mp(f,c);
   assert.equal(fs.readFileSync(f.queuePath,"utf8"),oldQueue);
   assert.equal(observed(c,0),110); assert.equal(observed(c,1),110);
-  const env={TOKENTRACKER_AGENT2API_DB:f.dbPath};
-  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,1);
+  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,0, "a changed whole fingerprint cannot certify the earlier prefix");
   assert.equal(legacyGatewaySessionRows({},"zcode",env).length,0);
   const db = new DatabaseSync(f.dbPath);
   db.exec("DELETE FROM requests; INSERT INTO requests VALUES(1,"+ (TS+60000) +",'ZCode','fixture-model','fixture-model',100,10,40,200)");
@@ -110,6 +113,81 @@ test("legacy usage stays byte-identical; no new gateway row or replacement ledge
   assert.equal(view(c)[0].segments[1].overlap_unknown,true);
   assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,0);
   assert.equal(fs.readFileSync(f.queuePath,"utf8"),oldQueue);
+});
+
+test("changed old row or old source identity missing never manufactures a trusted historical anchor", async t => {
+  const f=fixture(t); writeDb(f); writeLog(f);
+  const oldQueue="fixture-old-main-bytes\n";
+  fs.writeFileSync(f.queuePath,oldQueue);
+  const c={agent2api:{lastRowId:1,fingerprint:sqliteSidecarFingerprint(f.dbPath)}};
+  const db=new DatabaseSync(f.dbPath);db.exec("UPDATE requests SET prompt_tokens=900");db.close();
+  await a2(f,c);
+  assert.equal(c.gatewayObservations.gateways.agent2api.legacyFingerprint,null);
+  assert.equal(legacyGatewaySessionRows(c,"zcode",{TOKENTRACKER_AGENT2API_DB:f.dbPath}).length,0);
+  assert.equal(view(c)[0].segments[0].overlap_unknown,true);
+  assert.equal(observed(c,0),910);
+  const old={agent2api:{lastRowId:99},magpie:{size:99}};
+  await a2(f,old);await mp(f,old);
+  assert.equal(observed(old,0),910);assert.equal(observed(old,1),110);
+  assert.equal(view(old)[0].segments[0].overlap_unknown,true);
+  assert.equal(view(old)[1].segments[0].overlap_unknown,true);
+  assert.equal(fs.readFileSync(f.queuePath,"utf8"),oldQueue);
+});
+
+test("unchanged terminal row cannot certify modified older history; same inode JSONL growth after replacement is unknown overlap", async t => {
+  const f=fixture(t);writeDb(f);writeDb(f,{append:true,ts:TS+60000});writeLog(f);
+  const oldStat=fs.statSync(f.logPath);
+  const c={agent2api:{lastRowId:2,fingerprint:sqliteSidecarFingerprint(f.dbPath)},magpie:{size:oldStat.size,ino:oldStat.ino,mtimeMs:oldStat.mtimeMs}};
+  const env={TOKENTRACKER_AGENT2API_DB:f.dbPath};
+  await a2(f,c);
+  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,2);
+  const db=new DatabaseSync(f.dbPath);db.exec("UPDATE requests SET prompt_tokens=900 WHERE row_id=1");db.close();
+  // The consumed row 2 itself is unchanged. A whole pre-policy fingerprint
+  // no longer matches, so the older modified row cannot receive credit.
+  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,0);
+  await a2(f,c);
+  assert.equal(legacyGatewaySessionRows(c,"zcode",env).length,0);
+  // This rewrite keeps the inode and exceeds the old byte offset; absent a
+  // verified source anchor, starting at the old offset would skip data.
+  writeLog(f,{agent:"untracked-longer"});writeLog(f,{append:true});
+  assert.ok(fs.statSync(f.logPath).size>oldStat.size);
+  assert.equal(fs.statSync(f.logPath).ino,oldStat.ino);
+  await mp(f,c);
+  assert.equal(view(c)[1].segments[0].overlap_unknown,true);
+  assert.equal(observed(c,1),220);
+  assert.equal(queueTotal(f),0);
+});
+
+test("Magpie records complete corrupt, oversized and invalid UTF-8 rows as coverage gaps but never consumes a partial line", async t => {
+  const f=fixture(t);writeLog(f);
+  const c={};
+  fs.appendFileSync(f.logPath,Buffer.concat([Buffer.from("{bad}\n"),Buffer.from([0xff,0x0a]),Buffer.alloc(9*1024*1024,0x61),Buffer.from("\n{half")]));
+  await mp(f,c);
+  assert.equal(view(c)[1].segments[0].invalid_records,3);
+  assert.equal(observed(c,1),110);
+  const offset=c.magpie.size;
+  await mp(f,c);
+  assert.equal(c.magpie.size,offset);
+  assert.equal(view(c)[1].segments[0].invalid_records,3);
+});
+
+test("historical query error and damaged current cursor generation are unavailable, not proven empty", async t => {
+  const f=fixture(t);
+  const db=new DatabaseSync(f.dbPath);db.exec("CREATE TABLE unrelated (id INTEGER)");db.close();
+  const old={agent2api:{lastRowId:1,fingerprint:sqliteSidecarFingerprint(f.dbPath)}};
+  // A verified physical file whose expected table cannot be read is an error.
+  assert.throws(()=>legacyGatewaySessionRows(old,"zcode",{TOKENTRACKER_AGENT2API_DB:f.dbPath}));
+  const store=await openCursorStore({trackerDir:f.root,forceV2:true});
+  store.cursors.agent2api=old.agent2api;
+  await store.commit();
+  const manifestPath=path.join(f.root,"cursor-store-v2","manifest.json");
+  const manifest=JSON.parse(fs.readFileSync(manifestPath,"utf8"));
+  const generation=path.join(f.root,"cursor-store-v2","generations",manifest.current);
+  const metadata=JSON.parse(fs.readFileSync(path.join(generation,"generation.json"),"utf8"));
+  fs.writeFileSync(path.join(generation,metadata.coreFile),"fixture corrupted generation");
+  await assert.rejects(readCursorStateSummary({trackerDir:f.root,strictCurrentGeneration:true}));
+  const {readZcodeGatewayPolicy}=require("../src/lib/session-analytics");
+  assert.equal((await readZcodeGatewayPolicy({trackerDir:f.root})).proof.status,"unavailable");
 });
 
 test("committed generation couples observation and watermark; crash recovery retries once", async t => {
@@ -169,6 +247,47 @@ test("Claude retains measured native output prospectively but never re-adds outp
   assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:1,output_tokens:10});
 });
 
+test("same native Claude request partial to complete persists across cursor generations and updates the original project exactly once", async t => {
+  const f=fixture(t);
+  const repo=path.join(f.root,"fixture-project");fs.mkdirSync(path.join(repo,".git"),{recursive:true});
+  fs.writeFileSync(path.join(repo,".git","config"),'[remote "origin"]\nurl=https://github.com/example/fixture.git\n');
+  const transcript=path.join(f.root,"fixture-native.jsonl");
+  const projectQueuePath=path.join(f.root,"project.queue.jsonl");
+  const row=(input,output,ts=TS)=>JSON.stringify({cwd:repo,timestamp:new Date(ts).toISOString(),requestId:"fixture-call",message:{
+    id:"same-id",model:MODEL,usage:{input_tokens:input,output_tokens:output,cache_creation_input_tokens:0,cache_read_input_tokens:0}}})+"\n";
+  const opts={trackerDir:f.root,forceV2:true};
+  let store=await openCursorStore(opts);
+  ensureGatewayObservationPolicy(store.cursors,new Date(TS-1000).toISOString());
+  const parse=()=>parseClaudeIncremental({projectFiles:[transcript],cursors:store.cursors,queuePath:f.queuePath,projectQueuePath,source:"claude"});
+  fs.writeFileSync(transcript,row(0,10));
+  await parse(); await store.commit();
+  assert.equal(queueTotal(f),10);
+  assert.equal(queueTotal({queuePath:projectQueuePath}),10);
+  assert.equal(Object.keys(store.cursors.gatewayObservations.claudePartialRequests).length,1);
+  fs.appendFileSync(transcript,row(100,10,TS+40*60000)+row(100,10,TS+40*60000));
+  store=await openCursorStore(opts);
+  await parse(); await store.commit();
+  assert.equal(queueTotal(f),110);
+  assert.equal(queueTotal({queuePath:projectQueuePath}),110);
+  assert.deepEqual(gatewayObservationView(store.cursors).claude_output_only,{requests:0,output_tokens:0});
+  assert.deepEqual(store.cursors.gatewayObservations.claudePartialRequests,{});
+  fs.appendFileSync(transcript,row(100,10,TS+40*60000));
+  store=await openCursorStore(opts);await parse();assert.equal(queueTotal(f),110);
+});
+
+test("same-pass repeated Claude partial, then complete snapshot, adds neither duplicate output nor missing input", async t => {
+  const f=fixture(t);
+  const transcript=path.join(f.root,"fixture-claude-snapshots.jsonl");
+  const row=(input,output)=>JSON.stringify({timestamp:new Date(TS).toISOString(),requestId:"request",
+    message:{id:"identity",model:MODEL,usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  fs.writeFileSync(transcript,row(0,10)+row(0,10)+row(0,12)+row(100,12)+row(100,12));
+  const c={};ensureGatewayObservationPolicy(c,new Date(TS-1000).toISOString());
+  await parseClaudeIncremental({projectFiles:[transcript],cursors:c,queuePath:f.queuePath,source:"claude"});
+  assert.equal(queueTotal(f),112);
+  assert.equal(Object.keys(c.gatewayObservations.claudePartialRequests || {}).length,0);
+  assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:0,output_tokens:0});
+});
+
 test("pending Claude historical repair is deferred only for plausible old gateway overlap; old marker and bytes remain unchanged", async t => {
   const f=fixture(t);
   const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=require("../src/commands/sync");
@@ -200,13 +319,19 @@ test("fresh install initializes from native originals once, and an independent l
   await parseClaudeIncremental({projectFiles:[transcript],queuePath:f.queuePath,cursors:c,source:"claude"});
   assert.equal(queueTotal(f),13);
   assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:1,output_tokens:13});
+  fs.appendFileSync(transcript,JSON.stringify({timestamp:new Date(TS+1000).toISOString(),message:{
+    id:"fresh-older-unbooked",model:MODEL,usage:{input_tokens:100,output_tokens:13,cache_read_input_tokens:0,cache_creation_input_tokens:0}}})+"\n");
+  await parseClaudeIncremental({projectFiles:[transcript],queuePath:f.queuePath,cursors:c,source:"claude"});
+  assert.equal(queueTotal(f),113);
+  assert.deepEqual(gatewayObservationView(c).claude_output_only,{requests:0,output_tokens:0});
   // An existing, independent repair with no legacy gateway overlap is not
   // disabled merely because it already has a Claude accounting history.
   const other={migrations:{},gatewayObservations:{version:1,policyStartedAt:new Date(TS).toISOString(),preserveLegacyHistory:true,legacyGatewayRisk:false,gateways:{}}};
   await repairClaudeQueueFromGroundTruth({cursors:other,queuePath:f.queuePath,rootDirs:[dir]});
   assert.ok(other.migrations[key]);
   assert.equal(gatewayObservationView(other).legacy_claude_repair_deferred,false);
-  assert.equal(queueTotal(f),13);
+  assert.equal(queueTotal(f),113);
+  assert.deepEqual(gatewayObservationView(other).claude_output_only,{requests:0,output_tokens:0});
 });
 
 test("local observation view returns dated records, unknown coverage and no additive field", async t => {

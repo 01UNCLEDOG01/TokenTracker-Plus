@@ -1352,7 +1352,8 @@
   "gateway_observations.client_not_scanned": "本輪未掃描對應用戶端",
   "gateway_observations.tracked_client_unverified": "用戶端已識別，請求關聯未核實",
   "gateway_observations.claude_output_only": "Claude 有 {{tokens}} 個已測輸出 Token 缺少可靠輸入讀數。已測輸出已計入用量，輸入仍然未知。",
-  "gateway_observations.legacy_repair_deferred": "歷史 Claude 修復已暫緩：舊閘道補量無法可靠區分，既有合計未被重寫。"
+  "gateway_observations.legacy_repair_deferred": "歷史 Claude 修復已暫緩：舊閘道補量無法可靠區分，既有合計未被重寫。",
+  "gateway_observations.legacy_sessions_unverified": "歷史會話的閘道輸入無法與原始帳本可靠核實。保留原生用量，不將不確定的歷史輸入計入會話合計。"
 }
 
 

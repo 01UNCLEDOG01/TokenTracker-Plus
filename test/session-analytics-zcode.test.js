@@ -1275,6 +1275,64 @@ wslTest("zcode discovery skips WSL for an injected home unless probeWsl opts in"
   assert.deepEqual(discovered.zcode, []);
 });
 
+sqliteTest("warm ZCode v53 session cache and CSV cannot retain an unproved legacy gateway supplement", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    insertSession(db,{id:"gateway-warm",directory:"fixture/project",created:T0,updated:T0+60000});
+    insertModelUsage(db,{id:"native",sessionId:"gateway-warm",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+  });
+  const restoreHome=withHome(home);t.after(restoreHome);
+  const previous={ZCODE_HOME:process.env.ZCODE_HOME,TOKENTRACKER_WSL_MODE:process.env.TOKENTRACKER_WSL_MODE,TOKENTRACKER_AGENT2API_DB:process.env.TOKENTRACKER_AGENT2API_DB,TOKENTRACKER_TRASH_DIR:process.env.TOKENTRACKER_TRASH_DIR};
+  const gatewayDb=path.join(home,"fixture-agent2api.db");
+  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
+  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");
+  const db=new DatabaseSync(gatewayDb);
+  db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  // Legacy sidecar read past the genuine old watermark (the second row).
+  const put=db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)");
+  put.run(1,T0-300000,"ZCode","glm-5.3","glm-5.3",50,5,0,200);
+  put.run(2,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);
+  db.close();
+  const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});
+  const fingerprint=sqliteSidecarFingerprint(gatewayDb);
+  store.cursors.agent2api={lastRowId:2,fingerprint};
+  await store.commit();
+  const first=await buildSessionAnalytics({home,force:true});
+  const oldRow=first.find(row=>row.source==="zcode");
+  assert.equal(oldRow.total_tokens,110);
+  const sidecar=resolveSessionSidecarPath(home),metaPath=sidecar+".meta.json";
+  const meta=JSON.parse(fs.readFileSync(metaPath,"utf8"));
+  // Strip the new source-specific marker to emulate an old v53 warm cache.
+  delete meta.zcode_gateway_policy;
+  const oldSidecar=fs.readFileSync(sidecar,"utf8").trim().split(/\n/).map(line=>{
+    const row=JSON.parse(line);
+    if(row.source==="zcode"){delete row.gateway_usage_policy;delete row.gateway_usage_status;}
+    return JSON.stringify(row);
+  }).join("\n")+"\n";
+  fs.writeFileSync(sidecar,oldSidecar);
+  meta.hashes.sidecar=require("node:crypto").createHash("sha256").update(oldSidecar).digest("hex");
+  fs.writeFileSync(metaPath,JSON.stringify(meta));
+  // Upgrade sees only a legacy cursor at row one, without verified fingerprint.
+  store.cursors.agent2api={lastRowId:1};
+  store.cursors.gatewayObservations={version:1,gateways:{agent2api:{legacyBoundary:1,legacyFingerprint:null,segments:[{overlapUnknown:true}]}}};
+  await store.commit();
+  const {readZcodeGatewayPolicy,projectZcodeGatewayRow,sessionsToCsv}=require("../src/lib/session-analytics");
+  const projected=projectZcodeGatewayRow(JSON.parse(oldSidecar.split(/\n/)[0]),await readZcodeGatewayPolicy({home}));
+  assert.equal(projected.total_tokens,10,"warm direct-sidecar fallback cannot expose the old mixed input");
+  assert.equal(projected.usage_precision,"reported_incomplete");
+  assert.equal(projected.usage_precision_by_component.input,"unavailable");
+  const second=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});
+  const current=second.filter(row=>row.source==="zcode");
+  assert.equal(current.length,1);
+  assert.equal(current[0].total_tokens,10);
+  assert.equal(current[0].gateway_usage_status,"unverified");
+  const csv=sessionsToCsv(summarizeSessions(current,{includeSessions:true}).sessions);
+  assert.match(csv,/gateway_usage_status/);
+  assert.match(csv,/"unverified"/);
+  assert.equal(csv.includes('"110"'),false);
+});
+
 sqliteTest("ZCODE_HOME discovery feeds buildSessionAnalytics with stable per-session cache keys", async (t) => {
   const { home, dbPath } = buildDb(t, (db) => {
     insertSession(db, { id: "sess-a", directory: "C:\\repo\\a", title: "Root", created: T0, updated: T0 + 60000 });

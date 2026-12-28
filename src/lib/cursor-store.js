@@ -131,10 +131,14 @@ async function openCursorStore({
   return opened;
 }
 
-async function readCursorStateSummary({ trackerDir, cursorsPath } = {}) {
+async function readCursorStateSummary({ trackerDir, cursorsPath, strictCurrentGeneration = false } = {}) {
   const resolvedCursorsPath = cursorsPath || path.join(trackerDir, "cursors.json");
   const storeRoot = path.join(path.dirname(resolvedCursorsPath), STORE_DIRNAME);
-  const manifest = await readJson(path.join(storeRoot, MANIFEST_FILENAME));
+  const manifestPath = path.join(storeRoot, MANIFEST_FILENAME);
+  const manifest = await readJson(manifestPath);
+  if (strictCurrentGeneration && fssync.existsSync(manifestPath) && !isManifest(manifest)) {
+    throw cursorStoreCorruption("Current cursor manifest is unavailable");
+  }
   if (isManifest(manifest)) {
     const legacyFingerprint = await fingerprintFile(resolvedCursorsPath);
     if (
@@ -146,11 +150,14 @@ async function readCursorStateSummary({ trackerDir, cursorsPath } = {}) {
         { legacyDrift: true },
       );
     }
-    const opened = await readGeneration({ storeRoot, generationId: manifest.current }) ||
-      await readGeneration({
-        storeRoot,
-        generationId: manifest.rollback || manifest.previous,
-      });
+    let opened = await readGeneration({ storeRoot, generationId: manifest.current });
+    if (!opened && strictCurrentGeneration) {
+      throw cursorStoreCorruption("Current cursor generation is unavailable");
+    }
+    if (!opened) opened = await readGeneration({
+      storeRoot,
+      generationId: manifest.rollback || manifest.previous,
+    });
     if (opened) {
       return {
         cursors: opened.core,

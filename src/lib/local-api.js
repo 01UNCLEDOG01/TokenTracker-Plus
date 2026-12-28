@@ -218,12 +218,18 @@ async function streamSessionSidecarLines(sidecarPath, onRow, { yieldEvery = 100 
   }
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let processed = 0;
+  let zcodePolicy;
   try {
     for await (const line of rl) {
       if (!line) continue;
       let session;
       try { session = JSON.parse(line); } catch { continue; }
       if (!session || typeof session !== "object") continue;
+      if (session.source === "zcode") {
+        const { readZcodeGatewayPolicy, projectZcodeGatewayRow } = require("./session-analytics");
+        zcodePolicy ||= await readZcodeGatewayPolicy({ trackerDir: path.dirname(sidecarPath) });
+        session = projectZcodeGatewayRow(session, zcodePolicy);
+      }
       onRow(session);
       if (++processed % yieldEvery === 0) await yieldToRequests();
     }
@@ -5777,7 +5783,7 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       try {
         const { readCursorStateSummary } = require("./cursor-store");
         const { gatewayObservationView } = require("./gateway-observations");
-        const state = await readCursorStateSummary({ trackerDir: trackerDataDir });
+        const state = await readCursorStateSummary({ trackerDir: trackerDataDir, strictCurrentGeneration: true });
         if (state?.legacyDrift) throw new Error("Gateway observation snapshot unavailable");
         const tz = getTimeZoneContext(url);
         const from = url.searchParams.get("from") || "";

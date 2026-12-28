@@ -862,5 +862,6 @@
   "gateway_observations.client_not_scanned": "Client in diesem Lauf nicht geprüft",
   "gateway_observations.tracked_client_unverified": "Client bekannt, Anfrage ungeprüft",
   "gateway_observations.claude_output_only": "Claude meldete {{tokens}} Ausgabe-Token ohne verlässliche Eingabewerte. Die gemessene Ausgabe ist bereits enthalten; die Eingabe bleibt unbekannt.",
-  "gateway_observations.legacy_repair_deferred": "Die historische Claude-Korrektur wurde verschoben: ältere Gateway-Gutschriften sind nicht zuverlässig trennbar. Frühere Summen wurden nicht neu geschrieben."
+  "gateway_observations.legacy_repair_deferred": "Die historische Claude-Korrektur wurde verschoben: ältere Gateway-Gutschriften sind nicht zuverlässig trennbar. Frühere Summen wurden nicht neu geschrieben.",
+  "gateway_observations.legacy_sessions_unverified": "Ältere Gateway-Eingaben können nicht zuverlässig mit dem ursprünglichen Ledger abgeglichen werden. Native Nutzung bleibt erhalten; unklare historische Eingaben zählen nicht zur Sitzungssumme."
 }

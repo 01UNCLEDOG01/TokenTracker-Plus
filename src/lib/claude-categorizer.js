@@ -28,7 +28,9 @@ const {
   buildExecStatsEntry,
   allocateByLargestRemainder,
 } = require("./categorizer-utils");
-const { claudeMessageDedupKeys, claudeMessageAlreadySeen, rememberClaudeMessage } = require("./rollout");
+const { claudeMessageDedupKeys, claudeMessageAlreadySeen, rememberClaudeMessage, normalizeClaudeUsage } = require("./rollout");
+const { normalizeModelInput } = require("./rollout/core/shared");
+const { nativeUsagePlan, applyNativeUsagePlan, retainNativePartials } = require("./claude-partial-usage");
 
 const CATEGORY_KEYS = [
   "system_prefix",
@@ -1209,6 +1211,7 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
     }
   }
   const outputOnly = {};
+  const partialRequests = {};
   const buckets = new Map(); // `${model}|${hourStart}` → totals
   const seenHashes = new Set();
   const userMessageBuckets = new Map(); // for conversation_count tracking
@@ -1266,36 +1269,39 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
         continue;
       }
       const usage = obj?.message?.usage;
-      const totals = readClaudeUsageTotals(usage);
+      const totals = captureOutputOnly ? normalizeClaudeUsage(usage) : readClaudeUsageTotals(usage);
       if (!totals || !hasNonZeroClaudeUsage(usage)) continue;
-
       const keys = claudeMessageDedupKeys(obj);
-      if (claudeMessageAlreadySeen(seenHashes, keys)) continue;
-      rememberClaudeMessage(seenHashes, keys);
-
-      const model = (obj?.message?.model || obj?.model || "unknown").trim() || "unknown";
+      const alreadySeen = claudeMessageAlreadySeen(seenHashes, keys);
+      const rawModel = (obj?.message?.model || obj?.model || "unknown").trim() || "unknown";
+      const model = captureOutputOnly ? normalizeModelInput(rawModel) || "unknown" : rawModel;
       const ts = typeof obj?.timestamp === "string" ? obj.timestamp : null;
       const hourStart = ts ? toUtcHalfHourStart(ts) : null;
       if (!hourStart) continue;
-      if (captureOutputOnly && totals.input_tokens === 0 &&
-          totals.cached_input_tokens === 0 && totals.cache_creation_input_tokens === 0) {
-        const row = outputOnly[hourStart] || { requests: 0, output_tokens: 0 };
-        outputOnly[hourStart] = { requests: row.requests + 1,
-          output_tokens: row.output_tokens + totals.output_tokens + totals.reasoning_output_tokens };
-      }
-
-      const key = `${model}|${hourStart}`;
+      let delta = totals;
+      let bookedStart = hourStart;
+      let plan = null;
+      if (captureOutputOnly) {
+        plan = nativeUsagePlan({ totals, keys, alreadySeen, partials: partialRequests,
+          allowPartial: true, model, bucketStart: hourStart });
+        if (!plan) continue;
+        delta = plan.delta;
+        bookedStart = plan.bucketStart;
+      } else if (alreadySeen) continue;
+      rememberClaudeMessage(seenHashes, keys);
+      const key = `${model}|${bookedStart}`;
       let acc = buckets.get(key);
       if (!acc) {
         acc = bucketAccumulator();
         buckets.set(key, acc);
       }
-      acc.input_tokens += totals.input_tokens;
-      acc.cached_input_tokens += totals.cached_input_tokens;
-      acc.cache_creation_input_tokens += totals.cache_creation_input_tokens;
-      acc.output_tokens += totals.output_tokens;
-      acc.reasoning_output_tokens += totals.reasoning_output_tokens;
-      acc.total_tokens += totals.total_tokens;
+      acc.input_tokens += delta.input_tokens;
+      acc.cached_input_tokens += delta.cached_input_tokens;
+      acc.cache_creation_input_tokens += delta.cache_creation_input_tokens;
+      acc.output_tokens += delta.output_tokens;
+      acc.reasoning_output_tokens += delta.reasoning_output_tokens;
+      acc.total_tokens += delta.total_tokens;
+      if (plan) applyNativeUsagePlan(plan, partialRequests, outputOnly);
     }
     rl.close();
     stream.close?.();
@@ -1326,12 +1332,13 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       billable_total_tokens: totals.total_tokens,
     });
   }
+  const retained = captureOutputOnly ? Array.from(seenHashes).slice(-100_000) : Array.from(seenHashes);
   return {
     rows: out,
-    seenHashes: Array.from(seenHashes),
+    seenHashes: retained,
     forkAliases,
     fileList: files,
-    ...(captureOutputOnly ? { outputOnly } : {}),
+    ...(captureOutputOnly ? { outputOnly, partialRequests: retainNativePartials(partialRequests, retained) } : {}),
   };
 }
 

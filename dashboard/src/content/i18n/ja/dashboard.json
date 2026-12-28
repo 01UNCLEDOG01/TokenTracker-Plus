@@ -851,5 +851,6 @@
   "gateway_observations.client_not_scanned": "今回未スキャンのクライアント",
   "gateway_observations.tracked_client_unverified": "クライアント既知・リクエスト未検証",
   "gateway_observations.claude_output_only": "Claude は信頼できる入力測定なしに {{tokens}} 出力トークンを報告しました。測定済み出力は使用量に含まれ、入力は不明です。",
-  "gateway_observations.legacy_repair_deferred": "過去の Claude 修復は保留中です。旧ゲートウェイ補正を確実に分離できないため、以前の合計は変更していません。"
+  "gateway_observations.legacy_repair_deferred": "過去の Claude 修復は保留中です。旧ゲートウェイ補正を確実に分離できないため、以前の合計は変更していません。",
+  "gateway_observations.legacy_sessions_unverified": "過去のゲートウェイ入力は元の台帳と照合できません。ネイティブ使用量は維持し、不明な過去の入力はセッション合計に加えません。"
 }

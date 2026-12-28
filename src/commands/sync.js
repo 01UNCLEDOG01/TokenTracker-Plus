@@ -7688,7 +7688,8 @@ async function repairClaudeQueueFromGroundTruth({
 
   if (observationPolicy?.version === 1 && result.outputOnly) {
     cursors.gatewayObservations = {
-      ...cursors.gatewayObservations, claudeOutputOnly: result.outputOnly, legacyClaudeRepairDeferred: false,
+      ...cursors.gatewayObservations, claudeOutputOnly: result.outputOnly,
+      claudePartialRequests: result.partialRequests || {}, legacyClaudeRepairDeferred: false,
     };
   }
   migrations[CLAUDE_GROUND_TRUTH_REPAIR_KEY] = {

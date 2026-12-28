@@ -95,6 +95,7 @@ function gatewayObservationView(cursors, dayInRange = () => true) {
         status: entry.status || "observed",
         policy_started_at: entry.policyStartedAt,
         observed_at: entry.observedAt || null,
+        ...(gateway === "agent2api" ? { legacy_session_status: entry.legacySessionStatus || (entry.legacyBoundary > 0 ? "unverified" : "none") } : {}),
         segments: entry.segments.map((segment) => {
           const reasons = Object.fromEntries(REASONS.map((reason) => [reason, {
             requests: 0, ...Object.fromEntries(FIELDS.map((field) => [field, 0]))

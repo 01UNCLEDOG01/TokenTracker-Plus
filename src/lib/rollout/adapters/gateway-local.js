@@ -185,10 +185,13 @@ function resolveAgent2ApiDbPath(env = process.env) {
 // so the session scanner matches them back by completion count and start
 // time. Degrade to "no rows" on any read failure: this is an enrichment of
 // the client's own ledger, never a reason to drop the sessions themselves.
-function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqliteOptions = {}, { maxRowId = null } = {}) {
+function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqliteOptions = {}, { maxRowId = null, propagateReadFailure = false } = {}) {
   if (maxRowId !== null && (!Number.isSafeInteger(maxRowId) || maxRowId <= 0)) return [];
   const dbPath = resolveAgent2ApiDbPath(env);
-  if (!dbPath || !fssync.existsSync(dbPath)) return [];
+  if (!dbPath || !fssync.existsSync(dbPath)) {
+    if (propagateReadFailure) throw new Error("Historical gateway observation source unavailable");
+    return [];
+  }
   let rows;
   try {
     rows = readSqliteJsonRows(
@@ -204,7 +207,8 @@ function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqli
         ...sqliteOptions,
       },
     );
-  } catch (_error) {
+  } catch (error) {
+    if (propagateReadFailure) throw error;
     return [];
   }
   const gatewayRows = [];
@@ -239,38 +243,30 @@ function requiredObservationCount(raw) {
   return (typeof raw === "number" || typeof raw === "string") ? Number(raw) : NaN;
 }
 
-function legacyGatewaySessionRows(cursors, clientSource, env = process.env) {
+function legacyGatewaySessionProof(cursors, env = process.env) {
   const observationState = cursors?.gatewayObservations;
-  if (observationState && observationState.version !== 1) return [];
-  const entry = observationState?.gateways?.agent2api;
   const prior = cursors?.agent2api;
+  const entry = observationState?.gateways?.agent2api;
   const bound = entry ? entry.legacyBoundary : prior?.lastRowId;
-  if (!Number.isSafeInteger(bound) || bound <= 0 || prior?.lastRowId < bound) return [];
-  const known = entry
-    ? entry.legacyIdentity
-    : prior?.fingerprint?.db && {
-      dev: prior.fingerprint.db.dev, ino: String(prior.fingerprint.db.inoExact ?? prior.fingerprint.db.ino)
-    };
-  if (!known) return [];
-  const dbPath = resolveAgent2ApiDbPath(env);
-  const fingerprint = agent2ApiSqliteFingerprint(dbPath);
-  const current = fingerprint.db;
-  if (!current || current.dev !== known.dev ||
-      String(current.inoExact ?? current.ino) !== known.ino ||
-      (entry && (!Array.isArray(entry.segments) || entry.segments.some((segment) => segment.overlapUnknown)))) return [];
-  if (entry) {
-    if (typeof entry.legacyAnchor !== "string") return [];
-    const rows = readSqliteJsonRows(dbPath,
-      "SELECT row_id, ts, client, prompt_tokens, completion_tokens, cache_read_tokens, status FROM requests WHERE row_id = " + String(bound),
-      { label: "Agent2API legacy observation boundary", readOnly: true, throwOnReadFailure: true });
-    if (rows.length !== 1 || agent2ApiObservationDigest(rows[0]) !== entry.legacyAnchor) return [];
-  } else if (!sameSqliteFingerprint(fingerprint, prior.fingerprint)) {
-    // Before the first observation pass there is no frozen anchor. A source
-    // which changed since the old sync cannot supply safely bounded history.
-    return [];
+  if (observationState && observationState.version !== 1) return { status: "unverified", bound: 0 };
+  if (!Number.isSafeInteger(bound) || bound <= 0) return { status: "none", bound: 0 };
+  const expected = entry ? entry.legacyFingerprint : prior?.fingerprint;
+  if (!expected?.db || entry?.segments?.some((segment) => segment.overlapUnknown)) {
+    return { status: "unverified", bound };
   }
-  const historical = readAgent2ApiGatewayRowsForClient(clientSource, env, {}, { maxRowId: bound });
-  if (!sameSqliteFingerprint(fingerprint, agent2ApiSqliteFingerprint(dbPath))) {
+  const fingerprint = agent2ApiSqliteFingerprint(resolveAgent2ApiDbPath(env));
+  return fingerprint.db && sameSqliteFingerprint(fingerprint, expected)
+    ? { status: "verified", bound, fingerprint }
+    : { status: "unverified", bound };
+}
+
+function legacyGatewaySessionRows(cursors, clientSource, env = process.env, proof = null) {
+  const verified = proof || legacyGatewaySessionProof(cursors, env);
+  if (verified.status !== "verified") return [];
+  const dbPath = resolveAgent2ApiDbPath(env);
+  const historical = readAgent2ApiGatewayRowsForClient(clientSource, env,
+    { throwOnReadFailure: true }, { maxRowId: verified.bound, propagateReadFailure: true });
+  if (!sameSqliteFingerprint(verified.fingerprint, agent2ApiSqliteFingerprint(dbPath))) {
     throw new Error("Historical gateway observation source changed during read");
   }
   return historical;
@@ -304,6 +300,28 @@ function magpieObservationDigest(record) {
     record.t, gatewayClientSource(record.agent), Boolean(record.kind),
     record.status, record.in, record.out, record.cache_read, record.cache_write,
   ])).digest("hex");
+}
+
+function unchangedMagpieBoundaryAnchor(logPath, size) {
+  if (!Number.isSafeInteger(size) || size <= 0) return null;
+  const start = Math.max(0, size - OMP_LIKE_MAX_RECORD_BYTES);
+  let fd;
+  try {
+    fd = fssync.openSync(logPath, "r");
+    const bytes = Buffer.alloc(size - start);
+    if (fssync.readSync(fd, bytes, 0, bytes.length, start) !== bytes.length) return null;
+    let end = bytes.length;
+    while (end > 0 && [10, 13, 32, 9].includes(bytes[end - 1])) end--;
+    if (end === 0) return null;
+    const separator = bytes.lastIndexOf(10, end - 1);
+    if (separator < 0 && start > 0) return null;
+    const offset = separator + 1;
+    const line = bytes.subarray(offset, end);
+    const record = JSON.parse(line.toString("utf8"));
+    if (!record || typeof record !== "object" || Array.isArray(record)) return null;
+    return { offset: start + offset, length: line.length, digest: magpieObservationDigest(record) };
+  } catch { return null; }
+  finally { if (fd !== undefined) fssync.closeSync(fd); }
 }
 
 function verifyMagpieObservationAnchor(logPath, anchor) {
@@ -359,7 +377,8 @@ function createGatewayLocalAdapter({
       return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     }
     const initialFingerprint = agent2ApiSqliteFingerprint(resolvedDb);
-    if (cursors.gatewayObservations?.gateways?.agent2api &&
+    const previousObservation = cursors.gatewayObservations?.gateways?.agent2api;
+    if (previousObservation && !priorState.observationHasMore &&
         sameSqliteFingerprint(initialFingerprint, priorState.fingerprint)) {
       return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     }
@@ -374,10 +393,15 @@ function createGatewayLocalAdapter({
     };
     const select = "SELECT row_id, ts, client, client_model, model AS upstream_model, prompt_tokens, "
       + "completion_tokens, cache_read_tokens, status FROM requests WHERE row_id ";
+    const batchLimit = 5000;
     const readRows = (operator, id) => readSqliteJsonRowsAsync(
-      resolvedDb, select + operator + String(id) + " ORDER BY row_id", options
+      resolvedDb, select + operator + String(id) + " ORDER BY row_id LIMIT " + String(batchLimit + 1), options
     );
-    let rotation = replaced;
+    // Before adoption, an old nonzero watermark without an unchanged full
+    // fingerprint is not proof that this is the same append-only ledger.
+    const unchangedLegacy = Boolean(priorState.fingerprint?.db &&
+      sameSqliteFingerprint(initialFingerprint, priorState.fingerprint));
+    let rotation = replaced || (legacyRowId > 0 && !priorState.observationAnchor && !unchangedLegacy);
     let rows;
     if (!rotation && legacyRowId > 0 && priorState.observationAnchor) {
       rows = await readRows(">=", legacyRowId);
@@ -387,16 +411,25 @@ function createGatewayLocalAdapter({
       } else rows.shift();
     }
     if (!rows || rotation) rows = await readRows(">", rotation ? 0 : legacyRowId);
+    const hasMore = rows.length >= batchLimit;
+    if (rows.length > batchLimit) rows = rows.slice(0, batchLimit);
     const stage = stageGatewayObservation(cursors, "agent2api", legacyRowId, { newSegment: rotation });
-    if (!cursors.gatewayObservations?.gateways?.agent2api) {
-      stage.entry.legacyIdentity = priorDb && !rotation ? { dev: priorDb.dev, ino: String(priorDb.inoExact ?? priorDb.ino) } : null;
-      if (stage.entry.legacyIdentity && legacyRowId > 0) {
-        const oldBoundary = await readRows("=", legacyRowId);
-        stage.entry.legacyAnchor = oldBoundary.length === 1 ? agent2ApiObservationDigest(oldBoundary[0]) : null;
-      }
+    if (!previousObservation) {
+      // Keep the already-known complete physical fingerprint only. Never
+      // manufacture a trusted historical anchor from current changed rows.
+      stage.entry.legacyFingerprint = unchangedLegacy ? priorState.fingerprint : null;
+      stage.entry.legacySessionStatus = legacyRowId > 0
+        ? unchangedLegacy ? "verified" : "unverified" : "none";
     }
     let maxRowId = rotation ? 0 : legacyRowId;
     let anchor = rotation ? null : priorState.observationAnchor;
+    // Only seed the future observation cursor when the complete old source
+    // fingerprint is unchanged. This anchor does not certify historical
+    // session credits once the full source fingerprint changes.
+    if (!anchor && legacyRowId > 0 && unchangedLegacy && !rotation) {
+      const oldBoundary = await readRows("=", legacyRowId);
+      if (oldBoundary.length === 1) anchor = agent2ApiObservationDigest(oldBoundary[0]);
+    }
     let observationsRecorded = 0;
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index];
@@ -429,6 +462,9 @@ function createGatewayLocalAdapter({
       currentDb.dev !== finalFingerprint.db.dev ||
       String(currentDb.inoExact ?? currentDb.ino) !== String(finalFingerprint.db.inoExact ?? finalFingerprint.db.ino)
     )) throw new Error("Agent2API observation source changed during read");
+    if (stage.entry.legacyFingerprint && !sameSqliteFingerprint(finalFingerprint, stage.entry.legacyFingerprint)) {
+      stage.entry.legacySessionStatus = "unverified";
+    }
     const updatedAt = new Date().toISOString();
     stage.entry.observedAt = updatedAt;
     stage.entry.status = "observed";
@@ -436,7 +472,7 @@ function createGatewayLocalAdapter({
     // fields live in the same atomic cursor generation (including checkpoints).
     cursors.gatewayObservations = stage.state;
     cursors.agent2api = {
-      version: 1, lastRowId: maxRowId, observationAnchor: anchor,
+      version: 1, lastRowId: maxRowId, observationAnchor: anchor, observationHasMore: hasMore,
       fingerprint: sameSqliteFingerprint(initialFingerprint, finalFingerprint)
         ? finalFingerprint : initialFingerprint, updatedAt,
     };
@@ -478,9 +514,15 @@ function createGatewayLocalAdapter({
     const prevSize = Number(priorState.size) || 0;
     const inodeChanged =
       typeof priorState.ino === "number" && priorState.ino !== stat.ino;
+    const unchangedLegacy = typeof priorState.ino === "number" && priorState.ino === stat.ino &&
+      typeof priorState.mtimeMs === "number" && priorState.mtimeMs === stat.mtimeMs && prevSize === stat.size;
     const rotation = stat.size < prevSize || inodeChanged ||
+      (prevSize > 0 && !priorState.observationAnchor && !unchangedLegacy) ||
       !verifyMagpieObservationAnchor(resolvedLog, priorState.observationAnchor);
     let observationAnchor = rotation ? null : priorState.observationAnchor;
+    if (!observationAnchor && !rotation && unchangedLegacy) {
+      observationAnchor = unchangedMagpieBoundaryAnchor(resolvedLog, prevSize);
+    }
     const startOffset = rotation ? 0 : prevSize;
     const stage = stageGatewayObservation(cursors, "magpie", prevSize, { newSegment: rotation });
     const cb = typeof onProgress === "function" ? onProgress : null;
@@ -519,15 +561,20 @@ function createGatewayLocalAdapter({
             committedSize = scannedEndOffset;
           } else {
             committedSize = scannedEndOffset;
-            if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
+            if (rec.oversized || !rec.utf8Valid) { stage.segment.invalidRecords++; continue; }
+            if (!rec.line || !rec.line.trim()) continue;
             try {
               record = JSON.parse(rec.line);
             } catch {
+              stage.segment.invalidRecords++;
               continue;
             }
           }
           recordsProcessed += 1;
-          if (!record || typeof record !== "object") continue;
+          if (!record || typeof record !== "object" || Array.isArray(record)) {
+            stage.segment.invalidRecords++;
+            continue;
+          }
           // Store only a digest of usage metadata, not any log contents. This
           // detects a same-inode rewrite at the last committed record.
           observationAnchor = {
@@ -867,6 +914,7 @@ module.exports = {
   resolveAgent2ApiDbPath,
   readAgent2ApiGatewayRowsForClient,
   legacyGatewaySessionRows,
+  legacyGatewaySessionProof,
   resolveMagpieUsageLogPath,
   gatewayClientSource,
   gatewayCreditTotals,

@@ -80,6 +80,13 @@ function snapshotSession(row) {
     }
     if (Object.keys(kept).length > 0) out.usage_precision_by_component = kept;
   }
+  if (row.source === "zcode" && typeof row.gateway_usage_policy?.key === "string" &&
+      /^zcode-gateway-v2:[a-f0-9]{64}$/.test(row.gateway_usage_policy.key)) {
+    out.gateway_usage_policy = { key: row.gateway_usage_policy.key, native_only: row.gateway_usage_policy.native_only === true };
+  }
+  if (row.source === "zcode" && typeof row.gateway_usage_status === "string") {
+    out.gateway_usage_status = row.gateway_usage_status;
+  }
   out.tokens = numbers(row.tokens || row, TOKEN_FIELDS);
   out.performance = numbers(row.performance, PERFORMANCE_FIELDS);
   if (Array.isArray(row.model_usage)) out.model_usage = row.model_usage.map((value) => usageRow(value));
