@@ -5,8 +5,9 @@ const fs = require("node:fs/promises");
 const fssync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const readline = require("node:readline");
 const { ensureDir } = require("../../fs");
+const { physicalJsonlRecords } = require("../../jsonl-lines");
+const { OMP_LIKE_MAX_RECORD_BYTES } = require("../core/jsonl-scan");
 const { resolveInstallPaths } = require("../../install-resolver");
 const { normalizeGrokUsage } = require("../../grok-usage");
 const wsl = require("../../wsl-probe");
@@ -252,28 +253,6 @@ function grokEventId(value, fallback) {
   return fallback;
 }
 
-function grokFileEndsWithNewline(filePath, size) {
-  if (!(size > 0)) return false;
-  let fd;
-  try {
-    fd = fssync.openSync(filePath, "r");
-    const buf = Buffer.alloc(1);
-    const read = fssync.readSync(fd, buf, 0, 1, size - 1);
-    return read === 1 && buf[0] === 0x0a; // trailing "\n"
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        fssync.closeSync(fd);
-      } catch {
-        /* ignore close failure */
-      }
-    }
-  }
-}
-
-
 function canonicalizeGrokUsageModel(model) {
   const raw = normalizeModelInput(model) || "grok-build";
   const lower = raw.toLowerCase();
@@ -380,32 +359,51 @@ async function readGrokUpdateTokenEvents(updatesPath, fallbackTimestamp, prevOff
     };
   }
 
-  // Only advance the stored offset to the end of the last newline-terminated
-  // line. If Grok is mid-write, the final JSONL line has no trailing "\n" yet;
-  // its bytes are left unconsumed so the next scan re-reads the line once it is
-  // complete instead of skipping it forever (which would undercount tokens).
-  const endsWithNewline = grokFileEndsWithNewline(updatesPath, stat.size);
-
+  // Only advance the stored offset to the end of the last complete record.
+  // Track exact physical bytes via physicalJsonlRecords so a half-written tail
+  // line or truncated multi-byte UTF-8 sequence never shifts the offset backward
+  // (Buffer.byteLength of U+FFFD is 3 bytes, not the truncated byte count).
   const turnEvents = [];
   const contextEvents = [];
   let lineIndex = 0;
-  let lastLine = "";
+  let scannedEndOffset = startOffset;
+  let committedSize = startOffset;
   const input = fssync.createReadStream(updatesPath, {
-    encoding: "utf8",
     start: startOffset,
     end: stat.size - 1, // inclusive; bound the read to the stat'd size
   });
-  const rl = readline.createInterface({ input, crlfDelay: Infinity });
   try {
-    for await (const line of rl) {
-      lineIndex++;
-      lastLine = line;
-      if (!line || !line.trim()) continue;
+    for await (const rec of physicalJsonlRecords(input, {
+      invalidUtf8: "record",
+      maxRecordBytes: OMP_LIKE_MAX_RECORD_BYTES,
+    })) {
+      scannedEndOffset += rec.physicalBytes;
       let record;
-      try {
-        record = JSON.parse(line);
-      } catch {
-        continue;
+      if (!rec.terminated) {
+        if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) {
+          // Leave an incomplete, oversized, or invalid-UTF-8 unterminated tail
+          // unconsumed so it is re-read cleanly once complete.
+          break;
+        }
+        try {
+          record = JSON.parse(rec.line);
+        } catch {
+          break;
+        }
+        if (!record || typeof record !== "object") {
+          break;
+        }
+        committedSize = scannedEndOffset;
+        lineIndex++;
+      } else {
+        committedSize = scannedEndOffset;
+        lineIndex++;
+        if (rec.oversized || !rec.utf8Valid || !rec.line || !rec.line.trim()) continue;
+        try {
+          record = JSON.parse(rec.line);
+        } catch {
+          continue;
+        }
       }
       const turns = extractGrokTurnUsageEvents(
         record,
@@ -427,11 +425,6 @@ async function readGrokUpdateTokenEvents(updatesPath, fallbackTimestamp, prevOff
     return { turnEvents: [], contextEvents: [], offsetEntry: prevOffsetEntry || null };
   }
 
-  // When the file does not end on a newline, the final emitted line is a
-  // partial tail still being written. Exclude its bytes so the committed offset
-  // stays on a complete-line boundary and the line is re-read once finished.
-  const trailingPartialBytes = endsWithNewline ? 0 : Buffer.byteLength(lastLine, "utf8");
-  const committedSize = Math.max(startOffset, stat.size - trailingPartialBytes);
   return {
     turnEvents,
     contextEvents,

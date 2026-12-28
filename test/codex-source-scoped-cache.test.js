@@ -565,7 +565,7 @@ test("full sync discovers live and archived Codex roots concurrently", async () 
   });
 });
 
-test("background auto sync stays bounded and skips deep Codex archives", async () => {
+test("background auto sync scans deep Codex archives with persistent per-directory cache", async () => {
   await withTempSyncEnv(async (home) => {
     const codexHome = process.env.CODEX_HOME;
     await writeCodexRollout(
@@ -587,11 +587,16 @@ test("background auto sync stays bounded and skips deep Codex archives", async (
       (target) => target.startsWith(archiveRoot),
     );
 
-    assert.equal(count, 0, "background auto sync must not enumerate archived Codex sessions");
+    assert.ok(count >= 1, "first background auto sync scans and caches archive directories");
     const queue = await fs.readFile(path.join(home, ".tokentracker", "tracker", "queue.jsonl"), "utf8");
     assert.match(queue, /"source":"codex"/);
-    assert.match(queue, /"total_tokens":31/);
-    assert.doesNotMatch(queue, /"total_tokens":47/);
+    assert.match(queue, /"total_tokens":78/);
+
+    const { count: secondCount } = await countReaddir(
+      () => cmdSync(["--auto", "--background"]),
+      (target) => target.startsWith(archiveRoot),
+    );
+    assert.equal(secondCount, 0, "second unchanged background auto sync reuses archive inventory cache");
   });
 });
 
@@ -675,8 +680,7 @@ test("lightweight flag is an alias for bounded background sync", async () => {
 
     const queue = await fs.readFile(path.join(home, ".tokentracker", "tracker", "queue.jsonl"), "utf8");
     assert.match(queue, /"source":"codex"/);
-    assert.match(queue, /"total_tokens":36/);
-    assert.doesNotMatch(queue, /"total_tokens":58/);
+    assert.match(queue, /"total_tokens":94/);
   });
 });
 
@@ -724,8 +728,7 @@ test("second unchanged background sync does not deep-read archive descendants or
     );
     assert.equal(after, before, "idle background sync must leave Codex queue output stable");
     assert.match(after, /"total_tokens":17/);
-    assert.match(after, /"total_tokens":41/);
-    assert.doesNotMatch(after, /"total_tokens":67/);
+    assert.match(after, /"total_tokens":108/);
   });
 });
 
