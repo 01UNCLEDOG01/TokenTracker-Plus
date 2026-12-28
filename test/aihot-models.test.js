@@ -236,3 +236,92 @@ test("fetchAihotModels reports an empty board with an error when nothing is cach
     cleanup(home);
   }
 });
+
+test("all five category requests use literal trusted URLs and fixed cache names", async (t) => {
+  const { categoryKey, categorySourceUrl, CATEGORIES } = require("../src/lib/aihot-models");
+  const home = sandbox();
+  t.after(() => cleanup(home));
+  const html = boardHtml([rowHtml({ slug: "fixture-model", rank: "01", name: "Fixture Model", provider: "Fixture Lab" })]);
+  for (const category of Object.keys(CATEGORIES)) {
+    const expected = category === "overall" ? "https://aihot.news/leaderboard" : "https://aihot.news/leaderboard/category/" + category;
+    const response = await fetchAihotModels({
+      home, category, force: true,
+      fetchImpl: async (url, init) => {
+        assert.equal(url, expected);
+        assert.equal(init.redirect, "error");
+        return { ok: true, status: 200, url: expected, redirected: false, text: async () => html };
+      },
+    });
+    assert.equal(response.category, category);
+    assert.equal(response.source_url, expected);
+    assert.equal(path.basename(cachePath(home, category)), category === "overall" ? "aihot-models-cache.json" : "aihot-models-cache-" + category + ".json");
+  }
+  assert.equal(categoryKey({ label: "coding" }), "overall");
+  assert.equal(categorySourceUrl("unknown"), "https://aihot.news/leaderboard");
+});
+
+test("legacy cache serves only projected board fields and rejects an unexpected response source", async (t) => {
+  const home = sandbox();
+  t.after(() => cleanup(home));
+  const html = boardHtml([rowHtml({ slug: "fixture-model", rank: "01", name: "Fixture Model", provider: "Fixture Lab" })]);
+  const live = await fetchAihotModels({ home, nowMs: 1000, fetchImpl: async () => ({ ok: true, status: 200, text: async () => html }) });
+  const legacy = JSON.parse(fs.readFileSync(cachePath(home), "utf8"));
+  delete legacy.category;
+  legacy.source_url = "https://example.invalid";
+  legacy.unrelated_metadata = "synthetic-extra";
+  legacy.items[0].extra = "synthetic-extra";
+  fs.writeFileSync(cachePath(home), JSON.stringify(legacy));
+  const cached = await fetchAihotModels({
+    home, nowMs: 1001, fetchImpl: async () => assert.fail("legal old snapshot must remain usable"),
+  });
+  assert.deepEqual(cached, live);
+  const oldBytes = fs.readFileSync(cachePath(home), "utf8");
+  const stale = await fetchAihotModels({
+    home, nowMs: 2000, force: true,
+    fetchImpl: async () => ({
+      ok: true, status: 200, redirected: true, url: "https://example.invalid",
+      text: async () => assert.fail("unexpected response must not be consumed"),
+    }),
+  });
+  assert.equal(stale.stale, true);
+  assert.deepEqual(stale.items, live.items);
+  assert.match(stale.error, /unexpected source/);
+  assert.equal(fs.readFileSync(cachePath(home), "utf8"), oldBytes);
+
+  const unsafeLeaf = cachePath(home, "reasoning");
+  fs.mkdirSync(unsafeLeaf);
+  const marker = path.join(unsafeLeaf, "keep.txt");
+  fs.writeFileSync(marker, "fixture marker");
+  const fresh = await fetchAihotModels({ home, category: "reasoning", fetchImpl: async () => ({ ok: true, status: 200, text: async () => html }) });
+  assert.equal(fresh.items.length, 1, "a cache filesystem issue must not hide a live board");
+  assert.equal(fs.readFileSync(marker, "utf8"), "fixture marker");
+});
+
+for (const kind of ["empty", "future-dated"]) {
+  test(kind + " disk snapshot is not fresh data or a last-good fallback", async (t) => {
+    const home = sandbox();
+    t.after(() => cleanup(home));
+    const file = cachePath(home);
+    const nowMs = 20_000;
+    const html = boardHtml([rowHtml({ slug: "fixture-model", rank: "01", name: "Fixture Model", provider: "Fixture Lab" })]);
+    const good = async () => ({ ok: true, status: 200, text: async () => html });
+    await fetchAihotModels({ home, nowMs, fetchImpl: good });
+    const original = JSON.parse(fs.readFileSync(file, "utf8"));
+    const bad = kind === "empty"
+      ? { ...original, items: [], model_count: 0 }
+      : { ...original, fetched_at_ms: nowMs + 1 };
+    fs.writeFileSync(file, JSON.stringify(bad));
+    let attempts = 0;
+    const failed = await fetchAihotModels({
+      home, nowMs,
+      fetchImpl: async () => { attempts += 1; throw new Error("fixture offline"); },
+    });
+    assert.equal(attempts, 1, "invalid cache must not suppress the live read");
+    assert.deepEqual(failed.items, [], "invalid cache is not a last-good board");
+    assert.match(failed.error, /fixture offline/);
+    const recovered = await fetchAihotModels({ home, nowMs, fetchImpl: good, force: true });
+    assert.deepEqual(recovered.items, original.items);
+    assert.equal(recovered.stale, false);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).fetched_at_ms, nowMs);
+  });
+}
