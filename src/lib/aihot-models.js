@@ -14,9 +14,8 @@
 // eval count+coverage / cache price ¥ / input price ¥ / output price ¥ /
 // AIHOT score. Prices are CNY per million tokens as published.
 
-const fs = require("node:fs");
-const path = require("node:path");
 const { getTrackerRootDir } = require("./tracker-paths");
+const { derivedCachePath, readDerivedJson, writeDerivedJson } = require("./derived-cache");
 
 const SOURCE_URL = "https://aihot.news/leaderboard";
 const SOURCE_NAME = "AIHOT Leaderboard";
@@ -26,6 +25,8 @@ const SOURCE_NAME = "AIHOT Leaderboard";
 const SCHEMA = 2;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 25_000;
+const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_BOARD_ITEMS = 10_000;
 // 见 global-models.js 同名字段：上游失败后的冷却窗口 + 单飞刷新。
 const FAILURE_COOLDOWN_MS = 60_000;
 const refreshesInFlight = new Map();
@@ -49,38 +50,88 @@ const CATEGORIES = {
 };
 
 function categoryKey(value) {
-  return Object.prototype.hasOwnProperty.call(CATEGORIES, value) ? value : "overall";
+  // Return only literals, never a caller's property name or coerced object.
+  switch (value) {
+    case "coding": return "coding";
+    case "reasoning": return "reasoning";
+    case "professional": return "professional";
+    case "knowledge": return "knowledge";
+    default: return "overall";
+  }
 }
 
 function categorySourceUrl(category) {
-  const key = categoryKey(category);
-  return key === "overall" ? SOURCE_URL : `${SOURCE_URL}/category/${key}`;
+  switch (categoryKey(category)) {
+    case "coding": return "https://aihot.news/leaderboard/category/coding";
+    case "reasoning": return "https://aihot.news/leaderboard/category/reasoning";
+    case "professional": return "https://aihot.news/leaderboard/category/professional";
+    case "knowledge": return "https://aihot.news/leaderboard/category/knowledge";
+    default: return SOURCE_URL;
+  }
 }
 
 function cachePath(home, category) {
+  const root = getTrackerRootDir({ home });
+  switch (categoryKey(category)) {
+    case "coding": return derivedCachePath(root, "aihot-models-cache-coding.json");
+    case "reasoning": return derivedCachePath(root, "aihot-models-cache-reasoning.json");
+    case "professional": return derivedCachePath(root, "aihot-models-cache-professional.json");
+    case "knowledge": return derivedCachePath(root, "aihot-models-cache-knowledge.json");
+    default: return derivedCachePath(root, "aihot-models-cache.json");
+  }
+}
+
+function boundedText(value, required = false) {
+  if (typeof value !== "string" || value.length > 512 || /[\u0000-\u001f\u007f]/.test(value) ||
+      (required && !value.trim())) return null;
+  return value;
+}
+
+function projectedNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+// Project public leaderboard fields only. Do not persist the HTML, opaque
+// response fields, arbitrary cache metadata, or caller-selected paths/URLs.
+function projectBoardSnapshot(value, category) {
   const key = categoryKey(category);
-  const suffix = key === "overall" ? "" : `-${key}`;
-  return path.join(getTrackerRootDir({ home }), `aihot-models-cache${suffix}.json`);
+  if (!value || value.schema !== SCHEMA || !Array.isArray(value.items) ||
+      value.items.length > MAX_BOARD_ITEMS || (value.category != null && value.category !== key)) return null;
+  const fetchedAt = projectedNumber(value.fetched_at_ms);
+  if (fetchedAt === null || fetchedAt < 0 || !Number.isFinite(new Date(fetchedAt).getTime())) return null;
+  const items = [];
+  for (const row of value.items) {
+    const model = boundedText(row?.model, true);
+    const displayName = boundedText(row?.display_name, true);
+    const provider = boundedText(row?.provider);
+    const score = projectedNumber(row?.score);
+    if (!model || !displayName || provider === null || score === null ||
+        !Number.isInteger(row?.rank) || row.rank < 1) return null;
+    items.push({
+      rank: row.rank, model, display_name: displayName, provider,
+      provider_color: null, score, release_date: boundedText(row.release_date),
+      eval_count: projectedNumber(row.eval_count),
+      eval_coverage_percent: projectedNumber(row.eval_coverage_percent),
+      cache_per_million_cny: projectedNumber(row.cache_per_million_cny),
+      input_per_million_cny: projectedNumber(row.input_per_million_cny),
+      output_per_million_cny: projectedNumber(row.output_per_million_cny),
+    });
+  }
+  return {
+    schema: SCHEMA, fetched_at_ms: fetchedAt, updated_at: new Date(fetchedAt).toISOString(),
+    source: SOURCE_NAME, source_url: categorySourceUrl(key), category: key,
+    category_label: CATEGORIES[key].label, model_count: items.length, items,
+  };
 }
 
-function readCache(home, category) {
-  try {
-    const value = JSON.parse(fs.readFileSync(cachePath(home, category), "utf8"));
-    const ok = value && typeof value === "object" && value.schema === SCHEMA && Array.isArray(value.items);
-    return ok ? value : null;
-  } catch {
-    return null;
-  }
+function readCache(cacheFile, category) {
+  return projectBoardSnapshot(readDerivedJson(cacheFile, MAX_CACHE_BYTES), category);
 }
 
-function writeCache(home, category, value) {
-  try {
-    const file = cachePath(home, category);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(value));
-  } catch {
-    // Cache is best effort; a failed write only costs the next network call.
-  }
+function writeCache(cacheFile, category, value) {
+  // Cache is best effort; a failed write only costs the next network call.
+  const projected = projectBoardSnapshot(value, category);
+  if (projected) writeDerivedJson(cacheFile, projected, MAX_CACHE_BYTES);
 }
 
 function finite(value) {
@@ -183,7 +234,7 @@ async function fetchAihotModels({
 } = {}) {
   const key = categoryKey(category);
   const cacheFile = cachePath(home, key);
-  const cached = readCache(home, key);
+  const cached = readCache(cacheFile, key);
   if (!force && cached && Number.isFinite(Number(cached.fetched_at_ms)) && nowMs - Number(cached.fetched_at_ms) < CACHE_TTL_MS) {
     // Normalize defensive fields so every served snapshot carries its category
     // even if it was written by a path that somehow omitted them.
@@ -203,7 +254,7 @@ async function fetchAihotModels({
       };
     }
   }
-  return fetchAndCacheAihotModels({ home, key, fetchImpl, nowMs, timeoutMs, cached });
+  return fetchAndCacheAihotModels({ cacheFile, key, fetchImpl, nowMs, timeoutMs, cached });
 }
 
 function emptyBoard(key) {
@@ -226,15 +277,14 @@ function refreshAihotModels({ home, category = "overall", fetchImpl = fetch, now
   const cacheFile = cachePath(home, key);
   const running = refreshesInFlight.get(cacheFile);
   if (running) return running;
-  const promise = fetchAndCacheAihotModels({ home, key, fetchImpl, nowMs, timeoutMs, cached: readCache(home, key) })
+  const promise = fetchAndCacheAihotModels({ cacheFile, key, fetchImpl, nowMs, timeoutMs, cached: readCache(cacheFile, key) })
     .catch(() => null)
     .finally(() => refreshesInFlight.delete(cacheFile));
   refreshesInFlight.set(cacheFile, promise);
   return promise;
 }
 
-async function fetchAndCacheAihotModels({ home, key, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS, cached = null }) {
-  const cacheFile = cachePath(home, key);
+async function fetchAndCacheAihotModels({ cacheFile, key, fetchImpl = fetch, nowMs = Date.now(), timeoutMs = DEFAULT_TIMEOUT_MS, cached = null }) {
   const sourceUrl = categorySourceUrl(key);
   try {
     const res = await fetchImpl(sourceUrl, {
@@ -243,12 +293,14 @@ async function fetchAndCacheAihotModels({ home, key, fetchImpl = fetch, nowMs = 
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36",
       },
+      redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (res.redirected === true || (res.url && res.url !== sourceUrl)) throw new Error("AIHOT models returned an unexpected source");
     if (!res.ok) throw new Error(`AIHOT models HTTP ${res.status}`);
     const html = await res.text();
     const items = parseAihotBoard(html);
-    const snapshot = {
+    const snapshot = projectBoardSnapshot({
       schema: SCHEMA,
       fetched_at_ms: nowMs,
       updated_at: new Date(nowMs).toISOString(),
@@ -258,8 +310,9 @@ async function fetchAndCacheAihotModels({ home, key, fetchImpl = fetch, nowMs = 
       category_label: CATEGORIES[key].label,
       model_count: items.length,
       items,
-    };
-    writeCache(home, key, snapshot);
+    }, key);
+    if (!snapshot) throw new Error("AIHOT models returned invalid data");
+    writeCache(cacheFile, key, snapshot);
     recentFailures.delete(cacheFile);
     return { ...snapshot, stale: false };
   } catch (error) {

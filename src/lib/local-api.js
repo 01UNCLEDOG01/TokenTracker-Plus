@@ -43,6 +43,8 @@ const { createCloudDeviceTokenStore } = require("./cloud-device-token");
 const { parseBearerToken } = require("./bearer-token");
 const { t3QuotaSourceConfig, isT3QuotaAuthorized, buildT3QuotaResponse } = require("./t3-quota-source");
 const { writeJsonAtomicSync } = require("./atomic-json");
+const { derivedCachePath, readDerivedJson, writeDerivedJson, invalidateDerivedJson } = require("./derived-cache");
+const { SCHEMA: ACHIEVEMENTS_DISK_SCHEMA, MAX_BYTES: ACHIEVEMENTS_DISK_MAX_BYTES, projectAchievementsDiskCache } = require("./achievements-disk-cache");
 const { astudioUsageRowsFromSessions } = require("./astudio-derived-rows");
 const { inspectLock } = require("./fs");
 const { captureBadgeEarnedValues } = require("./badge-earned-values");
@@ -3130,6 +3132,8 @@ function createLocalApiHandler({
 }) {
   const defaultQueuePath = resolveQueuePath();
   const qp = queuePath || defaultQueuePath;
+  // The queue location is fixed by local startup, not by HTTP parameters.
+  const achievementsDiskPath = derivedCachePath(path.dirname(qp), "achievements-cache.json");
   // Isolated tests and custom queue paths must not pick up the real JoyCode
   // workspace (that turned a 120-token fixture into 681,980 tokens).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
@@ -3324,11 +3328,7 @@ function createLocalApiHandler({
       clearTimeout(_achievementsRecomputeTimer);
       _achievementsRecomputeTimer = null;
     }
-    try {
-      fs.unlinkSync(path.join(path.dirname(qp), "achievements-cache.json"));
-    } catch {
-      /* derived cache file may not exist */
-    }
+    invalidateDerivedJson(achievementsDiskPath);
   };
   const achievementsColdReads = new Map();
   const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
@@ -3339,7 +3339,6 @@ function createLocalApiHandler({
   // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
   // Schema 4 (TT-OAI-V4 W07): the cumulative-token badge now counts the official
   // supplement, so a schema-3 file would keep serving a lower tier.
-  const ACHIEVEMENTS_DISK_SCHEMA = 4;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
   const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
@@ -7343,34 +7342,24 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
       // 落盘的只是同一份本机载荷（约 20KB），随队列/侧车一起放在 tracker 目录；
       // schema 不符或时区变化就忽略旧文件，不会把旧形状硬塞给前端。
-      const achievementsDiskPath = () => path.join(path.dirname(qp), "achievements-cache.json");
-      const readAchievementsDiskCache = () => {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(achievementsDiskPath(), "utf8"));
-          if (parsed?.schema !== ACHIEVEMENTS_DISK_SCHEMA) return null;
-          if (parsed.tzKey !== tzKey) return null;
-          if (!Array.isArray(parsed.payload?.achievements)) return null;
-          return parsed;
-        } catch {
-          return null;
-        }
-      };
+      const readAchievementsDiskCache = () => projectAchievementsDiskCache(
+        readDerivedJson(achievementsDiskPath, ACHIEVEMENTS_DISK_MAX_BYTES), tzKey,
+      );
       const persistAchievementsDiskCache = () => {
         const cache = _achievementsCache;
         if (!cache) return;
-        try {
-          const body = JSON.stringify({
-            schema: ACHIEVEMENTS_DISK_SCHEMA,
-            tzKey: cache.tzKey,
-            savedAt: Date.now(),
-            payload: cache.payload,
-            earnedValues: cache.earnedValues || {},
-          });
-          if (body === _achievementsDiskSignature) return;
-          _achievementsDiskSignature = body;
-          fs.writeFileSync(achievementsDiskPath(), body);
-        } catch {
-          /* 缓存写失败不影响接口；下次重算会再试 */
+        const snapshot = projectAchievementsDiskCache({
+          schema: ACHIEVEMENTS_DISK_SCHEMA,
+          tzKey: cache.tzKey,
+          savedAt: Date.now(),
+          payload: cache.payload,
+          earnedValues: cache.earnedValues || {},
+        }, cache.tzKey);
+        if (!snapshot) return;
+        const signature = JSON.stringify(snapshot);
+        if (signature === _achievementsDiskSignature) return;
+        if (writeDerivedJson(achievementsDiskPath, snapshot, ACHIEVEMENTS_DISK_MAX_BYTES)) {
+          _achievementsDiskSignature = signature;
         }
       };
 
