@@ -846,5 +846,21 @@
   "pet.controls.monitor_mac": "Dynamic Island",
   "pet.controls.hover_limits": "Limiten bei Hover anzeigen",
   "perks.desc.expand": "Mehr anzeigen",
-  "perks.desc.collapse": "Weniger anzeigen"
+  "perks.desc.collapse": "Weniger anzeigen",
+  "gateway_observations.title": "Gateway-Beobachtungen (nicht in Summen)",
+  "gateway_observations.refresh": "Aktualisieren",
+  "gateway_observations.explanation": "Lokale Gateway-Messungen können sich mit Client-Daten oder anderen Gateways überschneiden. Neue ungeprüfte Messungen werden separat angezeigt und nicht in Token-Summen, Kosten oder Ranglisten eingerechnet. Frühere Buchungen bleiben erhalten und können Überschneidungen enthalten.",
+  "gateway_observations.loading": "Beobachtungen werden geladen…",
+  "gateway_observations.unavailable": "Aktuelle Messwerte nicht verfügbar. Das bedeutet nicht null Nutzung.",
+  "gateway_observations.unknown": "Noch nicht beobachtet; Nutzung unbekannt.",
+  "gateway_observations.as_of": "Letzte Beobachtung: {{time}}",
+  "gateway_observations.segment": "Ledger-Abschnitt {{number}} (nicht addieren)",
+  "gateway_observations.overlap": "Das Ledger wurde geändert; Überschneidungen mit früheren Abschnitten sind unbekannt.",
+  "gateway_observations.no_rows": "Keine beobachteten Einträge in diesem Zeitraum; frühere Nutzung kann fehlen.",
+  "gateway_observations.invalid_records": "Einige Einträge konnten nicht zuverlässig gemessen werden.",
+  "gateway_observations.unknown_client": "Client unbekannt",
+  "gateway_observations.client_not_scanned": "Client in diesem Lauf nicht geprüft",
+  "gateway_observations.tracked_client_unverified": "Client bekannt, Anfrage ungeprüft",
+  "gateway_observations.claude_output_only": "Claude meldete {{tokens}} Ausgabe-Token ohne verlässliche Eingabewerte. Die gemessene Ausgabe ist bereits enthalten; die Eingabe bleibt unbekannt.",
+  "gateway_observations.legacy_repair_deferred": "Die historische Claude-Korrektur wurde verschoben: ältere Gateway-Gutschriften sind nicht zuverlässig trennbar. Frühere Summen wurden nicht neu geschrieben."
 }

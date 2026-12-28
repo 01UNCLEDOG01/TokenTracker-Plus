@@ -1305,6 +1305,22 @@
   "official_account.settlement.tier_source.sample": "由本机同模型样本推断",
   "official_account.settlement.tier_source.standard": "按标准价，无高于标准的证据",
   "official_account.settlement.preview": "预览 {{rate}}/百万 · 本区间约 {{amount}}（保存后按规则重算）",
-  "official_account.settlement.preview_unavailable": "保存规则后即重算本区间金额。"
+  "official_account.settlement.preview_unavailable": "保存规则后即重算本区间金额。",
+  "gateway_observations.title": "网关观测（不计入合计）",
+  "gateway_observations.refresh": "刷新",
+  "gateway_observations.explanation": "本机网关读数可能与客户端用量或其他网关重叠。新口径下无法核实归属的观测单独展示，不计入 Token 合计、费用及排行榜。已入账历史保留，历史合计仍可能存在重叠。",
+  "gateway_observations.loading": "正在读取观测…",
+  "gateway_observations.unavailable": "当前读数不可用，不代表用量为零。",
+  "gateway_observations.unknown": "尚无观测，实际用量未知。",
+  "gateway_observations.as_of": "最近一次观测：{{time}}",
+  "gateway_observations.segment": "来源区段 {{number}}（不可相加）",
+  "gateway_observations.overlap": "来源记录已变化，与此前区段是否重叠未知。",
+  "gateway_observations.no_rows": "此区间无观测记录，旧用量可能不在覆盖范围内。",
+  "gateway_observations.invalid_records": "部分记录无法可靠计量。",
+  "gateway_observations.unknown_client": "客户端归属未知",
+  "gateway_observations.client_not_scanned": "本轮未扫描对应客户端",
+  "gateway_observations.tracked_client_unverified": "客户端已识别，请求关联未核实",
+  "gateway_observations.claude_output_only": "Claude 有 {{tokens}} 个已测输出 Token 缺少可靠输入读数。已测输出已计入用量，输入仍然未知。",
+  "gateway_observations.legacy_repair_deferred": "历史 Claude 修复已暂缓：旧网关补量无法可靠区分，既有合计未被重写。"
 }
 

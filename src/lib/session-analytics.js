@@ -66,7 +66,6 @@ const {
   inspectDshZstdFrames,
   decodeDshZstd,
   readZcodeDbMessages,
-  readAgent2ApiGatewayRowsForClient,
   resolveDshSessionFiles,
   resolveQuWorkSessionFiles,
   resolveDevinDbPath,
@@ -92,6 +91,8 @@ const { lookupTokenMonitorPerformance } = require("./token-monitor-speed");
 const { readSqliteJsonRows, readSqliteJsonRowsAsync } = require("./sqlite-reader");
 const { resolveZcodeNativeDbPath, resolveInstallPaths } = require("./install-resolver");
 const { readCursorStateSummary } = require("./cursor-store");
+const { legacyGatewaySessionRows } = require("./rollout/adapters/gateway-local");
+const { resolveTrackerPathsSync: resolveGatewayTrackerPaths } = require("./tracker-paths");
 const { discoverT3Databases, readT3NativeMetadata } = require("./t3-native-metadata");
 const { readAstudioSessions } = require("./astudio-sessions");
 const { USD_TICKS_PER_USD, normalizeGrokUsage } = require("./grok-usage");
@@ -5628,7 +5629,10 @@ async function buildSessionAnalyticsInternal({ home = os.homedir(), force = fals
       filePath: discovered.zcode,
       // Read the gateway once for the whole scan and let both installs
       // reconcile against it (see reconcileGatewaySessionCredits).
-      scan: (paths) => scanZcodeSessions(paths, { gatewayRows: readAgent2ApiGatewayRowsForClient("zcode") }),
+      scan: async (paths) => {
+        const state = await readCursorStateSummary({ trackerDir: resolveGatewayTrackerPaths({ home }).trackerDir });
+        return scanZcodeSessions(paths, { gatewayRows: state?.legacyDrift ? [] : legacyGatewaySessionRows(state?.cursors, "zcode", process.env) });
+      },
     }] : []),
     ...(discovered.opencode.length ? [{ source: "opencode", filePath: discovered.opencode, scan: scanOpencodeSessions }] : []),
     ...((discovered.loomy || []).length ? [{ source: "loomy", filePath: discovered.loomy, scan: (paths) => scanOpencodeSessions(paths, { source: "loomy" }) }] : []),

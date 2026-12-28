@@ -2690,3 +2690,19 @@ official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOf
 details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active
 details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,"†",Superscript mark appended to a daily total that includes the official OpenAI supplement,,active
 
+gateway_observations.title,dashboard,DashboardPage,GatewayObservationCard,title,Gateway observations (not in totals),,active
+gateway_observations.refresh,dashboard,DashboardPage,GatewayObservationCard,refresh,Refresh,,active
+gateway_observations.explanation,dashboard,DashboardPage,GatewayObservationCard,explanation,"Local gateway measurements may overlap client usage or each other. New unverified observations are shown separately and never included in token totals, costs or rankings. Previously booked usage is retained; historical totals may still contain overlap.",,active
+gateway_observations.loading,dashboard,DashboardPage,GatewayObservationCard,loading,Loading observations…,,active
+gateway_observations.unavailable,dashboard,DashboardPage,GatewayObservationCard,unavailable,Current readings unavailable. This is not zero usage.,,active
+gateway_observations.unknown,dashboard,DashboardPage,GatewayObservationCard,unknown,Not observed yet; usage is unknown.,,active
+gateway_observations.as_of,dashboard,DashboardPage,GatewayObservationCard,as_of,Last observation: {{time}},,active
+gateway_observations.segment,dashboard,DashboardPage,GatewayObservationCard,segment,Ledger segment {{number}} (do not add),,active
+gateway_observations.overlap,dashboard,DashboardPage,GatewayObservationCard,overlap,Ledger changed; overlap with earlier segments is unknown.,,active
+gateway_observations.no_rows,dashboard,DashboardPage,GatewayObservationCard,no_rows,No observed records in this range; earlier usage may not be covered.,,active
+gateway_observations.invalid_records,dashboard,DashboardPage,GatewayObservationCard,invalid_records,Some records could not be measured reliably.,,active
+gateway_observations.unknown_client,dashboard,DashboardPage,GatewayObservationCard,unknown_client,Client unknown,,active
+gateway_observations.client_not_scanned,dashboard,DashboardPage,GatewayObservationCard,client_not_scanned,Client not scanned this run,,active
+gateway_observations.tracked_client_unverified,dashboard,DashboardPage,GatewayObservationCard,tracked_client_unverified,"Known client, request unverified",,active
+gateway_observations.claude_output_only,dashboard,DashboardPage,GatewayObservationCard,claude_output_only,Claude reported {{tokens}} output tokens without reliable input counters. Measured output is already in usage; input remains unknown.,,active
+gateway_observations.legacy_repair_deferred,dashboard,DashboardPage,GatewayObservationCard,legacy_repair_deferred,Historical Claude repair is deferred: older gateway credits cannot be separated reliably. Previous totals have not been rewritten.,,active

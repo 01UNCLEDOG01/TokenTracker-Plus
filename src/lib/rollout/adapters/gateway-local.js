@@ -1,6 +1,8 @@
 "use strict";
 
 const { once } = require("node:events");
+const crypto = require("node:crypto");
+const { stageGatewayObservation, recordGatewayObservation, observationReason } = require("../../gateway-observations");
 const fssync = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -19,7 +21,6 @@ const {
   normalizeModelInput,
   normalizeSourceInput,
   parseBucketKey,
-  toNonNegativeNumber,
   toUtcHalfHourStart,
 } = require("../core/shared");
 const {
@@ -143,10 +144,6 @@ function gatewayClientSource(value) {
   return key ? GATEWAY_CLIENT_SOURCES.get(key) || null : null;
 }
 
-// Clients whose own ledger misses the input side of a gateway request (see the
-// measurements above). Their gateway rows are credited to the client card.
-const GATEWAY_CREDIT_SOURCES = new Set(["claude", "zcode"]);
-
 // What a credit adds to the client's card. ZCode already logs completion in
 // model_usage (only input/cache are missing), so it gets the input side alone.
 // Claude Code logs nothing usable for these turns (its parser emits a 0-token
@@ -188,7 +185,8 @@ function resolveAgent2ApiDbPath(env = process.env) {
 // so the session scanner matches them back by completion count and start
 // time. Degrade to "no rows" on any read failure: this is an enrichment of
 // the client's own ledger, never a reason to drop the sessions themselves.
-function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqliteOptions = {}) {
+function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqliteOptions = {}, { maxRowId = null } = {}) {
+  if (maxRowId !== null && (!Number.isSafeInteger(maxRowId) || maxRowId <= 0)) return [];
   const dbPath = resolveAgent2ApiDbPath(env);
   if (!dbPath || !fssync.existsSync(dbPath)) return [];
   let rows;
@@ -196,7 +194,8 @@ function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqli
     rows = readSqliteJsonRows(
       dbPath,
       "SELECT ts, client, client_model, model AS upstream_model, prompt_tokens, "
-        + "completion_tokens, cache_read_tokens, status FROM requests ORDER BY ts",
+        + "completion_tokens, cache_read_tokens, status FROM requests"
+        + (maxRowId === null ? "" : " WHERE row_id <= " + String(maxRowId)) + " ORDER BY ts",
       {
         label: "Agent2API",
         maxBuffer: 32 * 1024 * 1024,
@@ -228,48 +227,61 @@ function readAgent2ApiGatewayRowsForClient(clientSource, env = process.env, sqli
   return gatewayRows;
 }
 
+function agent2ApiObservationDigest(row) {
+  return crypto.createHash("sha256").update(JSON.stringify([
+    row.row_id, row.ts, gatewayClientSource(row.client), row.prompt_tokens,
+    row.completion_tokens, row.cache_read_tokens, row.status,
+  ])).digest("hex");
+}
+
+function requiredObservationCount(raw) {
+  if (raw === null || raw === undefined || (typeof raw === "string" && !raw.trim())) return NaN;
+  return (typeof raw === "number" || typeof raw === "string") ? Number(raw) : NaN;
+}
+
+function legacyGatewaySessionRows(cursors, clientSource, env = process.env) {
+  const observationState = cursors?.gatewayObservations;
+  if (observationState && observationState.version !== 1) return [];
+  const entry = observationState?.gateways?.agent2api;
+  const prior = cursors?.agent2api;
+  const bound = entry ? entry.legacyBoundary : prior?.lastRowId;
+  if (!Number.isSafeInteger(bound) || bound <= 0 || prior?.lastRowId < bound) return [];
+  const known = entry
+    ? entry.legacyIdentity
+    : prior?.fingerprint?.db && {
+      dev: prior.fingerprint.db.dev, ino: String(prior.fingerprint.db.inoExact ?? prior.fingerprint.db.ino)
+    };
+  if (!known) return [];
+  const dbPath = resolveAgent2ApiDbPath(env);
+  const fingerprint = agent2ApiSqliteFingerprint(dbPath);
+  const current = fingerprint.db;
+  if (!current || current.dev !== known.dev ||
+      String(current.inoExact ?? current.ino) !== known.ino ||
+      (entry && (!Array.isArray(entry.segments) || entry.segments.some((segment) => segment.overlapUnknown)))) return [];
+  if (entry) {
+    if (typeof entry.legacyAnchor !== "string") return [];
+    const rows = readSqliteJsonRows(dbPath,
+      "SELECT row_id, ts, client, prompt_tokens, completion_tokens, cache_read_tokens, status FROM requests WHERE row_id = " + String(bound),
+      { label: "Agent2API legacy observation boundary", readOnly: true, throwOnReadFailure: true });
+    if (rows.length !== 1 || agent2ApiObservationDigest(rows[0]) !== entry.legacyAnchor) return [];
+  } else if (!sameSqliteFingerprint(fingerprint, prior.fingerprint)) {
+    // Before the first observation pass there is no frozen anchor. A source
+    // which changed since the old sync cannot supply safely bounded history.
+    return [];
+  }
+  const historical = readAgent2ApiGatewayRowsForClient(clientSource, env, {}, { maxRowId: bound });
+  if (!sameSqliteFingerprint(fingerprint, agent2ApiSqliteFingerprint(dbPath))) {
+    throw new Error("Historical gateway observation source changed during read");
+  }
+  return historical;
+}
+
 function agent2ApiSqliteFingerprint(dbPath) {
   const fingerprint = sqliteSidecarFingerprint(dbPath);
   // -shm is reader bookkeeping: opening a WAL database can bump it without any
   // content change, so it must not force a rescan (same convention as Devin).
   delete fingerprint["-shm"];
   return fingerprint;
-}
-
-// Stage only the bucket objects this parser can mutate — the shared
-// normalizers copy the bucket maps but alias each bucket/totals object, and
-// the enqueue helpers stamp queuedKey before appendFile runs. Only
-// agent2api-owned entries get private copies; every other provider's buckets
-// stay shared read-only references (this parser never writes their keys).
-function stageAgent2ApiBuckets(buckets) {
-  const staged = {};
-  for (const [key, bucket] of Object.entries(buckets || {})) {
-    staged[key] =
-      bucket && typeof bucket === "object" &&
-      ["agent2api", "claude", "zcode"].includes(
-        normalizeSourceInput(parseBucketKey(key).source) || DEFAULT_SOURCE,
-      )
-        ? {
-            ...bucket,
-            totals:
-              bucket.totals && typeof bucket.totals === "object"
-                ? { ...bucket.totals }
-                : bucket.totals,
-          }
-        : bucket;
-  }
-  return staged;
-}
-
-// Resolve who owns a gateway row. A client this tracker parses either keeps it
-// (skip) or receives a credit — but only when that source is actually enabled:
-// a disabled source cannot take the row, so it stays on the gateway card
-// instead of silently vanishing from both cards.
-function gatewayAttributionTarget(client, sourceAllowed) {
-  const clientSource = gatewayClientSource(client);
-  if (!clientSource) return "gateway";
-  if (typeof sourceAllowed === "function" && !sourceAllowed(clientSource)) return "gateway";
-  return GATEWAY_CREDIT_SOURCES.has(clientSource) ? clientSource : "skip";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -286,7 +298,29 @@ function gatewayAttributionTarget(client, sourceAllowed) {
 // Only this gateway ledger is ingested. Magpie's own panel also aggregates the
 // agent session logs it manages (internal/usage/ledger.go), which would
 // double-count every source this tracker already reads on its own.
-const MAGPIE_SOURCE = "magpie";
+
+function magpieObservationDigest(record) {
+  return crypto.createHash("sha256").update(JSON.stringify([
+    record.t, gatewayClientSource(record.agent), Boolean(record.kind),
+    record.status, record.in, record.out, record.cache_read, record.cache_write,
+  ])).digest("hex");
+}
+
+function verifyMagpieObservationAnchor(logPath, anchor) {
+  if (!anchor) return true; // legacy consumed offsets remain untouched
+  const { offset, length, digest } = anchor;
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
+      length <= 0 || length > OMP_LIKE_MAX_RECORD_BYTES) return false;
+  let fd;
+  try {
+    fd = fssync.openSync(logPath, "r");
+    const bytes = Buffer.alloc(length);
+    if (fssync.readSync(fd, bytes, 0, length, offset) !== length) return false;
+    return magpieObservationDigest(JSON.parse(bytes.toString("utf8"))) === digest;
+  } catch { return false; }
+  finally { if (fd !== undefined) fssync.closeSync(fd); }
+}
+
 
 function resolveMagpieUsageLogPath({ home = os.homedir(), env = process.env } = {}) {
   const override =
@@ -297,29 +331,6 @@ function resolveMagpieUsageLogPath({ home = os.homedir(), env = process.env } = 
     candidates.push(path.join(env.APPDATA.trim(), "magpie", "usage.jsonl"));
   }
   return candidates.find((candidate) => fssync.existsSync(candidate)) || candidates[0];
-}
-
-// Same staging rule as Agent2API: only the buckets this parser can write —
-// its own source and the claude credit — get private copies (the enqueue
-// helper stamps queuedKey), every other provider stays shared.
-function stageMagpieBuckets(buckets) {
-  const staged = {};
-  for (const [key, bucket] of Object.entries(buckets || {})) {
-    staged[key] =
-      bucket && typeof bucket === "object" &&
-      ["magpie", "claude", "zcode"].includes(
-        normalizeSourceInput(parseBucketKey(key).source) || DEFAULT_SOURCE,
-      )
-        ? {
-            ...bucket,
-            totals:
-              bucket.totals && typeof bucket.totals === "object"
-                ? { ...bucket.totals }
-                : bucket.totals,
-          }
-        : bucket;
-  }
-  return staged;
 }
 
 const GATEWAY_ATTRIBUTION_REPAIR_KEY = "gatewayClientAttribution_2026_10";
@@ -342,127 +353,95 @@ function createGatewayLocalAdapter({
     const resolvedDb = dbPath || resolveAgent2ApiDbPath(env || process.env);
     const priorState =
       cursors.agent2api && typeof cursors.agent2api === "object" ? cursors.agent2api : {};
-    const lastRowId =
-      Number.isSafeInteger(priorState.lastRowId) && priorState.lastRowId >= 0
-        ? priorState.lastRowId
-        : 0;
+    const legacyRowId = Number.isSafeInteger(priorState.lastRowId) && priorState.lastRowId >= 0
+      ? priorState.lastRowId : 0;
     if (!resolvedDb || !fssync.existsSync(resolvedDb)) {
-      cursors.agent2api = { version: 1, lastRowId, updatedAt: new Date().toISOString() };
       return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     }
     const initialFingerprint = agent2ApiSqliteFingerprint(resolvedDb);
-    if (sameSqliteFingerprint(initialFingerprint, priorState.fingerprint)) {
+    if (cursors.gatewayObservations?.gateways?.agent2api &&
+        sameSqliteFingerprint(initialFingerprint, priorState.fingerprint)) {
       return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     }
-
-    // row_id comes from our own cursor (a validated safe integer), so inlining
-    // it into the SQL is safe; readSqliteJsonRowsAsync takes no bind parameters.
-    const rows = await readSqliteJsonRowsAsync(
-      resolvedDb,
-      "SELECT row_id, ts, client, client_model, model AS upstream_model, prompt_tokens, "
-        + "completion_tokens, cache_read_tokens, status FROM requests WHERE row_id > "
-        + String(lastRowId)
-        + " ORDER BY row_id",
-      {
-        label: "Agent2API",
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 30_000,
-        readOnly: true,
-        throwOnReadFailure: true,
-        ...sqliteOptions,
-      },
+    const priorDb = priorState.fingerprint?.db;
+    const currentDb = initialFingerprint?.db;
+    const replaced = Boolean(priorDb && currentDb &&
+      (priorDb.dev !== currentDb.dev ||
+       String(priorDb.inoExact ?? priorDb.ino) !== String(currentDb.inoExact ?? currentDb.ino)));
+    const options = {
+      label: "Agent2API", maxBuffer: 32 * 1024 * 1024, timeout: 30_000,
+      readOnly: true, throwOnReadFailure: true, ...sqliteOptions,
+    };
+    const select = "SELECT row_id, ts, client, client_model, model AS upstream_model, prompt_tokens, "
+      + "completion_tokens, cache_read_tokens, status FROM requests WHERE row_id ";
+    const readRows = (operator, id) => readSqliteJsonRowsAsync(
+      resolvedDb, select + operator + String(id) + " ORDER BY row_id", options
     );
-
-    const hourlyState = normalizeHourlyState(cursors?.hourly);
-    hourlyState.buckets = stageAgent2ApiBuckets(hourlyState.buckets);
-    const touchedBuckets = new Set();
-    const cb = typeof onProgress === "function" ? onProgress : null;
-    let eventsAggregated = 0;
-    let maxRowId = lastRowId;
-
-    for (let index = 0; index < rows.length; index++) {
-      const row = rows[index] || {};
-      const rowId = Number(row.row_id);
-      const tsMs = Number(row.ts);
-      // Only successful (HTTP 200) rows carry billed usage; failures record 0s,
-      // so acknowledging them is safe and keeps the cursor moving.
-      if (Number.isSafeInteger(rowId) && rowId > maxRowId) maxRowId = rowId;
-      if (!Number.isSafeInteger(rowId) || !Number.isFinite(tsMs) || Number(row.status) !== 200) {
-        continue;
-      }
-      const bucketStart = toUtcHalfHourStart(new Date(tsMs).toISOString());
-      if (!bucketStart) continue;
-      // A client this tracker parses keeps its own ledger, so its gateway row is
-      // dropped to avoid counting the same round trip twice. Clients that cannot
-      // self-certify the input side get the row credited to their own card; a
-      // disabled source cannot receive it, so the row stays on the gateway card.
-      const client = String(row.client || "").trim();
-      const target = gatewayAttributionTarget(client, sourceAllowed);
-      if (target === "skip") continue;
-      const isCredit = target !== "gateway" && target !== "skip";
-      const source = isCredit ? target : AGENT2API_SOURCE;
-      const model = String(
-        (isCredit ? row.upstream_model || row.client_model : row.client_model || row.upstream_model) || "",
-      ).trim() || "unknown";
-      const output = Number(row.completion_tokens) || 0;
-      const cacheRead = Number(row.cache_read_tokens) || 0;
-      // The gateway's prompt_tokens is INCLUSIVE of cache_read (its own
-      // total_tokens is exactly prompt + completion), while the usage queue
-      // sums disjoint components — so split fresh input out of the prompt.
-      const prompt = Number(row.prompt_tokens) || 0;
-      const input = Math.max(0, prompt - cacheRead);
-      const total = prompt + output;
-      const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
-      const credit = isCredit
-        ? gatewayCreditTotals(target, { input, cacheRead, cacheWrite: 0, output })
-        : null;
-      addTotals(bucket.totals, credit
-        ? credit.totals
-        : {
-            input_tokens: input,
-            cached_input_tokens: cacheRead,
-            cache_creation_input_tokens: 0,
-            output_tokens: output,
-            reasoning_output_tokens: 0,
-            total_tokens: total,
-            billable_total_tokens: total,
-            total_cost_usd: 0,
-            conversation_count: 1,
-          });
-      touchedBuckets.add(bucketKey(source, model, bucketStart));
-      eventsAggregated += 1;
-      if (cb) {
-        cb({
-          index: index + 1,
-          total: rows.length,
-          recordsProcessed: index + 1,
-          eventsAggregated,
-          bucketsQueued: touchedBuckets.size,
-        });
+    let rotation = replaced;
+    let rows;
+    if (!rotation && legacyRowId > 0 && priorState.observationAnchor) {
+      rows = await readRows(">=", legacyRowId);
+      if (!rows.length || Number(rows[0].row_id) !== legacyRowId ||
+          agent2ApiObservationDigest(rows[0]) !== priorState.observationAnchor) {
+        rotation = true;
+      } else rows.shift();
+    }
+    if (!rows || rotation) rows = await readRows(">", rotation ? 0 : legacyRowId);
+    const stage = stageGatewayObservation(cursors, "agent2api", legacyRowId, { newSegment: rotation });
+    if (!cursors.gatewayObservations?.gateways?.agent2api) {
+      stage.entry.legacyIdentity = priorDb && !rotation ? { dev: priorDb.dev, ino: String(priorDb.inoExact ?? priorDb.ino) } : null;
+      if (stage.entry.legacyIdentity && legacyRowId > 0) {
+        const oldBoundary = await readRows("=", legacyRowId);
+        stage.entry.legacyAnchor = oldBoundary.length === 1 ? agent2ApiObservationDigest(oldBoundary[0]) : null;
       }
     }
-
-    const bucketsQueued = await enqueueTouchedBuckets({
-      queuePath,
-      hourlyState,
-      touchedBuckets,
-    });
-    // If the gateway wrote to the DB/WAL while we read, publish the pre-read
-    // fingerprint so the next sync re-reads instead of acknowledging a snapshot
-    // it never saw (same convention as parseDevinIncremental).
+    let maxRowId = rotation ? 0 : legacyRowId;
+    let anchor = rotation ? null : priorState.observationAnchor;
+    let observationsRecorded = 0;
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      const id = Number(row.row_id);
+      if (!Number.isSafeInteger(id) || id <= maxRowId) throw new Error("Invalid Agent2API observation watermark");
+      maxRowId = id;
+      anchor = agent2ApiObservationDigest(row);
+      if (Number(row.status) !== 200) continue;
+      const ts = new Date(Number(row.ts));
+      const bucketStart = Number.isFinite(ts.getTime()) ? toUtcHalfHourStart(ts.toISOString()) : null;
+      const prompt = requiredObservationCount(row.prompt_tokens);
+      const cacheRead = requiredObservationCount(row.cache_read_tokens);
+      const output = requiredObservationCount(row.completion_tokens);
+      if (cacheRead > prompt) {
+        stage.segment.invalidRecords += 1;
+        continue;
+      }
+      if (recordGatewayObservation(stage, bucketStart,
+        observationReason(gatewayClientSource(row.client), sourceAllowed), {
+          input_tokens: prompt - cacheRead, cached_input_tokens: cacheRead,
+          cache_creation_input_tokens: 0, output_tokens: output,
+        })) observationsRecorded++;
+      if (typeof onProgress === "function") onProgress({
+        index: index + 1, total: rows.length, recordsProcessed: index + 1,
+        eventsAggregated: 0, bucketsQueued: 0,
+      });
+    }
     const finalFingerprint = agent2ApiSqliteFingerprint(resolvedDb);
+    if (currentDb && finalFingerprint.db && (
+      currentDb.dev !== finalFingerprint.db.dev ||
+      String(currentDb.inoExact ?? currentDb.ino) !== String(finalFingerprint.db.inoExact ?? finalFingerprint.db.ino)
+    )) throw new Error("Agent2API observation source changed during read");
     const updatedAt = new Date().toISOString();
-    hourlyState.updatedAt = updatedAt;
-    cursors.hourly = hourlyState;
+    stage.entry.observedAt = updatedAt;
+    stage.entry.status = "observed";
+    // No await between publishing observations and their watermark. Both
+    // fields live in the same atomic cursor generation (including checkpoints).
+    cursors.gatewayObservations = stage.state;
     cursors.agent2api = {
-      version: 1,
-      lastRowId: maxRowId,
+      version: 1, lastRowId: maxRowId, observationAnchor: anchor,
       fingerprint: sameSqliteFingerprint(initialFingerprint, finalFingerprint)
-        ? finalFingerprint
-        : initialFingerprint,
-      updatedAt,
+        ? finalFingerprint : initialFingerprint, updatedAt,
     };
-    return { recordsProcessed: rows.length, eventsAggregated, bucketsQueued };
+    return { recordsProcessed: rows.length, eventsAggregated: 0, bucketsQueued: 0,
+      observationsRecorded, observationChanged: true };
   }
 
   async function parseMagpieIncremental({ logPath, cursors, queuePath, onProgress, sourceAllowed } = {}) {
@@ -470,11 +449,12 @@ function createGatewayLocalAdapter({
     const resolvedLog = logPath || resolveMagpieUsageLogPath();
     const priorState =
       cursors.magpie && typeof cursors.magpie === "object" ? cursors.magpie : {};
-    const touchEmpty = (size, stat) => {
+    const touchEmpty = (size, stat, observationAnchor = null) => {
       cursors.magpie = {
         version: 1,
         size,
         ...(stat ? { mtimeMs: stat.mtimeMs, ino: stat.ino } : {}),
+        observationAnchor,
         updatedAt: new Date().toISOString(),
       };
     };
@@ -487,7 +467,7 @@ function createGatewayLocalAdapter({
       stat = null;
     }
     if (!stat) {
-      touchEmpty(0, null);
+      // Do not reset a consumed watermark when the file is temporarily absent.
       return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     }
 
@@ -498,14 +478,14 @@ function createGatewayLocalAdapter({
     const prevSize = Number(priorState.size) || 0;
     const inodeChanged =
       typeof priorState.ino === "number" && priorState.ino !== stat.ino;
-    const startOffset = stat.size < prevSize || inodeChanged ? 0 : prevSize;
-
-    const hourlyState = normalizeHourlyState(cursors?.hourly);
-    hourlyState.buckets = stageMagpieBuckets(hourlyState.buckets);
-    const touchedBuckets = new Set();
+    const rotation = stat.size < prevSize || inodeChanged ||
+      !verifyMagpieObservationAnchor(resolvedLog, priorState.observationAnchor);
+    let observationAnchor = rotation ? null : priorState.observationAnchor;
+    const startOffset = rotation ? 0 : prevSize;
+    const stage = stageGatewayObservation(cursors, "magpie", prevSize, { newSegment: rotation });
     const cb = typeof onProgress === "function" ? onProgress : null;
     let recordsProcessed = 0;
-    let eventsAggregated = 0;
+    let observationsRecorded = 0;
 
     if (stat.size > startOffset) {
       let scannedEndOffset = startOffset;
@@ -548,83 +528,70 @@ function createGatewayLocalAdapter({
           }
           recordsProcessed += 1;
           if (!record || typeof record !== "object") continue;
+          // Store only a digest of usage metadata, not any log contents. This
+          // detects a same-inode rewrite at the last committed record.
+          observationAnchor = {
+            offset: scannedEndOffset - rec.physicalBytes,
+            length: rec.physicalBytes,
+            digest: magpieObservationDigest(record),
+          };
           // Probe/control rows (model_list, provider_test, api_detect) are not
           // usage, whatever their status code says.
           if (record.kind) continue;
           const status = Number(record.status);
           if (!(status >= 200 && status < 300)) continue;
           const tsMs = Date.parse(String(record.t || ""));
-          if (!Number.isFinite(tsMs)) continue;
+          if (!Number.isFinite(tsMs)) { stage.segment.invalidRecords++; continue; }
           const bucketStart = toUtcHalfHourStart(new Date(tsMs).toISOString());
-          if (!bucketStart) continue;
-          const inputTokens = toNonNegativeNumber(record.in);
-          const outputTokens = toNonNegativeNumber(record.out);
-          const cacheRead = toNonNegativeNumber(record.cache_read);
-          const cacheWrite = toNonNegativeNumber(record.cache_write);
-          const total = inputTokens + outputTokens + cacheRead + cacheWrite;
-          if (total <= 0) continue;
-          // The gateway logs the issuing client. A client this tracker parses
-          // keeps its own ledger, so its gateway row is dropped; clients that
-          // cannot self-certify input get the row credited to their card; a
-          // disabled source cannot receive it, so it stays on the gateway card.
-          const target = gatewayAttributionTarget(record.agent, sourceAllowed);
-          if (target === "skip") continue;
-          const isCredit = target !== "gateway" && target !== "skip";
-          const source = isCredit ? target : MAGPIE_SOURCE;
-          const model =
-            String(record.served || record.model || "").trim() || "unknown";
-          const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
-          const credit = isCredit
-            ? gatewayCreditTotals(target, {
-                input: inputTokens,
-                cacheRead,
-                cacheWrite,
-                output: outputTokens,
-              })
-            : null;
-          addTotals(bucket.totals, credit
-            ? credit.totals
-            : {
-                input_tokens: inputTokens,
-                cached_input_tokens: cacheRead,
-                cache_creation_input_tokens: cacheWrite,
-                output_tokens: outputTokens,
-                reasoning_output_tokens: 0,
-                total_tokens: total,
-                billable_total_tokens: total,
-                total_cost_usd: 0,
-                conversation_count: 1,
-              });
-          touchedBuckets.add(bucketKey(source, model, bucketStart));
-          eventsAggregated += 1;
+          if (!bucketStart) { stage.segment.invalidRecords++; continue; }
+          const inputTokens = requiredObservationCount(record.in);
+          const outputTokens = requiredObservationCount(record.out);
+          // Magpie's older entries optionally omit cache fields when unused.
+          // Preserve the parser's established disjoint-counter interpretation.
+          const cacheRead = record.cache_read === undefined ? 0 : requiredObservationCount(record.cache_read);
+          const cacheWrite = record.cache_write === undefined ? 0 : requiredObservationCount(record.cache_write);
+          if (recordGatewayObservation(stage, bucketStart,
+            observationReason(gatewayClientSource(record.agent), sourceAllowed), {
+              input_tokens: inputTokens, cached_input_tokens: cacheRead,
+              cache_creation_input_tokens: cacheWrite, output_tokens: outputTokens,
+            })) observationsRecorded++;
           if (cb) {
             cb({
               index: recordsProcessed,
               total: recordsProcessed,
               recordsProcessed,
-              eventsAggregated,
-              bucketsQueued: touchedBuckets.size,
+              eventsAggregated: 0,
+              bucketsQueued: 0,
             });
           }
         }
       } catch {
         // Stream failure mid-read: drop this pass and keep the previous cursor so
         // the same byte range is retried exactly once next sync.
-        cursors.magpie = { ...priorState, version: 1, updatedAt: new Date().toISOString() };
         return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
       }
-      const bucketsQueued = await enqueueTouchedBuckets({
-        queuePath,
-        hourlyState,
-        touchedBuckets,
-      });
-      hourlyState.updatedAt = new Date().toISOString();
-      cursors.hourly = hourlyState;
-      touchEmpty(committedSize, stat);
-      return { recordsProcessed, eventsAggregated, bucketsQueued };
+      // Reject a replaced/truncated file between stat and stream completion.
+      const finalStat = fssync.statSync(resolvedLog);
+      if (finalStat.ino !== stat.ino || finalStat.size < stat.size ||
+          !verifyMagpieObservationAnchor(resolvedLog, observationAnchor)) {
+        throw new Error("Magpie observation source changed during read");
+      }
+      stage.entry.observedAt = new Date().toISOString();
+      stage.entry.status = "observed";
+      cursors.gatewayObservations = stage.state;
+      touchEmpty(committedSize, stat, observationAnchor);
+      return { recordsProcessed, eventsAggregated: 0, bucketsQueued: 0,
+        observationsRecorded, observationChanged: true };
     }
 
-    touchEmpty(startOffset, stat);
+    if (!cursors.gatewayObservations?.gateways?.magpie || rotation) {
+      stage.entry.observedAt = new Date().toISOString();
+      stage.entry.status = "observed";
+      cursors.gatewayObservations = stage.state;
+      touchEmpty(startOffset, stat, observationAnchor);
+      return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0,
+        observationChanged: true };
+    }
     return { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
   }
 
@@ -649,7 +616,8 @@ function createGatewayLocalAdapter({
     // repair over its rows would credit zcode twice and strip real claude
     // conversations. `maxRowId` is the cursor value captured before this sync's
     // parsers ran; 0 means the database is new to this tracker.
-    const bound = Number(maxRowId);
+    const boundary = cursors.gatewayObservations?.gateways?.agent2api?.legacyBoundary;
+    const bound = Number.isSafeInteger(boundary) ? Math.min(Number(maxRowId), boundary) : Number(maxRowId);
     if (!Number.isSafeInteger(bound) || bound <= 0) return markDone("no-legacy-rows");
 
     const requests = await readSqliteJsonRowsAsync(
@@ -733,7 +701,8 @@ function createGatewayLocalAdapter({
     if (!dbPath || !fssync.existsSync(dbPath)) return { skipped: true, reason: "no-database" };
     // Rebuild only from rows the parser has already consumed. Including rows it
     // has not seen yet would count them here and again on the next sync.
-    const consumedRowId = Number(cursors?.agent2api?.lastRowId);
+    const boundary = cursors.gatewayObservations?.gateways?.agent2api?.legacyBoundary;
+    const consumedRowId = Number.isSafeInteger(boundary) ? Math.min(Number(cursors?.agent2api?.lastRowId), boundary) : Number(cursors?.agent2api?.lastRowId);
     if (!Number.isSafeInteger(consumedRowId) || consumedRowId <= 0) return markDone("no-consumed-rows");
 
     const requests = await readSqliteJsonRowsAsync(
@@ -897,6 +866,7 @@ function createGatewayLocalAdapter({
 module.exports = {
   resolveAgent2ApiDbPath,
   readAgent2ApiGatewayRowsForClient,
+  legacyGatewaySessionRows,
   resolveMagpieUsageLogPath,
   gatewayClientSource,
   gatewayCreditTotals,

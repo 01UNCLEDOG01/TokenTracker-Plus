@@ -835,5 +835,21 @@
   "pet.controls.monitor_mac": "ダイナミックアイランド",
   "pet.controls.hover_limits": "ホバー時に上限を表示",
   "perks.desc.expand": "全文を表示",
-  "perks.desc.collapse": "折りたたむ"
+  "perks.desc.collapse": "折りたたむ",
+  "gateway_observations.title": "ゲートウェイ観測（合計対象外）",
+  "gateway_observations.refresh": "更新",
+  "gateway_observations.explanation": "ローカルのゲートウェイ測定値は、クライアントや他のゲートウェイと重複する可能性があります。新しい未検証の観測は個別表示し、トークン合計・費用・ランキングには加えません。既存の履歴は維持され、過去の合計には重複が残る場合があります。",
+  "gateway_observations.loading": "観測を読み込み中…",
+  "gateway_observations.unavailable": "現在の測定値は取得できません。使用量がゼロという意味ではありません。",
+  "gateway_observations.unknown": "未観測。使用量は不明です。",
+  "gateway_observations.as_of": "最終観測: {{time}}",
+  "gateway_observations.segment": "台帳区分 {{number}}（合算不可）",
+  "gateway_observations.overlap": "台帳が変更され、以前の区分との重複は不明です。",
+  "gateway_observations.no_rows": "この期間の観測記録はありません。以前の使用量は対象外の場合があります。",
+  "gateway_observations.invalid_records": "一部の記録は信頼できる測定ができませんでした。",
+  "gateway_observations.unknown_client": "クライアント不明",
+  "gateway_observations.client_not_scanned": "今回未スキャンのクライアント",
+  "gateway_observations.tracked_client_unverified": "クライアント既知・リクエスト未検証",
+  "gateway_observations.claude_output_only": "Claude は信頼できる入力測定なしに {{tokens}} 出力トークンを報告しました。測定済み出力は使用量に含まれ、入力は不明です。",
+  "gateway_observations.legacy_repair_deferred": "過去の Claude 修復は保留中です。旧ゲートウェイ補正を確実に分離できないため、以前の合計は変更していません。"
 }

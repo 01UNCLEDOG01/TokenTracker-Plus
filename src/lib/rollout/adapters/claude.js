@@ -85,6 +85,8 @@ async function parseClaudeFile({
   projectKey,
   seenMessageHashes,
   forkAliases,
+  outputOnlyAfter,
+  partialOutputBuckets,
 }) {
   const st = fileStat || (await fs.stat(filePath).catch(() => null));
   if (!st || !st.isFile()) return { endOffset: startOffset, eventsAggregated: 0 };
@@ -159,20 +161,26 @@ async function parseClaudeFile({
 
     const delta = normalizeClaudeUsage(usage);
     if (!delta || isAllZeroUsage(delta)) continue;
-    // DeepSeek's Anthropic-compatible endpoint reports output-only usage (the
-    // input and cache fields are always 0), so such transcripts carry no input
-    // metering at all. When the session rides the local Agent2API gateway, the
-    // gateway's own rows carry the full metering under the claude source —
-    // counting the output-only delta here would double it. Genuine Anthropic
-    // sessions always report a non-zero input side. (2026-10-16)
-    if (delta.input_tokens === 0 && delta.cached_input_tokens === 0
-        && delta.cache_creation_input_tokens === 0) continue;
+    // The old gateway-credit contract omitted these rows altogether. Preserve
+    // that historical boundary; prospectively retain the measured native
+    // output rather than lose it when unverified gateway totals are excluded.
+    const inputUnverified = delta.input_tokens === 0 &&
+      delta.cached_input_tokens === 0 && delta.cache_creation_input_tokens === 0;
+    if (inputUnverified && !(source === "claude" && Number.isFinite(outputOnlyAfter) &&
+        Date.parse(tokenTimestamp) >= outputOnlyAfter)) continue;
 
     rememberClaudeMessage(seenMessageHashes, dedupKeys);
     delta.conversation_count = 0;
 
     const bucketStart = toUtcHalfHourStart(tokenTimestamp);
     if (!bucketStart) continue;
+    if (inputUnverified && partialOutputBuckets) {
+      const partial = partialOutputBuckets[bucketStart] || { requests: 0, output_tokens: 0 };
+      partialOutputBuckets[bucketStart] = {
+        requests: partial.requests + 1,
+        output_tokens: partial.output_tokens + delta.output_tokens + delta.reasoning_output_tokens,
+      };
+    }
 
     const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
     addTotals(bucket.totals, delta);
@@ -272,6 +280,13 @@ function createClaudeAdapter({
     const files = Array.isArray(projectFiles) ? projectFiles : [];
     const totalFiles = files.length;
     const hourlyState = normalizeHourlyState(cursors?.hourly);
+    const outputOnlyAfter = cursors.gatewayObservations?.version === 1 &&
+      Number.isFinite(Date.parse(cursors.gatewayObservations.policyStartedAt))
+      ? cursors.gatewayObservations.preserveLegacyHistory === false
+        ? 0 : Date.parse(cursors.gatewayObservations.policyStartedAt)
+      : NaN;
+    const partialOutputBuckets = Number.isFinite(outputOnlyAfter)
+      ? { ...(cursors.gatewayObservations.claudeOutputOnly || {}) } : null;
     const projectEnabled = typeof projectQueuePath === "string" && projectQueuePath.length > 0;
     const projectState = projectEnabled ? normalizeProjectState(cursors?.projectHourly) : null;
     const projectTouchedBuckets = projectEnabled ? new Set() : null;
@@ -497,6 +512,8 @@ function createClaudeAdapter({
         projectKey,
         seenMessageHashes,
         forkAliases,
+        outputOnlyAfter,
+        partialOutputBuckets,
       });
 
       pendingCursorWrites.push([key, {
@@ -537,6 +554,9 @@ function createClaudeAdapter({
     for (const [cursorKey, cursorValue] of pendingCursorWrites) cursors.files[cursorKey] = cursorValue;
     hourlyState.updatedAt = new Date().toISOString();
     cursors.hourly = hourlyState;
+    if (partialOutputBuckets && Object.keys(partialOutputBuckets).length) {
+      cursors.gatewayObservations = { ...cursors.gatewayObservations, claudeOutputOnly: partialOutputBuckets };
+    }
     if (projectState) {
       projectState.updatedAt = new Date().toISOString();
       cursors.projectHourly = projectState;

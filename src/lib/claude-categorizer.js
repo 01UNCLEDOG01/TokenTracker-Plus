@@ -1190,7 +1190,7 @@ function toUtcHalfHourStart(ts) {
   ).toISOString();
 }
 
-async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null } = {}) {
+async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null, captureOutputOnly = false } = {}) {
   // Multi-root (#307): a Windows host may scan a native ~/.claude/projects
   // plus a WSL install over \\wsl$. `rootDirs` wins over the legacy single
   // `rootDir`; duplicated session files synced between environments collapse
@@ -1208,6 +1208,7 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       }
     }
   }
+  const outputOnly = {};
   const buckets = new Map(); // `${model}|${hourStart}` → totals
   const seenHashes = new Set();
   const userMessageBuckets = new Map(); // for conversation_count tracking
@@ -1276,6 +1277,12 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       const ts = typeof obj?.timestamp === "string" ? obj.timestamp : null;
       const hourStart = ts ? toUtcHalfHourStart(ts) : null;
       if (!hourStart) continue;
+      if (captureOutputOnly && totals.input_tokens === 0 &&
+          totals.cached_input_tokens === 0 && totals.cache_creation_input_tokens === 0) {
+        const row = outputOnly[hourStart] || { requests: 0, output_tokens: 0 };
+        outputOnly[hourStart] = { requests: row.requests + 1,
+          output_tokens: row.output_tokens + totals.output_tokens + totals.reasoning_output_tokens };
+      }
 
       const key = `${model}|${hourStart}`;
       let acc = buckets.get(key);
@@ -1324,6 +1331,7 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
     seenHashes: Array.from(seenHashes),
     forkAliases,
     fileList: files,
+    ...(captureOutputOnly ? { outputOnly } : {}),
   };
 }
 

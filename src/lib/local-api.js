@@ -5766,6 +5766,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       }
     }
 
+    // Gateway evidence is local and non-additive. Never project it through
+    // scopedQueueRows, account views, cloud upload or leaderboard statistics.
+    if (p === "/functions/tokentracker-gateway-observations") {
+      if (!["GET", "HEAD"].includes(String(req.method || "GET").toUpperCase()) ||
+          url.searchParams.get("account") === "1") {
+        json(res, { available: false, included_in_totals: false }, 405);
+        return true;
+      }
+      try {
+        const { readCursorStateSummary } = require("./cursor-store");
+        const { gatewayObservationView } = require("./gateway-observations");
+        const state = await readCursorStateSummary({ trackerDir: trackerDataDir });
+        if (state?.legacyDrift) throw new Error("Gateway observation snapshot unavailable");
+        const tz = getTimeZoneContext(url);
+        const from = url.searchParams.get("from") || "";
+        const to = url.searchParams.get("to") || "";
+        json(res, gatewayObservationView(state?.cursors, (start) => {
+          const date = new Date(start);
+          if (!Number.isFinite(date.getTime())) return false;
+          const day = formatPartsDayKey(getZonedParts(date, tz));
+          return (!from || day >= from) && (!to || day <= to);
+        }));
+      } catch {
+        json(res, { available: false, included_in_totals: false, gateways: [] }, 503);
+      }
+      return true;
+    }
+
     // --- usage-summary ---
     if (p === "/functions/tokentracker-usage-summary") {
       const from = url.searchParams.get("from") || "";
