@@ -104,9 +104,9 @@ async function serveHandler(t, queuePath, options = {}) {
   return server.address().port;
 }
 
-function getAchievements(port) {
+function getAchievements(port, query = "") {
   return new Promise((resolve, reject) => {
-    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements`, (res) => {
+    http.get(`http://127.0.0.1:${port}/functions/tokentracker-achievements${query}`, (res) => {
       let data = "";
       res.on("data", (chunk) => { data += chunk; });
       res.on("end", () => resolve(JSON.parse(data)));
@@ -222,4 +222,53 @@ test("expired achievements cache triggers deferred recompute once the rebuild in
     expectedTokens,
     "persisted achievements payload must also receive the recomputed totals",
   );
+});
+
+test("achievements disk cache projects only the supported badge and earned-tier fields", () => {
+  const { projectAchievementsDiskCache } = require("../src/lib/achievements-disk-cache");
+  const date = "2026-10-20T10:00:00.000Z";
+  const row = {
+    id: "session_marathon", tier: 1, metric_value: 3600000,
+    thresholds: [3600000, 7200000, 36000000, 72000000], lower_is_better: false,
+    next_threshold: 7200000, achieved: { bronze: date, silver: null, gold: null, diamond: null },
+    meta: { session_hash: "fixture-session" },
+  };
+  const snapshot = {
+    schema: 4, tzKey: ":0", savedAt: 10,
+    payload: { generated_at: date, achievements: [row], sessions_pending: false },
+    earnedValues: { session_marathon: { bronze: 3600000 } },
+  };
+  const extra = structuredClone(snapshot);
+  extra.payload.achievements[0].meta.extra = "synthetic-extra";
+  extra.payload.achievements[0].extra = "synthetic-extra";
+  extra.payload.extra = "synthetic-extra";
+  extra.earnedValues.session_marathon.extra = 42;
+  extra.earnedValues.unknown_badge = { bronze: 42 };
+  extra.extra = "synthetic-extra";
+  assert.deepEqual(projectAchievementsDiskCache(extra, ":0"), snapshot);
+  assert.equal(projectAchievementsDiskCache(extra, "not-a-valid-time-zone:0"), null);
+  assert.equal(projectAchievementsDiskCache(extra, "UTC:0"), null);
+  extra.payload.achievements[0].tier = 9;
+  assert.equal(projectAchievementsDiskCache(extra, ":0"), null);
+});
+
+test("invalid timezone text never becomes a persistent achievements cache key", async (t) => {
+  const priorWarmup = process.env.TOKENTRACKER_SESSIONS_WARMING;
+  process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+  t.after(() => {
+    if (priorWarmup === undefined) delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+    else process.env.TOKENTRACKER_SESSIONS_WARMING = priorWarmup;
+  });
+  const { tracker, queue } = seedTrackerHome(t);
+  const port = await serveHandler(t, queue);
+  const first = await getAchievements(port, "?tz=not-a-valid-time-zone");
+  assert.ok(first.achievements.some((badge) => badge.id === "sprinter"), "a bad zone still gets a computed view");
+  const disk = path.join(tracker, "achievements-cache.json");
+  assert.equal(fs.existsSync(disk), false);
+  const legal = await getAchievements(port, "?tz=UTC");
+  assert.ok(legal.achievements.some((badge) => badge.id === "sprinter"));
+  const persisted = JSON.parse(fs.readFileSync(disk, "utf8"));
+  assert.equal(persisted.schema, 4);
+  assert.equal(persisted.tzKey, "UTC:0");
+  assert.deepEqual(persisted.payload.achievements, legal.achievements);
 });

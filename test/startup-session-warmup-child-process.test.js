@@ -92,7 +92,8 @@ test("request-time session analytics uses asynchronous sidecar reads outside war
     analytics.indexOf("async function buildSessionAnalyticsInternal("),
     analytics.indexOf("module.exports ="),
   );
-  assert.match(build, /return readSidecarAsync\(sidecarPath\)/, "guard the cache-hit path");
+  assert.match(build, /return\s+projectZcodeGatewayRows\(\s*await\s+readSidecarAsync\(sidecarPath\),\s*gatewayPolicy\)/,
+    "guard the asynchronous cache-hit path and its required gateway proof projection");
   assert.doesNotMatch(build, /\breadSidecar\s*\(/, "cache hits and rebuilds must avoid synchronous reads");
   assert.doesNotMatch(localApi, /\breadSessionSidecar\s*\(\s*[^)\s]/, "HTTP handlers must avoid the CLI reader");
 });

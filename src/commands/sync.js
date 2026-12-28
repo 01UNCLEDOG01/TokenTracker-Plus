@@ -629,7 +629,7 @@ async function cmdSync(argv, context = {}) {
         ? cursorStoreOptions
         : {}),
     });
-    const cursors = cursorStore.cursors;
+    let cursors = cursorStore.cursors;
     if (cursorImport) {
       // Explicit local import only. No other provider scan or upload.
       const result = await parseCursorApiIncremental({
@@ -639,25 +639,60 @@ async function cmdSync(argv, context = {}) {
       process.stdout.write(`Cursor: ${result.recordsProcessed} events, ${result.bucketsQueued} buckets updated\n`);
       return result;
     }
-    // Freeze the prospective accounting boundary before publishing any new
-    // usage. A failed generation commit must not choose a later cutoff after
-    // partially writing usage snapshots.
-    const priorAccounting = Boolean(
-      Object.keys(cursors?.files || {}).length || Object.keys(cursors?.hourly?.buckets || {}).length ||
-      cursors?.claudeHashes?.length || cursors?.agent2api?.lastRowId || cursors?.magpie?.size
-    );
-    // A queue is also evidence of earlier accounting, even after cursor loss.
-    let nonemptyQueue = false;
-    try { nonemptyQueue = (await fs.stat(queuePath)).size > 0; }
-    catch (err) { if (err?.code !== "ENOENT") nonemptyQueue = true; }
-    if (require("../lib/gateway-observations").ensureGatewayObservationPolicy(
-      cursors, new Date().toISOString(), {
-        preserveLegacyHistory: priorAccounting || nonemptyQueue,
-        legacyGatewayRisk: Boolean(cursors?.agent2api?.lastRowId || cursors?.magpie?.size ||
-          (nonemptyQueue && !priorAccounting)),
-      },
-    )) {
-      await cursorStore.commit(cursors);
+    const autoSourceScope = resolveAutoSourceScope(opts);
+    // --background controls local scan breadth; --drain only controls upload
+    // depth and lock priority. Plain `sync --drain` remains a full source scan.
+    const isBackgroundLightweightSync = opts.auto && opts.background;
+    const isBackgroundAllLocalSync = isBackgroundLightweightSync && opts.allLocalSources;
+    const isFullSourceScan = !autoSourceScope && !isBackgroundLightweightSync;
+    const sourceAllowed = (...sources) => {
+      if (Array.isArray(context.scanSources) && !sources.some(source => context.scanSources.includes(source))) return false;
+      if (isBackgroundLightweightSync) {
+        if (autoSourceScope) {
+          return (
+            (isBackgroundAllLocalSync || BACKGROUND_AUTO_SYNC_SOURCES.has(autoSourceScope)) &&
+            sources.includes(autoSourceScope)
+          );
+        }
+        if (isBackgroundAllLocalSync) {
+          return sources.some((source) => AUTO_SYNC_SOURCES.has(source));
+        }
+        return sources.some((source) => BACKGROUND_AUTO_SYNC_SOURCES.has(source));
+      }
+      if (autoSourceScope) return sources.includes(autoSourceScope);
+      return true;
+    };
+    // Freeze prospective accounting only on a run that can read those
+    // sources (or invoke the existing full-scan Claude repair). A Codex-only
+    // sync must not publish a gateway checkpoint, consume its tail-commit
+    // failure injection, or clear its pending audit/shard-commit state.
+    if (isFullSourceScan || ["claude", "agent2api", "magpie"].some(source => sourceAllowed(source))) {
+      const priorAccounting = Boolean(
+        Object.keys(cursors?.files || {}).length || Object.keys(cursors?.hourly?.buckets || {}).length ||
+        cursors?.claudeHashes?.length || cursors?.agent2api?.lastRowId || cursors?.magpie?.size
+      );
+      // A queue is also evidence of earlier accounting, even after cursor loss.
+      let nonemptyQueue = false;
+      try { nonemptyQueue = (await fs.stat(queuePath)).size > 0; }
+      catch (err) { if (err?.code !== "ENOENT") nonemptyQueue = true; }
+      if (require("../lib/gateway-observations").ensureGatewayObservationPolicy(
+        cursors, new Date().toISOString(), {
+          preserveLegacyHistory: priorAccounting || nonemptyQueue,
+          legacyGatewayRisk: Boolean(cursors?.agent2api?.lastRowId || cursors?.magpie?.size ||
+            (nonemptyQueue && !priorAccounting)),
+        },
+      )) {
+        // Persist the boundary before parsing: a failed write cannot publish
+        // new observations under a later retry time. V2 commits replace the
+        // live core, so rebind before any parser/checkpoint uses that state.
+        await cursorStore.commit(cursors);
+        cursors = cursorStore.cursors;
+        if (syncDiagnostics) {
+          syncDiagnostics.cursor_commits = Number(syncDiagnostics.cursor_commits || 0) + 1;
+          syncDiagnostics.cursor_bytes = Number(syncDiagnostics.cursor_bytes || 0) + (await fs.stat(cursorStore.currentCorePath)).size;
+          syncDiagnostics.cursor_path = cursorStore.currentCorePath;
+        }
+      }
     }
     // Mid-run checkpointing (see createCursorCommitThrottle): a timer beats
     // per-source instrumentation because the source list keeps growing and a
@@ -719,29 +754,6 @@ async function cmdSync(argv, context = {}) {
       ? resolveOpenclawSignal({ env: process.env })
       : null;
 
-    const autoSourceScope = resolveAutoSourceScope(opts);
-    // --background controls local scan breadth; --drain only controls upload
-    // depth and lock priority. Plain `sync --drain` remains a full source scan.
-    const isBackgroundLightweightSync = opts.auto && opts.background;
-    const isBackgroundAllLocalSync = isBackgroundLightweightSync && opts.allLocalSources;
-    const isFullSourceScan = !autoSourceScope && !isBackgroundLightweightSync;
-    const sourceAllowed = (...sources) => {
-      if (Array.isArray(context.scanSources) && !sources.some(source => context.scanSources.includes(source))) return false;
-      if (isBackgroundLightweightSync) {
-        if (autoSourceScope) {
-          return (
-            (isBackgroundAllLocalSync || BACKGROUND_AUTO_SYNC_SOURCES.has(autoSourceScope)) &&
-            sources.includes(autoSourceScope)
-          );
-        }
-        if (isBackgroundAllLocalSync) {
-          return sources.some((source) => AUTO_SYNC_SOURCES.has(source));
-        }
-        return sources.some((source) => BACKGROUND_AUTO_SYNC_SOURCES.has(source));
-      }
-      if (autoSourceScope) return sources.includes(autoSourceScope);
-      return true;
-    };
     // W08: capture immutable routing/usage provenance for every Codex session
     // parsed this run (including historical rebuild migrations). Created before
     // the repair migrations below so rebuilds populate the same separate
@@ -4700,8 +4712,6 @@ function recordCodexColdScanAudit(
 }
 
 module.exports = {
-  repairClaudeQueueFromGroundTruth,
-  CLAUDE_GROUND_TRUTH_REPAIR_KEY,
   formatSyncUploadSummaryLine,
   cmdSync,
   createCursorCommitThrottle,
