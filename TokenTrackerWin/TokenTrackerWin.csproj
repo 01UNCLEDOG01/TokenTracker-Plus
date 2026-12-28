@@ -33,6 +33,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="WindowsUpdatePublicKey" Value="$(WindowsUpdatePublicKey)"
+                      Condition="'$(WindowsUpdatePublicKey)' != ''" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Pinned (2026-11-13). A floating 1.0.* forces NuGet to query the feed for the
          newest listing on every restore (~5.5 s per build, and it fails offline).
          The WebView2 *runtime* is evergreen and supplied by the machine; this package

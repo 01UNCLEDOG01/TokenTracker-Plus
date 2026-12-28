@@ -9,7 +9,7 @@ function readSource(relativePath) {
   return fs.readFileSync(path.join(repoRoot, relativePath), "utf8").replace(/\r\n/g, "\n");
 }
 
-test("Windows tray runs the upstream check manually and never installs", () => {
+test("Windows tray checks manually and requires confirmation for a signed update", () => {
   const source = readSource("TokenTrackerWin/TrayApplicationContext.cs");
 
   assert.match(
@@ -20,12 +20,12 @@ test("Windows tray runs the upstream check manually and never installs", () => {
   assert.doesNotMatch(
     source,
     /_updateChecker\.CheckAsync\(silent: true\)/,
-    "no launch or periodic silent check may run: the check is read-only",
+    "no launch or periodic silent check may run",
   );
   assert.doesNotMatch(source, /_updateCheckTimer/, "the periodic update timer must be gone");
-  assert.doesNotMatch(source, /DownloadAndInstallAsync/, "the tray must not download or install upstream builds");
-  assert.doesNotMatch(source, /QuitRequested/, "the tray must not hand off to an installer");
-  assert.doesNotMatch(source, /IntegrityCheckFailed/, "installer integrity handling is unreachable and must stay out");
+  assert.match(source, /SignedWindowsUpdate\.PublicKey[\s\S]*?SignedWindowsUpdate\.IsInstalled/);
+  assert.match(source, /if \(install == DialogResult\.Yes\)\s*await InstallSignedUpdateAsync/);
+  assert.match(source, /await SignedWindowsUpdate\.DownloadAndLaunchAsync/);
 });
 
 test("UpdateChecker is a read-only upstream version check", () => {

@@ -141,10 +141,8 @@ test("Windows builds from the version tag and only uploads to a draft", () => {
 
 test("workflow uploads version-less assets only (no versioned duplicate)", () => {
   const content = loadWorkflow();
-  // The gh release upload/create lines must reference the stable $zip / $setup
-  // vars, not the versioned build artifacts ($zipBuilt / $setupBuilt), so the
-  // release page shows a single copy of each Windows asset — mirroring the
-  // version-less macOS DMG instead of doubling up versioned + stable names.
+  // Upload the stable aliases plus checksums and, if configured, the signed manifest.
+  assert.match(content, /\$assets = @\(\$zip, \$setup, \$sums\)/);
   const ghLines = content
     .split("\n")
     .filter((l) => /gh release upload/.test(l));
@@ -155,8 +153,8 @@ test("workflow uploads version-less assets only (no versioned duplicate)", () =>
       `must not upload versioned build artifact: ${line.trim()}`
     );
     assert.ok(
-      /\$zip\b/.test(line) && /\$setup\b/.test(line),
-      `must upload the stable $zip + $setup aliases: ${line.trim()}`
+      /@assets\b/.test(line),
+      `must upload the verified asset list: ${line.trim()}`
     );
   }
 });
