@@ -50,4 +50,33 @@ public sealed class SignedWindowsUpdateTests
         Assert.Contains($"/DIR={Path.GetDirectoryName(exe)}", info.ArgumentList);
         Assert.Contains("/RELAUNCHAFTERUPDATE=1", info.ArgumentList);
     }
+
+    [Fact]
+    public async Task RefusesDowngradesNonCanonicalVersionsAndPortableCopies()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tt-signed-update-" + Guid.NewGuid().ToString("N"));
+        var exe = Path.Combine(root, "TokenTracker.exe");
+        Directory.CreateDirectory(root);
+        try
+        {
+            // A portable copy without the Inno uninstaller must never enter the installer path.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SignedWindowsUpdate.DownloadAndLaunchAsync("1.64.7", "1.64.6", exe, "AA=="));
+            Assert.False(SignedWindowsUpdate.IsInstalled(exe));
+
+            File.WriteAllText(Path.Combine(root, "unins000.exe"), "");
+            File.WriteAllText(Path.Combine(root, "unins000.dat"), "");
+            Assert.True(SignedWindowsUpdate.IsInstalled(exe));
+
+            // Same version, downgrade and non-canonical tags are rejected before any download starts.
+            foreach (var version in new[] { "1.64.6", "1.64.5", "1.64", "1.64.7-beta", "1.64.7.1" })
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    SignedWindowsUpdate.DownloadAndLaunchAsync(version, "1.64.6", exe, "AA=="));
+            Assert.False(SignedWindowsUpdate.IsInstalled(Path.Combine(root, "Other.exe")));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
 }
