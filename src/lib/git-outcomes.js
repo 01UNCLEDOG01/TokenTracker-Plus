@@ -40,7 +40,10 @@ async function repoRoot(cwd) {
 
 async function commitsForWindow(root, from, to) {
   const format = "%H%x1f%aI%x1f%P%x1f%s%x1e";
-  const raw = await runGit(root, ["log", "--all", `--since=${from}`, `--until=${to}`, `--format=${format}`]);
+  const raw = await runGit(root, [
+    "log", "--exclude=refs/stash", "--all", "--no-merges",
+    `--since=${from}`, `--until=${to}`, `--format=${format}`,
+  ]);
   if (!raw) return [];
   return raw.split("\x1e").map((item) => item.trim()).filter(Boolean).map((item) => {
     const [sha, timestamp, parents, subject] = item.split("\x1f");
@@ -66,6 +69,7 @@ async function writeAtomic(filePath, content) {
 // consent prompt, so probing must happen only when there is new work to
 // attribute — never on every dashboard poll.
 const GIT_PROBE_TTL_MS = 30 * 60 * 1000;
+const OUTCOMES_VERSION = 3;
 
 // A data-only fingerprint of the sessions we would attribute. Computing it
 // touches no filesystem and spawns no git, so an unchanged fingerprint lets us
@@ -140,7 +144,7 @@ async function buildGitOutcomesInternal(sessions, { home = os.homedir(), force =
       const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
       const age = Date.now() - Date.parse(meta.generated_at || "");
       if (
-        meta.version === 2
+        meta.version === OUTCOMES_VERSION
         && meta.session_signature === sessionSignature
         && Number.isFinite(age)
         && age >= 0
@@ -175,8 +179,8 @@ async function buildGitOutcomesInternal(sessions, { home = os.homedir(), force =
       const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
       // Git state is unchanged too — refresh the timestamp so the cheap gate
       // above can short-circuit the next poll instead of re-probing.
-      if (meta.signature === signature) {
-        await writeAtomic(metaPath, `${JSON.stringify({ ...meta, version: 2, session_signature: sessionSignature, generated_at: new Date().toISOString() })}\n`);
+      if (meta.version === OUTCOMES_VERSION && meta.signature === signature) {
+        await writeAtomic(metaPath, `${JSON.stringify({ ...meta, session_signature: sessionSignature, generated_at: new Date().toISOString() })}\n`);
         return readJsonl(outputPath);
       }
     } catch { /* first run */ }
@@ -214,7 +218,7 @@ async function buildGitOutcomesInternal(sessions, { home = os.homedir(), force =
   outcomes.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   await writeAtomic(outputPath, outcomes.map((row) => JSON.stringify(row)).join("\n") + (outcomes.length ? "\n" : ""));
   await writeAtomic(metaPath, `${JSON.stringify({
-    version: 2,
+    version: OUTCOMES_VERSION,
     signature,
     session_signature: sessionSignature,
     generated_at: new Date().toISOString(),
