@@ -1108,6 +1108,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             RefreshUpdateMenuItem();
             PushDashboardNativeSettings();
         }
+        Diag.Log("update", $"signed update installer launched version={version}");
         Quit();
     }
 
