@@ -348,6 +348,30 @@ test("native request-only identity acquires a message id without double counting
   assert.deepEqual(gatewayObservationView(store.cursors).claude_output_only,{requests:1,output_tokens:10});
 });
 
+test("a pre-cutoff timestamp on the complete snapshot can resolve an already-authorized partial in both identity directions", async t => {
+  const f=fixture(t), transcript=path.join(f.root,"fixture-cutoff-crossing.jsonl");
+  const row=(requestId,id,input,output,ts)=>JSON.stringify({timestamp:new Date(ts).toISOString(),requestId,message:{...(id?{id}:{}),model:MODEL,usage:{input_tokens:input,output_tokens:output}}})+"\n";
+  const opts={trackerDir:f.root,forceV2:true};let store=await openCursorStore(opts);ensureGatewayObservationPolicy(store.cursors,new Date(TS).toISOString());
+  const parse=()=>parseClaudeIncremental({projectFiles:[transcript],cursors:store.cursors,queuePath:f.queuePath,source:"claude"});
+  const post=TS+1000, pre=TS-60*60000;
+  fs.writeFileSync(transcript,row("request-a",null,0,10,post));await parse();await store.commit();assert.equal(queueTotal(f),10);
+  fs.appendFileSync(transcript,row("request-a","msg-a",100,10,pre)+row("request-a","msg-a",100,10,pre));
+  store=await openCursorStore(opts);await parse();await store.commit();assert.equal(queueTotal(f),110);
+  fs.appendFileSync(transcript,row("request-b","msg-b",0,10,post));store=await openCursorStore(opts);await parse();await store.commit();assert.equal(queueTotal(f),120);
+  fs.appendFileSync(transcript,row("request-b",null,100,10,pre)+row("request-b",null,100,10,pre));
+  store=await openCursorStore(opts);await parse();await store.commit();assert.equal(queueTotal(f),220);
+  const bookedHours=new Set(fs.readFileSync(f.queuePath,"utf8").trim().split(/\n/).map(line=>JSON.parse(line).hour_start));
+  assert.deepEqual([...bookedHours],[new Date(Math.floor(post/(30*60000))*30*60000).toISOString()],"the existing receipt's accounting bucket is retained");
+  // The old timestamp cannot independently authorize a new output-only row,
+  // and a legal unrelated complete record still follows its old native contract.
+  fs.appendFileSync(transcript,row("unrelated-pre",null,0,99,pre)+row("unrelated-full","unrelated-msg",40,5,pre));
+  store=await openCursorStore(opts);await parse();await store.commit();assert.equal(queueTotal(f),265);
+  assert.deepEqual(gatewayObservationView(store.cursors).claude_output_only,{requests:0,output_tokens:0});
+  assert.deepEqual(gatewayObservationView(store.cursors).claude_unattributed_output,{requests:0,output_tokens:0});
+  assert.equal(Object.keys(store.cursors.gatewayObservations.claudePartialRequests || {}).length,0);
+  await parse();assert.equal(queueTotal(f),265);
+});
+
 test("output-only snapshots with no native identity remain observation-only and do not disable normal identity-less complete records", async t => {
   const f=fixture(t), transcript=path.join(f.root,"fixture-unattributed.jsonl");
   const row=(input,output)=>JSON.stringify({timestamp:new Date(TS).toISOString(),message:{model:MODEL,usage:{input_tokens:input,output_tokens:output}}})+"\n";

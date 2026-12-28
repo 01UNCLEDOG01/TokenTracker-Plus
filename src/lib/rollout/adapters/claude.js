@@ -164,7 +164,11 @@ async function parseClaudeFile({
     if (!observedStart) continue;
     const allowPartial = source === "claude" && Number.isFinite(outputOnlyAfter) &&
       Date.parse(tokenTimestamp) >= outputOnlyAfter;
-    const identity = nativeClaudeIdentity(obj, dedupKeys, seenMessageHashes, allowPartial);
+    // The timestamp cutoff authorizes NEW output-only receipts. An earlier
+    // timestamp on a later snapshot does not invalidate an already-authorized
+    // receipt's request identity (nor make its replay a new complete call).
+    const identity = nativeClaudeIdentity(obj, dedupKeys, seenMessageHashes,
+      source === "claude" && Boolean(partialRequests));
     const plan = nativeUsagePlan({ totals, ...identity,
       partials: source === "claude" ? partialRequests : null, allowPartial, model, bucketStart: observedStart,
       projectKey: projectState && projectTouchedBuckets ? projectKey : null });
@@ -214,7 +218,10 @@ async function parseClaudeFile({
       throw new Error("Claude native partial project queue is unavailable");
     }
     if (source === "claude" && partialOutputBuckets && partialRequests) applyNativeUsagePlan(plan, partialRequests, partialOutputBuckets);
-    rememberClaudeMessage(seenMessageHashes, identity.rememberKeys || dedupKeys);
+    // Keep historical unrelated full records on the original message-key
+    // contract. Extra request keys belong to prospective receipts/records or
+    // a verified completion of a receipt that was already booked.
+    rememberClaudeMessage(seenMessageHashes, (allowPartial || plan.prior) ? identity.rememberKeys || dedupKeys : dedupKeys);
     eventsAggregated += 1;
   }
 

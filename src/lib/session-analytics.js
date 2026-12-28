@@ -5514,6 +5514,12 @@ function projectZcodeGatewayRow(row, policy) {
     cost_source: "model_pricing", provider_cost_usd: null,
     gateway_usage_status: "unverified_cached_input",
   };
+  // TM's prior finalizeRecord replacement can also leave these components as
+  // flat properties. summarizeSessions(includeSessions:true) exports those
+  // properties alongside tokens, so project them from the same native totals.
+  for (const field of fields) projected[field] = finite(tokens[field]);
+  projected.billable_total_tokens = finite(tokens.billable_total_tokens ?? tokens.total_tokens);
+  projected.tokens_per_edit = finite(projected.edit_turns) > 0 ? projected.total_tokens / finite(projected.edit_turns) : null;
   // Avoid previously cached price and derived totals leaking into exports.
   projected.cost_usd = 0;
   projected.combined_total_tokens = projected.total_tokens;

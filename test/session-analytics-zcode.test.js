@@ -1388,6 +1388,52 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
   assert.equal(recovered["fixture-B"].usage_precision,"reported");
 });
 
+sqliteTest("warm Token Monitor replacement cannot leave stale flat components or edit ratios in a projected session summary", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    for(const id of ["tm-mixed","tm-native","tm-no-edit"]) insertSession(db,{id,directory:`fixture/${id}`,created:T0,updated:T0+120000});
+    insertModelUsage(db,{id:"a-inputless",sessionId:"tm-mixed",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"a-native",sessionId:"tm-mixed",startedAt:T0+60000,input:80,output:20,durationMs:1000,model:"glm-5.3"});
+    insertTurn(db,"tm-mixed","edit-turn");insertTool(db,"tm-mixed","edit-turn","Edit");
+    insertModelUsage(db,{id:"b-native",sessionId:"tm-native",startedAt:T0+60000,input:70,output:20,durationMs:2000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"c-inputless",sessionId:"tm-no-edit",startedAt:T0+120000,output:7,durationMs:1000,model:"glm-5.3"});
+  });
+  const restoreHome=withHome(home);t.after(restoreHome);
+  const vars=["ZCODE_HOME","TOKENTRACKER_WSL_MODE","TOKENTRACKER_AGENT2API_DB","TOKENTRACKER_TRASH_DIR","TOKENTRACKER_TOKEN_MONITOR_DB","TOKENTRACKER_DISABLE_TOKEN_MONITOR"];
+  const previous=Object.fromEntries(vars.map(key=>[key,process.env[key]]));
+  const gatewayDb=path.join(home,"fixture-agent2api.db"), tmDb=path.join(home,"fixture-tm.sqlite");
+  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash"),TOKENTRACKER_TOKEN_MONITOR_DB:tmDb,TOKENTRACKER_DISABLE_TOKEN_MONITOR:"0"});
+  const {resetTokenMonitorSpeedCacheForTests}=require("../src/lib/token-monitor-speed");resetTokenMonitorSpeedCacheForTests();
+  t.after(()=>{resetTokenMonitorSpeedCacheForTests();for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  let db=new DatabaseSync(tmDb);db.exec("CREATE TABLE sessions(session_key TEXT PRIMARY KEY, entry_json TEXT)");
+  const tm=db.prepare("INSERT INTO sessions VALUES (?,?)");
+  const tmRow=(id,input,output)=>JSON.stringify({sessionId:id,periods:{allTime:{inputTokens:input,outputTokens:output}}});
+  tm.run("zcode:tm-mixed",tmRow("tm-mixed",900,100));tm.run("zcode:tm-native",tmRow("tm-native",100,20));tm.run("zcode:tm-no-edit",JSON.stringify({sessionId:"tm-no-edit",periods:{allTime:{inputTokens:60,cacheReadTokens:5,cacheWriteTokens:7,outputTokens:20,reasoningTokens:8}}}));db.close();
+  db=new DatabaseSync(gatewayDb);db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  const put=db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)");
+  put.run(1,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);put.run(2,T0+120000,"ZCode","glm-5.3","glm-5.3",20,7,0,200);db.close();
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});store.cursors.agent2api={lastRowId:2,fingerprint:sqliteSidecarFingerprint(gatewayDb)};await store.commit();
+  const before=await buildSessionAnalytics({home,force:true});const byID=Object.fromEntries(before.filter(row=>row.source==="zcode").map(row=>[row.session_id,row]));
+  assert.equal(byID["tm-mixed"].usage_source,"token-monitor-archive");assert.equal(byID["tm-mixed"].total_tokens,1000);assert.equal(byID["tm-mixed"].input_tokens,900);assert.equal(byID["tm-mixed"].output_tokens,100);assert.equal(byID["tm-mixed"].tokens_per_edit,1000);
+  assert.equal(byID["tm-mixed"].gateway_usage_policy.native.tokens.total_tokens,110);assert.equal(byID["tm-native"].gateway_usage_policy.native_only,true);
+  assert.equal(byID["tm-no-edit"].cached_input_tokens,5);assert.equal(byID["tm-no-edit"].cache_creation_input_tokens,7);assert.equal(byID["tm-no-edit"].reasoning_output_tokens,8);
+  // Real warm scan with missing legacy proof and unreadable native SQLite.
+  db=new DatabaseSync(gatewayDb);db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(3,T0+999999,"ZCode","glm-5.3","glm-5.3",3,2,0,200);db.close();fs.writeFileSync(dbPath,"not a sqlite database");
+  const after=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});assert.equal(after.skippedFiles,1);
+  const summary=summarizeSessions(after,{includeSessions:true});const rows=Object.fromEntries(summary.sessions.map(row=>[row.session_hash,row]));
+  const mixed=rows[byID["tm-mixed"].session_hash], native=rows[byID["tm-native"].session_hash], noEdit=rows[byID["tm-no-edit"].session_hash];
+  assert.equal(mixed.total_tokens,110);assert.equal(mixed.tokens.input_tokens,80);assert.equal(mixed.tokens.output_tokens,30);
+  assert.equal(mixed.input_tokens,80);assert.equal(mixed.output_tokens,30);assert.equal(mixed.cached_input_tokens,0);assert.equal(mixed.cache_creation_input_tokens,0);assert.equal(mixed.reasoning_output_tokens,0);
+  assert.equal(mixed.tokens_per_edit,110);assert.equal(mixed.edit_turns,1);
+  assert.equal(noEdit.total_tokens,7);assert.equal(noEdit.input_tokens,0);assert.equal(noEdit.output_tokens,7);assert.equal(noEdit.tokens_per_edit,null);
+  assert.equal(noEdit.cached_input_tokens,0);assert.equal(noEdit.cache_creation_input_tokens,0);assert.equal(noEdit.reasoning_output_tokens,0);
+  assert.equal(mixed.cost_per_edit,mixed.cost_usd);assert.equal(noEdit.cost_per_edit,null);
+  // Native-only B was never mixed with gateway credits, so its already verified
+  // Token Monitor supplement remains unchanged rather than being stripped globally.
+  assert.equal(native.total_tokens,120);assert.deepEqual(native.tokens,byID["tm-native"].tokens);assert.equal(native.input_tokens,100);assert.equal(native.output_tokens,20);
+  assert.equal(summary.summary.total_tokens,237);assert.equal(summary.summary.tokens_per_edit,110);
+});
+
 sqliteTest("ZCODE_HOME discovery feeds buildSessionAnalytics with stable per-session cache keys", async (t) => {
   const { home, dbPath } = buildDb(t, (db) => {
     insertSession(db, { id: "sess-a", directory: "C:\\repo\\a", title: "Root", created: T0, updated: T0 + 60000 });
