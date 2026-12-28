@@ -147,6 +147,7 @@ test("fetchTeleagentLimits serves the last-good snapshot as stale on a network b
   assert.equal(failing.configured, true);
   assert.equal(failing.stale, true);
   assert.equal(failing.teleagent_points_balance, 5396.66);
+  assert.equal(failing.stale_reason, "request_failed");
 });
 
 test("fetchTeleagentLimits surfaces an error when the key cannot be unprotected and no cache exists", async (t) => {
@@ -244,4 +245,134 @@ test("readOsCryptKey caches default-runner key by mtime/size and invalidates whe
   const k3 = await readOsCryptKey(localState);
   assert.ok(Buffer.isBuffer(k3) && k3.equals(KEY));
   assert.equal(spawns, 2, "changed Local State mtime/size must invalidate cache");
+});
+
+test("TeleAgent fallback preserves safe refresh cause and original capture time", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const captured = Date.parse("2026-12-28T10:00:00Z");
+  const nowMs = captured + 2 * 3600_000;
+  const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner };
+  await fetchTeleagentLimits({ ...fixture, fetchImpl: mockFetch(), nowMs: captured });
+  const failure = await fetchTeleagentLimits({
+    ...fixture, nowMs,
+    fetchImpl: async () => { throw new DOMException("SENSITIVE-FIXTURE", "TimeoutError"); },
+  });
+  assert.equal(failure.stale_reason, "request_timeout");
+  assert.equal(failure.captured_at, new Date(captured).toISOString());
+  assert.equal(failure.teleagent_points_balance, 5396.66);
+  assert.equal(failure.error, undefined);
+  assert.ok(!JSON.stringify(failure).includes("SENSITIVE-FIXTURE"));
+  const { attachUsageLimitsProvenance } = require("../src/lib/usage-limits");
+  attachUsageLimitsProvenance({ fetched_at: new Date(nowMs).toISOString(), teleagent: failure }, nowMs);
+  assert.equal(failure.provenance.age_seconds, 7200);
+  assert.equal(failure.provenance.source, "disk-cache");
+  const recovered = await fetchTeleagentLimits({ ...fixture, nowMs, fetchImpl: mockFetch() });
+  assert.equal(recovered.stale, false);
+  assert.equal(recovered.stale_reason, undefined);
+});
+
+test("TeleAgent fallback distinguishes unusable local sign-in and invalid response without exposing errors", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const captured = Date.parse("2026-12-28T10:00:00Z");
+  const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner, nowMs: captured };
+  await fetchTeleagentLimits({ ...fixture, fetchImpl: mockFetch() });
+  const unreadable = await fetchTeleagentLimits({ ...fixture, keyRunner: async () => ({ status: 1, stdout: "" }), fetchImpl: async () => assert.fail("must not fetch") });
+  assert.equal(unreadable.stale_reason, "local_auth_unavailable");
+  assert.equal(unreadable.error, undefined);
+  const badJson = async () => ({
+    ok: true,
+    json: async () => { throw new SyntaxError("SENSITIVE-FIXTURE"); },
+  });
+  const malformed = await fetchTeleagentLimits({ ...fixture, fetchImpl: badJson });
+  assert.equal(malformed.stale_reason, "invalid_response");
+  assert.equal(malformed.error, undefined);
+  const tooOld = await fetchTeleagentLimits({ ...fixture, nowMs: captured + 25 * 3600_000, fetchImpl: badJson });
+  assert.equal(tooOld.stale_reason, "invalid_response");
+  assert.ok(tooOld.error);
+  assert.ok(!JSON.stringify(tooOld).includes("SENSITIVE-FIXTURE"));
+});
+
+test("TeleAgent preserves hard 401/403 authorization evidence only without a useful cache", async (t) => {
+  for (const status of [401, 403]) {
+    const { root, home } = makeInstall();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const captured = Date.parse("2026-12-28T10:00:00Z");
+    const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner };
+    const rejected = async () => ({ ok: false, status, json: async () => assert.fail("do not inspect the rejected response") });
+    const noCache = await fetchTeleagentLimits({ ...fixture, nowMs: captured, fetchImpl: rejected });
+    assert.equal(noCache.error, "TeleAgent HTTP " + status);
+    await fetchTeleagentLimits({ ...fixture, nowMs: captured, fetchImpl: mockFetch() });
+    const recent = await fetchTeleagentLimits({ ...fixture, nowMs: captured + 1000, fetchImpl: rejected });
+    assert.equal(recent.error, undefined);
+    assert.equal(recent.stale, true);
+    assert.equal(recent.teleagent_points_balance, 5396.66);
+    const old = await fetchTeleagentLimits({ ...fixture, nowMs: captured + 25 * 3600_000, fetchImpl: rejected });
+    assert.equal(old.error, "TeleAgent HTTP " + status);
+    assert.equal(old.stale_reason, "request_failed");
+    const transient = await fetchTeleagentLimits({
+      ...fixture, nowMs: captured + 25 * 3600_000,
+      fetchImpl: async () => { throw new Error("TeleAgent HTTP 403"); },
+    });
+    assert.equal(transient.error, "TeleAgent request failed");
+  }
+});
+
+test("TeleAgent does not treat a future capture time as a useful cache", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner };
+  const nowMs = Date.parse("2026-12-28T10:00:00Z");
+  await fetchTeleagentLimits({ ...fixture, nowMs: nowMs + 3600_000, fetchImpl: mockFetch() });
+  const failure = await fetchTeleagentLimits({ ...fixture, nowMs, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.ok(failure.error, "future cache age must not qualify as fresh");
+});
+
+test("teleagent-limits observes a concurrently refreshed cache at fallback time", async (t) => {
+  const { root, home } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const started = Date.parse("2026-12-28T10:00:00Z");
+  let clock = started;
+  t.mock.method(Date, "now", () => clock);
+  const fixture = { home, env: {}, platform: "win32", keyRunner: mockKeyRunner };
+  let newer;
+  const failed = await fetchTeleagentLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 1000;
+      newer = await fetchTeleagentLimits({
+        ...fixture,
+        fetchImpl: async () => {
+          clock = started + 2000;
+          return mockFetch()();
+        },
+      });
+      clock = started + 3000;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.equal(failed.error, undefined);
+  assert.equal(failed.stale_reason, "request_failed");
+  assert.equal(failed.stale, true);
+  assert.equal(failed.teleagent_points_balance, 5396.66);
+  assert.equal(newer.cached_at, new Date(started + 2000).toISOString());
+  assert.equal(failed.captured_at, newer.cached_at);
+  const fixed = await fetchTeleagentLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch() });
+  assert.equal(fixed.cached_at, new Date(started).toISOString());
+  const replay = await fetchTeleagentLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.equal(replay.error, undefined);
+  assert.equal(replay.captured_at, fixed.cached_at);
+
+  // Cache age can also cross the upper bound while a refresh is in flight.
+  clock = started + 24 * 3600_000 - 500;
+  const aged = await fetchTeleagentLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 24 * 3600_000 + 500;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.ok(aged.error, "cache must not remain usable beyond its age budget");
+  assert.equal(aged.captured_at, fixed.cached_at);
 });

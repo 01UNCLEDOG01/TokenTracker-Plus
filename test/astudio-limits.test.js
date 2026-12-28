@@ -179,3 +179,124 @@ test("AStudio balance read refuses redirects so the SSO cookie cannot follow one
   await fetchAStudioLimits({ home, env: { ASTUDIO_HOME: baseDir }, platform: "win32", fetchImpl: recordingFetch });
   assert.equal(seenInit.redirect, "error");
 });
+
+test("AStudio fallback keeps balance, local usage, safe reason and capture time", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const captured = Date.parse("2026-12-28T10:00:00Z");
+  const nowMs = captured + 2 * 3600_000;
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  await fetchAStudioLimits({ ...fixture, nowMs: captured, fetchImpl: okBalance() });
+  const failure = await fetchAStudioLimits({
+    ...fixture, nowMs, fetchImpl: mockFetch({ desc: "SENSITIVE-FIXTURE" }, { ok: false, status: 503 }),
+  });
+  assert.equal(failure.stale_reason, "request_failed");
+  assert.equal(failure.captured_at, new Date(captured).toISOString());
+  assert.equal(failure.astudio_points_balance, 780);
+  assert.equal(failure.astudio_consumed_points, 118);
+  assert.equal(failure.error, undefined);
+  assert.ok(!JSON.stringify(failure).includes("SENSITIVE-FIXTURE"));
+  const { attachUsageLimitsProvenance } = require("../src/lib/usage-limits");
+  attachUsageLimitsProvenance({ fetched_at: new Date(nowMs).toISOString(), astudio: failure }, nowMs);
+  assert.equal(failure.provenance.age_seconds, 7200);
+  assert.equal(failure.astudio_session_state, "unknown");
+  const expired = await fetchAStudioLimits({ ...fixture, nowMs, fetchImpl: expiredBalance() });
+  assert.equal(expired.astudio_points_balance, undefined);
+  assert.equal(expired.astudio_consumed_points, 118);
+  assert.equal(expired.astudio_session_state, "expired");
+  assert.equal(expired.stale_reason, undefined);
+});
+
+test("AStudio refresh error stays non-sensitive even after cache exceeds its useful age", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const captured = Date.parse("2026-12-28T10:00:00Z");
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  await fetchAStudioLimits({ ...fixture, nowMs: captured, fetchImpl: okBalance() });
+  const fetchImpl = async () => ({
+    ok: true,
+    json: async () => { throw new SyntaxError("SENSITIVE-FIXTURE"); },
+  });
+  const malformed = await fetchAStudioLimits({ ...fixture, nowMs: captured + 1000, fetchImpl });
+  assert.equal(malformed.stale_reason, "invalid_response");
+  assert.equal(malformed.error, undefined);
+  const tooOld = await fetchAStudioLimits({ ...fixture, nowMs: captured + 25 * 3600_000, fetchImpl });
+  assert.equal(tooOld.stale_reason, "invalid_response");
+  assert.ok(tooOld.error);
+  assert.ok(!JSON.stringify(tooOld).includes("SENSITIVE-FIXTURE"));
+});
+
+test("AStudio HTTP 401/403 revokes the online balance even if the body is not JSON", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  await fetchAStudioLimits({ ...fixture, fetchImpl: okBalance() });
+  for (const status of [401, 403]) {
+    const expired = await fetchAStudioLimits({
+      ...fixture,
+      fetchImpl: async () => ({ ok: false, status, json: async () => { throw new SyntaxError("SENSITIVE-FIXTURE"); } }),
+    });
+    assert.equal(expired.astudio_points_balance, undefined);
+    assert.equal(expired.astudio_session_state, "expired");
+    assert.equal(expired.astudio_consumed_points, 118);
+    assert.equal(expired.stale_reason, undefined);
+  }
+});
+test("AStudio does not treat a future capture time as a useful cache", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  const nowMs = Date.parse("2026-12-28T10:00:00Z");
+  await fetchAStudioLimits({ ...fixture, nowMs: nowMs + 3600_000, fetchImpl: okBalance() });
+  const failure = await fetchAStudioLimits({ ...fixture, nowMs, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.ok(failure.error, "future cache age must not qualify as fresh");
+});
+
+test("astudio-limits observes a concurrently refreshed cache at fallback time", async (t) => {
+  const { root, home, baseDir } = makeInstall();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const started = Date.parse("2026-12-28T10:00:00Z");
+  let clock = started;
+  t.mock.method(Date, "now", () => clock);
+  const fixture = { home, env: { ASTUDIO_HOME: baseDir }, platform: "win32" };
+  let newer;
+  const failed = await fetchAStudioLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 1000;
+      newer = await fetchAStudioLimits({
+        ...fixture,
+        fetchImpl: async () => {
+          clock = started + 2000;
+          return okBalance()();
+        },
+      });
+      clock = started + 3000;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.equal(failed.error, undefined);
+  assert.equal(failed.stale_reason, "request_failed");
+  assert.equal(failed.stale, true);
+  assert.equal(failed.astudio_points_balance, 780);
+  assert.equal(failed.astudio_consumed_points, 118);
+  assert.equal(newer.cached_at, new Date(started + 2000).toISOString());
+  assert.equal(failed.captured_at, newer.cached_at);
+  const fixed = await fetchAStudioLimits({ ...fixture, nowMs: started, fetchImpl: okBalance() });
+  assert.equal(fixed.cached_at, new Date(started).toISOString());
+  const replay = await fetchAStudioLimits({ ...fixture, nowMs: started, fetchImpl: mockFetch({}, { ok: false, status: 503 }) });
+  assert.equal(replay.error, undefined);
+  assert.equal(replay.captured_at, fixed.cached_at);
+
+  // Cache age can also cross the upper bound while a refresh is in flight.
+  clock = started + 24 * 3600_000 - 500;
+  const aged = await fetchAStudioLimits({
+    ...fixture,
+    fetchImpl: async () => {
+      clock = started + 24 * 3600_000 + 500;
+      throw new Error("synthetic network failure");
+    },
+  });
+  assert.ok(aged.error, "cache must not remain usable beyond its age budget");
+  assert.equal(aged.captured_at, fixed.cached_at);
+});

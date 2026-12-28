@@ -12,6 +12,7 @@ const { once } = require("node:events");
 const wsl = require("../../wsl-probe");
 const { ensureDir } = require("../../fs");
 const { claudeUserIdentity, collectClaudeForkAliases } = require("../../claude-user-identity");
+const { nativeClaudeIdentity, nativeUsagePlan, applyNativeUsagePlan, retainNativePartials, canReplaceNativeContribution } = require("../../claude-partial-usage");
 const { isUncPath } = require("../core/sqlite");
 const {
   DEFAULT_MODEL,
@@ -85,6 +86,9 @@ async function parseClaudeFile({
   projectKey,
   seenMessageHashes,
   forkAliases,
+  outputOnlyAfter,
+  partialOutputBuckets,
+  partialRequests,
 }) {
   const st = fileStat || (await fs.stat(filePath).catch(() => null));
   if (!st || !st.isFile()) return { endOffset: startOffset, eventsAggregated: 0 };
@@ -151,43 +155,73 @@ async function parseClaudeFile({
     if (!usage || typeof usage !== "object") continue;
 
     const dedupKeys = seenMessageHashes ? claudeMessageDedupKeys(obj) : [];
-    if (claudeMessageAlreadySeen(seenMessageHashes, dedupKeys)) continue;
-
     const model = normalizeModelInput(obj?.message?.model || obj?.model) || DEFAULT_MODEL;
     const tokenTimestamp = typeof obj?.timestamp === "string" ? obj.timestamp : null;
     if (!tokenTimestamp) continue;
-
-    const delta = normalizeClaudeUsage(usage);
-    if (!delta || isAllZeroUsage(delta)) continue;
-    // DeepSeek's Anthropic-compatible endpoint reports output-only usage (the
-    // input and cache fields are always 0), so such transcripts carry no input
-    // metering at all. When the session rides the local Agent2API gateway, the
-    // gateway's own rows carry the full metering under the claude source —
-    // counting the output-only delta here would double it. Genuine Anthropic
-    // sessions always report a non-zero input side. (2026-10-16)
-    if (delta.input_tokens === 0 && delta.cached_input_tokens === 0
-        && delta.cache_creation_input_tokens === 0) continue;
-
-    rememberClaudeMessage(seenMessageHashes, dedupKeys);
-    delta.conversation_count = 0;
-
-    const bucketStart = toUtcHalfHourStart(tokenTimestamp);
-    if (!bucketStart) continue;
-
-    const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
-    addTotals(bucket.totals, delta);
-    touchedBuckets.add(bucketKey(source, model, bucketStart));
-    if (projectKey && projectState && projectTouchedBuckets) {
-      const projectBucket = getProjectBucket(
-        projectState,
-        projectKey,
-        source,
-        bucketStart,
-        projectRef,
-      );
-      addTotals(projectBucket.totals, delta);
-      projectTouchedBuckets.add(projectBucketKey(projectKey, source, bucketStart));
+    const totals = normalizeClaudeUsage(usage);
+    if (!totals || isAllZeroUsage(totals)) continue;
+    const observedStart = toUtcHalfHourStart(tokenTimestamp);
+    if (!observedStart) continue;
+    const allowPartial = source === "claude" && Number.isFinite(outputOnlyAfter) &&
+      Date.parse(tokenTimestamp) >= outputOnlyAfter;
+    // The timestamp cutoff authorizes NEW output-only receipts. An earlier
+    // timestamp on a later snapshot does not invalidate an already-authorized
+    // receipt's request identity (nor make its replay a new complete call).
+    const identity = nativeClaudeIdentity(obj, dedupKeys, seenMessageHashes,
+      source === "claude" && Boolean(partialRequests));
+    const plan = nativeUsagePlan({ totals, ...identity,
+      partials: source === "claude" ? partialRequests : null, allowPartial, model, bucketStart: observedStart,
+      projectKey: projectState && projectTouchedBuckets ? projectKey : null });
+    if (!plan) continue;
+    if (plan.unattributed) {
+      if (partialOutputBuckets && partialRequests) applyNativeUsagePlan(plan, partialRequests, partialOutputBuckets);
+      continue;
     }
+    const bucketStart = plan.bucketStart;
+    const usageKey = bucketKey(source, plan.model, bucketStart);
+    const priorKey = plan.prior ? bucketKey(source, plan.prior.model, bucketStart) : usageKey;
+    const priorBucket = hourlyState.buckets[priorKey];
+    if (plan.prior && !canReplaceNativeContribution(priorBucket, plan.prior)) {
+      throw new Error("Cannot reconcile Claude native partial without its booked contribution");
+    }
+    const cloneHourly = (key) => {
+      const old = hourlyState.buckets[key];
+      if (old) hourlyState.buckets[key] = { ...old, totals: { ...old.totals } };
+    };
+    const movedModel = priorKey !== usageKey;
+    if (movedModel) {
+      cloneHourly(priorKey);
+      addTotals(hourlyState.buckets[priorKey].totals,
+        Object.fromEntries(Object.entries(plan.prior.totals).map(([key, value]) => [key, -value])));
+      touchedBuckets.add(priorKey);
+    }
+    cloneHourly(usageKey);
+    const bucket = getHourlyBucket(hourlyState, source, plan.model, bucketStart);
+    const delta = { ...plan.delta, conversation_count: 0 };
+    addTotals(bucket.totals, movedModel ? plan.totals : delta);
+    touchedBuckets.add(usageKey);
+    const resolvedProjectKey = plan.projectKey;
+    if (resolvedProjectKey && projectState && projectTouchedBuckets) {
+      const projectUsageKey = projectBucketKey(resolvedProjectKey, source, bucketStart);
+      const previousProject = projectState.buckets[projectUsageKey];
+      const hadProject = Boolean(plan.prior?.projectKey);
+      if (hadProject && !canReplaceNativeContribution(previousProject, plan.prior)) {
+        throw new Error("Cannot reconcile Claude native partial without its booked project contribution");
+      }
+      if (previousProject) projectState.buckets[projectUsageKey] = { ...previousProject, totals: { ...previousProject.totals } };
+      const pb = getProjectBucket(projectState, resolvedProjectKey, source, bucketStart, previousProject?.project_ref || projectRef);
+      // If the first snapshot had no proven project, book the whole request
+      // only once when its reliable project context becomes available.
+      addTotals(pb.totals, plan.prior && !hadProject ? plan.totals : delta);
+      projectTouchedBuckets.add(projectUsageKey);
+    } else if (plan.prior?.projectKey) {
+      throw new Error("Claude native partial project queue is unavailable");
+    }
+    if (source === "claude" && partialOutputBuckets && partialRequests) applyNativeUsagePlan(plan, partialRequests, partialOutputBuckets);
+    // Keep historical unrelated full records on the original message-key
+    // contract. Extra request keys belong to prospective receipts/records or
+    // a verified completion of a receipt that was already booked.
+    rememberClaudeMessage(seenMessageHashes, (allowPartial || plan.prior) ? identity.rememberKeys || dedupKeys : dedupKeys);
     eventsAggregated += 1;
   }
 
@@ -272,6 +306,15 @@ function createClaudeAdapter({
     const files = Array.isArray(projectFiles) ? projectFiles : [];
     const totalFiles = files.length;
     const hourlyState = normalizeHourlyState(cursors?.hourly);
+    const outputOnlyAfter = cursors.gatewayObservations?.version === 1 &&
+      Number.isFinite(Date.parse(cursors.gatewayObservations.policyStartedAt))
+      ? cursors.gatewayObservations.preserveLegacyHistory === false
+        ? 0 : Date.parse(cursors.gatewayObservations.policyStartedAt)
+      : NaN;
+    const partialOutputBuckets = Number.isFinite(outputOnlyAfter)
+      ? { ...(cursors.gatewayObservations.claudeOutputOnly || {}) } : null;
+    const partialRequests = partialOutputBuckets
+      ? { ...(cursors.gatewayObservations.claudePartialRequests || {}) } : null;
     const projectEnabled = typeof projectQueuePath === "string" && projectQueuePath.length > 0;
     const projectState = projectEnabled ? normalizeProjectState(cursors?.projectHourly) : null;
     const projectTouchedBuckets = projectEnabled ? new Set() : null;
@@ -497,6 +540,9 @@ function createClaudeAdapter({
         projectKey,
         seenMessageHashes,
         forkAliases,
+        outputOnlyAfter,
+        partialOutputBuckets,
+        partialRequests,
       });
 
       pendingCursorWrites.push([key, {
@@ -546,6 +592,11 @@ function createClaudeAdapter({
     const allHashes = Array.from(seenMessageHashes);
     cursors.claudeHashes =
       allHashes.length > 100_000 ? allHashes.slice(allHashes.length - 100_000) : allHashes;
+    if (partialOutputBuckets && partialRequests &&
+        (Object.keys(partialOutputBuckets).length || cursors.gatewayObservations.claudeOutputOnly)) {
+      cursors.gatewayObservations = { ...cursors.gatewayObservations, claudeOutputOnly: partialOutputBuckets,
+        claudePartialRequests: retainNativePartials(partialRequests, cursors.claudeHashes) };
+    }
 
     return { filesProcessed, eventsAggregated, bucketsQueued, projectBucketsQueued };
   }

@@ -62,6 +62,7 @@ import { ActivityHeatmap } from "../ui/dashboard/components/ActivityHeatmap.jsx"
 import { DashboardView } from "../ui/dashboard/views/DashboardView.jsx";
 import { useAccountDevices } from "../hooks/use-account-devices.js";
 import { DeviceUsageCard } from "../ui/dashboard/components/DeviceUsageCard.jsx";
+import { GatewayObservationCard } from "../ui/dashboard/components/GatewayObservationCard.jsx";
 import { formatDeviceLabel } from "../lib/device-label.js";
 import { CLOUD_USAGE_SYNCED_EVENT, getCloudSyncEnabled, getCurrentDeviceId, isLocalDashboardHost } from "../lib/cloud-sync-prefs";
 import { runCloudUsageSyncNow } from "../lib/cloud-sync";
@@ -1810,6 +1811,9 @@ export function DashboardPage({
       summarySupplementValue={summarySupplementValue}
       summarySupplementEstimated={summarySupplementEstimated}
       heroNotes={false}
+      gatewayObservationBlock={isLocalMode && !accountView && !accountViewResolving && !publicMode && !screenshotMode && !mockEnabled
+        ? <GatewayObservationCard from={from} to={to} timeZone={timeZone} tzOffsetMinutes={tzOffsetMinutes} refreshKey={summary} />
+        : null}
       summaryPrecision={summaryPrecision}
       summaryPrecisionAccountView={Boolean(accountView)}
       summaryPrecisionFetchState={usagePrecisionFetchState}

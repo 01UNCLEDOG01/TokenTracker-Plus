@@ -406,6 +406,13 @@ export async function getProjectUsageSummary({
   return fetchLocalJson(PATHS.projectUsageSummary, params);
 }
 
+export async function getGatewayObservations({ from, to, timeZone, tzOffsetMinutes }: AnyRecord = {}) {
+  if (!isLocalhostHost()) return { available: false, included_in_totals: false };
+  return fetchLocalJson("tokentracker-gateway-observations", {
+    from, to, ...buildTimeZoneParams({ timeZone, tzOffsetMinutes }),
+  });
+}
+
 export async function getAgent2ApiSpeed({
   from,
   to,

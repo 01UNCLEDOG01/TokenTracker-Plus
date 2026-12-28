@@ -167,6 +167,7 @@ export function DashboardView(props) {
     heroNotes,
     summaryPrecision,
     summaryPrecisionAccountView,
+    gatewayObservationBlock,
     summaryPrecisionFetchState,
     summaryPrecisionTotalTokens,
     summaryConversationsValue,
@@ -378,6 +379,7 @@ export function DashboardView(props) {
               selectedDevice={selectedDevice}
               onDeviceChange={onDeviceChange}
             />
+            {gatewayObservationBlock}
           </FadeIn>
         );
       }

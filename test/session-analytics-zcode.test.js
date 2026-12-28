@@ -1275,6 +1275,243 @@ wslTest("zcode discovery skips WSL for an injected home unless probeWsl opts in"
   assert.deepEqual(discovered.zcode, []);
 });
 
+sqliteTest("warm ZCode v53 session cache and CSV cannot retain an unproved legacy gateway supplement", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    insertSession(db,{id:"gateway-warm",directory:"fixture/project",created:T0,updated:T0+60000});
+    insertModelUsage(db,{id:"native",sessionId:"gateway-warm",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+  });
+  const restoreHome=withHome(home);t.after(restoreHome);
+  const previous={ZCODE_HOME:process.env.ZCODE_HOME,TOKENTRACKER_WSL_MODE:process.env.TOKENTRACKER_WSL_MODE,TOKENTRACKER_AGENT2API_DB:process.env.TOKENTRACKER_AGENT2API_DB,TOKENTRACKER_TRASH_DIR:process.env.TOKENTRACKER_TRASH_DIR};
+  const gatewayDb=path.join(home,"fixture-agent2api.db");
+  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
+  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");
+  const db=new DatabaseSync(gatewayDb);
+  db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  // Legacy sidecar read past the genuine old watermark (the second row).
+  const put=db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)");
+  put.run(1,T0-300000,"ZCode","glm-5.3","glm-5.3",50,5,0,200);
+  put.run(2,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);
+  db.close();
+  const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});
+  const fingerprint=sqliteSidecarFingerprint(gatewayDb);
+  store.cursors.agent2api={lastRowId:2,fingerprint};
+  await store.commit();
+  const first=await buildSessionAnalytics({home,force:true});
+  const oldRow=first.find(row=>row.source==="zcode");
+  assert.equal(oldRow.total_tokens,110);
+  const sidecar=resolveSessionSidecarPath(home),metaPath=sidecar+".meta.json";
+  const meta=JSON.parse(fs.readFileSync(metaPath,"utf8"));
+  // Strip the new source-specific marker to emulate an old v53 warm cache.
+  delete meta.zcode_gateway_policy;
+  const oldSidecar=fs.readFileSync(sidecar,"utf8").trim().split(/\n/).map(line=>{
+    const row=JSON.parse(line);
+    if(row.source==="zcode"){delete row.gateway_usage_policy;delete row.gateway_usage_status;}
+    return JSON.stringify(row);
+  }).join("\n")+"\n";
+  fs.writeFileSync(sidecar,oldSidecar);
+  meta.hashes.sidecar=require("node:crypto").createHash("sha256").update(oldSidecar).digest("hex");
+  fs.writeFileSync(metaPath,JSON.stringify(meta));
+  // Upgrade sees only a legacy cursor at row one, without verified fingerprint.
+  store.cursors.agent2api={lastRowId:1};
+  store.cursors.gatewayObservations={version:1,gateways:{agent2api:{legacyBoundary:1,legacyFingerprint:null,segments:[{overlapUnknown:true}]}}};
+  await store.commit();
+  const {readZcodeGatewayPolicy,projectZcodeGatewayRow,sessionsToCsv}=require("../src/lib/session-analytics");
+  const projected=projectZcodeGatewayRow(JSON.parse(oldSidecar.split(/\n/)[0]),await readZcodeGatewayPolicy({home}));
+  assert.equal(projected.total_tokens,10,"warm direct-sidecar fallback cannot expose the old mixed input");
+  assert.equal(projected.usage_precision,"reported_incomplete");
+  assert.equal(projected.usage_precision_by_component.input,"unavailable");
+  const second=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});
+  const current=second.filter(row=>row.source==="zcode");
+  assert.equal(current.length,1);
+  assert.equal(current[0].total_tokens,10);
+  assert.equal(current[0].gateway_usage_status,"unverified");
+  const rows=summarizeSessions(current,{includeSessions:true}).sessions;
+  const legacyHeader="session_hash,source,project_key,model,model_usage_json,started_at,ended_at,duration_ms,turns,edit_turns,retry_turns,subagent_calls,total_tokens,cost_usd,productive,first_pass,one_shot";
+  const legacyCsv=sessionsToCsv(rows);
+  assert.equal(legacyCsv.split("\n")[0],legacyHeader,"default schema remains compatible with old consumers");
+  assert.equal(sessionsToCsv([]),legacyHeader+"\n");
+  assert.equal(sessionsToCsv(rows,null),legacyCsv);
+  assert.equal(sessionsToCsv(rows,{includePrecision:"true"}),legacyCsv);
+  assert.equal(legacyCsv.includes('"110"'),false,"legacy format must not add the unknown gateway amount");
+  assert.match(legacyCsv,/"10"/);
+  const csv=sessionsToCsv(rows,{includePrecision:true});
+  assert.equal(csv.split("\n")[0],legacyHeader+",usage_precision,gateway_usage_status");
+  assert.match(csv,/"reported_incomplete","unverified"/);
+  assert.equal(csv.includes('"110"'),false);
+  assert.equal(csv.split("\n")[1].replace(/,"reported_incomplete","unverified"$/,""),legacyCsv.split("\n")[1],"extension changes attribution columns, never usage or cost");
+  // Exercise the actual local HTTP consumer: old/default and explicit false
+  // keep the original bytes, while an explicit request adds the precision.
+  const {handleSessionInsights}=require("../src/lib/local-api/sessions");
+  const exportHttp=async (query)=>{
+    const headers={};let content="";const res={setHeader(key,value){headers[key]=value;},end(body){content=body;}};
+    await handleSessionInsights({url:new URL(`http://localhost/functions/tokentracker-session-insights?format=csv${query}`),res,
+      json(){throw new Error("expected a CSV response");},qp:path.join(trackerDir,"queue.jsonl"),sessionsWarmupInFlight:()=>true,
+      readSessionSidecarRows:async()=>structuredClone(current),loadSessionQueueRows:async()=>[],getTimeZoneContext:()=>({})});
+    assert.equal(res.statusCode,200);assert.equal(headers["Content-Type"],"text/csv; charset=utf-8");
+    return content;
+  };
+  assert.equal(await exportHttp(""),legacyCsv);
+  assert.equal(await exportHttp("&include_precision=0"),legacyCsv);
+  assert.equal(await exportHttp("&include_precision=1"),csv);
+});
+
+sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A's applied legacy credit during an unreadable native DB warm fallback", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    insertSession(db,{id:"fixture-A",directory:"fixture/a",created:T0,updated:T0+120000});
+    insertSession(db,{id:"fixture-B",directory:"fixture/b",created:T0+60000,updated:T0+120000});
+    insertModelUsage(db,{id:"a-inputless",sessionId:"fixture-A",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"a-native",sessionId:"fixture-A",startedAt:T0+60000,input:80,output:20,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"b-native",sessionId:"fixture-B",startedAt:T0+60000,input:70,output:20,durationMs:2000,model:"glm-5.3"});
+  });
+  // The real CLI resolves provider roots from its process environment. Use
+  // the same narrow runtime allowlist as the title-upgrade fixture, rather
+  // than assuming withHome alone hides explicit provider path overrides.
+  const external=path.join(home,"external-fixture"), externalCodex=path.join(external,"codex");
+  const codexSessions=path.join(externalCodex,"sessions","2026","10","08");
+  fs.mkdirSync(codexSessions,{recursive:true});
+  fs.writeFileSync(path.join(codexSessions,"rollout-2026-10-08T10-00-00-external-id.jsonl"),[
+    {timestamp:iso(T0),type:"session_meta",payload:{id:"external-codex",cwd:external}},
+    {timestamp:iso(T0+1000),type:"turn_context",payload:{model:"gpt-6"}},
+    {timestamp:iso(T0+2000),type:"event_msg",payload:{type:"token_count",info:{total_token_usage:{input_tokens:9000,output_tokens:1000}}}},
+  ].map(row=>JSON.stringify(row)).join("\n")+"\n");
+  const externalTm=path.join(external,"tm.sqlite");
+  const tm=new DatabaseSync(externalTm);
+  try {
+    tm.exec("CREATE TABLE sessions(session_key TEXT PRIMARY KEY, entry_json TEXT)");
+    tm.prepare("INSERT INTO sessions VALUES (?,?)").run("zcode:fixture-A",JSON.stringify({sessionId:"fixture-A",
+      periods:{allTime:{inputTokens:9000,outputTokens:1000}}}));
+  } finally {tm.close();}
+  const originalEnv={...process.env};
+  t.after(()=>{
+    for(const name of Object.keys(process.env)) delete process.env[name];
+    Object.assign(process.env,originalEnv);
+    // Assert restoration without ever including ambient values in a failure.
+    assert.ok(Object.keys(process.env).length===Object.keys(originalEnv).length &&
+      Object.keys(originalEnv).every(name=>process.env[name]===originalEnv[name]),"restore environment exactly");
+  });
+  Object.assign(process.env,{CODEX_HOME:externalCodex,TOKENTRACKER_TOKEN_MONITOR_DB:externalTm,
+    TOKENTRACKER_DISABLE_TOKEN_MONITOR:"0",OPENCODE_HOME:external,XDG_DATA_HOME:external});
+  const inheritedRuntimeKeys=new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","NODE_PATH","NODE_TEST_CONTEXT","LANG","LANGUAGE","LC_ALL","LC_CTYPE","TZ"]);
+  for(const name of Object.keys(process.env)){
+    if(!inheritedRuntimeKeys.has(name.toUpperCase())) delete process.env[name];
+  }
+  const gatewayDb=path.join(home,"fixture-agent2api.db");
+  Object.assign(process.env,{HOME:home,USERPROFILE:home,APPDATA:path.join(home,"AppData","Roaming"),
+    LOCALAPPDATA:path.join(home,"AppData","Local"),TMPDIR:home,TMP:home,TEMP:home,
+    CODEX_HOME:path.join(home,".codex"),XDG_DATA_HOME:path.join(home,".local","share"),
+    XDG_CONFIG_HOME:path.join(home,".config"),XDG_STATE_HOME:path.join(home,".local","state"),
+    XDG_CACHE_HOME:path.join(home,".cache"),TOKENTRACKER_DISABLE_TOKEN_MONITOR:"1",
+    ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",
+    TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
+  assert.equal(os.homedir(),home);
+  assert.equal(process.env.CODEX_HOME,path.join(home,".codex"));
+  assert.equal(process.env.TOKENTRACKER_TOKEN_MONITOR_DB,undefined);
+  assert.equal(process.env.OPENCODE_HOME,undefined);
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");
+  let db=new DatabaseSync(gatewayDb);
+  db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(1,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);db.close();
+  const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});store.cursors.agent2api={lastRowId:1,fingerprint:sqliteSidecarFingerprint(gatewayDb)};await store.commit();
+  const first=await buildSessionAnalytics({home,force:true});
+  assert.equal(first.length,2,"the synthetic external Codex root must not enter session inventory");
+  const byID=rows=>Object.fromEntries(rows.filter(row=>row.source==="zcode").map(row=>[row.session_id,row]));
+  const before=byID(first);
+  assert.equal(before["fixture-A"].total_tokens,210);assert.equal(before["fixture-A"].gateway_usage_policy.native_only,false);
+  assert.equal(before["fixture-A"].gateway_usage_policy.native.tokens.total_tokens,110);
+  assert.equal(before["fixture-B"].total_tokens,90);assert.equal(before["fixture-B"].gateway_usage_policy.native_only,true);
+  // New bytes invalidate the complete historical gateway fingerprint. The native
+  // database temporarily becomes unreadable, forcing the actual warm fallback.
+  db=new DatabaseSync(gatewayDb);db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(2,T0+999999,"ZCode","glm-5.3","glm-5.3",50,2,0,200);db.close();
+  const nativeBytes=fs.readFileSync(dbPath);
+  fs.writeFileSync(dbPath,"not a sqlite database");
+  const {sessionsToCsv}=require("../src/lib/session-analytics");
+  const after=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});
+  assert.equal(after.length,2,"the warm fallback must retain only the two intended native sessions");
+  assert.equal(after.skippedFiles,1);
+  const current=byID(after);
+  assert.equal(current["fixture-A"].total_tokens,110,"keep A's independently measured native input and output, not just output");
+  assert.equal(current["fixture-A"].tokens.input_tokens,80);
+  assert.equal(current["fixture-A"].model_usage[0].total_tokens,110);
+  assert.equal(current["fixture-A"].usage_buckets.reduce((sum,row)=>sum+row.total_tokens,0),110);
+  assert.equal(current["fixture-A"].gateway_usage_status,"unverified_cached_input");
+  assert.equal(current["fixture-B"].total_tokens,90,"B never used a gateway credit, so losing A's proof must not reduce B");
+  assert.deepEqual(current["fixture-B"].tokens,before["fixture-B"].tokens);
+  const rows=summarizeSessions(after,{includeSessions:true}).sessions;
+  const csv=sessionsToCsv(rows);
+  const extendedCsv=sessionsToCsv(rows,{includePrecision:true});
+  assert.match(csv,/"110"/);assert.match(csv,/"90"/);assert.equal(csv.includes('"210"'),false);
+  assert.match(extendedCsv,/"reported_incomplete","unverified_cached_input"/);
+  assert.equal(extendedCsv.includes('"210"'),false);
+  // The real CLI entry point also preserves the legacy default and opts in to
+  // precise metadata. The output files stay inside this synthetic test home.
+  const {cmdSessions}=require("../src/commands/sessions");
+  const cliLegacy=path.join(home,"legacy.csv"),cliExtended=path.join(home,"precision.csv");
+  await cmdSessions(["--format","csv","--no-git","--out",cliLegacy]);
+  await cmdSessions(["--format","csv","--include-precision","--no-git","--out",cliExtended]);
+  assert.equal(fs.readFileSync(cliLegacy,"utf8"),csv);
+  assert.equal(fs.readFileSync(cliExtended,"utf8"),extendedCsv);
+  assert.equal(fs.readFileSync(cliExtended,"utf8").includes('"10000"'),false,"external synthetic TM totals must not appear in the CLI export");
+  // A healthy subsequent re-read still has a missing input for A's first
+  // request even though its second request has measured input of its own.
+  fs.writeFileSync(dbPath,nativeBytes);
+  const recovered=byID(await buildSessionAnalytics({home,force:true}));
+  assert.equal(recovered["fixture-A"].total_tokens,110);
+  assert.equal(recovered["fixture-A"].gateway_usage_policy.native_only,true);
+  assert.equal(recovered["fixture-A"].usage_precision,"reported_incomplete");
+  assert.equal(recovered["fixture-A"].cost_is_partial,true);
+  assert.equal(recovered["fixture-B"].total_tokens,90);
+  assert.equal(recovered["fixture-B"].usage_precision,"reported");
+});
+
+sqliteTest("warm Token Monitor replacement cannot leave stale flat components or edit ratios in a projected session summary", async t => {
+  const {home,dbPath}=buildDb(t,db=>{
+    for(const id of ["tm-mixed","tm-native","tm-no-edit"]) insertSession(db,{id,directory:`fixture/${id}`,created:T0,updated:T0+120000});
+    insertModelUsage(db,{id:"a-inputless",sessionId:"tm-mixed",startedAt:T0,output:10,durationMs:1000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"a-native",sessionId:"tm-mixed",startedAt:T0+60000,input:80,output:20,durationMs:1000,model:"glm-5.3"});
+    insertTurn(db,"tm-mixed","edit-turn");insertTool(db,"tm-mixed","edit-turn","Edit");
+    insertModelUsage(db,{id:"b-native",sessionId:"tm-native",startedAt:T0+60000,input:70,output:20,durationMs:2000,model:"glm-5.3"});
+    insertModelUsage(db,{id:"c-inputless",sessionId:"tm-no-edit",startedAt:T0+120000,output:7,durationMs:1000,model:"glm-5.3"});
+  });
+  const restoreHome=withHome(home);t.after(restoreHome);
+  const vars=["ZCODE_HOME","TOKENTRACKER_WSL_MODE","TOKENTRACKER_AGENT2API_DB","TOKENTRACKER_TRASH_DIR","TOKENTRACKER_TOKEN_MONITOR_DB","TOKENTRACKER_DISABLE_TOKEN_MONITOR"];
+  const previous=Object.fromEntries(vars.map(key=>[key,process.env[key]]));
+  const gatewayDb=path.join(home,"fixture-agent2api.db"), tmDb=path.join(home,"fixture-tm.sqlite");
+  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash"),TOKENTRACKER_TOKEN_MONITOR_DB:tmDb,TOKENTRACKER_DISABLE_TOKEN_MONITOR:"0"});
+  const {resetTokenMonitorSpeedCacheForTests}=require("../src/lib/token-monitor-speed");resetTokenMonitorSpeedCacheForTests();
+  t.after(()=>{resetTokenMonitorSpeedCacheForTests();for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  let db=new DatabaseSync(tmDb);db.exec("CREATE TABLE sessions(session_key TEXT PRIMARY KEY, entry_json TEXT)");
+  const tm=db.prepare("INSERT INTO sessions VALUES (?,?)");
+  const tmRow=(id,input,output)=>JSON.stringify({sessionId:id,periods:{allTime:{inputTokens:input,outputTokens:output}}});
+  tm.run("zcode:tm-mixed",tmRow("tm-mixed",900,100));tm.run("zcode:tm-native",tmRow("tm-native",100,20));tm.run("zcode:tm-no-edit",JSON.stringify({sessionId:"tm-no-edit",periods:{allTime:{inputTokens:60,cacheReadTokens:5,cacheWriteTokens:7,outputTokens:20,reasoningTokens:8}}}));db.close();
+  db=new DatabaseSync(gatewayDb);db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
+  const put=db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)");
+  put.run(1,T0,"ZCode","glm-5.3","glm-5.3",100,10,40,200);put.run(2,T0+120000,"ZCode","glm-5.3","glm-5.3",20,7,0,200);db.close();
+  const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");const trackerDir=path.dirname(resolveSessionSidecarPath(home));
+  const store=await openCursorStore({trackerDir});store.cursors.agent2api={lastRowId:2,fingerprint:sqliteSidecarFingerprint(gatewayDb)};await store.commit();
+  const before=await buildSessionAnalytics({home,force:true});const byID=Object.fromEntries(before.filter(row=>row.source==="zcode").map(row=>[row.session_id,row]));
+  assert.equal(byID["tm-mixed"].usage_source,"token-monitor-archive");assert.equal(byID["tm-mixed"].total_tokens,1000);assert.equal(byID["tm-mixed"].input_tokens,900);assert.equal(byID["tm-mixed"].output_tokens,100);assert.equal(byID["tm-mixed"].tokens_per_edit,1000);
+  assert.equal(byID["tm-mixed"].gateway_usage_policy.native.tokens.total_tokens,110);assert.equal(byID["tm-native"].gateway_usage_policy.native_only,true);
+  assert.equal(byID["tm-no-edit"].cached_input_tokens,5);assert.equal(byID["tm-no-edit"].cache_creation_input_tokens,7);assert.equal(byID["tm-no-edit"].reasoning_output_tokens,8);
+  // Real warm scan with missing legacy proof and unreadable native SQLite.
+  db=new DatabaseSync(gatewayDb);db.prepare("INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,?)").run(3,T0+999999,"ZCode","glm-5.3","glm-5.3",3,2,0,200);db.close();fs.writeFileSync(dbPath,"not a sqlite database");
+  const after=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});assert.equal(after.skippedFiles,1);
+  const summary=summarizeSessions(after,{includeSessions:true});const rows=Object.fromEntries(summary.sessions.map(row=>[row.session_hash,row]));
+  const mixed=rows[byID["tm-mixed"].session_hash], native=rows[byID["tm-native"].session_hash], noEdit=rows[byID["tm-no-edit"].session_hash];
+  assert.equal(mixed.total_tokens,110);assert.equal(mixed.tokens.input_tokens,80);assert.equal(mixed.tokens.output_tokens,30);
+  assert.equal(mixed.input_tokens,80);assert.equal(mixed.output_tokens,30);assert.equal(mixed.cached_input_tokens,0);assert.equal(mixed.cache_creation_input_tokens,0);assert.equal(mixed.reasoning_output_tokens,0);
+  assert.equal(mixed.tokens_per_edit,110);assert.equal(mixed.edit_turns,1);
+  assert.equal(noEdit.total_tokens,7);assert.equal(noEdit.input_tokens,0);assert.equal(noEdit.output_tokens,7);assert.equal(noEdit.tokens_per_edit,null);
+  assert.equal(noEdit.cached_input_tokens,0);assert.equal(noEdit.cache_creation_input_tokens,0);assert.equal(noEdit.reasoning_output_tokens,0);
+  assert.equal(mixed.cost_per_edit,mixed.cost_usd);assert.equal(noEdit.cost_per_edit,null);
+  // Native-only B was never mixed with gateway credits, so its already verified
+  // Token Monitor supplement remains unchanged rather than being stripped globally.
+  assert.equal(native.total_tokens,120);assert.deepEqual(native.tokens,byID["tm-native"].tokens);assert.equal(native.input_tokens,100);assert.equal(native.output_tokens,20);
+  assert.equal(summary.summary.total_tokens,237);assert.equal(summary.summary.tokens_per_edit,110);
+});
+
 sqliteTest("ZCODE_HOME discovery feeds buildSessionAnalytics with stable per-session cache keys", async (t) => {
   const { home, dbPath } = buildDb(t, (db) => {
     insertSession(db, { id: "sess-a", directory: "C:\\repo\\a", title: "Root", created: T0, updated: T0 + 60000 });

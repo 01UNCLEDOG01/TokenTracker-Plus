@@ -2205,3 +2205,62 @@ describe("QoderCookieInput", () => {
     window.localStorage.removeItem("tt.pet.limitRows");
   });
 });
+
+it("retains a cached quota card and renders only a known safe fallback reason", () => {
+  setCopyLocale(EN_LOCALE);
+  const quota = {
+    configured: true,
+    stale: true,
+    stale_reason: "request_timeout",
+    provenance: { source: "local-database", confidence: "observed", stale: true, captured_at: null },
+    astudio_points_balance: 780,
+    astudio_points_total: 1200,
+    astudio_consumed_points: 118,
+    astudio_consumed_turns: 3,
+  };
+  const { rerender } = render(createElement(UsageLimitsPanel, { order: ["astudio"], astudio: quota }));
+  expect(screen.getByText(/Balance: 780/)).toBeInTheDocument();
+  expect(screen.getByText("Stale")).toBeInTheDocument();
+  expect(screen.getByText("Refresh timed out")).toBeInTheDocument();
+  rerender(createElement(UsageLimitsPanel, { order: ["astudio"], astudio: { ...quota, stale_reason: "SENSITIVE-FIXTURE" } }));
+  expect(screen.queryByText("SENSITIVE-FIXTURE")).not.toBeInTheDocument();
+  expect(screen.queryByText("Refresh timed out")).not.toBeInTheDocument();
+  rerender(createElement(UsageLimitsPanel, { order: ["astudio"], astudio: { ...quota, stale: false, provenance: { ...quota.provenance, stale: false } } }));
+  expect(screen.queryByText("Refresh timed out")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["TeleAgent HTTP 401", true],
+  ["TeleAgent HTTP 403", true],
+  ["TeleAgent request failed", false],
+])("retains the TeleAgent hard-authorization vs transient-error picker contract: %s", async (error, hard) => {
+  setCopyLocale(EN_LOCALE);
+  const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+  vi.stubGlobal("fetch", fetchMock);
+  const picks = ["teleagent::pool-0", "codex::5h"];
+  window.localStorage.setItem("tt.pet.limitRows", JSON.stringify(picks));
+  try {
+    render(createElement(UsageLimitsPanel, {
+      order: ["teleagent", "codex"],
+      codex: { configured: true, primary_window: { used_percent: 10 } },
+      teleagent: {
+        configured: true,
+        error,
+        stale_reason: "request_failed",
+        stale: true,
+        teleagent_points_windows: [{ label: "Fixture pool", limit_credits: 100, used_percent: 20 }],
+      },
+    }));
+    const expected = hard ? ["codex::5h"] : picks;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const posts = fetchMock.mock.calls.filter(
+      ([url, options]) => url === "/functions/tokentracker-pet-prefs" && options?.method === "POST",
+    );
+    expect(posts.length).toBeGreaterThan(0);
+    expect(JSON.parse(posts[posts.length - 1][1].body).limitRows).toEqual(expected);
+    expect(screen.getByText("Refresh request failed")).toBeInTheDocument();
+    expect(screen.queryByText("Fixture pool")).not.toBeInTheDocument();
+  } finally {
+    window.localStorage.removeItem("tt.pet.limitRows");
+  }
+});

@@ -27,7 +27,8 @@ async function handleSessionInsights({
     const includeSessions = wantsCsv || ["1", "true"].includes(url.searchParams.get("include_sessions"));
     const result = summarizeSessions(sessions, { from, to, includeSessions, ...getTimeZoneContext(url) });
     if (wantsCsv) {
-      const content = sessionsToCsv(result.sessions);
+      const includePrecision = ["1", "true"].includes(url.searchParams.get("include_precision"));
+      const content = sessionsToCsv(result.sessions, { includePrecision });
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", "attachment; filename=tokentracker-sessions.csv");

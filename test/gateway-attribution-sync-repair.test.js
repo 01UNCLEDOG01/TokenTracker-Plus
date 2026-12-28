@@ -165,27 +165,20 @@ test("the repair never re-credits rows the current parser already attributed", a
     const cursors = { migrations: {}, hourly: { version: 3, buckets: {} } };
     const legacyRowId = Number(cursors.agent2api?.lastRowId) || 0;
     const parsed = await parseAgent2ApiIncremental({ cursors, queuePath, dbPath, env: {} });
-    assert.equal(parsed.eventsAggregated, 2, "zcode credit + claude credit; dsh skipped");
-
-    const queueAfterParser = fs.readFileSync(queuePath, "utf8").trim();
+    assert.equal(parsed.eventsAggregated, 0);
+    assert.equal(parsed.observationsRecorded, 3);
+    assert.equal(fs.existsSync(queuePath), false);
     const repair = await repairGatewayClientAttribution({
       cursors, queuePath, dbPath, maxRowId: legacyRowId,
     });
     assert.equal(repair.skipped, true);
     assert.equal(repair.reason, "no-legacy-rows");
-    assert.equal(fs.readFileSync(queuePath, "utf8").trim(), queueAfterParser, "queue untouched");
-
     const rebuild = await rebuildAgent2ApiCardFromUnknown({
       cursors, queuePath, dbPath, queueStatePath: path.join(dir, "queue.state.json"),
     });
-    assert.equal(rebuild.skipped, false);
-    assert.equal(rebuild.removed, 0, "the parser left no gateway rows to replace");
-    assert.equal(rebuild.unknownRows, 0, "every row in this fixture is attributable");
-    assert.equal(
-      fs.readFileSync(queuePath, "utf8").trim(),
-      queueAfterParser,
-      "rebuild does not drop rows it did not consume",
-    );
+    assert.equal(rebuild.skipped, true);
+    assert.equal(rebuild.reason, "no-consumed-rows");
+    assert.equal(fs.existsSync(queuePath), false, "legacy rebuild cannot turn new observations into usage");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

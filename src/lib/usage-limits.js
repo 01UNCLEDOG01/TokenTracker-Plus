@@ -2936,6 +2936,41 @@ function parseTimeMs(value) {
   return Number.isFinite(ts) && ts > 0 ? ts : null;
 }
 
+function attachUsageLimitsProvenance(data, nowMs) {
+  for (const [providerName, provider] of Object.entries(data)) {
+    if (providerName === "fetched_at" || !provider || typeof provider !== "object") continue;
+    // An exact not-configured sentinel (hidden provider #956, or an opted-out
+    // Devin) is metadata-free by contract — it was never fetched, so it must
+    // not be aged into a "disk-cache"/stale provenance.
+    if (provider.configured === false && Object.keys(provider).length === 1) continue;
+    // A fallback may persist captured_at rather than cached_at. The poll time
+    // is not evidence of the age of old data; if no trustworthy stamp exists,
+    // keep the time unknown instead of displaying "just now".
+    const capturedAt = provider.stale === true
+      ? [provider.cached_at, provider.captured_at].find((stamp) => {
+        const ms = parseTimeMs(stamp);
+        return ms !== null && ms <= nowMs;
+      }) || null
+      : provider.cached_at || data.fetched_at;
+    const ageMs = Math.max(0, nowMs - Date.parse(capturedAt || ""));
+    const stale = provider.stale === true || (Number.isFinite(ageMs) && ageMs > 10 * 60 * 1000);
+    const explicitSource = typeof provider.source === "string" ? provider.source : "";
+    const source = explicitSource || (stale ? "disk-cache" : "provider-api");
+    const confidence = /estimate|inferred/i.test(source)
+      ? "inferred"
+      : /local|database|sqlite|cache|uia/i.test(source)
+        ? "observed"
+        : "official";
+    provider.provenance = {
+      source,
+      confidence,
+      captured_at: capturedAt,
+      stale,
+      age_seconds: Number.isFinite(ageMs) ? Math.round(ageMs / 1000) : null,
+    };
+  }
+}
+
 function isCacheWindowUsable(window, { cachedAtMs, nowMs } = {}) {
   if (!window || typeof window !== "object") return false;
   const resetAtMs = parseTimeMs(window.reset_at);
@@ -5593,7 +5628,7 @@ async function fetchUsageLimitsUncached({
         env,
         platform,
         fetchImpl: providerFetch,
-        nowMs,
+        nowMs: injectedNowMs,
         timeoutMs: providerTimeoutMs,
         signal,
       }),
@@ -5610,7 +5645,7 @@ async function fetchUsageLimitsUncached({
         env,
         platform,
         fetchImpl: providerFetch,
-        nowMs,
+        nowMs: injectedNowMs,
         timeoutMs: providerTimeoutMs,
         signal,
       }),
@@ -6179,30 +6214,9 @@ async function fetchUsageLimitsUncached({
     astudio: withPlanLabel(astudio, astudio?.plan_name, "AStudio"),
   };
 
-  for (const [providerName, provider] of Object.entries(data)) {
-    if (providerName === "fetched_at" || !provider || typeof provider !== "object") continue;
-    // An exact not-configured sentinel (hidden provider #956, or an opted-out
-    // Devin) is metadata-free by contract — it was never fetched, so it must
-    // not be aged into a "disk-cache"/stale provenance.
-    if (provider.configured === false && Object.keys(provider).length === 1) continue;
-    const capturedAt = provider.cached_at || data.fetched_at;
-    const ageMs = Math.max(0, nowMs - Date.parse(capturedAt || ""));
-    const stale = provider.stale === true || (Number.isFinite(ageMs) && ageMs > 10 * 60 * 1000);
-    const explicitSource = typeof provider.source === "string" ? provider.source : "";
-    const source = explicitSource || (stale ? "disk-cache" : "provider-api");
-    const confidence = /estimate|inferred/i.test(source)
-      ? "inferred"
-      : /local|database|sqlite|cache|uia/i.test(source)
-        ? "observed"
-        : "official";
-    provider.provenance = {
-      source,
-      confidence,
-      captured_at: capturedAt,
-      stale,
-      age_seconds: Number.isFinite(ageMs) ? Math.round(ageMs / 1000) : null,
-    };
-  }
+  // Parallel providers can capture data after this poll starts. Evaluate
+  // provenance at observation time without changing provider/cache budgets.
+  attachUsageLimitsProvenance(data, injectedNowMs ?? Date.now());
 
   pruneSelectionPartitions(nowMs);
   cacheBySelection[selectionKey || usageLimitsSelectionKey({ devinEnabled, hiddenProviders })] = {
@@ -6251,6 +6265,7 @@ function resetUsageLimitsCache({ invalidateInFlight = false } = {}) {
 
 module.exports = {
   getUsageLimits,
+  attachUsageLimitsProvenance,
   normalizePlanLabel,
   normalizeHiddenProviders,
   USAGE_LIMITS_PROVIDER_IDS,
