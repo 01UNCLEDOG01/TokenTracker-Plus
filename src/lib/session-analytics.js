@@ -6881,8 +6881,12 @@ function createSessionSpeedProjection({ from = "", to = "", timeZone, offsetMinu
   };
 }
 
-function sessionsToCsv(rows) {
-  const columns = ["session_hash", "source", "project_key", "model", "model_usage_json", "started_at", "ended_at", "duration_ms", "turns", "edit_turns", "retry_turns", "subagent_calls", "total_tokens", "cost_usd", "productive", "first_pass", "one_shot", "usage_precision", "gateway_usage_status"];
+function sessionsToCsv(rows, options = {}) {
+  // Keep the original CSV columns/order for existing importers. Callers that
+  // need to distinguish incomplete measured usage can explicitly opt in; both
+  // forms serialize exactly the same already-projected authoritative totals.
+  const columns = ["session_hash", "source", "project_key", "model", "model_usage_json", "started_at", "ended_at", "duration_ms", "turns", "edit_turns", "retry_turns", "subagent_calls", "total_tokens", "cost_usd", "productive", "first_pass", "one_shot"];
+  if (options?.includePrecision === true) columns.push("usage_precision", "gateway_usage_status");
   const escape = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
   const valueFor = (row, key) => key === "model_usage_json"
     ? JSON.stringify(row.model_usage || [])
