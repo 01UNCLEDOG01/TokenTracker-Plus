@@ -14,6 +14,24 @@ const { sqliteSidecarFingerprint } = require("../src/lib/rollout/core/sqlite");
 const { gatewayObservationView, ensureGatewayObservationPolicy } = require("../src/lib/gateway-observations");
 const { openCursorStore, readCursorStateSummary } = require("../src/lib/cursor-store");
 
+// Exercise the exact private repair implementation in an isolated test module,
+// without extending the frozen public sync facade just to reach its test seam
+// (the E3-C dual-run harness uses the same fixed-source probe pattern).
+let claudeRepairProbe;
+function getClaudeRepairProbe() {
+  if (!claudeRepairProbe) {
+    const Module = require("node:module");
+    const filename = require.resolve("../src/commands/sync");
+    const probe = new Module(filename, module);
+    probe.filename = filename;
+    probe.paths = Module._nodeModulePaths(path.dirname(filename));
+    probe._compile(fs.readFileSync(filename, "utf8") +
+      "\nmodule.exports.__claudeRepairProbe = { repairClaudeQueueFromGroundTruth, CLAUDE_GROUND_TRUTH_REPAIR_KEY };\n", filename);
+    claudeRepairProbe = probe.exports.__claudeRepairProbe;
+  }
+  return claudeRepairProbe;
+}
+
 const TS = Date.UTC(2026, 11, 3, 3, 3);
 const MODEL = "fixture-model";
 function fixture(t) {
@@ -66,6 +84,37 @@ async function a2(f, c, scope) {
 async function mp(f, c) {
   return parseMagpieIncremental({ logPath: f.logPath, queuePath: f.queuePath, cursors: c });
 }
+
+test("scoped gateway sync commits its policy before parsing and retries a failed boundary without losing observations or adding totals", async t => {
+  const f=fixture(t);writeDb(f);
+  const restoreHome=require("./helpers/with-home").withHome(f.root);t.after(restoreHome);
+  const vars=["TOKENTRACKER_AGENT2API_DB","TOKENTRACKER_WSL_MODE","TOKENTRACKER_DISABLE_TOKEN_MONITOR"];
+  const previous=Object.fromEntries(vars.map(key=>[key,process.env[key]]));
+  Object.assign(process.env,{TOKENTRACKER_AGENT2API_DB:f.dbPath,TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_DISABLE_TOKEN_MONITOR:"1"});
+  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  const {cmdSync}=require("../src/commands/sync");
+  const storeOptions={trackerDir:f.root,forceV2:true};
+  const bootstrap=await openCursorStore(storeOptions);await bootstrap.commit();
+  const args=["--auto","--from-retry","--source=agent2api"];
+  const context={home:f.root,trackerDataDir:f.root,scanSources:["agent2api"]};
+  await assert.rejects(cmdSync(args,{...context,cursorStoreOptions:{forceV2:true,failureInjector(stage){
+    if(stage==="beforeManifestSwap") throw new Error("fixture boundary commit failure");
+  }}}),/fixture boundary commit failure/);
+  let state=await readCursorStateSummary({...storeOptions,strictCurrentGeneration:true});
+  assert.equal(state.cursors.gatewayObservations,undefined,"failed initial checkpoint publishes no boundary or observations");
+  assert.equal(queueTotal(f),0);
+  const diagnostics={};await cmdSync(args,{...context,diagnostics,cursorStoreOptions:{forceV2:true}});
+  state=await readCursorStateSummary({...storeOptions,strictCurrentGeneration:true});
+  assert.ok(state.cursors.gatewayObservations.policyStartedAt);
+  assert.equal(observed(state.cursors,0),110);assert.equal(state.cursors.agent2api.lastRowId,1);assert.equal(queueTotal(f),0);
+  assert.equal(diagnostics.cursor_commits,2,"the real policy and observation checkpoints are counted");
+  assert.equal(diagnostics.cursor_path,(await openCursorStore(storeOptions)).currentCorePath);
+  const policyStartedAt=state.cursors.gatewayObservations.policyStartedAt;
+  const idle={};await cmdSync(args,{...context,diagnostics:idle,cursorStoreOptions:{forceV2:true}});
+  state=await readCursorStateSummary({...storeOptions,strictCurrentGeneration:true});
+  assert.equal(state.cursors.gatewayObservations.policyStartedAt,policyStartedAt);
+  assert.equal(observed(state.cursors,0),110);assert.equal(idle.cursor_commits,0);assert.equal(queueTotal(f),0);
+});
 
 test("same native request fully reported or inputless: both gateways preserve observations without counting it twice", async t => {
   const f = fixture(t); writeDb(f); writeLog(f); const c={};
@@ -389,7 +438,7 @@ test("fresh Claude ground-truth initialization uses the same partial identity an
   const f=fixture(t), dir=path.join(f.root,"fresh-fixtures");fs.mkdirSync(dir);
   const transcript=path.join(dir,"native.jsonl");
   const row=(id,input,output,model)=>JSON.stringify({timestamp:new Date(TS-1000).toISOString(),requestId:"fresh-request",message:{...(id?{id}:{}),...(model?{model}:{}),usage:{input_tokens:input,output_tokens:output}}})+"\n";
-  const {repairClaudeQueueFromGroundTruth}=require("../src/commands/sync");
+  const {repairClaudeQueueFromGroundTruth}=getClaudeRepairProbe();
   fs.writeFileSync(transcript,row(null,0,10,null)+row("fresh-message",100,8,MODEL));
   const c={migrations:{},gatewayObservations:{version:1,policyStartedAt:new Date(TS).toISOString(),preserveLegacyHistory:false,legacyGatewayRisk:false,gateways:{}}};
   await repairClaudeQueueFromGroundTruth({cursors:c,queuePath:f.queuePath,rootDirs:[dir]});
@@ -416,7 +465,7 @@ test("strict legacy cursor summary distinguishes real absence, malformed content
 
 test("pending Claude historical repair is deferred only for plausible old gateway overlap; old marker and bytes remain unchanged", async t => {
   const f=fixture(t);
-  const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=require("../src/commands/sync");
+  const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=getClaudeRepairProbe();
   const oldQueue=JSON.stringify({source:"claude",model:MODEL,hour_start:new Date(TS).toISOString(),total_tokens:110})+"\n";
   fs.writeFileSync(f.queuePath,oldQueue);
   const marked={migrations:{[key]:{existing:"fixture"}},gatewayObservations:{version:1,preserveLegacyHistory:true,legacyGatewayRisk:true,gateways:{}}};
@@ -432,7 +481,7 @@ test("pending Claude historical repair is deferred only for plausible old gatewa
 
 test("fresh install initializes from native originals once, and an independent legacy repair remains available without gateway overlap", async t => {
   const f=fixture(t);
-  const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=require("../src/commands/sync");
+  const {repairClaudeQueueFromGroundTruth,CLAUDE_GROUND_TRUTH_REPAIR_KEY:key}=getClaudeRepairProbe();
   const dir=path.join(f.root,"claude-fixtures");fs.mkdirSync(dir);
   const transcript=path.join(dir,"fresh.jsonl");
   fs.writeFileSync(transcript,JSON.stringify({timestamp:new Date(TS-1000).toISOString(),message:{

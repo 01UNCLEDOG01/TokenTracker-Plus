@@ -627,8 +627,16 @@ test("legacy v1 Antigravity cursor without SQLite DB migrates as estimated and b
   assert.ok(readQueueTotals(queuePath) > 0);
 });
 
-test("buildSessionAnalytics invalidates pre-upgrade signature without force and refreshes Claude custom-title", async () => {
+test("buildSessionAnalytics invalidates pre-upgrade signature without force and refreshes Claude custom-title", async (t) => {
   const home = mkTmp("tt-sa-sig-upgrade-");
+  const restoreHome = require("./helpers/with-home").withHome(home);
+  const previousWslMode = process.env.TOKENTRACKER_WSL_MODE;
+  process.env.TOKENTRACKER_WSL_MODE = "native-only";
+  t.after(() => {
+    if (previousWslMode === undefined) delete process.env.TOKENTRACKER_WSL_MODE;
+    else process.env.TOKENTRACKER_WSL_MODE = previousWslMode;
+    restoreHome();
+  });
   const claudeDir = path.join(home, ".claude", "projects", "demo");
   fs.mkdirSync(claudeDir, { recursive: true });
   const claudeFile = path.join(claudeDir, "sess-1.jsonl");
@@ -646,12 +654,12 @@ test("buildSessionAnalytics invalidates pre-upgrade signature without force and 
     ].map((r) => JSON.stringify(r)).join("\n") + "\n",
   );
 
-  // First build writes current signature (ending in |ag:7|ct:1).
+  // First build writes the current AG and Claude-title revisions plus the independent gateway revision.
   const initialRows = await buildSessionAnalytics({ home, force: true, cacheTtlMs: 0 });
   const claudeRow1 = initialRows.find((r) => r.source === "claude");
   assert.equal(claudeRow1?.title, "New Manual Title");
 
-  // Simulate a pre-upgrade sidecar: strip |ag:7|ct:1 from meta signature and restore old title in sidecar.
+  // Simulate the pre-title-upgrade sidecar with the independent gateway revision intact.
   const trackerDir = path.join(home, ".tokentracker", "tracker");
   const sidecarPath = path.join(trackerDir, "session.queue.jsonl");
   const metaPath = `${sidecarPath}.meta.json`;
@@ -664,10 +672,17 @@ test("buildSessionAnalytics invalidates pre-upgrade signature without force and 
   }).join("\n") + "\n";
   fs.writeFileSync(sidecarPath, staleRows);
   const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-  meta.signature = String(meta.signature).replace(/\|ag:\d+\|ct:\d+$/, "");
-  for (const key of Object.keys(meta.files || {})) {
-    meta.files[key] = String(meta.files[key]).replace(/\|ct:\d+$/, "");
+  const currentSignature = meta.signature;
+  meta.signature = String(currentSignature).replace(/\|ag:\d+\|ct:\d+(?=\|zg:|$)/, "");
+  assert.notEqual(meta.signature, currentSignature, "fixture must really remove the old extractor/title signature");
+  assert.match(meta.signature, /\|zg:/, "the unrelated gateway policy is still current");
+  let downgradedFiles = 0;
+  for (const value of Object.values(meta.files || {})) {
+    if (!/\|ct:\d+$/.test(value?.stat_key || "")) continue;
+    value.stat_key = value.stat_key.replace(/\|ct:\d+$/, "");
+    downgradedFiles += 1;
   }
+  assert.equal(downgradedFiles, 1, "fixture must also invalidate its Claude per-file stat key");
   meta.hashes.sidecar = sha(fs.readFileSync(sidecarPath));
   fs.writeFileSync(metaPath, JSON.stringify(meta));
 

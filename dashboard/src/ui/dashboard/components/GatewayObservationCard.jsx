@@ -67,7 +67,7 @@ export function GatewayObservationCard({ from, to, timeZone, tzOffsetMinutes, re
                       <span className="tabular-nums">{copy("wrapped.tokens", { count: Number(reason.observed_tokens).toLocaleString(getCopyLocale()) })}</span>
                     </div>
                   )) : <p className="text-xs opacity-75">{copy("gateway_observations.no_rows")}</p>}
-                  {Boolean(segment.invalid_records) ? <p className="text-xs">{copy("gateway_observations.invalid_records")}</p> : null}
+                  {segment.invalid_records ? <p className="text-xs">{copy("gateway_observations.invalid_records")}</p> : null}
                 </div>
               ))}
             </>
