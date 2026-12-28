@@ -21,8 +21,9 @@ const {
 // The heartbeat is a cloud function call, and this build ships no default
 // cloud, so the fixture configures an explicit instance for the send tests.
 const CLOUD_CONFIG = { baseUrl: "https://telemetry.example", anonKey: `anon_${"a".repeat(40)}` };
-async function makeTrackerDir() {
+async function makeTrackerDir(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "tt-telemetry-"));
+  t.after(() => fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const trackerDir = path.join(home, ".tokentracker", "tracker");
   await fs.mkdir(trackerDir, { recursive: true });
   await fs.writeFile(path.join(trackerDir, "config.json"), JSON.stringify(CLOUD_CONFIG));
@@ -83,8 +84,8 @@ test("buildHeartbeatPayload carries exactly four anonymous fields", () => {
   assert.equal(payload.shell, "macos");
 });
 
-test("maybeSendHeartbeat sends once, records state, and throttles the same day", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat sends once, records state, and throttles the same day", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   const { calls, impl } = fakeFetch([{ ok: true, status: 204 }]);
   const nowMs = Date.UTC(2026, 6, 6, 12, 0, 0);
 
@@ -126,8 +127,8 @@ test("maybeSendHeartbeat sends once, records state, and throttles the same day",
   assert.equal(calls.length, 2);
 });
 
-test("maybeSendHeartbeat is a no-op on every opt-out path", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat is a no-op on every opt-out path", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   const { calls, impl } = fakeFetch([]);
 
   for (const env of [{ TOKENTRACKER_NO_TELEMETRY: "1" }, { DO_NOT_TRACK: "1" }]) {
@@ -148,8 +149,8 @@ test("maybeSendHeartbeat is a no-op on every opt-out path", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("maybeSendHeartbeat never fires under the node test runner env marker", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat never fires under the node test runner env marker", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   const { calls, impl } = fakeFetch([]);
   const result = await maybeSendHeartbeat({
     trackerDir,
@@ -162,8 +163,8 @@ test("maybeSendHeartbeat never fires under the node test runner env marker", asy
   assert.equal(calls.length, 0);
 });
 
-test("maybeSendHeartbeat records backoff on HTTP failure and never throws", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat records backoff on HTTP failure and never throws", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   const { calls, impl } = fakeFetch([{ ok: false, status: 500 }]);
   const nowMs = Date.UTC(2026, 6, 6, 12, 0, 0);
 
@@ -187,8 +188,8 @@ test("maybeSendHeartbeat records backoff on HTTP failure and never throws", asyn
   assert.equal(calls.length, 1);
 });
 
-test("maybeSendHeartbeat survives a rejecting fetch (network error)", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat survives a rejecting fetch (network error)", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   const impl = async () => {
     throw new Error("network down");
   };
@@ -202,8 +203,8 @@ test("maybeSendHeartbeat survives a rejecting fetch (network error)", async () =
   assert.equal(result.reason, "error");
 });
 
-test("maybeSendHeartbeat stays silent when no cloud instance is configured", async () => {
-  const { trackerDir } = await makeTrackerDir();
+test("maybeSendHeartbeat stays silent when no cloud instance is configured", async (t) => {
+  const { trackerDir } = await makeTrackerDir(t);
   await fs.writeFile(path.join(trackerDir, "config.json"), JSON.stringify({}));
   const { calls, impl } = fakeFetch([]);
 
