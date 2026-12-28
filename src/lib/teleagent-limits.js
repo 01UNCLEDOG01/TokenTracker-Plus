@@ -35,6 +35,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { getTrackerRootDir } = require("./tracker-paths");
 const { runCommand } = require("./command-runner");
+const { InvalidLimitResponse, classifyLimitRefreshFailure } = require("./limit-refresh-failure");
 
 const DATA_REL = path.join(".local", "share", "TeleAgent");
 const API_BASE = "https://agent.teleai.com.cn/superCowork/sapi";
@@ -243,6 +244,10 @@ function buildHeaders(token, { deviceId, appVersion, nowMs }) {
   };
 }
 
+// Preserve explicit HTTP authorization failures for the existing hard-failure
+// consumer, without treating arbitrary exception messages as authorization.
+class TeleagentAuthorizationRejected extends Error {}
+
 async function fetchPointsDetail(fetchImpl, token, headers, timeoutMs) {
   const res = await fetchImpl(`${API_BASE}${POINTS_DETAIL_PATH}`, {
     method: "GET",
@@ -254,11 +259,21 @@ async function fetchPointsDetail(fetchImpl, token, headers, timeoutMs) {
     redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`TeleAgent HTTP ${res.status}`);
-  const body = await res.json();
+  if (!res.ok) {
+    if (res.status === 401) throw new TeleagentAuthorizationRejected("TeleAgent HTTP 401");
+    if (res.status === 403) throw new TeleagentAuthorizationRejected("TeleAgent HTTP 403");
+    throw new Error("TeleAgent request failed");
+  }
+  let body;
+  try {
+    body = await res.json();
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw error;
+    throw new InvalidLimitResponse();
+  }
   // The portal wraps success as code 200 (points/detail) — accept 0/200/success.
   if (!(body?.code === 0 || body?.code === 200 || body?.success === true)) {
-    throw new Error(`TeleAgent points/detail: ${body?.message || `code ${body?.code}`}`);
+    throw new Error("TeleAgent points request rejected");
   }
   return body?.data || {};
 }
@@ -332,35 +347,38 @@ async function fetchTeleagentLimits({
   const tokenPath = paths.tokenPaths.find((p) => fs.existsSync(p));
   if (!tokenPath) return { configured: false, error: null };
 
-  const serveLastGood = (error) => {
+  const serveLastGood = (staleReason, error) => {
     const lastGood = readLastGood(home);
     if (lastGood) {
       const capturedMs = Date.parse(lastGood.captured_at || "");
-      const fresh = Number.isFinite(capturedMs) && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
-      return { configured: true, ...lastGood, stale: true, ...(fresh ? {} : { error: error || null }) };
+      const fresh = Number.isFinite(capturedMs) && capturedMs <= nowMs && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
+      return { configured: true, ...lastGood, stale: true, stale_reason: staleReason, ...(fresh ? {} : { error }) };
     }
-    return { configured: true, error: error || "TeleAgent points unavailable" };
+    return { configured: true, error, stale_reason: staleReason };
   };
 
   const encrypted = readEncryptedToken(tokenPath);
-  if (!encrypted) return serveLastGood("TeleAgent token unreadable");
+  if (!encrypted) return serveLastGood("local_auth_unavailable", "TeleAgent token unreadable");
   const key = await readOsCryptKey(paths.localState, { keyRunner, timeoutMs: KEY_RUNNER_TIMEOUT_MS, signal });
-  if (!key) return serveLastGood("TeleAgent key unavailable");
+  if (!key) return serveLastGood("local_auth_unavailable", "TeleAgent key unavailable");
   const token = decryptTokenBlob(encrypted, key);
-  if (!token) return serveLastGood("TeleAgent token decrypt failed");
+  if (!token) return serveLastGood("local_auth_unavailable", "TeleAgent token decrypt failed");
 
   let data;
   try {
     const headers = buildHeaders(token, { deviceId: readDeviceId(paths.deviceIdFile), nowMs });
     data = await fetchPointsDetail(fetchImpl, token, headers, timeoutMs);
   } catch (error) {
-    return serveLastGood(error?.message || "TeleAgent request failed");
+    // Only the locally constructed, fixed HTTP status message can indicate a
+    // hard authorization failure. A transport error may contain arbitrary text.
+    const safeMessage = error instanceof TeleagentAuthorizationRejected ? error.message : "TeleAgent request failed";
+    return serveLastGood(classifyLimitRefreshFailure(error), safeMessage);
   }
 
   const windows = normalizePointsWindows(data);
   const balance = Number(data?.pointsBalance);
   if (!windows.length && !Number.isFinite(balance)) {
-    return serveLastGood("TeleAgent points/detail carries no pools");
+    return serveLastGood("invalid_response", "TeleAgent points/detail carries no pools");
   }
   const result = {
     configured: true,

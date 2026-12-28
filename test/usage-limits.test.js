@@ -6134,3 +6134,67 @@ describe("cacheExpiresAtMs", () => {
     assert.equal(cacheExpiresAtMs(data, fetchedAt), fetchedAt + MIN_TTL_MS);
   });
 });
+
+it("provenance reports actual fallback age and never guesses stale timestamps or causes", () => {
+  const { attachUsageLimitsProvenance } = require("../src/lib/usage-limits");
+  const nowMs = Date.parse("2026-12-28T12:00:00Z");
+  const captured = "2026-12-28T10:00:00.000Z";
+  const data = {
+    fetched_at: new Date(nowMs).toISOString(),
+    cached: { configured: true, stale: true, cached_at: captured, captured_at: "2026-12-28T09:00:00Z" },
+    captured: { configured: true, stale: true, captured_at: captured },
+    invalid: { configured: true, stale: true, cached_at: "invalid", captured_at: "invalid" },
+    future: { configured: true, stale: true, captured_at: "2026-12-28T13:00:00Z" },
+    unknown: { configured: true, stale: true },
+    live: { configured: true, stale: false },
+    hidden: { configured: false },
+  };
+  attachUsageLimitsProvenance(data, nowMs);
+  for (const item of [data.cached, data.captured]) {
+    assert.equal(item.provenance.captured_at, captured);
+    assert.equal(item.provenance.age_seconds, 7200);
+    assert.equal(item.stale_reason, undefined);
+  }
+  for (const item of [data.invalid, data.future, data.unknown]) {
+    assert.equal(item.provenance.captured_at, null);
+    assert.equal(item.provenance.age_seconds, null);
+    assert.equal(item.provenance.stale, true);
+  }
+  assert.equal(data.live.provenance.captured_at, data.fetched_at);
+  assert.equal(data.live.provenance.age_seconds, 0);
+  assert.equal(data.live.provenance.stale, false);
+  assert.deepEqual(data.hidden, { configured: false });
+});
+
+it("aggregate uses completion time for provenance when a parallel provider captured data after the poll started", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-provenance-clock-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const workbuddy = require("../src/lib/workbuddy-limits");
+  const modulePath = require.resolve("../src/lib/usage-limits");
+  const oldModule = require.cache[modulePath];
+  const started = Date.parse("2026-12-28T10:00:00Z");
+  const captureAt = new Date(started + 1000).toISOString();
+  let clock = started;
+  t.mock.method(Date, "now", () => clock);
+  t.mock.method(workbuddy, "fetchWorkbuddyLimits", async () => {
+    await Promise.resolve();
+    clock = started + 3000;
+    return { configured: true, stale: true, cached_at: captureAt };
+  });
+  // Reload only the aggregate to bind the mocked provider. Existing tests keep
+  // their original module instance; no provider credentials or network are used.
+  delete require.cache[modulePath];
+  let isolated;
+  try {
+    isolated = require(modulePath);
+  } finally {
+    require.cache[modulePath] = oldModule;
+  }
+  const result = await isolated.getUsageLimits({
+    home, env: {}, platform: "linux",
+    hiddenProviders: isolated.USAGE_LIMITS_PROVIDER_IDS.filter((id) => id !== "workbuddy"),
+    fetchImpl: async () => assert.fail("must not fetch external data"),
+  });
+  assert.equal(result.workbuddy.provenance.captured_at, captureAt);
+  assert.equal(result.workbuddy.provenance.age_seconds, 2);
+});

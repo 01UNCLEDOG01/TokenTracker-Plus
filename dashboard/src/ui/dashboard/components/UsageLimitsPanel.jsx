@@ -385,7 +385,7 @@ function LimitDetail({ rows, mode }) {
 function ago(iso) {
   if (!iso) return null;
   const diff = Date.now() - new Date(iso).getTime();
-  if (diff < 0) return null;
+  if (!Number.isFinite(diff) || diff < 0) return null;
   const m = Math.floor(diff / 60000);
   if (m < 1) return copy("shared.time.now");
   if (m < 60) return copy("shared.time.m_ago", { n: m });
@@ -1250,6 +1250,18 @@ function ZcodeOtherRegionSection({ data, mode, now }) {
   );
 }
 
+function staleRefreshReason(data) {
+  if (!(data.error || data.stale === true || data.provenance?.stale === true)) return null;
+  // Display only known, localized categories, never an error or provider string.
+  switch (data.stale_reason) {
+    case "local_auth_unavailable": return copy("limits.stale_reason.local_auth_unavailable");
+    case "request_timeout": return copy("limits.stale_reason.request_timeout");
+    case "request_failed": return copy("limits.stale_reason.request_failed");
+    case "invalid_response": return copy("limits.stale_reason.invalid_response");
+    default: return null;
+  }
+}
+
 function renderConfiguredProvider(id, data, title, mode, expanded, onToggle, badge = null, now = Date.now(), onKeySaved = null, petPicker = null, onProviderRefresh = null, refreshing = false, usageGap = null) {
   const spec = PROVIDER_LIMIT_SPECS[id];
   if (!spec) return null;
@@ -1262,6 +1274,7 @@ function renderConfiguredProvider(id, data, title, mode, expanded, onToggle, bad
     .filter((s) => s.window)
     .map((s) => ({ spec: s, pace: paceForSpec(s, mode, now) }));
   const extra = renderProviderExtra(spec.extra, data, petPicker ? { providerId: id, ...petPicker } : null, mode);
+  const staleReason = staleRefreshReason(data);
   return (
     <ToolGroup
       key={id}
@@ -1287,6 +1300,11 @@ function renderConfiguredProvider(id, data, title, mode, expanded, onToggle, bad
       {id === "cursor" ? (
         <div data-cursor-source-note="" className="text-[11px] leading-snug text-oai-gray-500 dark:text-oai-gray-400">
           {copy("limits.cursor.source_note")}
+        </div>
+      ) : null}
+      {staleReason ? (
+        <div className="text-[11px] leading-snug text-amber-600 dark:text-amber-400">
+          {staleReason}
         </div>
       ) : null}
       <LimitWindowSection mode={mode} rows={rows} extra={extra} expanded={expanded}
@@ -1459,10 +1477,12 @@ function renderProviderGroup(id, data, mode, expanded, onToggle, now = Date.now(
     );
   }
   if (data.error) {
+    const refreshReason = staleRefreshReason(data);
     return renderUnlinkedProvider(
       id,
       <>
         <StatusLine tone="error">{copy("shared.error.prefix", { error: data.error })}</StatusLine>
+        {refreshReason ? <StatusLine>{refreshReason}</StatusLine> : null}
         {id === "kiro"
           ? renderProviderExtra(PROVIDER_LIMIT_SPECS.kiro.extra, data)
           : null}

@@ -39,6 +39,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { getTrackerRootDir } = require("./tracker-paths");
 const { runCommand } = require("./command-runner");
+const { InvalidLimitResponse, classifyLimitRefreshFailure } = require("./limit-refresh-failure");
 const { readSqliteJsonRowsAsync } = require("./sqlite-reader");
 
 const STUDIO_API_BASE = "https://agent.xfyun.cn/xingchen-studio/";
@@ -190,18 +191,21 @@ async function fetchOnlineBalance(fetchImpl, session, { studioVersion, clientTyp
     redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
+  // HTTP authorization status is authoritative even when the response is an
+  // empty or non-JSON error page; never revive a cached online balance then.
+  if (res.status === 401 || res.status === 403) return { ok: false, expired: true };
   let body;
   try {
     body = await res.json();
-  } catch {
-    throw new Error("AStudio points/balance returned invalid JSON");
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw error;
+    throw new InvalidLimitResponse();
   }
   const code = body?.code;
-  const sessionRejected = res.status === 401 || res.status === 403
-    || code === 80000 || code === 1002 || code === 1005;
+  const sessionRejected = code === 80000 || code === 1002 || code === 1005;
   if (sessionRejected) return { ok: false, expired: true };
   if (!res.ok || body?.flag !== true || code !== 0 || !body?.data) {
-    throw new Error(`AStudio points/balance: ${body?.desc || `code ${code}`}`);
+    throw new Error("AStudio points request rejected");
   }
   return { ok: true, data: body.data };
 }
@@ -294,11 +298,11 @@ async function fetchAStudioLimits({
 
   const local = dbPresent ? await readLocalConsumption(effectiveDb, { nowMs }) : null;
 
-  const serveLastGood = (error) => {
+  const serveLastGood = (staleReason) => {
     const lastGood = readLastGood(home);
     if (lastGood && Array.isArray(lastGood.astudio_points_breakdown)) {
       const capturedMs = Date.parse(lastGood.captured_at || "");
-      const fresh = Number.isFinite(capturedMs) && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
+      const fresh = Number.isFinite(capturedMs) && capturedMs <= nowMs && nowMs - capturedMs <= LAST_GOOD_MAX_AGE_MS;
       return {
         configured: true,
         ...lastGood,
@@ -307,7 +311,8 @@ async function fetchAStudioLimits({
         astudio_session_state: "unknown",
         stale: true,
         source: "local-database",
-        ...(fresh ? {} : { error: error || null }),
+        stale_reason: staleReason,
+        ...(fresh ? {} : { error: "AStudio request failed" }),
       };
     }
     return null;
@@ -315,6 +320,7 @@ async function fetchAStudioLimits({
 
   let online = null;
   let sessionState = "absent";
+  let staleReason;
   if (session) {
     sessionState = "ok";
     try {
@@ -325,7 +331,8 @@ async function fetchAStudioLimits({
         sessionState = "expired";
       }
     } catch (error) {
-      const lastGood = serveLastGood(error?.message || "AStudio request failed");
+      staleReason = classifyLimitRefreshFailure(error);
+      const lastGood = serveLastGood(staleReason);
       if (lastGood) return lastGood;
       sessionState = "unknown";
     }
@@ -350,6 +357,7 @@ async function fetchAStudioLimits({
       astudio_session_state: sessionState,
       source: "local-database",
       stale: sessionState !== "ok",
+      ...(staleReason ? { stale_reason: staleReason } : {}),
     };
   }
 
