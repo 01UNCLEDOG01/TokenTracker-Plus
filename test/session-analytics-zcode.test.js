@@ -1365,11 +1365,50 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
     insertModelUsage(db,{id:"a-native",sessionId:"fixture-A",startedAt:T0+60000,input:80,output:20,durationMs:1000,model:"glm-5.3"});
     insertModelUsage(db,{id:"b-native",sessionId:"fixture-B",startedAt:T0+60000,input:70,output:20,durationMs:2000,model:"glm-5.3"});
   });
-  const restoreHome=withHome(home);t.after(restoreHome);
-  const previous={ZCODE_HOME:process.env.ZCODE_HOME,TOKENTRACKER_WSL_MODE:process.env.TOKENTRACKER_WSL_MODE,TOKENTRACKER_AGENT2API_DB:process.env.TOKENTRACKER_AGENT2API_DB,TOKENTRACKER_TRASH_DIR:process.env.TOKENTRACKER_TRASH_DIR};
+  // The real CLI resolves provider roots from its process environment. Use
+  // the same narrow runtime allowlist as the title-upgrade fixture, rather
+  // than assuming withHome alone hides explicit provider path overrides.
+  const external=path.join(home,"external-fixture"), externalCodex=path.join(external,"codex");
+  const codexSessions=path.join(externalCodex,"sessions","2026","10","08");
+  fs.mkdirSync(codexSessions,{recursive:true});
+  fs.writeFileSync(path.join(codexSessions,"rollout-2026-10-08T10-00-00-external-id.jsonl"),[
+    {timestamp:iso(T0),type:"session_meta",payload:{id:"external-codex",cwd:external}},
+    {timestamp:iso(T0+1000),type:"turn_context",payload:{model:"gpt-6"}},
+    {timestamp:iso(T0+2000),type:"event_msg",payload:{type:"token_count",info:{total_token_usage:{input_tokens:9000,output_tokens:1000}}}},
+  ].map(row=>JSON.stringify(row)).join("\n")+"\n");
+  const externalTm=path.join(external,"tm.sqlite");
+  const tm=new DatabaseSync(externalTm);
+  try {
+    tm.exec("CREATE TABLE sessions(session_key TEXT PRIMARY KEY, entry_json TEXT)");
+    tm.prepare("INSERT INTO sessions VALUES (?,?)").run("zcode:fixture-A",JSON.stringify({sessionId:"fixture-A",
+      periods:{allTime:{inputTokens:9000,outputTokens:1000}}}));
+  } finally {tm.close();}
+  const originalEnv={...process.env};
+  t.after(()=>{
+    for(const name of Object.keys(process.env)) delete process.env[name];
+    Object.assign(process.env,originalEnv);
+    // Assert restoration without ever including ambient values in a failure.
+    assert.ok(Object.keys(process.env).length===Object.keys(originalEnv).length &&
+      Object.keys(originalEnv).every(name=>process.env[name]===originalEnv[name]),"restore environment exactly");
+  });
+  Object.assign(process.env,{CODEX_HOME:externalCodex,TOKENTRACKER_TOKEN_MONITOR_DB:externalTm,
+    TOKENTRACKER_DISABLE_TOKEN_MONITOR:"0",OPENCODE_HOME:external,XDG_DATA_HOME:external});
+  const inheritedRuntimeKeys=new Set(["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","NODE_PATH","NODE_TEST_CONTEXT","LANG","LANGUAGE","LC_ALL","LC_CTYPE","TZ"]);
+  for(const name of Object.keys(process.env)){
+    if(!inheritedRuntimeKeys.has(name.toUpperCase())) delete process.env[name];
+  }
   const gatewayDb=path.join(home,"fixture-agent2api.db");
-  Object.assign(process.env,{ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
-  t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete process.env[key];else process.env[key]=value;}});
+  Object.assign(process.env,{HOME:home,USERPROFILE:home,APPDATA:path.join(home,"AppData","Roaming"),
+    LOCALAPPDATA:path.join(home,"AppData","Local"),TMPDIR:home,TMP:home,TEMP:home,
+    CODEX_HOME:path.join(home,".codex"),XDG_DATA_HOME:path.join(home,".local","share"),
+    XDG_CONFIG_HOME:path.join(home,".config"),XDG_STATE_HOME:path.join(home,".local","state"),
+    XDG_CACHE_HOME:path.join(home,".cache"),TOKENTRACKER_DISABLE_TOKEN_MONITOR:"1",
+    ZCODE_HOME:path.join(home,".zcode"),TOKENTRACKER_WSL_MODE:"native-only",
+    TOKENTRACKER_AGENT2API_DB:gatewayDb,TOKENTRACKER_TRASH_DIR:path.join(home,"trash")});
+  assert.equal(os.homedir(),home);
+  assert.equal(process.env.CODEX_HOME,path.join(home,".codex"));
+  assert.equal(process.env.TOKENTRACKER_TOKEN_MONITOR_DB,undefined);
+  assert.equal(process.env.OPENCODE_HOME,undefined);
   const {sqliteSidecarFingerprint}=require("../src/lib/rollout/core/sqlite");
   let db=new DatabaseSync(gatewayDb);
   db.exec("CREATE TABLE requests(row_id INTEGER PRIMARY KEY, ts INTEGER, client TEXT, client_model TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cache_read_tokens INTEGER, status INTEGER)");
@@ -1377,6 +1416,7 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
   const trackerDir=path.dirname(resolveSessionSidecarPath(home));
   const store=await openCursorStore({trackerDir});store.cursors.agent2api={lastRowId:1,fingerprint:sqliteSidecarFingerprint(gatewayDb)};await store.commit();
   const first=await buildSessionAnalytics({home,force:true});
+  assert.equal(first.length,2,"the synthetic external Codex root must not enter session inventory");
   const byID=rows=>Object.fromEntries(rows.filter(row=>row.source==="zcode").map(row=>[row.session_id,row]));
   const before=byID(first);
   assert.equal(before["fixture-A"].total_tokens,210);assert.equal(before["fixture-A"].gateway_usage_policy.native_only,false);
@@ -1389,6 +1429,7 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
   fs.writeFileSync(dbPath,"not a sqlite database");
   const {sessionsToCsv}=require("../src/lib/session-analytics");
   const after=await buildSessionAnalytics({home,force:false,cacheTtlMs:300000});
+  assert.equal(after.length,2,"the warm fallback must retain only the two intended native sessions");
   assert.equal(after.skippedFiles,1);
   const current=byID(after);
   assert.equal(current["fixture-A"].total_tokens,110,"keep A's independently measured native input and output, not just output");
@@ -1412,6 +1453,7 @@ sqliteTest("gateway proof loss preserves native-only ZCode B and only removes A'
   await cmdSessions(["--format","csv","--include-precision","--no-git","--out",cliExtended]);
   assert.equal(fs.readFileSync(cliLegacy,"utf8"),csv);
   assert.equal(fs.readFileSync(cliExtended,"utf8"),extendedCsv);
+  assert.equal(fs.readFileSync(cliExtended,"utf8").includes('"10000"'),false,"external synthetic TM totals must not appear in the CLI export");
   // A healthy subsequent re-read still has a missing input for A's first
   // request even though its second request has measured input of its own.
   fs.writeFileSync(dbPath,nativeBytes);
