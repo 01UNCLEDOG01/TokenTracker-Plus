@@ -296,3 +296,32 @@ test("legacy cache serves only projected board fields and rejects an unexpected 
   assert.equal(fresh.items.length, 1, "a cache filesystem issue must not hide a live board");
   assert.equal(fs.readFileSync(marker, "utf8"), "fixture marker");
 });
+
+for (const kind of ["empty", "future-dated"]) {
+  test(kind + " disk snapshot is not fresh data or a last-good fallback", async (t) => {
+    const home = sandbox();
+    t.after(() => cleanup(home));
+    const file = cachePath(home);
+    const nowMs = 20_000;
+    const html = boardHtml([rowHtml({ slug: "fixture-model", rank: "01", name: "Fixture Model", provider: "Fixture Lab" })]);
+    const good = async () => ({ ok: true, status: 200, text: async () => html });
+    await fetchAihotModels({ home, nowMs, fetchImpl: good });
+    const original = JSON.parse(fs.readFileSync(file, "utf8"));
+    const bad = kind === "empty"
+      ? { ...original, items: [], model_count: 0 }
+      : { ...original, fetched_at_ms: nowMs + 1 };
+    fs.writeFileSync(file, JSON.stringify(bad));
+    let attempts = 0;
+    const failed = await fetchAihotModels({
+      home, nowMs,
+      fetchImpl: async () => { attempts += 1; throw new Error("fixture offline"); },
+    });
+    assert.equal(attempts, 1, "invalid cache must not suppress the live read");
+    assert.deepEqual(failed.items, [], "invalid cache is not a last-good board");
+    assert.match(failed.error, /fixture offline/);
+    const recovered = await fetchAihotModels({ home, nowMs, fetchImpl: good, force: true });
+    assert.deepEqual(recovered.items, original.items);
+    assert.equal(recovered.stale, false);
+    assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).fetched_at_ms, nowMs);
+  });
+}

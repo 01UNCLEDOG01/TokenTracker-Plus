@@ -93,12 +93,14 @@ function projectedNumber(value) {
 
 // Project public leaderboard fields only. Do not persist the HTML, opaque
 // response fields, arbitrary cache metadata, or caller-selected paths/URLs.
-function projectBoardSnapshot(value, category) {
+function projectBoardSnapshot(value, category, nowMs) {
   const key = categoryKey(category);
   if (!value || value.schema !== SCHEMA || !Array.isArray(value.items) ||
-      value.items.length > MAX_BOARD_ITEMS || (value.category != null && value.category !== key)) return null;
+      !value.items.length || value.items.length > MAX_BOARD_ITEMS ||
+      (value.category != null && value.category !== key)) return null;
   const fetchedAt = projectedNumber(value.fetched_at_ms);
-  if (fetchedAt === null || fetchedAt < 0 || !Number.isFinite(new Date(fetchedAt).getTime())) return null;
+  if (fetchedAt === null || fetchedAt < 0 || fetchedAt > nowMs ||
+      !Number.isFinite(new Date(fetchedAt).getTime())) return null;
   const items = [];
   for (const row of value.items) {
     const model = boundedText(row?.model, true);
@@ -124,13 +126,13 @@ function projectBoardSnapshot(value, category) {
   };
 }
 
-function readCache(cacheFile, category) {
-  return projectBoardSnapshot(readDerivedJson(cacheFile, MAX_CACHE_BYTES), category);
+function readCache(cacheFile, category, nowMs) {
+  return projectBoardSnapshot(readDerivedJson(cacheFile, MAX_CACHE_BYTES), category, nowMs);
 }
 
-function writeCache(cacheFile, category, value) {
+function writeCache(cacheFile, category, value, nowMs) {
   // Cache is best effort; a failed write only costs the next network call.
-  const projected = projectBoardSnapshot(value, category);
+  const projected = projectBoardSnapshot(value, category, nowMs);
   if (projected) writeDerivedJson(cacheFile, projected, MAX_CACHE_BYTES);
 }
 
@@ -226,15 +228,16 @@ async function fetchAihotModels({
   home,
   category = "overall",
   fetchImpl = fetch,
-  nowMs = Date.now(),
+  nowMs: pinnedNowMs,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   force = false,
   // 有快照就立即返回、刷新丢到后台（口径同 global-models.js）。
   serveStaleImmediately = false,
 } = {}) {
+  const nowMs = pinnedNowMs ?? Date.now();
   const key = categoryKey(category);
   const cacheFile = cachePath(home, key);
-  const cached = readCache(cacheFile, key);
+  const cached = readCache(cacheFile, key, nowMs);
   if (!force && cached && Number.isFinite(Number(cached.fetched_at_ms)) && nowMs - Number(cached.fetched_at_ms) < CACHE_TTL_MS) {
     // Normalize defensive fields so every served snapshot carries its category
     // even if it was written by a path that somehow omitted them.
@@ -242,7 +245,9 @@ async function fetchAihotModels({
   }
   if (!force && serveStaleImmediately) {
     if (cached) {
-      refreshLater(() => { void refreshAihotModels({ home, category: key, fetchImpl, nowMs, timeoutMs }); });
+      // Follow the actual later clock for normal background refreshes; keep
+      // explicitly injected time fixed for deterministic callers/tests.
+      refreshLater(() => { void refreshAihotModels({ home, category: key, fetchImpl, nowMs: pinnedNowMs, timeoutMs }); });
       return { ...cached, category: cached.category || key, category_label: cached.category_label || CATEGORIES[key].label, stale: false };
     }
     const failure = recentFailures.get(cacheFile);
@@ -277,7 +282,7 @@ function refreshAihotModels({ home, category = "overall", fetchImpl = fetch, now
   const cacheFile = cachePath(home, key);
   const running = refreshesInFlight.get(cacheFile);
   if (running) return running;
-  const promise = fetchAndCacheAihotModels({ cacheFile, key, fetchImpl, nowMs, timeoutMs, cached: readCache(cacheFile, key) })
+  const promise = fetchAndCacheAihotModels({ cacheFile, key, fetchImpl, nowMs, timeoutMs, cached: readCache(cacheFile, key, nowMs) })
     .catch(() => null)
     .finally(() => refreshesInFlight.delete(cacheFile));
   refreshesInFlight.set(cacheFile, promise);
@@ -310,9 +315,9 @@ async function fetchAndCacheAihotModels({ cacheFile, key, fetchImpl = fetch, now
       category_label: CATEGORIES[key].label,
       model_count: items.length,
       items,
-    }, key);
+    }, key, nowMs);
     if (!snapshot) throw new Error("AIHOT models returned invalid data");
-    writeCache(cacheFile, key, snapshot);
+    writeCache(cacheFile, key, snapshot, nowMs);
     recentFailures.delete(cacheFile);
     return { ...snapshot, stale: false };
   } catch (error) {

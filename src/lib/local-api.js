@@ -7419,7 +7419,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             timestamp: Date.now(),
             tzKey,
             payload: disk.payload,
-            localAchievements: disk.payload.achievements,
+            // Prior derived snapshot (including older legitimate thresholds)
+            // is display-only. Only a current ledger computation establishes
+            // the local unlock set for account sync.
+            localAchievements: null,
             earnedValues: disk.earnedValues || {},
             queueRows: null,
             projectRows: null,

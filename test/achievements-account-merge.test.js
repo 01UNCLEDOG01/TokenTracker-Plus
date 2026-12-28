@@ -254,3 +254,113 @@ test("a failing instance leaves the achievements endpoint local-only", async () 
     else process.env.TOKENTRACKER_INSFORGE_BASE_URL = prevBase;
   }
 });
+
+test("a legal old disk badge is display-only until current ledger computation restores account sync", async () => {
+  const tempHome = await mkdtemp(path.join(os.tmpdir(), "tt-badge-disk-display-"));
+  const trackerDir = path.join(tempHome, ".tokentracker", "tracker");
+  const cacheFile = path.join(trackerDir, "achievements-cache.json");
+  const previousWarmup = process.env.TOKENTRACKER_SESSIONS_WARMING;
+  const previousBase = process.env.TOKENTRACKER_INSFORGE_BASE_URL;
+  let restoreHome = () => {};
+  let server;
+  let upstream;
+  try {
+    await mkdir(trackerDir, { recursive: true });
+    restoreHome = withHome(tempHome);
+    process.env.TOKENTRACKER_SESSIONS_WARMING = "1";
+    const hourStart = new Date(Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3).toISOString();
+    // The current ledger unlocks token_titan, but not code_cannon. The
+    // previous derived display uses an old (lower) code_cannon threshold.
+    await writeFile(path.join(trackerDir, "queue.jsonl"), JSON.stringify({
+      source: "codex", model: "gpt-6", hour_start: hourStart,
+      input_tokens: 150000000, output_tokens: 500, cached_input_tokens: 0,
+      cache_creation_input_tokens: 0, reasoning_output_tokens: 0,
+      total_tokens: 150000500, billable_total_tokens: 150000500, total_cost_usd: 0.01, conversation_count: 1,
+    }) + "\n");
+    const oldBadge = {
+      id: "code_cannon", tier: 1, metric_value: 500,
+      thresholds: [100, 1000, 10000, 100000], lower_is_better: false,
+      next_threshold: 1000, achieved: { bronze: hourStart, silver: null, gold: null, diamond: null },
+      meta: {},
+    };
+    const oldPayload = { generated_at: hourStart, sessions_pending: false, achievements: [oldBadge] };
+    await writeFile(cacheFile, JSON.stringify({
+      schema: 4, tzKey: ":0", savedAt: Date.now(), payload: oldPayload,
+      earnedValues: { code_cannon: { bronze: 500 } },
+    }));
+    await writeFile(path.join(trackerDir, "cloud-sync-pref.json"), JSON.stringify({ enabled: true }));
+    await writeFile(path.join(trackerDir, "relay-cookies.json"), JSON.stringify({
+      insforge_refresh_token: "insforge_refresh_token=refresh-relay-token; Path=/; HttpOnly; SameSite=Lax",
+    }));
+
+    const posts = [];
+    let mints = 0;
+    let reads = 0;
+    upstream = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => { raw += chunk; });
+      req.on("end", () => {
+        const send = (status, value) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(value)); };
+        const url = new URL(req.url, "http://fixture");
+        if (url.pathname === "/api/auth/refresh") {
+          mints++;
+          send(200, { accessToken: "minted-test-token" });
+        } else if (url.pathname === "/functions/tokentracker-badge-sync") {
+          if (req.method === "POST") {
+            posts.push(JSON.parse(raw || "{}"));
+            send(200, { ok: true });
+          } else {
+            reads++;
+            send(200, { badges: [] });
+          }
+        } else send(404, { error: "unexpected fixture request" });
+      });
+    });
+    await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const baseUrl = "http://127.0.0.1:" + upstream.address().port;
+    process.env.TOKENTRACKER_INSFORGE_BASE_URL = baseUrl;
+    bindFixtureInstance(trackerDir, baseUrl, publicAnon);
+    server = await startServer(createLocalApiHandler({
+      queuePath: path.join(trackerDir, "queue.jsonl"),
+      achievementsRebuildGraceMs: 1500,
+    }));
+    const first = await fetchAchievements(server.address().port);
+    assert.equal(first.generated_at, oldPayload.generated_at);
+    assert.deepEqual(first.achievements[0], oldBadge,
+      "the historical badge and its measured value remain displayable");
+    const local = await fetchAchievements(server.address().port, { view: "local" });
+    assert.deepEqual(local.achievements, [oldBadge]);
+    const second = await fetchAchievements(server.address().port);
+    assert.equal(second.generated_at, oldPayload.generated_at, "a warm disk-derived response is still historical");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(mints, 0, "disk-only display must not even begin account sync");
+    assert.equal(posts.length, 0);
+    assert.equal(reads, 0);
+
+    // A later authenticated poll sees the real background recomputation and
+    // the original sync path resumes without a restart or an explicit force.
+    const deadline = Date.now() + 8000;
+    let fresh;
+    while (Date.now() < deadline && (posts.length === 0 || reads === 0)) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      fresh = await fetchAchievements(server.address().port);
+    }
+    const { ALL_LOCAL_BADGE_THRESHOLDS } = require("../src/lib/badge-thresholds");
+    assert.ok(fresh && fresh.achievements.length === Object.keys(ALL_LOCAL_BADGE_THRESHOLDS).length);
+    for (const badge of fresh.achievements) assert.deepEqual(badge.thresholds, ALL_LOCAL_BADGE_THRESHOLDS[badge.id]);
+    assert.equal(fresh.achievements.find((badge) => badge.id === "code_cannon").tier, 0);
+    assert.ok(fresh.achievements.find((badge) => badge.id === "token_titan").tier > 0);
+    assert.ok(posts.length > 0 && reads > 0, "a current ledger-derived set still synchronizes");
+    assert.ok(posts.every((post) => !post.badges.some((badge) => badge.id === "code_cannon")));
+    assert.ok(posts.some((post) => post.badges.some((badge) => badge.id === "token_titan" && badge.achieved.bronze)));
+  } finally {
+    server?.close();
+    upstream?.close();
+    restoreHome();
+    if (previousWarmup === undefined) delete process.env.TOKENTRACKER_SESSIONS_WARMING;
+    else process.env.TOKENTRACKER_SESSIONS_WARMING = previousWarmup;
+    if (previousBase === undefined) delete process.env.TOKENTRACKER_INSFORGE_BASE_URL;
+    else process.env.TOKENTRACKER_INSFORGE_BASE_URL = previousBase;
+    fs.rmSync(tempHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
