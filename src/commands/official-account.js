@@ -150,47 +150,60 @@ async function cmdOfficialAccount(argv) {
     const fs = require('node:fs');
     const { resolveQueuePath } = require('../lib/local-api');
     const { probeDayBoundary } = require('../lib/official-account/day-boundary');
-    const binding = normalizeBinding(ledger.loadState().bound_workspace);
-    const views = listWorkspaces(ledger);
-    const target = binding
-      ? views.find((entry) => entry.view.workspaceScopeKey === binding.workspace_scope_key)
-      : views[0];
+    const { evaluateBinding } = require('../lib/official-account/binding');
+    const { foldLocalLedgerRows } = require('../lib/official-account/fusion-input');
+    const state = ledger.loadState();
+    const views = listWorkspaces(ledger).map((entry) => entry.view);
+    // Use the same tracked/active ledger as the dashboard, not the first
+    // workspace alphabetically. An unresolved binding must never fall back.
+    const target = state.bound_workspace
+      ? evaluateBinding(normalizeBinding(state.bound_workspace), views).view
+      : views.find((view) => view.workspaceScopeKey === state.active_workspace_scope_key) || views[0];
     if (!target) {
       console.error('no official workspace ledger available');
       process.exitCode = 2;
       return;
     }
-    const snapshot = target.view.snapshot || {};
+    const snapshot = target.snapshot || {};
     const buckets = Array.isArray(snapshot.daily_buckets) ? snapshot.daily_buckets : [];
     const officialDays = buckets.map((bucket) => ({
       date: bucket.date || bucket.day || null,
       tokens: bucket.tokens != null ? bucket.tokens : bucket.totalTokens
     }));
-    let queuePath = resolveQueuePath();
+    const queuePath = resolveQueuePath();
     const rows = [];
     if (fs.existsSync(queuePath)) {
       for (const line of fs.readFileSync(queuePath, 'utf8').split('\n')) {
         if (!line.trim()) continue;
         let row;
         try { row = JSON.parse(line); } catch { continue; }
-        if (String(row.source || '').toLowerCase() !== 'codex') continue;
+        if (!row || String(row.source || '').toLowerCase() !== 'codex') continue;
         rows.push(row);
       }
     }
     const offsets = [0, 480, 540];
     if (options.offset != null) offsets.push(options.offset);
-    const report = probeDayBoundary({ officialDays, localRows: rows, offsets: [...new Set(offsets)] });
+    // Appended rows can replace a previous total, including correction to zero.
+    // Fold read-only; this command must not refresh or write queue sidecars.
+    const report = probeDayBoundary({ officialDays, localRows: foldLocalLedgerRows(rows), offsets: [...new Set(offsets)] });
+    report.notes = [...(report.notes || []), 'local_codex_all_accounts_not_verified_workspace_overlap'];
     if (options.json) {
-      console.log(JSON.stringify({ ok: true, workspace_scope_key: target.view.workspaceScopeKey, queue_path: queuePath, ...report }, null, 2));
+      console.log(JSON.stringify({ ok: true, workspace_scope_key: target.workspaceScopeKey, queue_path: queuePath, ...report }, null, 2));
       return;
     }
-    console.log(`workspace: ${target.view.workspaceScopeKey}  window: ${report.window ? `${report.window.from}..${report.window.to}` : 'n/a'}`);
+    console.log(`workspace: ${target.workspaceScopeKey}  window: ${report.window ? `${report.window.from}..${report.window.to}` : 'n/a'}`);
+    if (report.status === 'no_official_days') {
+      console.log('No official daily buckets are available for a boundary comparison.');
+      console.log('Local scope: all Codex on this device, not verified workspace overlap.');
+      return;
+    }
     console.log(`official total: ${report.official_total_tokens}  days: ${report.official_day_count}`);
     console.log('');
+    console.log('Local scope: all Codex on this device, not verified workspace overlap.');
     console.log('offset  overlap        residual       local>official  official-only  local-only  coverage');
     for (const c of report.candidates) {
       const label = `${c.offset_minutes >= 0 ? '+' : ''}${c.offset_minutes}m`;
-      console.log(`${label.padEnd(7)} ${String(c.local_overlap_tokens).padEnd(14)} ${String(c.residual_tokens).padEnd(14)} ${String(c.days_local_exceeds_official).padEnd(15)} ${String(c.days_official_without_local).padEnd(14)} ${String(c.days_local_without_official).padEnd(11)} ${(c.coverage_ratio * 100).toFixed(1)}%`);
+      console.log(`${label.padEnd(7)} ${String(c.local_overlap_tokens).padEnd(14)} ${String(c.residual_tokens).padEnd(14)} ${String(c.days_local_exceeds_official).padEnd(15)} ${String(c.days_official_without_local).padEnd(14)} ${String(c.days_local_without_official).padEnd(11)} ${c.coverage_ratio == null ? 'n/a' : `${(c.coverage_ratio * 100).toFixed(1)}%`}`);
     }
     console.log('');
     console.log(`best fit (diagnostic only): ${report.best_fit_offset_minutes >= 0 ? '+' : ''}${report.best_fit_offset_minutes}m`);
