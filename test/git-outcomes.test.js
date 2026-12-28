@@ -55,6 +55,40 @@ test("Git outcomes attributes only the single overlapping metadata-only session"
   assert.deepEqual(cached, outcomes);
 });
 
+test("Git outcomes excludes stash internals and merge commits and rebuilds old caches", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "tt-git-history-home-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "tt-git-history-repo-"));
+  const git = (...args) => execFileSync("git", args, {
+    cwd: repo, stdio: "ignore",
+    env: { ...process.env, GIT_AUTHOR_DATE: "2026-07-18T01:30:00Z", GIT_COMMITTER_DATE: "2026-07-18T01:30:00Z" },
+  });
+  git("init", "-b", "main");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "TokenTracker Test");
+  git("commit", "--allow-empty", "-m", "base");
+  git("checkout", "-b", "feature");
+  git("commit", "--allow-empty", "-m", "feature");
+  git("checkout", "main");
+  git("merge", "--no-ff", "--no-edit", "feature");
+  fs.writeFileSync(path.join(repo, "draft.txt"), "unfinished");
+  git("add", "draft.txt");
+  git("stash", "push", "-u");
+
+  const sessions = [{
+    session_hash: "history", project_ref: repo,
+    started_at: "2026-07-18T01:00:00Z", ended_at: "2026-07-18T01:20:00Z",
+    source: "codex", model: "gpt-test",
+  }];
+  const options = { home, maxAgeDays: 100_000 };
+  const outcomes = await buildGitOutcomes(sessions, options);
+  assert.equal(outcomes.length, 2);
+  const output = path.join(home, ".tokentracker", "tracker", "auto-outcomes.jsonl");
+  const metadata = `${output}.meta.json`;
+  fs.writeFileSync(output, "");
+  fs.writeFileSync(metadata, JSON.stringify({ ...JSON.parse(fs.readFileSync(metadata)), version: 2 }));
+  assert.deepEqual(await buildGitOutcomes(sessions, options), outcomes);
+});
+
 // Attribution runs git inside every recent session's working directory. On
 // macOS each protected location it touches (~/Documents, ~/Downloads, another
 // app's container) raises its own TCC consent prompt, so a cached run must not
