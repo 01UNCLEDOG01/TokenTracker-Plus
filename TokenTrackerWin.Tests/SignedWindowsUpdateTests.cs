@@ -49,6 +49,10 @@ public sealed class SignedWindowsUpdateTests
         Assert.False(info.UseShellExecute);
         Assert.Contains($"/DIR={Path.GetDirectoryName(exe)}", info.ArgumentList);
         Assert.Contains("/RELAUNCHAFTERUPDATE=1", info.ArgumentList);
+        Assert.Contains("/SILENT", info.ArgumentList);
+        Assert.DoesNotContain("/SUPPRESSMSGBOXES", info.ArgumentList);
+        Assert.Contains("/NORESTART", info.ArgumentList);
+        Assert.Contains("/NORESTARTAPPLICATIONS", info.ArgumentList);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-; ─────────────────────────────────────────────────────────────────────────
+﻿; ─────────────────────────────────────────────────────────────────────────
 ; TokenTracker.iss — Inno Setup script for the Windows tray app.
 ;
 ; Builds a per-user installer (no admin / UAC) that matches the app's own
@@ -77,10 +77,76 @@ Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent; Check: RelaunchAfterUpdate
+Filename: "{app}\{#MyAppExeName}"; Flags: postinstall nowait skipifnotsilent; Check: IsAppUpdate; BeforeInstall: MarkRelaunchAttempted
+
+[CustomMessages]
+english.UpdateWaitFailed=TokenTracker has not finished closing. Setup stopped before replacing files.
+english.UpdateRecovery=The update did not complete. Close TokenTracker from its tray menu if it is still running, then download and run the official installer again. Do not assume the update was installed.
+english.UpdateNotRelaunched=Setup finished but TokenTracker did not start automatically. If Windows indicates a restart is needed, save your work and restart Windows yourself. Then open TokenTracker from the Start menu and confirm its version.
+chinesesimplified.UpdateWaitFailed=TokenTracker 尚未退出，安装程序已在替换文件前停止。
+chinesesimplified.UpdateRecovery=更新未完成。如果 TokenTracker 仍在运行，请从托盘菜单退出，然后重新下载并运行官方安装包。
+chinesesimplified.UpdateNotRelaunched=安装流程结束，但 TokenTracker 未自动启动。若 Windows 提示需要重启，请保存工作后自行重启电脑，再从开始菜单打开 TokenTracker 并确认版本。
+chinesetraditional.UpdateWaitFailed=TokenTracker 尚未結束，安裝程式已在取代檔案前停止。
+chinesetraditional.UpdateRecovery=更新未完成。若 TokenTracker 仍在執行，請透過系統匣功能表結束，再重新下載並執行官方安裝程式。
+chinesetraditional.UpdateNotRelaunched=安裝程序結束，但 TokenTracker 未自動啟動。若 Windows 提示需要重新啟動，請儲存工作後自行重新啟動電腦，再從開始功能表開啟 TokenTracker 並確認版本。
 
 [Code]
-function RelaunchAfterUpdate: Boolean;
+var
+  UpdateCompleted: Boolean;
+  RelaunchAttempted: Boolean;
+  UpdateFailure: String;
+
+function IsAppUpdate: Boolean;
 begin
-  Result := ExpandConstant('{param:RELAUNCHAFTERUPDATE|0}') = '1';
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCHAFTERUPDATE|0}') = '1');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Attempt: Integer;
+begin
+  Result := '';
+  if not IsAppUpdate then
+    Exit;
+
+  { The old tray starts Setup before quitting. Its own mutex is released only
+    after shutdown. Inno checks for file locks after this event, not before. }
+  for Attempt := 1 to 120 do
+  begin
+    if not CheckForMutexes('TokenTracker.Windows.Tray.SingleInstance') then
+      Exit;
+    Sleep(250);
+  end;
+  if CheckForMutexes('TokenTracker.Windows.Tray.SingleInstance') then
+  begin
+    Result := CustomMessage('UpdateWaitFailed');
+    UpdateFailure := Result;
+  end;
+end;
+
+{ [Run] BeforeInstall is invoked when the entry is actually processed, unlike
+  its Check predicate. The flag records an attempt, not proof of app startup. }
+procedure MarkRelaunchAttempted;
+begin
+  RelaunchAttempted := True;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    UpdateCompleted := True;
+end;
+
+procedure DeinitializeSetup;
+begin
+  { Ordinary MsgBox is deliberately not suppressible by the old
+    /SUPPRESSMSGBOXES switch. The tray may already have exited. }
+  if IsAppUpdate and not UpdateCompleted then
+  begin
+    if UpdateFailure <> '' then
+      UpdateFailure := UpdateFailure + #13#10#13#10;
+    MsgBox(UpdateFailure + CustomMessage('UpdateRecovery'), mbError, MB_OK);
+  end
+  else if IsAppUpdate and UpdateCompleted and not RelaunchAttempted then
+    MsgBox(CustomMessage('UpdateNotRelaunched'), mbInformation, MB_OK);
 end;
