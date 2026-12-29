@@ -13,7 +13,7 @@ import { isMockEnabled } from "./lib/mock-mode";
 import { isScreenshotModeEnabled } from "./lib/screenshot-mode";
 import { useCloudUsageSync } from "./hooks/use-cloud-usage-sync";
 import { useAchievementWatcher } from "./hooks/use-achievements.js";
-import { AppLayout } from "./ui/components/Sidebar.jsx";
+import { NectarletShell } from "./nectarlet/Shell.jsx";
 import { LegalLinks } from "./ui/components/LegalLinks.jsx";
 import { ToastProvider } from "./ui/components/Toast.jsx";
 import {
@@ -463,10 +463,10 @@ export default function App() {
     </>);
     if (showSidebar) {
       content = (
-        <AppLayout>
+        <NectarletShell>
           <Suspense key={normalizedPath} fallback={<RouteSkeleton />}>{pageNode}</Suspense>
           {!isLocalMode && <footer className="px-4 py-6"><LegalLinks /></footer>}
-        </AppLayout>
+        </NectarletShell>
       );
     } else {
       content = pageNode;
