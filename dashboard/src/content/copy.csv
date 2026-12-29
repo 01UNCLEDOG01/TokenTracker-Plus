@@ -2712,3 +2712,112 @@ gateway_observations.claude_output_only,dashboard,DashboardPage,GatewayObservati
 gateway_observations.claude_unattributed_output,dashboard,DashboardPage,GatewayObservationCard,claude_unattributed_output,Claude reported {{tokens}} output tokens without a reliable request identity. They are observations only and excluded from totals.,,active
 gateway_observations.legacy_repair_deferred,dashboard,DashboardPage,GatewayObservationCard,legacy_repair_deferred,Historical Claude repair is deferred: older gateway credits cannot be separated reliably. Previous totals have not been rewritten.,,active
 gateway_observations.legacy_sessions_unverified,dashboard,DashboardPage,GatewayObservationCard,legacy_sessions_unverified,Older session gateway input cannot be verified against the original ledger. Native usage is preserved; ambiguous historical input is not added to session totals.,,active
+nectarlet.nav,ui,NectarletPage,Workbench,nav,Nectarlet,,active
+nectarlet.title,ui,NectarletPage,Workbench,title,Nectarlet · AI usage and quotas,,active
+nectarlet.claim.title,ui,NectarletPage,DailyClaim,claim_title,Daily rewards,,active
+nectarlet.claim.scope,ui,NectarletPage,DailyClaim,claim_scope,Runs for all accounts and plugins selected for Check in all in Magpie.,,active
+nectarlet.claim.missing,ui,NectarletPage,DailyClaim,claim_missing,Magpie CLI not detected. Use the provider links in the perks guide.,,active
+nectarlet.claim.run,ui,NectarletPage,DailyClaim,claim_run,Claim all with Magpie,,active
+nectarlet.claim.running,ui,NectarletPage,DailyClaim,claim_running,Collecting rewards…,,active
+nectarlet.claim.checking,ui,NectarletPage,DailyClaim,claim_checking,Checking availability…,,active
+nectarlet.claim.demo,ui,NectarletPage,DailyClaim,claim_demo,Try claiming all,,active
+nectarlet.claim.demoNote,ui,NectarletPage,DailyClaim,claim_demoNote,Offline example · No accounts contacted,,active
+nectarlet.claim.wait,ui,NectarletPage,DailyClaim,claim_wait,Please wait before retrying,,active
+nectarlet.claim.error,ui,NectarletPage,DailyClaim,claim_error,Results unconfirmed. Check Magpie before trying again.,,active
+nectarlet.claim.busy,ui,NectarletPage,DailyClaim,claim_busy,A batch is running or just finished. Check Magpie.,,active
+nectarlet.claim.empty,ui,NectarletPage,DailyClaim,claim_empty,No eligible accounts returned. Check your selections in Magpie.,,active
+nectarlet.claim.summary,ui,NectarletPage,DailyClaim,claim_summary,{{received}} new · {{previous}} already claimed · {{other}} other,,active
+nectarlet.claim.results,ui,NectarletPage,DailyClaim,claim_results,View {{count}} account results,,active
+nectarlet.claim.note,ui,NectarletPage,DailyClaim,claim_note,Vendor credits use different units. Confirm your guide entries separately.,,active
+nectarlet.claim.guide,ui,NectarletPage,DailyClaim,claim_guide,Open the perks guide,,active
+nectarlet.claim.plugin,ui,NectarletPage,DailyClaim,claim_plugin,Magpie plugin,,active
+nectarlet.claim.new,ui,NectarletPage,DailyClaim,claim_new,Claimed,,active
+nectarlet.claim.already,ui,NectarletPage,DailyClaim,claim_already,Already claimed,,active
+nectarlet.claim.captcha,ui,NectarletPage,DailyClaim,claim_captcha,Verification needed,,active
+nectarlet.claim.verify,ui,NectarletPage,DailyClaim,claim_verify,Action required,,active
+nectarlet.claim.app,ui,NectarletPage,DailyClaim,claim_app,Open provider app,,active
+nectarlet.claim.pending,ui,NectarletPage,DailyClaim,claim_pending,Pending provider reset,,active
+nectarlet.claim.ineligible,ui,NectarletPage,DailyClaim,claim_ineligible,Not eligible,,active
+nectarlet.claim.inactive,ui,NectarletPage,DailyClaim,claim_inactive,No active offer,,active
+nectarlet.claim.unconfirmed,ui,NectarletPage,DailyClaim,claim_unconfirmed,Unconfirmed,,active
+nectarlet.claim.failed,ui,NectarletPage,DailyClaim,claim_failed,Failed,,active
+nectarlet.claim.credit,ui,NectarletPage,DailyClaim,claim_credit," +{{credit}}",,active
+nectarlet.name,ui,NectarletPage,Workbench,name,Nectarlet,,active
+nectarlet.tagline,ui,NectarletPage,Workbench,tagline,What you spent. What you gathered.,,active
+nectarlet.navigation,ui,NectarletPage,Workbench,navigation,Workspace,,active
+nectarlet.demo,ui,NectarletPage,Workbench,demo,Sample data,,active
+nectarlet.local,ui,NectarletPage,Workbench,local,This device,,active
+nectarlet.theme,ui,NectarletPage,Workbench,theme,Toggle page theme,,active
+nectarlet.classic,ui,NectarletPage,Workbench,classic,Classic view,,active
+nectarlet.harvest,ui,NectarletPage,Workbench,harvest,Your harvest,,active
+nectarlet.period,ui,NectarletPage,Workbench,period,Usage period,,active
+nectarlet.today,ui,NectarletPage,Workbench,today,Today,,active
+nectarlet.yesterday,ui,NectarletPage,Workbench,yesterday,Yesterday,,active
+nectarlet.week,ui,NectarletPage,Workbench,week,7 days,,active
+nectarlet.month,ui,NectarletPage,Workbench,month,This month,,active
+nectarlet.thirty,ui,NectarletPage,Workbench,thirty,30 days,,active
+nectarlet.refresh,ui,NectarletPage,Workbench,refresh,Refresh local usage,,active
+nectarlet.loading,ui,NectarletPage,Workbench,loading,Reading local usage…,,active
+nectarlet.error,ui,NectarletPage,Workbench,error,Usage unavailable. Check the local service.,,active
+nectarlet.retry,ui,NectarletPage,Workbench,retry,Retry,,active
+nectarlet.reference,ui,NectarletPage,Workbench,reference,Compute value estimate,,active
+nectarlet.freeValue,ui,NectarletPage,Workbench,freeValue,From free usage,,active
+nectarlet.partial,ui,NectarletPage,Workbench,partial,Partial estimate,,active
+nectarlet.reported,ui,NectarletPage,Workbench,reported,Provider-reported cost,,active
+nectarlet.trace,ui,NectarletPage,Workbench,trace,Trace numbers,,active
+nectarlet.context,ui,NectarletPage,Workbench,context,Personal usage on this device. Estimates and reported costs are separate from payments.,,active
+nectarlet.extra,ui,NectarletPage,Workbench,extra,Includes {{tokens}} official tokens by UTC day,,active
+nectarlet.clear,ui,NectarletPage,Workbench,clear,Clear {{count}} temporary labels,,active
+nectarlet.sources,ui,NectarletPage,Workbench,sources,Sources & remaining quotas,,active
+nectarlet.withQuota,ui,NectarletPage,Workbench,withQuota,With quota,,active
+nectarlet.search,ui,NectarletPage,Workbench,search,Source or model,,active
+nectarlet.quotaLoading,ui,NectarletPage,Workbench,quotaLoading,Fetching quotas…,,active
+nectarlet.quotaError,ui,NectarletPage,Workbench,quotaError,Quota temporarily unavailable,,active
+nectarlet.noQuota,ui,NectarletPage,Workbench,noQuota,No quota data,,active
+nectarlet.noMatch,ui,NectarletPage,Workbench,noMatch,No matching sources,,active
+nectarlet.noData,ui,NectarletPage,Workbench,noData,No local usage in this period.,,active
+nectarlet.left,ui,NectarletPage,Workbench,left,Left,,active
+nectarlet.hoursLeft,ui,NectarletPage,Workbench,hoursLeft,{{n}}h left,,active
+nectarlet.daysLeft,ui,NectarletPage,Workbench,daysLeft,{{n}}d left,,active
+nectarlet.reset,ui,NectarletPage,Workbench,reset,Resets {{time}},,active
+nectarlet.stale,ui,NectarletPage,Workbench,stale,Refresh due,,active
+nectarlet.free,ui,NectarletPage,Workbench,free,Free,,active
+nectarlet.subscription,ui,NectarletPage,Workbench,subscription,Subscription,,active
+nectarlet.api,ui,NectarletPage,Workbench,api,Metered API,,active
+nectarlet.self,ui,NectarletPage,Workbench,self,Self-hosted,,active
+nectarlet.unknown,ui,NectarletPage,Workbench,unknown,Unassigned,,active
+nectarlet.mixed,ui,NectarletPage,Workbench,mixed,Mixed sources,,active
+nectarlet.manual,ui,NectarletPage,Workbench,manual,Temporary,,active
+nectarlet.more,ui,NectarletPage,Workbench,more,Show more,,active
+nectarlet.hourly,ui,NectarletPage,Workbench,hourly,Local tokens by hour,,active
+nectarlet.daily,ui,NectarletPage,Workbench,daily,Daily tokens,,active
+nectarlet.peak,ui,NectarletPage,Workbench,peak,Peak {{value}},,active
+nectarlet.inspect,ui,NectarletPage,Workbench,inspect,Inspect the token trend,,active
+nectarlet.modelPrice,ui,NectarletPage,Workbench,modelPrice,Model rate estimate,,active
+nectarlet.comparable,ui,NectarletPage,Workbench,comparable,Equivalent at public model rates,,active
+nectarlet.official,ui,NectarletPage,Workbench,official,Official supplement,,active
+nectarlet.unpriced,ui,NectarletPage,Workbench,unpriced,No usable reference rate,,active
+nectarlet.utc,ui,NectarletPage,Workbench,utc,Official supplements use UTC days and have no model or hour. Only local rows appear in hourly charts.,,active
+nectarlet.total,ui,NectarletPage,Workbench,total,Total tokens,,active
+nectarlet.billable,ui,NectarletPage,Workbench,billable,Billable tokens,,active
+nectarlet.input,ui,NectarletPage,Workbench,input,Input,,active
+nectarlet.output,ui,NectarletPage,Workbench,output,Output,,active
+nectarlet.cache,ui,NectarletPage,Workbench,cache,Cache read,,active
+nectarlet.write,ui,NectarletPage,Workbench,write,Cache write,,active
+nectarlet.reasoning,ui,NectarletPage,Workbench,reasoning,Reasoning,,active
+nectarlet.buckets,ui,NectarletPage,Workbench,buckets,Source buckets,,active
+nectarlet.reportedCny,ui,NectarletPage,Workbench,reportedCny,Provider amount in CNY,,active
+nectarlet.credits,ui,NectarletPage,Workbench,credits,Provider credits,,active
+nectarlet.close,ui,NectarletPage,Workbench,close,Close details,,active
+nectarlet.entries,ui,NectarletPage,Workbench,entries,{{count}} entries,,active
+nectarlet.classify,ui,NectarletPage,Workbench,classify,Classify unassigned usage,,active
+nectarlet.ephemeral,ui,NectarletPage,Workbench,ephemeral,Only unassigned rows for this source and period. Changing the period or leaving clears this label. Official supplements stay separate.,,active
+nectarlet.explain,ui,NectarletPage,Workbench,explain,Estimate uses available model prices. The free share uses priced rows only. Provider amounts are separate. Reasoning may already be included in output.,,active
+nectarlet.unpricedTokens,ui,NectarletPage,Workbench,unpricedTokens,Partial coverage · {{count}} tokens have no estimate.,,active
+nectarlet.excluded,ui,NectarletPage,Workbench,excluded,Account-wide sources excluded · {{sources}},,active
+nectarlet.findEntry,ui,NectarletPage,Workbench,findEntry,"Search dates, sources or models",,active
+nectarlet.noEvidence,ui,NectarletPage,Workbench,noEvidence,No matching entries yet.,,active
+nectarlet.visitSessions,ui,NectarletPage,Workbench,visitSessions,Open sessions for this period,,active
+nectarlet.tokens,ui,NectarletPage,Workbench,tokens,Tokens,,active
+nectarlet.magpie,ui,NectarletPage,DailyClaim,magpie,via Magpie,,active
+nectarlet.freeHelp,ui,NectarletPage,Workbench,freeHelp,No free usage has been identified. Open a source card to temporarily label unassigned rows. A zero rate alone does not establish free usage.,,active

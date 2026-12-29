@@ -43,20 +43,15 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
     return hash;
   }
 
-  async function fastSampledHash(file, length) {
-    if (length <= 1024 * 1024) {
-      return (await hashPrefix(file, length)).digest("hex");
-    }
-    const sampleSize = 64 * 1024;
-    const buf = Buffer.allocUnsafe(sampleSize);
-    const hash = createHash("sha256");
-    hash.update(String(length));
-    const headRead = await file.read(buf, 0, Math.min(sampleSize, length), 0);
-    hash.update(buf.subarray(0, headRead.bytesRead));
-    const tailPos = Math.max(0, length - sampleSize);
-    const tailRead = await file.read(buf, 0, Math.min(sampleSize, length - tailPos), tailPos);
-    hash.update(buf.subarray(0, tailRead.bytesRead));
-    return hash.digest("hex");
+  // Snapshots produced by the sampled reader may contain an incorrect fold
+  // even when their final bytes have not changed. Rebuild them once.
+  const SNAPSHOT_VERSION = 3;
+
+  function materialize(seen, tail) {
+    if (!tail.length) return Array.from(seen.values());
+    const combined = new Map(seen);
+    for (const [key, row] of tail) combined.set(key, row);
+    return Array.from(combined.values());
   }
 
   async function load(queuePath) {
@@ -66,13 +61,16 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
         const snapPath = `${queuePath}.snapshot.json`;
         const snapRaw = await fs.readFile(snapPath, "utf8");
         const snap = JSON.parse(snapRaw);
-        if (snap?.identity && snap?.size && snap.consumedBytes > 0) {
+        if (snap?.readerVersion === SNAPSHOT_VERSION && snap.identity && snap.size &&
+            snap.consumedBytes > 0 && snap.consumedBytes <= snap.size &&
+            Array.isArray(snap.seenEntries) && Array.isArray(snap.tail) && snap.tail.length <= 1) {
+          const seen = new Map(snap.seenEntries);
           cached = {
             signature: snap.signature, identity: snap.identity, size: snap.size,
             consumedBytes: snap.consumedBytes, digest: snap.digest,
-            committedDigest: snap.committedDigest, sampleDigest: snap.sampleDigest,
-            committedSampleDigest: snap.committedSampleDigest,
-            seen: new Map(snap.seenEntries || []), rows: snap.rows || [],
+            committedDigest: snap.committedDigest,
+            lastSnapshotSavedAt: snap.savedAt, lastSnapshotSize: snap.size,
+            seen, rows: materialize(seen, snap.tail),
           };
           cache.set(queuePath, cached);
         }
@@ -87,38 +85,30 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
       const nextSignature = signature(stat);
       const identity = `${stat.dev}:${stat.ino}`;
       const size = Number(stat.size);
+      async function verifyRead() {
+        if (signature(await file.stat({ bigint: true })) !== nextSignature) {
+          throw new Error("Queue changed during read");
+        }
+      }
       if (cached?.signature === nextSignature) {
-        // Windows can reuse mtime/ctime for same-size writes anywhere in the
-        // file. For small files (<=1MB, including tests), validate exact hash.
-        // For large files (>1MB), check fast sampled head+tail hash to avoid multi-second stalls.
-        if (size <= 1024 * 1024) {
-          const hash = await hashPrefix(file, size);
-          if (hash.digest("hex") === cached.digest) return cached.rows;
-        } else {
-          const sample = await fastSampledHash(file, size);
-          if (sample === cached.sampleDigest) return cached.rows;
+        // Coarse timestamps cannot prove that an interior row is unchanged.
+        const hash = await hashPrefix(file, size);
+        if (hash.digest("hex") === cached.digest) {
+          await verifyRead();
+          return cached.rows;
         }
       }
       let offset = 0;
       let seen = new Map();
       let hash = createHash("sha256");
       if (cached && cached.identity === identity && size > cached.size && cached.consumedBytes > 0) {
-        // Growth can include an interior rewrite. For small files (<=1MB), verify prefix hash exactly.
-        // For large files (>1MB), verify sampled prefix hash before parsing the tail.
-        if (cached.consumedBytes <= 1024 * 1024) {
-          const prefixHash = await hashPrefix(file, cached.consumedBytes);
-          if (prefixHash.copy().digest("hex") === cached.committedDigest) {
-            offset = cached.consumedBytes;
-            seen = cached.seen;
-            hash = prefixHash;
-          }
-        } else {
-          const sample = await fastSampledHash(file, cached.consumedBytes);
-          if (sample === cached.committedSampleDigest) {
-            offset = cached.consumedBytes;
-            seen = cached.seen;
-            hash = createHash("sha256").update(cached.committedDigest);
-          }
+        // A correction and an append can arrive together. Continue the exact
+        // prefix hash so the next append can be validated the same way.
+        const prefix = await hashPrefix(file, cached.consumedBytes);
+        if (prefix.copy().digest("hex") === cached.committedDigest) {
+          offset = cached.consumedBytes;
+          seen = cached.seen;
+          hash = prefix;
         }
       }
       let committedHash = hash.copy();
@@ -129,7 +119,12 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
         if (!line.trim()) return;
         try {
           const entry = parseRow(JSON.parse(line));
-          if (entry) target.set(entry.key, keep(target.get(entry.key), entry.row));
+          if (entry) {
+            // Fold each event exactly once, in file order. A withdrawal
+            // followed by an ordinary zero cannot be reduced in isolation.
+            const previous = target.has(entry.key) ? target.get(entry.key) : seen.get(entry.key);
+            target.set(entry.key, keep(previous, entry.row));
+          }
         } catch { malformed++; }
       }
 
@@ -161,29 +156,21 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
         await yieldToRequests();
       }
       remainder += decoder.end();
-      // Both merges re-apply the hook: within a single map parse() already did
-      // the comparing, but folding a chunk map into the committed map (or the
-      // provisional tail into either) crosses maps.
-      for (const [key, row] of changes) seen.set(key, keep(seen.get(key), row));
+      await verifyRead();
+      for (const [key, row] of changes) seen.set(key, row);
       const tail = new Map();
       parse(remainder, tail);
       // Legacy files without a final newline are readable, but their provisional
       // key never enters the committed map (completion may change that key).
-      let rows;
-      if (tail.size) {
-        const merged = new Map(seen);
-        for (const [key, row] of tail) merged.set(key, keep(merged.get(key), row));
-        rows = Array.from(merged.values());
-      } else {
-        rows = Array.from(seen.values());
-      }
-      const sampleDigest = size > 1024 * 1024 ? await fastSampledHash(file, size) : null;
-      const committedSampleDigest = consumedBytes > 1024 * 1024 ? await fastSampledHash(file, consumedBytes) : null;
+      const tailEntries = Array.from(tail);
+      const rows = materialize(seen, tailEntries);
       cache.delete(queuePath);
       const snapshotEntry = {
         signature: nextSignature, identity, size, consumedBytes,
         digest: hash.digest("hex"), committedDigest: committedHash.digest("hex"),
-        sampleDigest, committedSampleDigest, seen, rows,
+        seen, rows,
+        lastSnapshotSavedAt: offset ? cached.lastSnapshotSavedAt : 0,
+        lastSnapshotSize: offset ? cached.lastSnapshotSize : 0,
       };
       cache.set(queuePath, snapshotEntry);
 
@@ -192,19 +179,21 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
         (!snapshotEntry.lastSnapshotSavedAt || (nowMs - snapshotEntry.lastSnapshotSavedAt > 60000) || (size - (snapshotEntry.lastSnapshotSize || 0) > 128 * 1024));
 
       if (shouldSaveSnapshot) {
-        snapshotEntry.lastSnapshotSavedAt = nowMs;
-        snapshotEntry.lastSnapshotSize = size;
         const snapPath = `${queuePath}.snapshot.json`;
         const tmpPath = `${snapPath}.tmp.${Date.now()}`;
         const snapPayload = JSON.stringify({
           signature: nextSignature, identity, size, consumedBytes,
           digest: snapshotEntry.digest, committedDigest: snapshotEntry.committedDigest,
-          sampleDigest, committedSampleDigest,
-          seenEntries: Array.from(seen.entries()), rows,
+          readerVersion: SNAPSHOT_VERSION, savedAt: nowMs,
+          // Persist each committed row only once. The ordered values plus
+          // at most one provisional tail reconstruct the public row array.
+          seenEntries: Array.from(seen), tail: tailEntries,
         });
         try {
           await fs.writeFile(tmpPath, snapPayload, "utf8");
           await fs.rename(tmpPath, snapPath);
+          snapshotEntry.lastSnapshotSavedAt = nowMs;
+          snapshotEntry.lastSnapshotSize = size;
         } catch {
           await fs.unlink(tmpPath).catch(() => {});
         }
@@ -219,17 +208,21 @@ function createAsyncQueueReader({ parseRow, resolve, label, maxEntries = 4 }) {
         return [];
       }
       console.error(`[LocalAPI] ${label}: failed to read queue:`, error.message);
-      return cached?.rows || [];
+      throw error;
     } finally {
       if (file) await file.close();
     }
   }
 
-  return function read(queuePath) {
-    if (pending.has(queuePath)) return pending.get(queuePath);
-    const task = load(queuePath).finally(() => pending.delete(queuePath));
-    pending.set(queuePath, task);
-    return task;
+  return function read(queuePath, { strict = false } = {}) {
+    let task = pending.get(queuePath);
+    if (!task) {
+      task = load(queuePath).finally(() => pending.delete(queuePath));
+      pending.set(queuePath, task);
+    }
+    // Existing dashboards retain the last good view on a transient error.
+    // Audit views must not present that fallback as a freshly verified read.
+    return strict ? task : task.catch(() => cache.get(queuePath)?.rows || []);
   };
 }
 

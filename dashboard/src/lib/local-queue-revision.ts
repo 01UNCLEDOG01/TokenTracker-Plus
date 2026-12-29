@@ -5,6 +5,7 @@ export const QUEUE_REVISION_POLL_MS = 5_000;
 type QueueRevisionOptions = {
   onChange: () => void;
   intervalMs?: number;
+  shouldPoll?: () => boolean;
   fetchImpl?: typeof fetch;
   authHeaders?: () => Promise<Record<string, string>>;
   setIntervalImpl?: typeof setInterval;
@@ -30,6 +31,7 @@ async function readRevision(
 export function startLocalQueueRevisionWatch({
   onChange,
   intervalMs = QUEUE_REVISION_POLL_MS,
+  shouldPoll = () => true,
   fetchImpl = fetch,
   authHeaders = () => getLocalApiAuthHeaders(fetchImpl),
   setIntervalImpl = setInterval,
@@ -40,7 +42,7 @@ export function startLocalQueueRevisionWatch({
   let previous = "";
 
   const poll = () => {
-    if (stopped) return Promise.resolve();
+    if (stopped || !shouldPoll()) return Promise.resolve();
     if (inFlight) return inFlight;
     inFlight = (async () => {
       try {

@@ -152,6 +152,7 @@ const ResetPasswordPage = lazyPage(() =>
   import("./pages/ResetPasswordPage.jsx").then((m) => ({ default: m.ResetPasswordPage })),
 );
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
+const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage.jsx").then((m) => ({ default: m.SettingsPage })),
@@ -333,7 +334,9 @@ export default function App() {
   if (isLimitsPath || isSettingsPath || isSelfHostPath || isSkillsPath || isSessionsPath || isWidgetsPath || isPetPath || isIpCheckPath || isPerksPath || isServiceStatusPath || isCloudPath || isAchievementsPath) gate = "dashboard";
 
   let PageComponent = DashboardPage;
-  if (profileUserId) {
+  if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet") {
+    PageComponent = NectarletPage;
+  } else if (profileUserId) {
     PageComponent = LeaderboardProfilePage;
   } else if (normalizedPath === "/leaderboard") {
     PageComponent = LeaderboardPage;
