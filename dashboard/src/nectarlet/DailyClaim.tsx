@@ -30,7 +30,7 @@ export function DailyClaim({ device = localCheckin, inline = false, demo = false
       if (!here) return;
       setMode(!result.available ? "missing" : result.active ? "busy" : "ready");
       setWait(result.wait);
-    }).catch(() => { if (here) setMode("missing"); });
+    }).catch(() => { if (here) setMode("unknown"); });
     return () => { here = false; };
   }, [active, device]);
 

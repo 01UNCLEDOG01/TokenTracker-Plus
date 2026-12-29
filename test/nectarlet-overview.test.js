@@ -138,3 +138,46 @@ test("the real handler scopes local rows and writes nothing to the queue", async
   assert.equal(batches, 0);
   assert.equal(fs.readFileSync(queuePath, "utf8"), saved);
 });
+
+test("malformed or negative counts are isolated without aborting the overview", async () => {
+  const entries = await projectUsage({ ...options, rows: [
+    row,
+    { ...row, total_tokens: -5 },
+    { ...row, total_tokens: "not-a-number" },
+    { ...row, total_tokens: 1.5 },
+    { ...row, input_tokens: -1 },
+  ] });
+  assert.equal(entries.skippedRows, 4, "four invalid rows must be isolated, not thrown");
+  assert.equal(entries.reduce((n, e) => n + e.tokens, 0), 120, "only the valid row contributes");
+  const overview = makeOverview({ ...range, entries, supplements: new Map(),
+    supplementCosts: new Map(), revision: 1, excludedSources: [] });
+  assert.equal(overview.skippedRows, 4);
+  assert.equal(overview.items.reduce((n, e) => n + e.tokens, 0), 120);
+});
+
+test("five dimensions are independent, cross-checkable and never double count", () => {
+  const entries = [
+    { day, source: "codex", model: "a", funding: "free", basis: "model", tokens: 100, requests: 2,
+      referenceUsd: 5, reportedUsd: null, reportedCny: null, credits: null, partial: false },
+    { day, source: "sub", model: "b", funding: "subscription", basis: "comparable", tokens: 200, requests: 1,
+      referenceUsd: 10, reportedUsd: null, reportedCny: null, credits: null, partial: false },
+    { day, source: "vendor", model: "c", funding: "api", basis: "model", tokens: 50, requests: 1,
+      referenceUsd: 2, reportedUsd: 3, reportedCny: 21, credits: null, partial: false },
+    { day, source: "local", model: "d", funding: "self", basis: "unpriced", tokens: 40, requests: 0,
+      referenceUsd: null, reportedUsd: null, reportedCny: null, credits: null, partial: true },
+  ];
+  const result = makeOverview({ ...range, entries, supplements: new Map(), supplementCosts: new Map(),
+    revision: 1, excludedSources: [] });
+  const d = result.dimensions;
+  assert.equal(d.entitlement.included, false, "quota is not inferred from usage");
+  assert.equal(d.usage.tokens, 390, "usage is the single sum of all funding sources");
+  assert.equal(d.usage.requests, 4);
+  assert.deepEqual(d.attribution, { free: 100, subscription: 200, api: 50, self: 40, unknown: 0 });
+  assert.equal(Object.values(d.attribution).reduce((a, b) => a + b, 0), d.usage.tokens, "attribution partitions usage exactly");
+  assert.equal(d.value.referenceUsd, 17, "reference value sums only priced items");
+  assert.equal(d.value.unpricedTokens, 40, "unpriced tokens stay unpriced, never forced to 0");
+  assert.equal(d.value.partial, true);
+  assert.equal(d.outlay.reportedUsd, 3);
+  assert.equal(d.outlay.reportedCny, 21);
+  assert.equal(d.outlay.isReceipt, false, "provider-reported spend is not a payment receipt");
+});

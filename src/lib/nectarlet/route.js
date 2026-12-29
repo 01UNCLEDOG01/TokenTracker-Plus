@@ -39,7 +39,8 @@ async function handleOverview({
       });
       const extra = readSupplement({ rows, scope, timeZoneContext, from, to });
       if (priceRevision !== revision() || before !== signature()) continue;
-      return send(makeOverview({ from, to, entries, ...extra, excludedSources, revision: priceRevision }));
+      return send(makeOverview({ from, to, entries, ...extra, excludedSources, revision: priceRevision,
+        skippedRows: entries.skippedRows }));
     } catch (error) {
       if (before !== signature()) continue;
       // Do not expose file paths, account metadata or rejected queue contents.
