@@ -70,13 +70,13 @@ export function tokensToNextStage(tokens) {
  * - solo: only the usage accrued while this pet was the active companion
  *   (soloTally), defaulting to 0 for an unknown pet.
  * The two tallies are always stored separately; switching modes never clears
- * either one. We return the max of stored tally and high-water mark so late
- * corrections cannot roll back an already-unlocked stage, which is recorded
- * separately from current statistics.
+ * either one. When highWater is supplied, the max of the current tally and the
+ * high-water mark is returned so late corrections cannot roll back an
+ * already-unlocked stage (high-water is recorded separately from statistics).
  */
-export function effectiveTally({ mode = "shared", sharedTally = 0, soloTally = 0 } = {}) {
+export function effectiveTally({ mode = "shared", sharedTally = 0, soloTally = 0, highWater = 0 } = {}) {
   const raw = mode === "solo" ? soloTally : sharedTally;
-  return Math.max(0, Number.isFinite(raw) ? raw : 0);
+  return applyHighWater(Number.isFinite(raw) ? raw : 0, highWater);
 }
 
 export function applyHighWater(current, highWater) {

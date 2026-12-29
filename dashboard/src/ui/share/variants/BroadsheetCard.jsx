@@ -93,7 +93,7 @@ export function BroadsheetCard({ data }) {
               background: VERMILLION,
             }}
           />
-          The 拾蜜 Nectarlet
+          The Nectarlet
         </div>
         <div
           style={{

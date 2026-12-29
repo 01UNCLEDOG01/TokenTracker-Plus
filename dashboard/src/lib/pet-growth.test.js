@@ -49,6 +49,7 @@ describe("pet growth", () => {
     expect(effectiveTally({ ...base, mode: "solo" })).toBe(3e6);
     expect(effectiveTally({ mode: "solo" })).toBe(0);
     expect(effectiveTally({ mode: "shared", sharedTally: -10 })).toBe(0);
+    expect(effectiveTally({ mode: "solo", soloTally: 1e6, highWater: 1e9 })).toBe(1e9);
   });
 
   it("preserves unlocked high-water marks after corrections", () => {

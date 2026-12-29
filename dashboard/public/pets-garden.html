@@ -260,7 +260,8 @@ const defaults=[{id:'bee',name:'抱蜜蜂',bio:'拾蜜原创',bee:true},{id:'gen
 const pets=defaults.slice()
 const pref=()=>({solo:0,skin:-1,cap:140,fixed:false,flair:'auto',x:.655,y:.478})
 let state={selected:'bee',mode:'shared',shared:0,night:false,close:true,book:{},greeted:[],kinds:[],imported:false,motion:1,field:[]}
-const pet=()=>pets.find(p=>p.id===state.selected)||pets[0],props=(p=pet())=>state.book[p.id]??=pref(),tally=(p=pet())=>state.mode==='solo'?props(p).solo:state.shared
+let demoBoost=0,demoSolo=0;
+const pet=()=>pets.find(p=>p.id===state.selected)||pets[0],props=(p=pet())=>state.book[p.id]??=pref(),tally=(p=pet())=>state.mode==='solo'?(props(p).solo||0)+demoSolo:(state.shared||0)+demoBoost
 const names=(p=pet())=>p.bee?stages:['初生','萌芽','相伴','繁花','远行','传奇']
 const getLevel=(p=pet())=>growth(tally(p)).k,full=t=>t.toLocaleString('en-US'),format=t=>{let a=t>=1e8?1e8:t>=1e4?1e4:1;return a===1?full(t):+(Math.floor(t*100/a)/100).toFixed(2)+(a===1e8?' 亿':' 万')}
 
@@ -456,12 +457,12 @@ function refresh(){
 function setMeter(){const v=props();$('#limitName').textContent=v.fixed?'固定大小':'显示上限';$('#meters').textContent=v.cap+' px'}
 function addTokens(num,source){
  const v=props(),l=getLevel();if(!Number.isSafeInteger(num)||num<=0||!Number.isSafeInteger(state.shared+num))throw Error('请输入有效的正整数用量')
- stopPlay(false);state.shared+=num;v.solo+=num;if(source&&!state.kinds.includes(source))state.kinds.push(source)
- let after=getLevel();refresh();persist();pose(4,1800)
+ stopPlay(false);demoBoost+=num;demoSolo+=num;if(source&&!state.kinds.includes(source))state.kinds.push(source)
+ let after=getLevel();refresh();pose(4,1800)
  toast(after>l?'已长到「'+names()[after]+'」'+(v.fixed?' · 已固定大小':v.cap<sizes[after]?' · 已达显示上限':''):'演示加量 +'+format(num)+' Tokens')
 }
 function simulate(){
- showModal('模拟一笔用量','<p>免费、订阅、API 和自建用量有同样的成长效果。每笔只计入总量一次，同时记下当时陪伴你的角色。</p><div class="cols"><label>来源<select id="source"><option>免费</option><option>订阅</option><option>API</option><option>自建</option></select></label><label>Tokens<input type="number" value="1000000" min="1" step="1" id="tcount"></label></div><p class="framed" id="fore"></p><button class="golden wide" id="accept">加入模拟记录</button>')
+ showModal('演示加量','<p>这只是本次会话的演示，不会写入真实账本或存档。免费、订阅、API 和自建用量有同样的成长效果，真实成长随本机累计用量自动推进。</p><div class="cols"><label>来源<select id="source"><option>免费</option><option>订阅</option><option>API</option><option>自建</option></select></label><label>Tokens<input type="number" value="1000000" min="1" step="1" id="tcount"></label></div><p class="framed" id="fore"></p><button class="golden wide" id="accept">加入模拟记录</button>')
  const inp=$('#tcount');inp.oninput=()=>{$('#fore').textContent='全部累计 '+full(state.shared)+'，当前角色陪伴 '+full(props().solo)+'。'};inp.oninput()
  $('#accept').onclick=()=>{try{addTokens(inp.valueAsNumber,$('#source').value);dismiss()}catch(e){$('#err').textContent=e.message}}
 }
@@ -631,18 +632,21 @@ function openImport(tab=0){
 async function init(){
  $('#brand').innerHTML=mark+type()+'<i></i><span>桌宠之家</span>';all('[data-icon]').forEach(e=>e.insertAdjacentHTML('afterbegin',ic(e.dataset.icon)))
  await restore();
- // Product integration: seed the shared growth tally from the real local ledger's
- // all-time total. Falls back to the saved browser value if the API is unavailable.
+ // Product integration: the real local ledger's all-time total is authoritative
+ // for shared growth. Saved browser tallies are never allowed to inflate it;
+ // demo boosts live only in session memory. Failures are surfaced, not silent.
  try {
    const r = await fetch('/functions/tokentracker-usage-summary?from=2000-01-01&to=2100-01-01&all_time=1', { cache: 'no-store' });
-   if (r.ok) {
-     const j = await r.json();
-     const real = Number(j?.totals?.total_tokens ?? j?.total_tokens ?? j?.summary?.total_tokens);
-     if (Number.isFinite(real) && real > 0) {
-       state.shared = Math.max(state.shared || 0, real);
-     }
-   }
- } catch (_) { /* keep saved tally */ }
+   if (!r.ok) throw new Error('HTTP ' + r.status);
+   const j = await r.json();
+   const real = Number(j?.totals?.total_tokens ?? j?.total_tokens ?? j?.summary?.total_tokens);
+   if (!Number.isFinite(real) || real < 0) throw new Error('invalid total');
+   state.shared = real;
+   saveLabel('已同步本机累计用量');
+ } catch (_) {
+   saveLabel('本机用量暂不可用，仅显示上次存档', true);
+   toast('无法读取本机累计用量，当前显示上次存档；成长可能不是最新');
+ }
  renderScene();refresh()
  $('#night').onclick=()=>{state.night=!state.night;renderScene();persist()}
  $('#zoom').onclick=()=>{state.close=!state.close;display();persist();toast(state.close?'特写预览，画面会放大':'按页面 100% 缩放时的实际大小显示')}
