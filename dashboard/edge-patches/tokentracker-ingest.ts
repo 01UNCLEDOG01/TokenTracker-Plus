@@ -260,6 +260,24 @@ export default async function (req: Request): Promise<Response> {
       return json({ error: "Invalid cache_observed_input_tokens" }, 400);
     }
   }
+  // Codex Priority is a subset of the ordinary token columns, not extra usage.
+  // Preserve it for cloud pricing and reject impossible subsets fail-closed.
+  for (const b of buckets) {
+    if (String(b?.source || "").trim().toLowerCase() !== "codex") continue;
+    for (const [priorityKey, baseKey] of [
+      ["priority_input_tokens", "input_tokens"],
+      ["priority_cached_input_tokens", "cached_input_tokens"],
+      ["priority_cache_creation_input_tokens", "cache_creation_input_tokens"],
+      ["priority_output_tokens", "output_tokens"],
+      ["priority_reasoning_output_tokens", "output_tokens"],
+    ] as const) {
+      const priority = Number(b?.[priorityKey] ?? 0);
+      const base = Number(b?.[baseKey] ?? 0);
+      if (!Number.isSafeInteger(priority) || priority < 0 || !Number.isSafeInteger(base) || base < 0 || priority > base) {
+        return json({ error: `Invalid ${priorityKey}` }, 400);
+      }
+    }
+  }
   // TRAE CN bill money (credits_float / cost_money_float, parser-captured since
   // the 2026-12-12 official API stopped reporting session tokens): display
   // metrics for the account view's credits card. They never enter
@@ -331,6 +349,11 @@ export default async function (req: Request): Promise<Response> {
     cache_creation_input_tokens: b.cache_creation_input_tokens || 0,
     output_tokens: b.output_tokens || 0,
     reasoning_output_tokens: b.reasoning_output_tokens || 0,
+    priority_input_tokens: b.priority_input_tokens || 0,
+    priority_cached_input_tokens: b.priority_cached_input_tokens || 0,
+    priority_cache_creation_input_tokens: b.priority_cache_creation_input_tokens || 0,
+    priority_output_tokens: b.priority_output_tokens || 0,
+    priority_reasoning_output_tokens: b.priority_reasoning_output_tokens || 0,
     total_tokens: b.total_tokens || 0,
     billable_total_tokens: b.billable_total_tokens || 0,
     total_cost_usd: Number(b.total_cost_usd) || 0,

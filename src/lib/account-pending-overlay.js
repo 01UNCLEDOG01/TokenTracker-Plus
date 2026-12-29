@@ -44,6 +44,11 @@ const TOKEN_FIELDS = [
   "cached_input_tokens",
   "cache_creation_input_tokens",
   "reasoning_output_tokens",
+  "priority_input_tokens",
+  "priority_cached_input_tokens",
+  "priority_cache_creation_input_tokens",
+  "priority_output_tokens",
+  "priority_reasoning_output_tokens",
 ];
 
 const DEDICATED_FOLD_SOURCES = new Set(["qoder", "qoder-cn"]);

@@ -145,6 +145,11 @@ interface GroupedRow {
   cache_creation_input_tokens: number | null;
   reasoning_output_tokens: number | null;
   total_cost_usd?: number | null;
+  priority_input_tokens?: number | null;
+  priority_cached_input_tokens?: number | null;
+  priority_cache_creation_input_tokens?: number | null;
+  priority_output_tokens?: number | null;
+  priority_reasoning_output_tokens?: number | null;
   conversations: number | null;
   pricing_tier?: string;
 }
@@ -1108,7 +1113,7 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       row.source === "cline" || row.source === "omo" || row.source === "muse"
       ? 0
       : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0);
-  return (
+  const standardCost = (
     ((Number(row.input_tokens) || 0) * (p.input || 0) +
       (Number(row.output_tokens) || 0) * (p.output || 0) +
       (Number(row.cached_input_tokens) || 0) * (p.cache_read || 0) +
@@ -1116,6 +1121,18 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       reasoningCost) /
     1_000_000
   );
+  const priorityMultiplier = row.source === "codex" ? ({
+    "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
+    "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
+    "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+  } as Record<string, number>)[String(row.model || "").trim()] || 1 : 1;
+  const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
+    (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
+    (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +
+    (Number(row.priority_cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
+    (Number(row.priority_output_tokens) || 0) * (p.output || 0)
+  ) / 1_000_000 : 0;
+  return standardCost + priorityPremium;
 }
 
 // ── Read-time day pricing（2026-11-21：历史日浮层 ¥0.00 根因修复）────────────
@@ -1126,21 +1143,23 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
 // 现算 cost_dims，所以本端点直接向 account_daily_wire 要 cost_dims，用上面的
 // 定价块现算后填槽。线格式不变（expandHeatmapCompact 镜像零改动）；定价链路
 // 任何失败都回落存量 SUM 槽，绝不因定价挂而 500。
-function decodeDailyCostDims(data: unknown): [string, string | null, string | null, string | null, number | string, number | string, number | string, number | string, number | string, number | string][] {
+type DailyCostDim = [string, string | null, string | null, string | null, ...(number | string)[]];
+function decodeDailyCostDims(data: unknown): DailyCostDim[] {
   const payload = (data ?? {}) as { cost_dims?: unknown; source_names?: unknown; model_names?: unknown; pricing_tiers?: unknown };
   const sourceNames = Array.isArray(payload.source_names) ? (payload.source_names as (string | null)[]) : [];
   const modelNames = Array.isArray(payload.model_names) ? (payload.model_names as (string | null)[]) : [];
   const pricingTiers = Array.isArray(payload.pricing_tiers) ? (payload.pricing_tiers as (string | null)[]) : [];
-  const dims = Array.isArray(payload.cost_dims) ? (payload.cost_dims as Array<[string, number, number, number, number | string, number | string, number | string, number | string, number | string, number | string | null]>) : [];
-  return dims.map(function ([day, source, model, tier, i, o, cr, cw, rs, ob]) {
-    return [day,
-      sourceNames[source] as string | null,
-      modelNames[model] as string | null,
-      pricingTiers[tier] as string | null,
+  const dims = Array.isArray(payload.cost_dims) ? payload.cost_dims as (number | string)[][] : [];
+  return dims.map((row) => {
+    const [day, source, model, tier, i, o, cr, cw, rs, ob, ...priority] = row;
+    return [String(day),
+      sourceNames[Number(source)] as string | null,
+      modelNames[Number(model)] as string | null,
+      pricingTiers[Number(tier)] as string | null,
       i, o, cr, cw, rs,
-      // Trailing observed slot mirrors decodeDailyWire: a missing slot is the
-      // wire packer's trailing-zero trim of a real 0 (unmeasured), not old SQL.
-      ob == null ? 0 : Math.max(0, Number(ob) || 0)] as [string, string | null, string | null, string | null, number | string, number | string, number | string, number | string, number | string, number | string];
+      ob == null ? 0 : Math.max(0, Number(ob) || 0),
+      // Priority slots (2026-12-28) only extend when the wire carries them.
+      ...priority.slice(0, 5).map((value) => Number(value) || 0)] as DailyCostDim;
   });
 }
 
@@ -1200,7 +1219,7 @@ async function fetchDayCosts(
       // Row construction mirrors the daily endpoint's dim loop byte for byte:
       // computeRowCost is linear in every token column, so summing the dims per
       // day gives exactly the total the per-day rows did.
-      for (const [day, source, model, tier, i, o, cr, cw, rs, ob] of dims) {
+      for (const [day, source, model, tier, i, o, cr, cw, rs, ob, pi, pcr, pcw, po, pr] of dims) {
         const row = {
           bucket: day,
           source: source as string,
@@ -1212,6 +1231,11 @@ async function fetchDayCosts(
           cache_creation_input_tokens: Number(cw) || 0,
           reasoning_output_tokens: Number(rs) || 0,
           cache_observed_input_tokens: ob == null ? 0 : Math.max(0, Number(ob) || 0),
+          priority_input_tokens: Number(pi) || 0,
+          priority_cached_input_tokens: Number(pcr) || 0,
+          priority_cache_creation_input_tokens: Number(pcw) || 0,
+          priority_output_tokens: Number(po) || 0,
+          priority_reasoning_output_tokens: Number(pr) || 0,
           total_tokens: 0,
           conversations: 0,
         };

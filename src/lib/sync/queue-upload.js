@@ -29,6 +29,7 @@ async function safeStatSize(p) {
 const INGEST_SLUG = "tokentracker-ingest";
 
 const MAX_INGEST_BUCKETS = 500;
+const CLOUD_PRIORITY_REPLAY_VERSION = 1;
 // Non-blocking read so an unexpected FIFO/device-shaped queue path cannot park
 // the single-handle open. Windows has no O_NONBLOCK (0), where the fstat check
 // below still rejects non-regular files immediately after open.
@@ -152,7 +153,7 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
         if (result.nextOffset > offset) {
           offset = result.nextOffset;
           state.offset = offset;
-          await markCloudBaseline(queueStatePath, state);
+          await markCloudBaseline(queueStatePath, state, { confirmed: true });
         }
         break;
       }
@@ -257,6 +258,93 @@ async function drainQueueToCloud({ baseUrl, anonKey, deviceToken, queuePath, que
   // unanswered.
   await markCloudBaseline(queueStatePath, state, { confirmed: batches > 0 });
   return resultSoFar();
+}
+
+// One-time history replay for the retained Codex Priority token subsets.
+//
+// The cloud only started keeping priority_input_tokens & friends in step 61, so
+// rows uploaded before that carry Standard-only numbers and the account view
+// under-bills them. The local queue is append-only and the cloud upsert is keyed
+// by (user,device,hour,source,model), so re-sending the queue is idempotent: it
+// overwrites the same rows with the same tokens plus the missing Priority
+// columns. The cursor lives in the queue state (`cloudPriorityReplayOffset`) so
+// an interrupted replay resumes where it stopped, and the version marker stops
+// any further pass once the tail is reached.
+async function replayQueueForPriorityCloudCost({ baseUrl, anonKey, deviceToken, queuePath, queueStatePath, maxBatches = 200, batchSize = 200, maxDurationMs = UPLOAD_BUDGET_MS, canUpload = () => true }) {
+  const state = (await readJson(queueStatePath)) || {};
+  if (state.cloudPriorityReplayVersion === CLOUD_PRIORITY_REPLAY_VERSION) {
+    return { replayed: true, batches: 0, inserted: 0, skipped: 0 };
+  }
+  const queueSize = await safeStatSize(queuePath);
+  if (queueSize <= 0) {
+    state.cloudPriorityReplayVersion = CLOUD_PRIORITY_REPLAY_VERSION;
+    delete state.cloudPriorityReplayOffset;
+    state.updatedAt = new Date().toISOString();
+    await writeJson(queueStatePath, state);
+    return { replayed: true, batches: 0, inserted: 0, skipped: 0 };
+  }
+
+  let offset = Math.min(Number(state.cloudPriorityReplayOffset || 0), queueSize);
+  const limit = Math.min(Math.max(1, Math.floor(Number(batchSize || 200))), MAX_INGEST_BUCKETS);
+  const batchBudget = Math.min(Math.max(1, Math.floor(Number(maxBatches || 200))), 10_000);
+  const uploadId = `priority-replay-${crypto.randomUUID()}`;
+  const root = baseUrl.replace(/\/$/, "");
+  const headers = { "Content-Type": "application/json", Accept: "application/json", Authorization: `Bearer ${deviceToken}` };
+  if (anonKey) headers.apikey = anonKey;
+  const deadline = Date.now() + maxDurationMs;
+  let inserted = 0;
+  let skipped = 0;
+  let batches = 0;
+
+  for (let batch = 0; batch < batchBudget; batch++) {
+    if (offset >= queueSize) break;
+    if (Date.now() >= deadline) break;
+    if (!canUpload()) break;
+    const result = await readQueueBatch(queuePath, offset, limit);
+    if (result.nextOffset <= offset) break;
+    if (result.buckets.length > 0) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      const signal = AbortSignal.timeout(Math.max(1, Math.ceil(remainingMs)));
+      const res = await fetchFunctionResponse(
+        functionUrlFor(root, INGEST_SLUG, { anonKey }),
+        {
+          method: "POST",
+          headers,
+          signal,
+          body: JSON.stringify({ upload_id: uploadId, hourly: result.buckets }),
+        },
+      );
+      const rawText = await res.text();
+      let data = {};
+      try { data = JSON.parse(rawText); } catch { data = {}; }
+      if (!res.ok) {
+        const err = new Error(`HTTP ${res.status}: ${rawText.substring(0, 500)}`);
+        err.status = res.status;
+        err.code = res.status === 401 ? "CLOUD_DEVICE_TOKEN_REJECTED"
+          : typeof data?.code === "string" ? data.code
+            : res.status === 403 ? "CLOUD_UPLOAD_FORBIDDEN" : "CLOUD_UPLOAD_FAILED";
+        err.priorityReplayResult = { replayed: false, batches, inserted, skipped };
+        throw err;
+      }
+      inserted += Number(data?.inserted || 0);
+      skipped += Number(data?.skipped || 0);
+      batches += 1;
+    }
+    offset = result.nextOffset;
+    state.cloudPriorityReplayOffset = offset;
+    state.updatedAt = new Date().toISOString();
+    await writeJson(queueStatePath, state);
+  }
+
+  const complete = offset >= queueSize;
+  if (complete) {
+    state.cloudPriorityReplayVersion = CLOUD_PRIORITY_REPLAY_VERSION;
+    delete state.cloudPriorityReplayOffset;
+    state.updatedAt = new Date().toISOString();
+    await writeJson(queueStatePath, state);
+  }
+  return { replayed: complete, batches, inserted, skipped };
 }
 
 async function readQueueBatch(queuePath, startOffset, maxBuckets) {
@@ -456,6 +544,8 @@ module.exports = {
   clearUploadInFlight,
   markCloudBaseline,
   drainQueueToCloud,
+  replayQueueForPriorityCloudCost,
+  CLOUD_PRIORITY_REPLAY_VERSION,
   readQueueBatch,
   UPLOAD_BUDGET_MS,
   INGEST_SLUG,

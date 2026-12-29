@@ -65,6 +65,11 @@ interface GroupedRow {
   conversations: number | null;
   pricing_tier?: string;
   total_cost_usd?: number | null;
+  priority_input_tokens?: number | null;
+  priority_cached_input_tokens?: number | null;
+  priority_cache_creation_input_tokens?: number | null;
+  priority_output_tokens?: number | null;
+  priority_reasoning_output_tokens?: number | null;
 }
 
 // Cost dimension for the hourly trend tooltip. Byte-identical copies of the
@@ -1032,7 +1037,7 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       row.source === "cline" || row.source === "omo" || row.source === "muse"
       ? 0
       : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0);
-  return (
+  const standardCost = (
     ((Number(row.input_tokens) || 0) * (p.input || 0) +
       (Number(row.output_tokens) || 0) * (p.output || 0) +
       (Number(row.cached_input_tokens) || 0) * (p.cache_read || 0) +
@@ -1040,6 +1045,18 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       reasoningCost) /
     1_000_000
   );
+  const priorityMultiplier = row.source === "codex" ? ({
+    "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
+    "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
+    "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+  } as Record<string, number>)[String(row.model || "").trim()] || 1 : 1;
+  const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
+    (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
+    (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +
+    (Number(row.priority_cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
+    (Number(row.priority_output_tokens) || 0) * (p.output || 0)
+  ) / 1_000_000 : 0;
+  return standardCost + priorityPremium;
 }
 
 // The edge cache shields the database from old-client polling storms, so it

@@ -959,6 +959,11 @@ interface GroupedRow {
   cache_creation_input_tokens: number | null;
   reasoning_output_tokens: number | null;
   total_cost_usd?: number | null;
+  priority_input_tokens?: number | null;
+  priority_cached_input_tokens?: number | null;
+  priority_cache_creation_input_tokens?: number | null;
+  priority_output_tokens?: number | null;
+  priority_reasoning_output_tokens?: number | null;
   conversations: number | null;
   pricing_tier?: string;
 }
@@ -1023,6 +1028,14 @@ function decodeSummaryWire(data: unknown): CompactSummary {
     cost_dims: wire.cost_dims.map((row): CompactSummary["cost_dims"][number] => [
       wire.source_names[row[0]], wire.model_names[row[1]], wire.pricing_tiers[row[2]],
       token(row, 3), token(row, 4), token(row, 5), token(row, 6), token(row, 7), token(row, 8),
+      // Priority slots (2026-12-28) extend ONLY when the wire carries them, so
+      // a legacy 9-slot dim keeps its legacy shape byte for byte; the cost loop
+      // reads them length-conditionally and a missing slot prices as Standard.
+      ...(row.length > 9 ? [token(row, 9)] : []),
+      ...(row.length > 10 ? [token(row, 10)] : []),
+      ...(row.length > 11 ? [token(row, 11)] : []),
+      ...(row.length > 12 ? [token(row, 12)] : []),
+      ...(row.length > 13 ? [token(row, 13)] : []),
     ]),
     day_rollup: wire.day_rollup.map((row) => [
       new Date(startMs + row[0] * 86_400_000).toISOString().slice(0, 10), row[1], row[2],
@@ -1204,7 +1217,7 @@ function computeRowCost(row: GroupedRow): number {
       row.source === "cline" || row.source === "omo" || row.source === "muse"
       ? 0
       : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0);
-  return (
+  const standardCost = (
     ((Number(row.input_tokens) || 0) * (p.input || 0) +
       (Number(row.output_tokens) || 0) * (p.output || 0) +
       (Number(row.cached_input_tokens) || 0) * (p.cache_read || 0) +
@@ -1212,6 +1225,18 @@ function computeRowCost(row: GroupedRow): number {
       reasoningCost) /
     1_000_000
   );
+  const priorityMultiplier = row.source === "codex" ? ({
+    "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
+    "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
+    "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+  } as Record<string, number>)[String(row.model || "").trim()] || 1 : 1;
+  const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
+    (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
+    (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +
+    (Number(row.priority_cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
+    (Number(row.priority_output_tokens) || 0) * (p.output || 0)
+  ) / 1_000_000 : 0;
+  return standardCost + priorityPremium;
 }
 
 interface DayRoll {
@@ -1240,6 +1265,11 @@ function dimToRow(dim: CompactSummary["cost_dims"][number]): GroupedRow & { cach
     // gate is the evidence pool — without uploaded pools every row stays at
     // the ceiling.
     cache_observed_input_tokens: dim.length > 8 ? Math.max(0, Number(dim[8]) || 0) : 0,
+    priority_input_tokens: dim.length > 9 ? Number(dim[9]) || 0 : 0,
+    priority_cached_input_tokens: dim.length > 10 ? Number(dim[10]) || 0 : 0,
+    priority_cache_creation_input_tokens: dim.length > 11 ? Number(dim[11]) || 0 : 0,
+    priority_output_tokens: dim.length > 12 ? Number(dim[12]) || 0 : 0,
+    priority_reasoning_output_tokens: dim.length > 13 ? Number(dim[13]) || 0 : 0,
     total_tokens: 0,
     conversations: 0,
   };

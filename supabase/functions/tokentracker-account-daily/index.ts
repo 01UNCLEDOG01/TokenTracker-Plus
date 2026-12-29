@@ -918,6 +918,11 @@ interface GroupedRow {
   cache_creation_input_tokens: number | null;
   reasoning_output_tokens: number | null;
   total_cost_usd?: number | null;
+  priority_input_tokens?: number | null;
+  priority_cached_input_tokens?: number | null;
+  priority_cache_creation_input_tokens?: number | null;
+  priority_output_tokens?: number | null;
+  priority_reasoning_output_tokens?: number | null;
   conversations: number | null;
   pricing_tier?: string;
 }
@@ -948,7 +953,7 @@ interface DailyWire {
   days: [string, number | string, number | string, number | string, number | string,
     number | string, number | string, number | string, (number | string)[] | null][];
   cost_dims: [string, number, number, number, number | string, number | string,
-    number | string, number | string, number | string][];
+    number | string, number | string, number | string, ...(number | string)[]][];
 }
 
 // Expand the database-only dictionary before the existing response logic.
@@ -975,12 +980,15 @@ function decodeDailyWire(data: unknown): CompactDaily {
     days: (Array.isArray(payload.days) ? payload.days : []).map(([day, tt, i, o, cr, cw, rs, cv, pairs]) =>
       [day, tt, i, o, cr, cw, rs, cv, expandModelPairs(pairs, modelNames)]
     ),
-    cost_dims: (Array.isArray(payload.cost_dims) ? payload.cost_dims : []).map(([day, source, model, tier, i, o, cr, cw, rs, ob]) =>
+    cost_dims: (Array.isArray(payload.cost_dims) ? payload.cost_dims : []).map(([day, source, model, tier, i, o, cr, cw, rs, ob, ...priority]) =>
       // A missing trailing slot is the wire packer's trailing-zero trim of a
       // real observed=0 dim (unmeasured), not an old-SQL chain — default to 0
-      // so the fold treats it exactly like summary/model-breakdown do.
+      // so the fold treats it exactly like summary/model-breakdown do. The
+      // Priority slots (2026-12-28) only extend when the wire carries them,
+      // keeping a legacy dim's shape unchanged.
       [day, sourceNames[source], modelNames[model], pricingTiers[tier], i, o, cr, cw, rs,
-        ob == null ? 0 : Math.max(0, Number(ob) || 0)]
+        ob == null ? 0 : Math.max(0, Number(ob) || 0),
+        ...priority.slice(0, 5).map((value) => Number(value) || 0)]
     ),
   };
 }
@@ -1216,7 +1224,7 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       row.source === "cline" || row.source === "omo" || row.source === "muse"
       ? 0
       : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0);
-  return (
+  const standardCost = (
     ((Number(row.input_tokens) || 0) * (p.input || 0) +
       (Number(row.output_tokens) || 0) * (p.output || 0) +
       (Number(row.cached_input_tokens) || 0) * (p.cache_read || 0) +
@@ -1224,6 +1232,18 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
       reasoningCost) /
     1_000_000
   );
+  const priorityMultiplier = row.source === "codex" ? ({
+    "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
+    "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
+    "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+  } as Record<string, number>)[String(row.model || "").trim()] || 1 : 1;
+  const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
+    (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
+    (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +
+    (Number(row.priority_cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
+    (Number(row.priority_output_tokens) || 0) * (p.output || 0)
+  ) / 1_000_000 : 0;
+  return standardCost + priorityPremium;
 }
 
 async function __supabaseHandler(req: Request): Promise<Response> {
@@ -1374,7 +1394,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     componentKey(day, source, model, tier)));
   assertComponentsCovered(mainKeys, components, true);
   assertReportedComponentsCovered(mainKeys, reported, true);
-  for (const [day, source, model, tier, i, o, cr, cw, rs, ob] of compact.cost_dims) {
+  for (const [day, source, model, tier, i, o, cr, cw, rs, ob, pi, pcr, pcw, po, pr] of compact.cost_dims) {
     const a = byDay.get(day);
     if (!a) continue;
     const row = {
@@ -1392,6 +1412,11 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       // the fold itself skips when the evidence table is empty or the chain
       // predates the slot.
       cache_observed_input_tokens: ob == null ? 0 : Math.max(0, Number(ob) || 0),
+      priority_input_tokens: Number(pi) || 0,
+      priority_cached_input_tokens: Number(pcr) || 0,
+      priority_cache_creation_input_tokens: Number(pcw) || 0,
+      priority_output_tokens: Number(po) || 0,
+      priority_reasoning_output_tokens: Number(pr) || 0,
       total_tokens: 0,
       conversations: 0,
     };

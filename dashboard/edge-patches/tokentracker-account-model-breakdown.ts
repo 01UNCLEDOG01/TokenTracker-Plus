@@ -1019,6 +1019,11 @@ interface GroupedRow {
   cache_creation_input_tokens: number | null;
   reasoning_output_tokens: number | null;
   total_cost_usd?: number | null;
+  priority_input_tokens?: number | null;
+  priority_cached_input_tokens?: number | null;
+  priority_cache_creation_input_tokens?: number | null;
+  priority_output_tokens?: number | null;
+  priority_reasoning_output_tokens?: number | null;
   conversations: number | null;
   pricing_tier?: string;
 }
@@ -1063,6 +1068,11 @@ function decodeModelBreakdownWire(data: unknown): CompactDim[] {
     ...(row.length > 10 ? [token(row, 10)] : []),
     ...(row.length > 11 ? [token(row, 11)] : []),
     ...(row.length > 12 ? [token(row, 12)] : []),
+    ...(row.length > 13 ? [token(row, 13)] : []),
+    ...(row.length > 14 ? [token(row, 14)] : []),
+    ...(row.length > 15 ? [token(row, 15)] : []),
+    ...(row.length > 16 ? [token(row, 16)] : []),
+    ...(row.length > 17 ? [token(row, 17)] : []),
   ]);
 }
 
@@ -1243,12 +1253,24 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
   const reasoningIncludedInOutput =
     src === "codex" || src === "trae-cn" || src === "autoclaw" || src === "cola" || src === "acode" || src === "astudio" || src === "every-code" ||
     src === "cline" || src === "omo" || src === "muse";
-  return ((Number(row.input_tokens) || 0) * (p.input || 0) +
+  const standardCost = ((Number(row.input_tokens) || 0) * (p.input || 0) +
     (Number(row.output_tokens) || 0) * (p.output || 0) +
     (Number(row.cached_input_tokens) || 0) * (p.cache_read || 0) +
     (Number(row.cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
     (reasoningIncludedInOutput ? 0 : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0))) /
     1_000_000;
+  const priorityMultiplier = src === "codex" ? ({
+    "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
+    "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
+    "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+  } as Record<string, number>)[mdl] || 1 : 1;
+  const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
+    (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
+    (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +
+    (Number(row.priority_cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
+    (Number(row.priority_output_tokens) || 0) * (p.output || 0)
+  ) / 1_000_000 : 0;
+  return standardCost + priorityPremium;
 }
 
 async function fetchCompactDims(
@@ -1535,6 +1557,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     cost_cny: d.length > 11 ? Math.max(0, Number(d[11]) || 0) : 0,
     // Conversation slot (2026-12-13 second pass): same degrade-to-0 contract.
     conversations: d.length > 12 ? Math.max(0, Number(d[12]) || 0) : 0,
+    priority_input_tokens: d.length > 13 ? Number(d[13]) || 0 : 0,
+    priority_cached_input_tokens: d.length > 14 ? Number(d[14]) || 0 : 0,
+    priority_cache_creation_input_tokens: d.length > 15 ? Number(d[15]) || 0 : 0,
+    priority_output_tokens: d.length > 16 ? Number(d[16]) || 0 : 0,
+    priority_reasoning_output_tokens: d.length > 17 ? Number(d[17]) || 0 : 0,
   }));
 
   interface ModelAgg {
