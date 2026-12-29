@@ -1,3 +1,11 @@
+// STATUS: contract / single source of truth for growth rules, NOT imported by
+// the running UI today. The live pet garden is the productized standalone page
+// public/pets-garden.html (from outputs/Nectarlet-Pets-20261229), whose inline
+// rules (steps/sizes/stage names/shared-vs-solo/high-water) must stay in sync
+// with this module. These pure functions + pet-growth.test.js guard that
+// contract and are the reference to adopt if the garden is later migrated back
+// into React. Do not edit one side without checking the other.
+//
 // Nectarlet pet growth — derived from the Codex standalone prototype
 // (outputs/Nectarlet-Pets-20261229/index.html) and the growth rules in
 // DECISION.md. Shared and solo progress are kept separately and never summed.
