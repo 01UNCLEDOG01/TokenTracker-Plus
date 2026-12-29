@@ -126,7 +126,7 @@
       "rawText": 2,
       "rawTextTokens": [
         ") : realSignedIn ? (",
-        "TokenTracker Plus"
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/pages/SessionsPage.jsx": {
@@ -519,7 +519,7 @@
       "rawTextTokens": [
         ") : ( // 未登录：Sign In 展示为主行动实色按钮，点击唤起 Modal",
         ") : signedIn ? ( // 已登录：Open Dashboard 升级为主行动实色按钮",
-        "TokenTracker Plus"
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/ui/marketing/components/BorderGlow.jsx": {
@@ -586,7 +586,7 @@
       "rawText": 4,
       "rawTextTokens": [
         "!v||v",
-        "TokenTracker Plus",
+        "拾蜜 Nectarlet",
         "github.com/01UNCLEDOG01/TokenTracker-Plus"
       ]
     },
@@ -595,7 +595,7 @@
       "rawText": 3,
       "rawTextTokens": [
         "0; return (",
-        "The TokenTracker Plus",
+        "The 拾蜜 Nectarlet",
         "→ TokenTracker-Plus"
       ]
     }

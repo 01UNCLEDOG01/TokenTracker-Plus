@@ -1289,7 +1289,7 @@ dashboard.auth_gate.title,dashboard,DashboardPage,DashboardView,auth_gate_title,
 dashboard.auth_gate.subtitle,dashboard,DashboardPage,DashboardView,auth_gate_subtitle,"Sign in to sync and view your API usage, cost, and token consumption trends in the cloud.",,active
 dashboard.expired_gate.title,dashboard,DashboardPage,DashboardView,expired_gate_title,Session Expired,,active
 dashboard.expired_gate.subtitle,dashboard,DashboardPage,DashboardView,expired_gate_subtitle,Your session has expired. Please sign in again to continue viewing your cloud dashboard.,,active
-shared.app_name,shared,*,*,app_name,TokenTracker Plus,,active
+shared.app_name,shared,*,*,app_name,拾蜜 Nectarlet,,active
 dashboard.auth_gate.hero_title,dashboard,DashboardPage,DashboardView,hero_title,Track every AI agent token seamlessly,,active
 dashboard.auth_gate.desc,dashboard,DashboardPage,DashboardView,desc,"Securely sync token quotas, concurrent costs, and latency across Claude Code, Cursor, and Gemini CLI in a beautifully unified real-time dashboard.",,active
 dashboard.expired_gate.hero_title,dashboard,DashboardPage,DashboardView,expired_hero_title,Your cloud session has expired,,active
@@ -1411,6 +1411,7 @@ nav.pet,shared,*,Sidebar,nav_pet,Pet,,active
 pet.page.eyebrow,dashboard,PetPage,PetPage,eyebrow,Desktop companion,,active
 pet.page.title,dashboard,PetPage,PetPage,title,Pet,,active
 pet.page.subtitle,dashboard,PetPage,PetPage,subtitle,Choose a companion and preview how it reacts to your real AI activity.,,active
+pet.garden.open,dashboard,PetPage,PetPage,garden_open,Pet garden · Growth,,active
 pet.preview.states,dashboard,PetPage,PetPage,preview_states,Preview pet states,,active
 pet.controls.title,dashboard,PetPage,PetPage,controls_title,Desktop controls,,active
 pet.controls.show,dashboard,PetPage,PetPage,show,Show desktop pet,,active
