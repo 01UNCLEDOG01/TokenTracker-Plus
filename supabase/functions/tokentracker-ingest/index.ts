@@ -5,8 +5,18 @@
 import { createClient, verifySupabaseUserId, supabaseEnvGet } from "../_shared/insforge-compat.ts";
 import { cloudRpc, cloudFailure } from "../_shared/cloud/access.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
+// Codex Priority (Fast) is a subset of the ordinary token columns. The columns
+// are optional per row so a payload that never reported them can never erase a
+// subset another sync already stored.
+const PRIORITY_TOKEN_KEYS = [
+  "priority_input_tokens",
+  "priority_cached_input_tokens",
+  "priority_cache_creation_input_tokens",
+  "priority_output_tokens",
+  "priority_reasoning_output_tokens",
+] as const;
+
+const corsHeaders = {  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers":
     "Content-Type, Authorization, apikey, x-tokentracker-device-token-hash",
@@ -270,8 +280,7 @@ async function __supabaseHandler(req: Request): Promise<Response> {
       ["priority_cache_creation_input_tokens", "cache_creation_input_tokens"],
       ["priority_output_tokens", "output_tokens"],
       ["priority_reasoning_output_tokens", "output_tokens"],
-    ] as const) {
-      const priority = Number(b?.[priorityKey] ?? 0);
+    ] as const) {      const priority = Number(b?.[priorityKey] ?? 0);
       const base = Number(b?.[baseKey] ?? 0);
       if (!Number.isSafeInteger(priority) || priority < 0 || !Number.isSafeInteger(base) || base < 0 || priority > base) {
         return json({ error: `Invalid ${priorityKey}` }, 400);
@@ -349,11 +358,18 @@ async function __supabaseHandler(req: Request): Promise<Response> {
     cache_creation_input_tokens: b.cache_creation_input_tokens || 0,
     output_tokens: b.output_tokens || 0,
     reasoning_output_tokens: b.reasoning_output_tokens || 0,
-    priority_input_tokens: b.priority_input_tokens || 0,
-    priority_cached_input_tokens: b.priority_cached_input_tokens || 0,
-    priority_cache_creation_input_tokens: b.priority_cache_creation_input_tokens || 0,
-    priority_output_tokens: b.priority_output_tokens || 0,
-    priority_reasoning_output_tokens: b.priority_reasoning_output_tokens || 0,
+    // Only carry the Priority subset when this payload actually reported it.
+    // An older client (or an hour it re-sends after a repair) omits the keys, and
+    // writing zeros for them would erase a subset another sync already filled.
+    ...(String(b.source || "").trim().toLowerCase() === "codex" && PRIORITY_TOKEN_KEYS.some((key) => b?.[key] != null)
+      ? {
+        priority_input_tokens: b.priority_input_tokens || 0,
+        priority_cached_input_tokens: b.priority_cached_input_tokens || 0,
+        priority_cache_creation_input_tokens: b.priority_cache_creation_input_tokens || 0,
+        priority_output_tokens: b.priority_output_tokens || 0,
+        priority_reasoning_output_tokens: b.priority_reasoning_output_tokens || 0,
+      }
+      : {}),
     total_tokens: b.total_tokens || 0,
     billable_total_tokens: b.billable_total_tokens || 0,
     total_cost_usd: Number(b.total_cost_usd) || 0,

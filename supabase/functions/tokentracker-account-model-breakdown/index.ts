@@ -1229,11 +1229,23 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
     (Number(row.cache_creation_input_tokens) || 0) * (p.cache_write ?? 0) +
     (reasoningIncludedInOutput ? 0 : (Number(row.reasoning_output_tokens) || 0) * (p.output || 0))) /
     1_000_000;
+  // Codex reports reasoning-effort and Fast decorations on the model id
+  // ("gpt-6.3-astra-high", "astra-priority-fast", "openai/gpt-6-sol"), and the
+  // local pricer strips them before matching. Mirror that here: a decorated id
+  // would otherwise miss this table and silently bill at Standard.
+  const codexPriorityKey = (() => {
+    let key = String(row.model || "").trim().toLowerCase();
+    key = key.slice(key.lastIndexOf("/") + 1);
+    for (let i = 0; i < 2; i++) {
+      key = key.replace(/-(?:fast|priority|thinking|xhigh|high|medium|low|minimal|max)$/, "");
+    }
+    return key;
+  })();
   const priorityMultiplier = src === "codex" ? ({
     "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
     "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
     "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
-  } as Record<string, number>)[mdl] || 1 : 1;
+  } as Record<string, number>)[codexPriorityKey] || 1 : 1;
   const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
     (Number(row.priority_input_tokens) || 0) * (p.input || 0) +
     (Number(row.priority_cached_input_tokens) || 0) * (p.cache_read || 0) +

@@ -631,6 +631,17 @@ for (const name of MIRRORS.filter((file) => file.startsWith("tokentracker-accoun
     assert.equal(edgeCost(standard), localCost(standard), "ordinary rows never receive a blanket multiplier");
     assert.ok(Math.abs(edgeCost(full) - 2 * edgeCost(standard)) < 1e-12, "only a fully Priority row doubles");
     assert.ok(edgeCost(mixed) > edgeCost(standard) && edgeCost(mixed) < edgeCost(full), "mixed rows price only their recorded subset");
+    // Codex decorates the model id with reasoning effort and Fast fragments. The
+    // local pricer strips them; the cloud must too, or those rows fall back to
+    // Standard and the account view drifts low again.
+    for (const decorated of ["gpt-6.3-astra-high", "astra-priority-fast", "openai/gpt-6.3-astra", "gpt-6-astra-xhigh"]) {
+      const row = { ...full, model: decorated };
+      assert.ok(
+        Math.abs(edgeCost(row) - 2 * edgeCost({ ...standard, model: decorated })) < 1e-12,
+        `${name}: ${decorated} keeps the Priority premium`,
+      );
+      assert.ok(Math.abs(edgeCost(row) - localCost(row)) < 1e-12, `${name}: ${decorated} matches local pricing`);
+    }
   });
 }
 

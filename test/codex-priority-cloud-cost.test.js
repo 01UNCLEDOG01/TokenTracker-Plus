@@ -212,3 +212,56 @@ test("ingest never grants the Priority columns to anonymous callers", async () =
   assert.equal(result.rows[0].anon_v2, false);
   assert.equal(result.rows[0].auth_v2, false);
 });
+
+test("a later payload without Priority keys never erases a stored subset", async () => {
+  // An older client (or a queue row parsed before the subset existed) re-sends
+  // the same hour with no priority_* keys at all. That must leave the stored
+  // subset alone, otherwise every mixed-version device would silently reset the
+  // account back to Standard.
+  const { userId, deviceId, token } = await makeAccount();
+  assert.equal((await ingestV2({ token, rows: [codexRow(PRIORITY)] })).ok, true);
+  assert.equal((await ingestV2({ token, rows: [codexRow()] })).ok, true);
+  assert.deepEqual(
+    { ...(await priorityColumns(userId, deviceId))[0] },
+    {
+      priority_input_tokens: 1000,
+      priority_cached_input_tokens: 160000,
+      priority_cache_creation_input_tokens: 0,
+      priority_output_tokens: 4000,
+      priority_reasoning_output_tokens: 1000,
+    },
+  );
+});
+
+test("a reported zero still overwrites, so a real downward correction lands", async () => {
+  const { userId, deviceId, token } = await makeAccount();
+  assert.equal((await ingestV2({ token, rows: [codexRow(PRIORITY)] })).ok, true);
+  assert.equal((await ingestV2({ token, rows: [codexRow({ ...PRIORITY, priority_cached_input_tokens: 0, priority_reasoning_output_tokens: 0 })] })).ok, true);
+  const [row] = await priorityColumns(userId, deviceId);
+  assert.equal(row.priority_cached_input_tokens, 0, "an explicit zero replaces the stored subset");
+  assert.equal(row.priority_reasoning_output_tokens, 0);
+  assert.equal(row.priority_input_tokens, 1000, "untouched keys keep their value");
+});
+
+test("a Priority reasoning subset larger than the output tokens is rejected", async () => {
+  const { userId, deviceId, token } = await makeAccount();
+  const result = await ingestV2({ token, rows: [codexRow({ ...PRIORITY, priority_reasoning_output_tokens: 9_999 })] });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "cloud_invalid_priority_usage");
+  assert.equal(result.status, 400);
+  assert.equal((await priorityColumns(userId, deviceId)).length, 0, "a rejected batch writes nothing");
+});
+
+test("the Priority migration step can be re-run without failing on its constraints", async () => {
+  const step = steps().find((entry) => entry.id === "61-codex-priority-cloud-cost");
+  assert.ok(step, "step 61 is registered");
+  // This fixture builds the frozen init only, so the installer role the step
+  // grants to has to exist before the step can be replayed.
+  await db.exec(`DO $role$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'project_admin') THEN
+      CREATE ROLE project_admin;
+    END IF;
+  END $role$;`);
+  await db.exec(step.sql);
+  await db.exec(step.sql);
+});

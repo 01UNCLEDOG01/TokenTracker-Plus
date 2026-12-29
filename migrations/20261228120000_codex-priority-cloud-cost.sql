@@ -7,12 +7,41 @@ ALTER TABLE public.tokentracker_hourly
   ADD COLUMN IF NOT EXISTS priority_cached_input_tokens bigint NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS priority_cache_creation_input_tokens bigint NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS priority_output_tokens bigint NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS priority_reasoning_output_tokens bigint NOT NULL DEFAULT 0,
-  ADD CONSTRAINT tokentracker_hourly_priority_nonnegative CHECK (
-    priority_input_tokens >= 0 AND priority_cached_input_tokens >= 0
-    AND priority_cache_creation_input_tokens >= 0 AND priority_output_tokens >= 0
-    AND priority_reasoning_output_tokens >= 0
-  ) NOT VALID;
+  ADD COLUMN IF NOT EXISTS priority_reasoning_output_tokens bigint NOT NULL DEFAULT 0;
+
+-- Guard the subset at the storage layer too, so a writer that bypasses the RPC
+-- cannot store more Priority tokens than the base column holds. Both stays
+-- idempotent: a retried install must not fail on an existing constraint.
+DO $priority_checks$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'tokentracker_hourly_priority_nonnegative'
+      AND conrelid = 'public.tokentracker_hourly'::regclass
+  ) THEN
+    ALTER TABLE public.tokentracker_hourly
+      ADD CONSTRAINT tokentracker_hourly_priority_nonnegative CHECK (
+        priority_input_tokens >= 0 AND priority_cached_input_tokens >= 0
+        AND priority_cache_creation_input_tokens >= 0 AND priority_output_tokens >= 0
+        AND priority_reasoning_output_tokens >= 0
+      ) NOT VALID;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'tokentracker_hourly_priority_subset'
+      AND conrelid = 'public.tokentracker_hourly'::regclass
+  ) THEN
+    ALTER TABLE public.tokentracker_hourly
+      ADD CONSTRAINT tokentracker_hourly_priority_subset CHECK (
+        priority_input_tokens <= input_tokens
+        AND priority_cached_input_tokens <= cached_input_tokens
+        AND priority_cache_creation_input_tokens <= cache_creation_input_tokens
+        AND priority_output_tokens <= output_tokens
+        AND priority_reasoning_output_tokens <= output_tokens
+      ) NOT VALID;
+  END IF;
+END;
+$priority_checks$;
 
 CREATE OR REPLACE FUNCTION public.leaderboard_source_hourly_priority(
   p_from timestamptz,
@@ -1085,7 +1114,8 @@ BEGIN
     source text,
     input_tokens bigint, cached_input_tokens bigint, cache_creation_input_tokens bigint, output_tokens bigint,
     priority_input_tokens bigint, priority_cached_input_tokens bigint,
-    priority_cache_creation_input_tokens bigint, priority_output_tokens bigint
+    priority_cache_creation_input_tokens bigint, priority_output_tokens bigint,
+    priority_reasoning_output_tokens bigint
   ) WHERE lower(btrim(COALESCE(pr.source, ''))) = 'codex' AND (
     COALESCE(pr.priority_input_tokens, 0) < 0 OR COALESCE(pr.priority_cached_input_tokens, 0) < 0
     OR COALESCE(pr.priority_cache_creation_input_tokens, 0) < 0 OR COALESCE(pr.priority_output_tokens, 0) < 0
@@ -1093,6 +1123,7 @@ BEGIN
     OR COALESCE(pr.priority_cached_input_tokens, 0) > COALESCE(pr.cached_input_tokens, 0)
     OR COALESCE(pr.priority_cache_creation_input_tokens, 0) > COALESCE(pr.cache_creation_input_tokens, 0)
     OR COALESCE(pr.priority_output_tokens, 0) > COALESCE(pr.output_tokens, 0)
+    OR COALESCE(pr.priority_reasoning_output_tokens, 0) > COALESCE(pr.output_tokens, 0)
   );
   IF FOUND THEN
     RETURN jsonb_build_object('ok', false, 'code', 'cloud_invalid_priority_usage', 'status', 400);
@@ -1241,30 +1272,46 @@ BEGIN
   -- Preserve the Codex Priority subset after the legacy whole-row upsert.
   -- The subset is validated above, before anything is written; non-Codex rows
   -- and legacy payloads coalesce to zero, and a replay is idempotent.
+  -- Only rows that actually reported a Priority key may touch the columns: a
+  -- payload from an older client (or a queue row parsed before the subset was
+  -- tracked) must never zero a subset another sync already filled in. A key that
+  -- is present but absent from an earlier report still overwrites, so a real
+  -- downward correction still lands.
   WITH priority_rows AS (
-    SELECT DISTINCT ON (pr.hour_start, lower(btrim(pr.source)), COALESCE(pr.model, 'unknown'))
-      pr.hour_start, lower(btrim(pr.source)) AS source, COALESCE(pr.model, 'unknown') AS model,
-      COALESCE(pr.priority_input_tokens, 0) AS priority_input_tokens,
-      COALESCE(pr.priority_cached_input_tokens, 0) AS priority_cached_input_tokens,
-      COALESCE(pr.priority_cache_creation_input_tokens, 0) AS priority_cache_creation_input_tokens,
-      COALESCE(pr.priority_output_tokens, 0) AS priority_output_tokens,
-      COALESCE(pr.priority_reasoning_output_tokens, 0) AS priority_reasoning_output_tokens
-    FROM jsonb_to_recordset(v_rows) AS pr(
-      hour_start timestamptz, source text, model text,
-      priority_input_tokens bigint, priority_cached_input_tokens bigint,
-      priority_cache_creation_input_tokens bigint, priority_output_tokens bigint,
-      priority_reasoning_output_tokens bigint
-    ) WHERE lower(btrim(COALESCE(pr.source, ''))) = 'codex'
-    ORDER BY pr.hour_start, lower(btrim(pr.source)), COALESCE(pr.model, 'unknown'),
-      COALESCE(pr.priority_input_tokens, 0) + COALESCE(pr.priority_cached_input_tokens, 0)
-        + COALESCE(pr.priority_cache_creation_input_tokens, 0) + COALESCE(pr.priority_output_tokens, 0) DESC
+    SELECT DISTINCT ON ((e.elem->>'hour_start'), lower(btrim(e.elem->>'source')), COALESCE(e.elem->>'model', 'unknown'))
+      (e.elem->>'hour_start')::timestamptz AS hour_start,
+      lower(btrim(e.elem->>'source')) AS source,
+      COALESCE(e.elem->>'model', 'unknown') AS model,
+      CASE WHEN e.elem ? 'priority_input_tokens'
+        THEN COALESCE((e.elem->>'priority_input_tokens')::bigint, 0) END AS priority_input_tokens,
+      CASE WHEN e.elem ? 'priority_cached_input_tokens'
+        THEN COALESCE((e.elem->>'priority_cached_input_tokens')::bigint, 0) END AS priority_cached_input_tokens,
+      CASE WHEN e.elem ? 'priority_cache_creation_input_tokens'
+        THEN COALESCE((e.elem->>'priority_cache_creation_input_tokens')::bigint, 0) END AS priority_cache_creation_input_tokens,
+      CASE WHEN e.elem ? 'priority_output_tokens'
+        THEN COALESCE((e.elem->>'priority_output_tokens')::bigint, 0) END AS priority_output_tokens,
+      CASE WHEN e.elem ? 'priority_reasoning_output_tokens'
+        THEN COALESCE((e.elem->>'priority_reasoning_output_tokens')::bigint, 0) END AS priority_reasoning_output_tokens
+    FROM jsonb_array_elements(v_rows) AS e(elem)
+    WHERE lower(btrim(COALESCE(e.elem->>'source', ''))) = 'codex'
+      AND (e.elem ? 'priority_input_tokens' OR e.elem ? 'priority_cached_input_tokens'
+        OR e.elem ? 'priority_cache_creation_input_tokens' OR e.elem ? 'priority_output_tokens'
+        OR e.elem ? 'priority_reasoning_output_tokens')
+    ORDER BY (e.elem->>'hour_start'), lower(btrim(e.elem->>'source')), COALESCE(e.elem->>'model', 'unknown'),
+      COALESCE((e.elem->>'priority_input_tokens')::bigint, 0)
+        + COALESCE((e.elem->>'priority_cached_input_tokens')::bigint, 0)
+        + COALESCE((e.elem->>'priority_cache_creation_input_tokens')::bigint, 0)
+        + COALESCE((e.elem->>'priority_output_tokens')::bigint, 0) DESC
   ), applied AS (
     UPDATE public.tokentracker_hourly h SET
-      priority_input_tokens = pr.priority_input_tokens,
-      priority_cached_input_tokens = pr.priority_cached_input_tokens,
-      priority_cache_creation_input_tokens = pr.priority_cache_creation_input_tokens,
-      priority_output_tokens = pr.priority_output_tokens,
-      priority_reasoning_output_tokens = LEAST(pr.priority_reasoning_output_tokens, pr.priority_output_tokens)
+      priority_input_tokens = COALESCE(pr.priority_input_tokens, h.priority_input_tokens),
+      priority_cached_input_tokens = COALESCE(pr.priority_cached_input_tokens, h.priority_cached_input_tokens),
+      priority_cache_creation_input_tokens = COALESCE(pr.priority_cache_creation_input_tokens, h.priority_cache_creation_input_tokens),
+      priority_output_tokens = COALESCE(pr.priority_output_tokens, h.priority_output_tokens),
+      priority_reasoning_output_tokens = LEAST(
+        COALESCE(pr.priority_reasoning_output_tokens, h.priority_reasoning_output_tokens),
+        COALESCE(pr.priority_output_tokens, h.priority_output_tokens)
+      )
     FROM priority_rows pr
     WHERE h.user_id = v_token.user_id AND h.device_id = v_token.device_id
       AND h.hour_start = pr.hour_start AND h.source = pr.source AND h.model = pr.model
