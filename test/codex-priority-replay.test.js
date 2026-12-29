@@ -171,7 +171,7 @@ test("an empty queue completes the backfill without a request", async (t) => {
   assert.equal(state.cloudBaselineOffset, undefined, "an empty backfill writes no baseline");
 });
 
-test("a missing queue state file is treated as a fresh install", async (t) => {
+test("a fresh install has no uploaded prefix to backfill and sends nothing", async (t) => {
   const { dir, queuePath, queueStatePath } = tempQueue("tt-priority-fresh-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(queuePath, JSON.stringify(codexRow(HOURS[0])) + "\n");
@@ -183,6 +183,32 @@ test("a missing queue state file is treated as a fresh install", async (t) => {
     queuePath, queueStatePath, maxBatches: 5, batchSize: 200,
   });
   assert.equal(result.replayed, true);
-  assert.equal(result.batches, 1);
+  assert.equal(result.batches, 0, "the untracked tail is uploaded by the ordinary drain, not here");
+  assert.equal(ingest.calls.length, 0);
   assert.equal(readState(queueStatePath).cloudPriorityReplayVersion, 1);
+});
+
+test("the backfill never reads past the drain watermark, so a compaction cannot shift its cursor", async (t) => {
+  // compactPendingQueue copies [0, offset) verbatim and rewrites only the tail,
+  // so the uploaded prefix is the only stable region. Two of the five hours are
+  // still pending here: they must stay untouched and be left to the drain.
+  const { dir, queuePath, queueStatePath } = tempQueue("tt-priority-prefix-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const rows = HOURS.map((h) => JSON.stringify(codexRow(h)));
+  fs.writeFileSync(queuePath, rows.join("\n") + "\n");
+  const uploadedPrefix = rows.slice(0, 3).join("\n").length + 1;
+  fs.writeFileSync(queueStatePath, JSON.stringify({ offset: uploadedPrefix, cloudBaselineOffset: uploadedPrefix }));
+
+  const ingest = installIngestMock();
+  t.after(() => ingest.restore());
+  const result = await replayQueueForPriorityCloudCost({
+    baseUrl: "https://t.example", deviceToken: "tok",
+    queuePath, queueStatePath, maxBatches: 50, batchSize: 1,
+  });
+  assert.equal(result.replayed, true);
+  const sent = ingest.calls.flatMap((call) => call.buckets).map((bucket) => bucket.hour_start);
+  assert.deepEqual(sent, HOURS.slice(0, 3), "only the uploaded prefix is re-sent");
+  const state = readState(queueStatePath);
+  assert.equal(state.offset, uploadedPrefix, "the drain watermark stays put");
+  assert.equal(state.cloudPriorityReplayVersion, 1);
 });

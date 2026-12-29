@@ -275,8 +275,16 @@ async function replayQueueForPriorityCloudCost({ baseUrl, anonKey, deviceToken, 
   if (state.cloudPriorityReplayVersion === CLOUD_PRIORITY_REPLAY_VERSION) {
     return { replayed: true, batches: 0, inserted: 0, skipped: 0 };
   }
+  // Only the already-uploaded prefix needs the backfill, and only that prefix is
+  // guaranteed to stay byte-identical: compactPendingQueue copies [0, offset)
+  // verbatim and rewrites only the pending tail. Targeting the drain watermark
+  // therefore keeps this cursor valid across a compaction, and the untouched
+  // tail is uploaded by the ordinary drain with its Priority keys already in
+  // place.
   const queueSize = await safeStatSize(queuePath);
-  if (queueSize <= 0) {
+  const drainOffset = Math.max(0, Math.floor(Number(state.offset || 0)));
+  const replayLimit = Math.min(queueSize, drainOffset);
+  if (replayLimit <= 0) {
     state.cloudPriorityReplayVersion = CLOUD_PRIORITY_REPLAY_VERSION;
     delete state.cloudPriorityReplayOffset;
     state.updatedAt = new Date().toISOString();
@@ -284,7 +292,7 @@ async function replayQueueForPriorityCloudCost({ baseUrl, anonKey, deviceToken, 
     return { replayed: true, batches: 0, inserted: 0, skipped: 0 };
   }
 
-  let offset = Math.min(Number(state.cloudPriorityReplayOffset || 0), queueSize);
+  let offset = Math.min(Number(state.cloudPriorityReplayOffset || 0), replayLimit);
   const limit = Math.min(Math.max(1, Math.floor(Number(batchSize || 200))), MAX_INGEST_BUCKETS);
   const batchBudget = Math.min(Math.max(1, Math.floor(Number(maxBatches || 200))), 10_000);
   const uploadId = `priority-replay-${crypto.randomUUID()}`;
@@ -297,7 +305,7 @@ async function replayQueueForPriorityCloudCost({ baseUrl, anonKey, deviceToken, 
   let batches = 0;
 
   for (let batch = 0; batch < batchBudget; batch++) {
-    if (offset >= queueSize) break;
+    if (offset >= replayLimit) break;
     if (Date.now() >= deadline) break;
     if (!canUpload()) break;
     const result = await readQueueBatch(queuePath, offset, limit);
@@ -337,7 +345,7 @@ async function replayQueueForPriorityCloudCost({ baseUrl, anonKey, deviceToken, 
     await writeJson(queueStatePath, state);
   }
 
-  const complete = offset >= queueSize;
+  const complete = offset >= replayLimit;
   if (complete) {
     state.cloudPriorityReplayVersion = CLOUD_PRIORITY_REPLAY_VERSION;
     delete state.cloudPriorityReplayOffset;
