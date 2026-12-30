@@ -1068,7 +1068,8 @@
   "nectarlet.classify": "未分類用量計入",
   "nectarlet.ephemeral": "只影響目前來源和時段的待分類紀錄，切換時段或離開後清除。官方補量單列。",
   "nectarlet.explain": "參考價值按可用模型價格換算。免費占比只看已估值部分。廠商費用另列，推理用量可能已含在輸出中。",
-  "nectarlet.unpricedTokens": "估值不完整，其中 {{count}} Tokens 暫無參考價。",
+  "nectarlet.unpricedTokens": "估值不完整，其中 {{count}} Tokens 暫無參考價。",  "nectarlet.costIncomplete": "部分紀錄的廠商回報費用不完整。",
+
   "nectarlet.excluded": "已排除帳號層級來源 {{sources}}",
   "nectarlet.findEntry": "搜尋日期、來源或模型",
   "nectarlet.noEvidence": "暫無對應紀錄。",

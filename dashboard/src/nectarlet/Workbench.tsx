@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { copy } from "../lib/copy";
 import { formatUsdCurrency } from "../lib/format";
+import { isNativeWindowsApp } from "../lib/native-bridge";
 import { DailyClaim } from "./DailyClaim";
 import { Trend } from "./Trend";
 import { Trace, fundingNames } from "./Trace";
@@ -145,7 +146,7 @@ export function Workbench(props: Props) {
                 </button>
                 <button type="button" className="nl-number" onClick={() => inspect()}>{fmt.money(all.reference)}</button>
                 <span className="nl-muted">{all.tokens.toLocaleString()} {copy("nectarlet.tokens")}
-                  {(all.partial || all.unpriced > 0) && <em>{copy("nectarlet.partial")}</em>}</span>
+                  {all.unpriced > 0 && <em>{copy("nectarlet.partial")}</em>}</span>
               </div>
               <Trend key={range} {...{ items: entries, from, to, fmt }} />
             </div>
@@ -157,6 +158,7 @@ export function Workbench(props: Props) {
               </button>
               <button type="button" onClick={() => inspect()}>
                 <span>{copy("nectarlet.reported")}</span><strong>{fmt.money(all.reported)}</strong>
+                {all.partial && <em>{copy("nectarlet.partial")}</em>}
               </button>
               <button type="button" className="nl-open-trace" onClick={() => inspect()}>
                 <FileSearch size={17} />{copy("nectarlet.trace")}<ChevronRight size={14} />
@@ -214,7 +216,7 @@ export function Workbench(props: Props) {
         {copy("nectarlet.more")}</button>}
       <footer className="nl-footer">
         <span>{copy("nectarlet.tagline")}</span>
-        {!demo && <a href="/widgets">{copy("nav.widgets")}<ArrowUpRight size={14} /></a>}
+        {!demo && !isNativeWindowsApp() && <a href="/widgets">{copy("nav.widgets")}<ArrowUpRight size={14} /></a>}
       </footer>
     </main>
     {data && trace && <Trace {...{ data, fmt, sourceName, demo }} items={entries} source={trace.source}

@@ -88,3 +88,16 @@
   .ns-top .nl-local { display: none; }
   .ns-main { width: calc(100% - 34px); }
 }
+/* Override workbench.css's 5-column .nl nav grid on small screens: the shared
+   shell carries the full feature set (~7+ entries), so wrap to a horizontally
+   scrollable single row with no clipping or overlap in either language. */
+@media (max-width: 885px) {
+  .ns-shell .ns-top nav {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    width: 100%; gap: 4px; padding: 2px 0 4px; scrollbar-width: thin;
+  }
+  .ns-shell .ns-top nav a {
+    flex: 0 0 auto; white-space: nowrap; text-align: left;
+    font-size: 12px; line-height: 1.4; padding: 7px 10px;
+  }
+}

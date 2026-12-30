@@ -40,10 +40,12 @@ export function NectarletShell({ children }) {
   const isLocal = typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
+  // getNavGroups already returns translated labels via copy(); rendering the
+  // label directly avoids looking up an already-translated string as a key.
   const link = (item, role, onClick) => (
     <Link key={item.id} to={item.to} role={role} onClick={onClick}
       aria-current={current === item.to ? "page" : undefined}>
-      {copy(item.label)}
+      {item.label}
     </Link>
   );
 

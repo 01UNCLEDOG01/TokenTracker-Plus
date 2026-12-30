@@ -2816,6 +2816,7 @@ nectarlet.classify,ui,NectarletPage,Workbench,classify,Classify unassigned usage
 nectarlet.ephemeral,ui,NectarletPage,Workbench,ephemeral,Only unassigned rows for this source and period. Changing the period or leaving clears this label. Official supplements stay separate.,,active
 nectarlet.explain,ui,NectarletPage,Workbench,explain,Estimate uses available model prices. The free share uses priced rows only. Provider amounts are separate. Reasoning may already be included in output.,,active
 nectarlet.unpricedTokens,ui,NectarletPage,Workbench,unpricedTokens,Partial coverage · {{count}} tokens have no estimate.,,active
+nectarlet.costIncomplete,ui,NectarletPage,Trace,costIncomplete,Provider-reported cost is incomplete for some records.,,active
 nectarlet.excluded,ui,NectarletPage,Workbench,excluded,Account-wide sources excluded · {{sources}},,active
 nectarlet.findEntry,ui,NectarletPage,Workbench,findEntry,"Search dates, sources or models",,active
 nectarlet.noEvidence,ui,NectarletPage,Workbench,noEvidence,No matching entries yet.,,active

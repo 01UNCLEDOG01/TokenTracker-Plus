@@ -78,6 +78,8 @@ describe("workbench projection", () => {
     // the whole response window's totals.
     expect(measure(day.items).tokens).toBe(1);
     expect(measure(twoDay.items).tokens).toBe(91);
+    const withDims = { ...fixture, dimensions: { scope: "response-window", usage: { tokens: 91 } } };
+    expect(selectPeriod(withDims, "2026-12-30", "2026-12-30")!.dimensions).toBeUndefined();
     const mixed = measure([priced, unpriced]);
     expect(mixed).toMatchObject({ tokens: 30, unpriced: 20, partial: false });
     const costPartial = measure([{ ...priced, partial: true }]);

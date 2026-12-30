@@ -32,6 +32,9 @@ export type Snapshot = {
   items: Entry[];
   revision: number | string;
   excludedSources: { source: string }[];
+  // Optional whole-window summary attached by the backend; valid only for the
+  // response's own [from, to] and stripped when narrowing to a sub-range.
+  dimensions?: unknown;
 };
 export type Formatter = { money: (n: number | null) => string; tokens: (n: number) => string };
 export type Sources = Map<string, Funding>;
@@ -52,7 +55,11 @@ export function observationWindow(today: string) {
 
 export function selectPeriod(snapshot: Snapshot | null, from: string, to: string): Snapshot | null {
   if (!snapshot || from < snapshot.from || to > snapshot.to || from > to) return null;
-  return { ...snapshot, from, to, items: snapshot.items.filter((e) => e.day >= from && e.day <= to) };
+  const { dimensions: _wholeWindow, ...rest } = snapshot;
+  // Drop the whole-window dimensions: they describe the original [snapshot.from,
+  // snapshot.to], not this narrowed range. Consumers recompute from items via
+  // measure(), so a narrowed result can never carry a stale 30-token summary.
+  return { ...rest, from, to, items: snapshot.items.filter((e) => e.day >= from && e.day <= to) };
 }
 
 export function matchesRequest(value: Snapshot | null, from: string, to: string) {

@@ -110,7 +110,8 @@ export function Trace({ data, items, fmt, sourceName, source, freeOnly, close, d
           <p className="nl-fine">{copy("nectarlet.freeHelp")}</p>}
         <p className="nl-fine">{copy("nectarlet.explain")}</p>
         {Boolean(totals.official) && <p className="nl-fine">{copy("nectarlet.utc")}</p>}
-        {totals.partial && <p className="nl-fine">{copy("nectarlet.unpricedTokens", { count: fmt.tokens(totals.unpriced) })}</p>}
+        {totals.unpriced > 0 && <p className="nl-fine">{copy("nectarlet.unpricedTokens", { count: fmt.tokens(totals.unpriced) })}</p>}
+        {totals.partial && <p className="nl-fine">{copy("nectarlet.costIncomplete")}</p>}
         {Boolean(data.excludedSources.length) && <p className="nl-fine">{copy("nectarlet.excluded", {
           sources: data.excludedSources.map((x) => sourceName(x.source)).join(" · "),
         })}</p>}
