@@ -917,7 +917,8 @@
       "output": 0.5,
       "cache_read": 0.01,
       "cache_write": 0.125,
-      "note": "GPT-6 Luna (OpenAI, released 2026-09-22). Official short-context rates $0.10 input / $0.01 cached input / $0.50 output per MTok, confirmed by four independent write-ups dated 2026-10-04..09. Above 272K input the rate steps to $0.20/$0.75; computeRowCost applies long-context premiums only to observed request subsets, so the base entry stays short-context. cache_write follows this file's OpenAI convention (1.25x input, as in gpt-6-sol). Emitted by GitHub Copilot as gpt-6-luna."
+      "priority_multiplier": 2,
+      "note": "GPT-6 Luna (OpenAI, released 2026-09-22). Official short-context rates $0.10 input / $0.01 cached input / $0.50 output per MTok, confirmed by four independent write-ups dated 2026-10-04..09. Fast mode is priced at 2x the applicable rates (verified 2026-12-30 at https://developers.openai.com/api/docs/models/gpt-6-luna); priority_multiplier carries that Fast tier and applies only to observed Priority request subsets. Above 272K input the rate steps to $0.20/$0.75; computeRowCost applies long-context premiums only to observed request subsets, so the base entry stays short-context and no long-context subset is modeled for this repo's Codex logs. cache_write follows this file's OpenAI convention (1.25x input, as in gpt-6-sol). Emitted by GitHub Copilot as gpt-6-luna."
     },
     "qwen3.7-plus": {
       "input": 0.3333,
@@ -1185,7 +1186,8 @@
       "output": 5,
       "cache_read": 0.05,
       "cache_write": 1.25,
-      "note": "Official OpenAI GPT-6.1 Terra balanced visual reasoning tier: $1 input / $5 output, cache read $0.05, cache write $1.25 per MTok."
+      "priority_multiplier": 2,
+      "note": "Official OpenAI GPT-6.1 Terra balanced visual reasoning tier: $1 input / $5 output, cache read $0.05, cache write $1.25 per MTok. Fast mode prices are 2x Standard (verified 2026-12-30 at https://developers.openai.com/api/docs/models/gpt-6.1-terra); priority_multiplier carries that Fast tier and applies only to observed Priority request subsets. The same page prices >272K-input requests at 2x input/cache and 1.5x output, which computeRowCost does not model for this entry because Codex logs carry no long-context subset for it."
     },
     "agnes-3.0-flash": {
       "input": 0.05,

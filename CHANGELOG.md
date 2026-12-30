@@ -9,6 +9,7 @@
 ## [1.65.2] - 2026-12-30
 
 - **Codex Priority (Fast) billing reaches the cloud (#112)**: the CLI records the Priority token subset (input, cached, cache write, output, reasoning) per hour, persists it in the queue, and uploads it behind a length-conditional wire trailer; ingest and the seven account endpoints price that subset at the Codex Priority multiplier, so the cloud account view matches the local ledger. `sync --backfill-priority-cost` re-sends already-uploaded history once.
+- **gpt-6.1-terra and gpt-6-luna Priority rows are priced at the published 2x**: both model pages state Fast mode costs 2x Standard, but neither carried a multiplier, so their recorded Priority subsets were billed at Standard locally and in the cloud while the private-account settlement path already assumed 2x. Standard, pure-Priority and mixed rows now agree across the local ledger, the account endpoints and settlement.
 
 ## [1.65.1] - 2026-12-29
 

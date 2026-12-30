@@ -1211,6 +1211,7 @@ function computeRowCost(row: GroupedRow): number {
     "gpt-6-astra": 2, "gpt-6.1-sol": 2, "gpt-6-sol": 2, "gpt-6.3-astra": 2,
     "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
     "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
+    "gpt-6.1-terra": 2, "gpt-6-luna": 2,
   } as Record<string, number>)[codexPriorityKey] || 1 : 1;
   const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
     (Number(row.priority_input_tokens) || 0) * (p.input || 0) +

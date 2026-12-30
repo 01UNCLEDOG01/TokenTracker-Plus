@@ -606,38 +606,67 @@ for (const name of MIRRORS.filter((file) => file.startsWith("tokentracker-accoun
     ].join("\n"), { loader: "ts", target: "es2020" });
     const edgeCost = vm.runInNewContext(`${code}\ncomputeRowCost;`);
     const { computeRowCost: localCost } = require("../src/lib/pricing");
-    const standard = {
+    // Every Codex model with a published Fast tier must price the observed
+    // Priority subset at 2x, not just the astra/sol entries. gpt-6.1-terra and
+    // gpt-6-luna shipped without any multiplier, so 26 and 29 real Priority
+    // rows fell back to Standard on both sides until 2026-12-30.
+    for (const model of ["gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"]) {
+      const standard = {
+        source: "codex", model,
+        input_tokens: 1000, cached_input_tokens: 2000, cache_creation_input_tokens: 300,
+        output_tokens: 400, reasoning_output_tokens: 100, total_tokens: 3700,
+      };
+      const mixed = {
+        ...standard,
+        priority_input_tokens: 600, priority_cached_input_tokens: 1000,
+        priority_cache_creation_input_tokens: 100, priority_output_tokens: 200,
+        priority_reasoning_output_tokens: 50,
+      };
+      const full = {
+        ...standard,
+        priority_input_tokens: standard.input_tokens,
+        priority_cached_input_tokens: standard.cached_input_tokens,
+        priority_cache_creation_input_tokens: standard.cache_creation_input_tokens,
+        priority_output_tokens: standard.output_tokens,
+        priority_reasoning_output_tokens: standard.reasoning_output_tokens,
+      };
+      for (const row of [standard, mixed, full]) {
+        assert.ok(Math.abs(edgeCost(row) - localCost(row)) < 1e-12, `${name}/${model}: local ${localCost(row)} != edge ${edgeCost(row)}`);
+      }
+      assert.equal(edgeCost(standard), localCost(standard), `${model}: ordinary rows never receive a blanket multiplier`);
+      assert.ok(Math.abs(edgeCost(full) - 2 * edgeCost(standard)) < 1e-12, `${model}: only a fully Priority row doubles`);
+      assert.ok(edgeCost(mixed) > edgeCost(standard) && edgeCost(mixed) < edgeCost(full), `${model}: mixed rows price only their recorded subset`);
+      // Codex decorates the model id with reasoning effort and Fast fragments. The
+      // local pricer strips them; the cloud must too, or those rows fall back to
+      // Standard and the account view drifts low again.
+      for (const decorated of [`${model}-high`, `${model}-priority`, `openai/${model}`, `${model}-fast`]) {
+        const row = { ...full, model: decorated };
+        assert.ok(
+          Math.abs(edgeCost(row) - 2 * edgeCost({ ...standard, model: decorated })) < 1e-12,
+          `${name}: ${decorated} keeps the Priority premium`,
+        );
+        assert.ok(Math.abs(edgeCost(row) - localCost(row)) < 1e-12, `${name}: ${decorated} matches local pricing`);
+      }
+    }
+    // "astra" alone is a real Codex alias for gpt-6.3-astra, and its Fast
+    // fragment rides on the alias.
+    const astraStandard = {
       source: "codex", model: "gpt-6.3-astra",
       input_tokens: 1000, cached_input_tokens: 2000, cache_creation_input_tokens: 300,
       output_tokens: 400, reasoning_output_tokens: 100, total_tokens: 3700,
     };
-    const mixed = {
-      ...standard,
-      priority_input_tokens: 600, priority_cached_input_tokens: 1000,
-      priority_cache_creation_input_tokens: 100, priority_output_tokens: 200,
-      priority_reasoning_output_tokens: 50,
+    const astraFull = {
+      ...astraStandard,
+      priority_input_tokens: astraStandard.input_tokens,
+      priority_cached_input_tokens: astraStandard.cached_input_tokens,
+      priority_cache_creation_input_tokens: astraStandard.cache_creation_input_tokens,
+      priority_output_tokens: astraStandard.output_tokens,
+      priority_reasoning_output_tokens: astraStandard.reasoning_output_tokens,
     };
-    const full = {
-      ...standard,
-      priority_input_tokens: standard.input_tokens,
-      priority_cached_input_tokens: standard.cached_input_tokens,
-      priority_cache_creation_input_tokens: standard.cache_creation_input_tokens,
-      priority_output_tokens: standard.output_tokens,
-      priority_reasoning_output_tokens: standard.reasoning_output_tokens,
-    };
-    for (const row of [standard, mixed, full]) {
-      assert.ok(Math.abs(edgeCost(row) - localCost(row)) < 1e-12, `${name}: local ${localCost(row)} != edge ${edgeCost(row)}`);
-    }
-    assert.equal(edgeCost(standard), localCost(standard), "ordinary rows never receive a blanket multiplier");
-    assert.ok(Math.abs(edgeCost(full) - 2 * edgeCost(standard)) < 1e-12, "only a fully Priority row doubles");
-    assert.ok(edgeCost(mixed) > edgeCost(standard) && edgeCost(mixed) < edgeCost(full), "mixed rows price only their recorded subset");
-    // Codex decorates the model id with reasoning effort and Fast fragments. The
-    // local pricer strips them; the cloud must too, or those rows fall back to
-    // Standard and the account view drifts low again.
-    for (const decorated of ["gpt-6.3-astra-high", "astra-priority-fast", "openai/gpt-6.3-astra", "gpt-6-astra-xhigh"]) {
-      const row = { ...full, model: decorated };
+    for (const decorated of ["astra-priority-fast", "gpt-6-astra-xhigh"]) {
+      const row = { ...astraFull, model: decorated };
       assert.ok(
-        Math.abs(edgeCost(row) - 2 * edgeCost({ ...standard, model: decorated })) < 1e-12,
+        Math.abs(edgeCost(row) - 2 * edgeCost({ ...astraStandard, model: decorated })) < 1e-12,
         `${name}: ${decorated} keeps the Priority premium`,
       );
       assert.ok(Math.abs(edgeCost(row) - localCost(row)) < 1e-12, `${name}: ${decorated} matches local pricing`);
