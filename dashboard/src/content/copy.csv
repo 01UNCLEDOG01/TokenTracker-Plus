@@ -2761,6 +2761,7 @@ nectarlet.refresh,ui,NectarletPage,Workbench,refresh,Refresh local usage,,active
 nectarlet.loading,ui,NectarletPage,Workbench,loading,Reading local usage…,,active
 nectarlet.error,ui,NectarletPage,Workbench,error,Usage unavailable. Check the local service.,,active
 nectarlet.retry,ui,NectarletPage,Workbench,retry,Retry,,active
+nectarlet.refresh_failed,ui,NectarletPage,Workbench,refresh_failed,Refresh failed — showing the last successful data.,,active
 nectarlet.reference,ui,NectarletPage,Workbench,reference,Compute value estimate,,active
 nectarlet.freeValue,ui,NectarletPage,Workbench,freeValue,From free usage,,active
 nectarlet.partial,ui,NectarletPage,Workbench,partial,Partial estimate,,active

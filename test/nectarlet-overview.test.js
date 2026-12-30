@@ -155,6 +155,14 @@ test("malformed or negative counts are isolated without aborting the overview", 
   assert.equal(overview.items.reduce((n, e) => n + e.tokens, 0), 120);
 });
 
+test("a row with a valid total but an invalid component leaves no empty bucket", async () => {
+  const entries = await projectUsage({ ...options, rows: [
+    { ...row, total_tokens: 1, input_tokens: -1 },
+  ] });
+  assert.equal(entries.skippedRows, 1);
+  assert.equal(entries.length, 0, "no zero-bucket group may survive an isolated row");
+});
+
 test("five dimensions are independent, cross-checkable and never double count", () => {
   const entries = [
     { day, source: "codex", model: "a", funding: "free", basis: "model", tokens: 100, requests: 2,
@@ -169,6 +177,7 @@ test("five dimensions are independent, cross-checkable and never double count", 
   const result = makeOverview({ ...range, entries, supplements: new Map(), supplementCosts: new Map(),
     revision: 1, excludedSources: [] });
   const d = result.dimensions;
+  assert.equal(d.scope, "response-window", "dimensions summarize the whole response window, not a narrowed selection");
   assert.equal(d.entitlement.included, false, "quota is not inferred from usage");
   assert.equal(d.usage.tokens, 390, "usage is the single sum of all funding sources");
   assert.equal(d.usage.requests, 4);

@@ -87,16 +87,13 @@ async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceR
       if (error instanceof RangeError) { skipped++; continue; }
       throw error;
     }
+    // Validate every field into locals first, then create/commit the bucket
+    // atomically, so a malformed row never leaves an empty bucket behind.
     let group = groups.get(key);
-    if (!group) {
-      group = { day, hour, source, model: match.name, funding, basis, partial,
-        tokens: 0, billable: 0, input: 0, output: 0, cached: 0, cacheWrite: 0,
-        reasoning: 0, requests: 0, requestCountUnknown: false, buckets: 0,
-        referenceUsd: null, reportedUsd: null, credits: null, reportedCny: null };
-      groups.set(key, group);
-    }
-    // Validate every field into locals first, then commit atomically, so a
-    // malformed component cannot leave a partially-updated bucket behind.
+    const base = group || { day, hour, source, model: match.name, funding, basis, partial,
+      tokens: 0, billable: 0, input: 0, output: 0, cached: 0, cacheWrite: 0,
+      reasoning: 0, requests: 0, requestCountUnknown: false, buckets: 0,
+      referenceUsd: null, reportedUsd: null, credits: null, reportedCny: null };
     let delta;
     try {
       delta = {
@@ -109,22 +106,23 @@ async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceR
         reportedCny: amount(Number(row.cost_cny)),
         credits: amount(Number(row.credits)),
       };
-      delta.tokens = count(group.tokens + tokens);
-      delta.billable = count(group.billable + delta.billable);
-      delta.input = count(group.input + delta.input);
-      delta.output = count(group.output + delta.output);
-      delta.cached = count(group.cached + delta.cached);
-      delta.cacheWrite = count(group.cacheWrite + delta.cacheWrite);
-      delta.reasoning = count(group.reasoning + delta.reasoning);
-      delta.requests = count(group.requests + requests);
-      delta.referenceUsd = add(group.referenceUsd, reference);
-      delta.reportedUsd = add(group.reportedUsd, reported);
-      delta.reportedCny = add(group.reportedCny, delta.reportedCny);
-      delta.credits = add(group.credits, delta.credits);
+      delta.tokens = count(base.tokens + tokens);
+      delta.billable = count(base.billable + delta.billable);
+      delta.input = count(base.input + delta.input);
+      delta.output = count(base.output + delta.output);
+      delta.cached = count(base.cached + delta.cached);
+      delta.cacheWrite = count(base.cacheWrite + delta.cacheWrite);
+      delta.reasoning = count(base.reasoning + delta.reasoning);
+      delta.requests = count(base.requests + requests);
+      delta.referenceUsd = add(base.referenceUsd, reference);
+      delta.reportedUsd = add(base.reportedUsd, reported);
+      delta.reportedCny = add(base.reportedCny, delta.reportedCny);
+      delta.credits = add(base.credits, delta.credits);
     } catch (error) {
       if (error instanceof RangeError) { skipped++; continue; }
       throw error;
     }
+    if (!group) { group = base; groups.set(key, group); }
     group.buckets++;
     group.tokens = delta.tokens;
     group.billable = delta.billable;
@@ -177,6 +175,11 @@ function fiveDimensions(items) {
     outlay.credits = sum(outlay.credits, item.credits);
   }
   return {
+    // These dimensions summarize the whole response window [from, to]. When
+    // the UI narrows to a sub-range (e.g. "Today"), it must recompute from the
+    // filtered items via usage.ts measure(); never reuse these window totals
+    // for a narrower selection.
+    scope: "response-window",
     entitlement: { source: "limits", included: false },
     usage,
     attribution,

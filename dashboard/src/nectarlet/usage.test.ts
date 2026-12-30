@@ -34,7 +34,7 @@ describe("workbench projection", () => {
   it("manual labels affect only unassigned rows and never mutate the ledger or official overlay", () => {
     const slice = selectPeriod(fixture, today, today)!;
     const result = measure(slice.items);
-    expect(result).toMatchObject({ free: 8, reference: 20, reported: 3, official: 40, unpriced: 40, partial: true });
+    expect(result).toMatchObject({ free: 8, reference: 20, reported: 3, official: 40, unpriced: 40, partial: false });
     const adjusted = assign(slice.items, new Map([["codex", "free"], ["demo", "api"]]));
     expect(measure(adjusted)).toMatchObject({ free: 20, freeTokens: 50, reported: 3 });
     expect(adjusted[2].funding).toBe("unknown");
@@ -67,5 +67,21 @@ describe("workbench projection", () => {
     const groups = groupSources([entry], providers);
     expect(groups.find((g) => g.source === "claude")?.reference).toBeNull();
     expect(groups[0].source).toBe("codex");
+  });
+
+  it("cost-partial and unpriced coverage are distinct, matching the backend flags", () => {
+    const priced: Entry = { ...entry, day: "2026-12-30", tokens: 10, referenceUsd: 1, partial: false };
+    const unpriced: Entry = { ...entry, day: "2026-12-30", source: "local", tokens: 20, referenceUsd: null, partial: false };
+    const day = selectPeriod(fixture, "2026-12-30", "2026-12-30")!;
+    const twoDay = selectPeriod(fixture, "2026-12-30", today)!;
+    // Narrowing the selection recomputes from the filtered items, never reusing
+    // the whole response window's totals.
+    expect(measure(day.items).tokens).toBe(1);
+    expect(measure(twoDay.items).tokens).toBe(91);
+    const mixed = measure([priced, unpriced]);
+    expect(mixed).toMatchObject({ tokens: 30, unpriced: 20, partial: false });
+    const costPartial = measure([{ ...priced, partial: true }]);
+    expect(costPartial.partial).toBe(true);
+    expect(costPartial.unpriced).toBe(0);
   });
 });

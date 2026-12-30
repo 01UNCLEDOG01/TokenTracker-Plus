@@ -1013,7 +1013,8 @@
   "nectarlet.refresh": "重新讀取本機用量",
   "nectarlet.loading": "正在讀取本機用量…",
   "nectarlet.error": "用量暫不可用，請檢查本機服務。",
-  "nectarlet.retry": "重試",
+  "nectarlet.retry": "重試",  "nectarlet.refresh_failed": "重新整理失敗，目前顯示上次成功的資料。",
+
   "nectarlet.reference": "算力參考價值",
   "nectarlet.freeValue": "其中免費算力",
   "nectarlet.partial": "部分估值",

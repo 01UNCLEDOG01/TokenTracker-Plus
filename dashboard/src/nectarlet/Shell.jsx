@@ -3,71 +3,73 @@ import { Link, useLocation } from "react-router-dom";
 import { ChevronDown, Moon, Sun } from "lucide-react";
 import { copy } from "../lib/copy";
 import { useTheme } from "../hooks/useTheme.js";
+import { useLocale } from "../hooks/useLocale.js";
+import { useIpCheckNavPref } from "../hooks/use-ip-check-nav-pref.js";
 import { isLocalOnlyDeployment } from "../lib/insforge-config";
+import { isNativeWindowsApp } from "../lib/native-bridge.js";
+import { localWorkbenchHost } from "./checkin";
+import { getNavGroups } from "../ui/components/Sidebar.jsx";
 import mark from "./mark.svg";
 import "./shell.css";
 
-// The Nectarlet workbench is the single application frame. Classic pages run
-// inside this top bar instead of the legacy TT-Plus left sidebar.
-const PRIMARY = [
-  ["/nectarlet", "nectarlet.nav"],
-  ["/dashboard", "nav.usage"],
-  ["/sessions", "nav.sessions"],
-  ["/limits", "nav.limits"],
-  ["/perks", "nav.perks"],
-  ["/achievements", "nav.achievements"],
-  ["/pet-settings", "nav.pet"],
-];
-
-const MORE = [
-  ["/leaderboard", "nav.leaderboard"],
-  ["/global-models", "nav.global_models"],
-  ["/skills", "nav.skills"],
-  ["/widgets", "nav.widgets"],
-  ["/service-status", "nav.service_status"],
-  ["/settings", "nav.settings"],
-];
+// The Nectarlet workbench is the single application frame. Navigation is
+// derived from the same getNavGroups registry as the legacy sidebar so no
+// conditional entry (cloud, pinned IP check, local-only workbench, Windows
+// widgets) is lost. Primary groups show inline; the account group and any
+// overflow live in a compact "More" menu.
+const INLINE_GROUPS = new Set(["general", "tools"]);
 
 export function NectarletShell({ children }) {
   const { resolvedTheme, setTheme } = useTheme();
+  const { resolvedLocale } = useLocale();
+  const { enabled: ipCheckVisible } = useIpCheckNavPref();
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const dark = resolvedTheme === "dark";
   const localOnly = isLocalOnlyDeployment();
   const current = (pathname || "/").replace(/\/+$/, "") || "/";
 
+  const groups = getNavGroups({
+    localOnly,
+    ipCheckVisible,
+    workbench: localWorkbenchHost(),
+  });
+  const inline = groups.filter((g) => INLINE_GROUPS.has(g.id)).flatMap((g) => g.items)
+    .filter((item) => !(item.to === "/widgets" && isNativeWindowsApp()));
+  const more = groups.filter((g) => !INLINE_GROUPS.has(g.id)).flatMap((g) => g.items);
+  const isLocal = typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+  const link = (item, role, onClick) => (
+    <Link key={item.id} to={item.to} role={role} onClick={onClick}
+      aria-current={current === item.to ? "page" : undefined}>
+      {copy(item.label)}
+    </Link>
+  );
+
   return (
-    <div className="ns-shell" data-theme={dark ? "dark" : "light"}>
+    <div className="ns-shell" data-theme={dark ? "dark" : "light"} data-locale={resolvedLocale}>
       <a href="#app-main-content" className="ns-skip">{copy("a11y.skip_to_content")}</a>
       <header className="nl ns-top">
         <div className="nl-wrap nl-bar">
-          <Link to="/nectarlet" className="nl-brand" aria-label={copy("nectarlet.name")}>
+          <Link to={isLocal ? "/nectarlet" : "/dashboard"} className="nl-brand" aria-label={copy("nectarlet.name")}>
             <img src={mark} alt="" />
             <strong>{copy("nectarlet.nav")}</strong>
           </Link>
           <nav aria-label={copy("nectarlet.navigation")}>
-            {PRIMARY.map(([href, key]) => (
-              <Link key={href} to={href} aria-current={current === href ? "page" : undefined}>
-                {copy(key)}
-              </Link>
-            ))}
+            {inline.map((item) => link(item))}
           </nav>
           <div className="nl-actions">
-            <span className="nl-local"><i />{localOnly ? copy("nectarlet.local") : copy("nectarlet.name")}</span>
-            <div className="ns-more">
+            <span className="nl-local"><i />{isLocal ? copy("nectarlet.local") : copy("nectarlet.name")}</span>
+            {more.length > 0 && <div className="ns-more">
               <button type="button" aria-expanded={moreOpen} aria-label={copy("nav.nav_label")}
                 onClick={() => setMoreOpen((v) => !v)}>
                 <ChevronDown size={15} />
               </button>
-              {moreOpen && (
-                <div className="ns-more-menu" role="menu">
-                  {MORE.map(([href, key]) => (
-                    <Link key={href} to={href} role="menuitem" onClick={() => setMoreOpen(false)}
-                      aria-current={current === href ? "page" : undefined}>{copy(key)}</Link>
-                  ))}
-                </div>
-              )}
-            </div>
+              {moreOpen && <div className="ns-more-menu" role="menu">
+                {more.map((item) => link(item, "menuitem", () => setMoreOpen(false)))}
+              </div>}
+            </div>}
             <button type="button" className="nl-icon" aria-label={copy("nectarlet.theme")}
               onClick={() => setTheme(dark ? "light" : "dark")}>
               {dark ? <Sun size={18} /> : <Moon size={18} />}

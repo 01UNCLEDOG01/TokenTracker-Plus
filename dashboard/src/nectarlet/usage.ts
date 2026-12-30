@@ -80,8 +80,11 @@ export function measure(items: Entry[]) {
     tokens += item.tokens;
     reference = plus(reference, item.referenceUsd);
     reported = plus(reported, item.reportedUsd);
+    // Keep "cost partial" (item.partial) distinct from "reference value
+    // coverage incomplete" (unpriced tokens). An unpriced item must not flip
+    // the cost-partial flag; it is reported separately via `unpriced`.
     if (item.referenceUsd == null) unpriced += item.tokens;
-    if (item.referenceUsd == null || item.partial) partial = true;
+    if (item.partial) partial = true;
     if (item.funding === "free") {
       free = plus(free, item.referenceUsd);
       freeTokens += item.tokens;

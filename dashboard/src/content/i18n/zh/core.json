@@ -1044,7 +1044,8 @@
   "nectarlet.refresh": "重新读取本机用量",
   "nectarlet.loading": "正在读取本机用量…",
   "nectarlet.error": "用量暂不可用，请检查本机服务。",
-  "nectarlet.retry": "重试",
+  "nectarlet.retry": "重试",  "nectarlet.refresh_failed": "刷新失败，当前显示上次成功的数据。",
+
   "nectarlet.reference": "算力参考价值",
   "nectarlet.freeValue": "其中免费算力",
   "nectarlet.partial": "部分估值",

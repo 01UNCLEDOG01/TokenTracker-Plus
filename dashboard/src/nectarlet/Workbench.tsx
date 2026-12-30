@@ -16,7 +16,7 @@ import "./workbench.css";
 type Props = {
   mark: string; theme: "light" | "dark"; demo?: boolean;
   period: Period; setPeriod: (value: Period) => void; from: string; to: string;
-  data: Snapshot | null; failed: boolean; reload: () => void;
+  data: Snapshot | null; failed: boolean; refreshFailed?: boolean; reload: () => void;
   providers: Provider[]; quotaError?: boolean; quotaLoading?: boolean; refreshing?: boolean; demoTime?: number;
   sourceName: (id: string) => string; SourceLogo: (props: { source: string }) => JSX.Element;
   formatTokens: (n: number) => string; currency: string; rate: number; device?: ClaimDevice;
@@ -133,6 +133,11 @@ export function Workbench(props: Props) {
             <span>{loading ? copy("nectarlet.loading") : copy("nectarlet.error")}</span>
             {failed && <button type="button" onClick={reload}>{copy("nectarlet.retry")}</button>}
           </div> : <>
+            {props.refreshFailed && <div className="nl-refresh-note" role="alert">
+              <CircleAlert size={15} />
+              <span>{copy("nectarlet.refresh_failed")}</span>
+              <button type="button" onClick={reload}>{copy("nectarlet.retry")}</button>
+            </div>}
             <div className="nl-hero-upper">
               <div className="nl-figure">
                 <button type="button" onClick={() => inspect()} className="nl-guide">
@@ -140,7 +145,7 @@ export function Workbench(props: Props) {
                 </button>
                 <button type="button" className="nl-number" onClick={() => inspect()}>{fmt.money(all.reference)}</button>
                 <span className="nl-muted">{all.tokens.toLocaleString()} {copy("nectarlet.tokens")}
-                  {all.partial && <em>{copy("nectarlet.partial")}</em>}</span>
+                  {(all.partial || all.unpriced > 0) && <em>{copy("nectarlet.partial")}</em>}</span>
               </div>
               <Trend key={range} {...{ items: entries, from, to, fmt }} />
             </div>

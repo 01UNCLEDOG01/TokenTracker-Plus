@@ -76,6 +76,9 @@
 .nl-metrics em {margin-left:9px;display:inline-block;padding:2px 5px;border-radius:5px;background:#e2ae3219}
 .nl .nl-metrics .nl-open-trace {margin-left:auto;gap:6px;font-size:13px;background:#ffffff0a;border:1px solid #ffffff29;padding:9px 12px;border-radius:12px;white-space:nowrap}
 .nl-open-trace svg:first-child {color:#ffc849}
+.nl-refresh-note {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:7px 11px;border-radius:10px;background:#e5844622;border:1px solid #e5844666;color:#ffcf9a;font-size:12px}
+.nl-refresh-note svg {color:#ffb26b;flex:none}
+.nl-refresh-note button {margin-left:auto;color:#ffcf6c;text-decoration:underline;font-size:12px}
 .nl-fallback {flex:1;display:flex;align-items:center;justify-content:center;gap:12px;color:#e6ddc8;min-height:183px}
 .nl-fallback button {color:var(--gold);text-decoration:underline}
 .nl-plot {min-width:0;align-self:center}

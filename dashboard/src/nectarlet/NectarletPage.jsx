@@ -63,11 +63,14 @@ export default function NectarletPage({ onMainContentVisible }) {
     let current = true;
     getNectarletOverview({ from: start, to: end, timeZone, tzOffsetMinutes }).then((data) => {
       if (!matchesRequest(data, start, end)) throw new Error("Invalid usage snapshot");
-      if (current) setView({ key, request, data, failed: false });
+      if (current) setView({ key, request, data, failed: false, refreshFailed: false });
     }).catch(() => {
-      // Keep the last good snapshot for the same observation window; a
-      // transient refresh failure should not blank the numbers on screen.
-      if (current) setView((prev) => ({ key, request, data: prev.key === key ? prev.data : null, failed: true }));
+      // Keep the last good snapshot for the same observation window, but tell
+      // the user the refresh failed so a stale figure is never shown silently.
+      if (current) setView((prev) => {
+        const keep = prev.key === key ? prev.data : null;
+        return { key, request, data: keep, failed: !keep, refreshFailed: Boolean(keep) };
+      });
     });
     return () => { current = false; };
   }, [start, end, timeZone, tzOffsetMinutes, key, request]);
@@ -75,6 +78,8 @@ export default function NectarletPage({ onMainContentVisible }) {
   return <Workbench {...{ from, to, period, setPeriod, providers, currency, rate, formatTokens,
     mark, sourceName, SourceLogo, reload }} theme={resolvedTheme}
     quotaLoading={limits.isLoading} quotaError={Boolean(limits.error)}
-    data={selected} refreshing={view.request !== request} failed={view.key === key && view.failed && view.request === request && !selected}
+    data={selected} refreshing={view.request !== request}
+    failed={view.key === key && view.failed && view.request === request && !selected}
+    refreshFailed={view.key === key && view.refreshFailed && view.request === request && Boolean(selected)}
   />;
 }
