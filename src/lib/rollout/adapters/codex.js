@@ -1878,6 +1878,21 @@ function createCodexAdapter({
         return fs.stat(filePath).catch(() => null);
       },
     );
+    // Strict rebuilds must first confirm metadata for every discovered
+    // regular file. A failed stat (or a directory at that path)
+    // is not proof of zero usage: silently skipping it would allow a different
+    // healthy file to satisfy the rebuild's non-empty check and erase history.
+    // Check the complete prefetched inventory before any file is parsed.
+    if (invalidRecordPolicy === "throw") {
+      for (let idx = 0; idx < rolloutStats.length; idx++) {
+        const entry = rolloutFiles[idx];
+        const filePath = typeof entry === "string" ? entry : entry?.path;
+        const stat = rolloutStats[idx];
+        if (filePath && (!stat || !stat.isFile())) {
+          throw new Error("strict rollout rebuild: discovered candidate unavailable or not a regular file");
+        }
+      }
+    }
     // P0-3（审计 2026-10-25）：游标先缓冲、enqueue 成功后才写回 cursors.files——
     // 循环中途抛错或 appendFile 失败时这批文件下轮从头重读（增量重算幂等），
     // 旧顺序会让已推进的游标越过未落盘的增量，用量永久少计。

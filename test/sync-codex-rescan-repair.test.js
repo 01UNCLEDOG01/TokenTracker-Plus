@@ -857,6 +857,83 @@ describe("repairCodexRescanInflation (#187) — atomic guarded rebuild", () => {
     }
   });
 
+  for (const mode of ["stat unavailable", "not a regular file"]) {
+    it("KI-045: strictly preserves history for a discovered candidate that is " + mode, async (t) => {
+      const home = await makeTempHome();
+      try {
+        const { parseRolloutIncremental } = require("../src/lib/rollout");
+        const readable = await writeCodexFile(home, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        const unavailable = await writeCodexFile(home, "ffffffff-bbbb-cccc-dddd-eeeeeeeeeeee");
+        const rolloutFiles = [readable, unavailable].map((filePath) => ({ path: filePath, source: "codex" }));
+        const queuePath = path.join(home, "queue.jsonl");
+        const queueStatePath = path.join(home, "queue.state.json");
+        const cursors = { version: 1, files: {}, hourly: { buckets: {}, groupQueued: {} }, codexHashes: [], migrations: {} };
+
+        // Establish the history through the real parser before simulating a
+        // scan-to-rebuild metadata failure. Both sessions contributed usage.
+        await parseRolloutIncremental({ rolloutFiles, cursors, queuePath });
+        assert.equal(codexBucketTotal(cursors), 2 * TRUE_CODEX_TOTAL);
+        assert.equal((await queueRowsBySource(queuePath)).codex.total, 2 * TRUE_CODEX_TOTAL);
+        assert.equal(Object.keys(cursors.files).length, 2);
+        await fs.writeFile(queueStatePath, JSON.stringify({ offset: 42 }), "utf8");
+        const before = structuredClone(cursors);
+        const queueBefore = await fs.readFile(queuePath, "utf8");
+        const uploadBefore = await fs.readFile(queueStatePath, "utf8");
+
+        const originalStat = fs.stat;
+        let rejected = 0;
+        const statMock = t.mock.method(fs, "stat", async (filePath, ...args) => {
+          if (filePath !== unavailable) return originalStat(filePath, ...args);
+          rejected += 1;
+          if (mode === "not a regular file") return { isFile: () => false };
+          throw Object.assign(new Error("synthetic metadata unavailable"), { code: "EACCES" });
+        });
+        try {
+          // An unavailable already-discovered file is not evidence that its
+          // previous usage vanished. The strict repair must retain ALL state.
+          const ran = await repairCodexRescanInflation({ cursors, queuePath, queueStatePath, rolloutFiles });
+          assert.equal(ran, false);
+          assert.ok(rejected > 0);
+          assert.deepEqual(cursors, before);
+          assert.equal(await fs.readFile(queuePath, "utf8"), queueBefore);
+          assert.equal(await fs.readFile(queueStatePath, "utf8"), uploadBefore);
+          assert.equal(cursors.migrations[CODEX_RESCAN_DEDUP_REPAIR_KEY], undefined);
+
+          // Ordinary collection is intentionally best-effort; the healthy
+          // candidate must still count while the inaccessible one is skipped.
+          const ordinary = { version: 1, files: {}, hourly: { buckets: {}, groupQueued: {} }, codexHashes: [] };
+          const ordinaryQueue = path.join(home, "ordinary.queue.jsonl");
+          await parseRolloutIncremental({ rolloutFiles, cursors: ordinary, queuePath: ordinaryQueue });
+          assert.equal(codexBucketTotal(ordinary), TRUE_CODEX_TOTAL);
+          assert.equal((await queueRowsBySource(ordinaryQueue)).codex.total, TRUE_CODEX_TOTAL);
+          assert.ok(ordinary.files[readable]);
+          assert.equal(ordinary.files[unavailable], undefined);
+        } finally {
+          statMock.mock.restore();
+        }
+
+        // A genuinely readable session without token events is also valid;
+        // successful retry must preserve both contributing sessions.
+        const metadataOnly = path.join(path.dirname(readable), "rollout-2025-12-17T00-00-00-cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl");
+        await fs.writeFile(metadataOnly, JSON.stringify({ type: "session_meta", payload: { id: "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" } }) + "\n");
+        const retried = await repairCodexRescanInflation({
+          cursors, queuePath, queueStatePath,
+          rolloutFiles: [...rolloutFiles, { path: metadataOnly, source: "codex" }],
+        });
+        assert.equal(retried, true);
+        assert.equal(codexBucketTotal(cursors), 2 * TRUE_CODEX_TOTAL);
+        assert.equal((await queueRowsBySource(queuePath)).codex.total, 2 * TRUE_CODEX_TOTAL);
+        assert.ok(cursors.files[readable]);
+        assert.ok(cursors.files[unavailable]);
+        assert.ok(cursors.files[metadataOnly]);
+        assert.equal(JSON.parse(await fs.readFile(queueStatePath, "utf8")).offset, 0);
+        assert.equal(typeof cursors.migrations[CODEX_RESCAN_DEDUP_REPAIR_KEY], "string");
+      } finally {
+        await fs.rm(home, { recursive: true, force: true });
+      }
+    });
+  }
+
   it("SANITY: skips without setting the key (no clear) when files exist but rebuild yields 0 codex buckets", async () => {
     const home = await makeTempHome();
     try {

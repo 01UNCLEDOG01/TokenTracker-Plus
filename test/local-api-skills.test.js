@@ -2,10 +2,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { before, describe, it } = require("node:test");
+const { after, before, describe, it } = require("node:test");
 
 // Sandbox HOME so the handler's local-auth + skills registry stay under tmp.
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), "tt-localapi-skills-"));
+after(() => fs.rmSync(sandboxHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 process.env.HOME = sandboxHome;
 process.env.USERPROFILE = sandboxHome;
 process.env.TOKENTRACKER_GROK_HOME = path.join(sandboxHome, ".grok");

@@ -1684,7 +1684,7 @@ sessions.badge.partial_usage,ui,SessionsPage,SessionsPage,badge_partial_usage,Pa
 sessions.badge.partial_cost,ui,SessionsPage,SessionsPage,badge_partial_cost,Partial cost,Tokens are fully observed but at least one model in the session has no public rate.,active
 sessions.badge.estimated,ui,SessionsPage,SessionsPage,badge_estimated,Estimated tokens,,active
 sessions.estimate.prefix,ui,SessionsPage,SessionsPage,estimate_prefix,≈,,active
-sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,"Lower bound - some models in this session have no public rate, so their tokens cost $0 here.",Tooltip on the greater-or-equal cost marker.,active
+sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,"Lower bound - some usage lacks reliable measurement or a public rate; its uncertain cost is not counted here.",Tooltip on the greater-or-equal cost marker.,active
 sessions.grok.runtime_breakdown,ui,SessionsPage,SessionsPage,grok_runtime_breakdown,Model calls {{calls}} · API {{seconds}}s · Tools {{tools}} · Errors {{errors}},,active
 sessions.grok.context_breakdown,ui,SessionsPage,SessionsPage,grok_context_breakdown,Context {{used}} / {{window}} ({{percent}}%),,active
 sessions.badge.subagent,ui,SessionsPage,SessionRow,badge_subagent,Subagent,,active
@@ -1729,6 +1729,10 @@ limits.alert.blocked,limits,LimitsPage,LimitsPage,alert_blocked,Notifications ar
 limits.provenance.fresh,limits,LimitsPage,UsageLimitsPanel,provenance_fresh,Live,,active
 limits.provenance.stale,limits,LimitsPage,UsageLimitsPanel,provenance_stale,Stale,,active
 limits.provenance.tooltip,limits,LimitsPage,UsageLimitsPanel,provenance_tooltip,Source: {{source}}; confidence: {{confidence}},,active
+limits.stale_reason.local_auth_unavailable,limits,LimitsPage,UsageLimitsPanel,stale_reason_local_auth_unavailable,Local sign-in data unavailable,,active
+limits.stale_reason.request_timeout,limits,LimitsPage,UsageLimitsPanel,stale_reason_request_timeout,Refresh timed out,,active
+limits.stale_reason.request_failed,limits,LimitsPage,UsageLimitsPanel,stale_reason_request_failed,Refresh request failed,,active
+limits.stale_reason.invalid_response,limits,LimitsPage,UsageLimitsPanel,stale_reason_invalid_response,Invalid quota response,,active
 limits.reauth.badge,limits,LimitsPage,UsageLimitsPanel,reauth_badge,Re-auth,,active
 limits.reauth.tooltip,limits,LimitsPage,UsageLimitsPanel,reauth_tooltip,"Sign-in expired — run `{{command}}` in a terminal once to sign in again, then refresh.",,active
 shared.github.star,shared,*,GithubStar,star,Star,,active
@@ -2690,3 +2694,21 @@ official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOf
 details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active
 details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,"†",Superscript mark appended to a daily total that includes the official OpenAI supplement,,active
 
+gateway_observations.title,dashboard,DashboardPage,GatewayObservationCard,title,Gateway observations (not in totals),,active
+gateway_observations.refresh,dashboard,DashboardPage,GatewayObservationCard,refresh,Refresh,,active
+gateway_observations.explanation,dashboard,DashboardPage,GatewayObservationCard,explanation,"Local gateway measurements may overlap client usage or each other. New unverified observations are shown separately and never included in token totals, costs or rankings. Previously booked usage is retained; historical totals may still contain overlap.",,active
+gateway_observations.loading,dashboard,DashboardPage,GatewayObservationCard,loading,Loading observations…,,active
+gateway_observations.unavailable,dashboard,DashboardPage,GatewayObservationCard,unavailable,Current readings unavailable. This is not zero usage.,,active
+gateway_observations.unknown,dashboard,DashboardPage,GatewayObservationCard,unknown,Not observed yet; usage is unknown.,,active
+gateway_observations.as_of,dashboard,DashboardPage,GatewayObservationCard,as_of,Last observation: {{time}},,active
+gateway_observations.segment,dashboard,DashboardPage,GatewayObservationCard,segment,Ledger segment {{number}} (do not add),,active
+gateway_observations.overlap,dashboard,DashboardPage,GatewayObservationCard,overlap,Ledger changed; overlap with earlier segments is unknown.,,active
+gateway_observations.no_rows,dashboard,DashboardPage,GatewayObservationCard,no_rows,No observed records in this range; earlier usage may not be covered.,,active
+gateway_observations.invalid_records,dashboard,DashboardPage,GatewayObservationCard,invalid_records,Some records could not be measured reliably.,,active
+gateway_observations.unknown_client,dashboard,DashboardPage,GatewayObservationCard,unknown_client,Client unknown,,active
+gateway_observations.client_not_scanned,dashboard,DashboardPage,GatewayObservationCard,client_not_scanned,Client not scanned this run,,active
+gateway_observations.tracked_client_unverified,dashboard,DashboardPage,GatewayObservationCard,tracked_client_unverified,"Known client, request unverified",,active
+gateway_observations.claude_output_only,dashboard,DashboardPage,GatewayObservationCard,claude_output_only,Claude reported {{tokens}} output tokens without reliable input counters. Measured output is already in usage; input remains unknown.,,active
+gateway_observations.claude_unattributed_output,dashboard,DashboardPage,GatewayObservationCard,claude_unattributed_output,Claude reported {{tokens}} output tokens without a reliable request identity. They are observations only and excluded from totals.,,active
+gateway_observations.legacy_repair_deferred,dashboard,DashboardPage,GatewayObservationCard,legacy_repair_deferred,Historical Claude repair is deferred: older gateway credits cannot be separated reliably. Previous totals have not been rewritten.,,active
+gateway_observations.legacy_sessions_unverified,dashboard,DashboardPage,GatewayObservationCard,legacy_sessions_unverified,Older session gateway input cannot be verified against the original ledger. Native usage is preserved; ambiguous historical input is not added to session totals.,,active

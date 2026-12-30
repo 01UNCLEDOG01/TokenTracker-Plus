@@ -43,6 +43,8 @@ const { createCloudDeviceTokenStore } = require("./cloud-device-token");
 const { parseBearerToken } = require("./bearer-token");
 const { t3QuotaSourceConfig, isT3QuotaAuthorized, buildT3QuotaResponse } = require("./t3-quota-source");
 const { writeJsonAtomicSync } = require("./atomic-json");
+const { derivedCachePath, readDerivedJson, writeDerivedJson, invalidateDerivedJson } = require("./derived-cache");
+const { SCHEMA: ACHIEVEMENTS_DISK_SCHEMA, MAX_BYTES: ACHIEVEMENTS_DISK_MAX_BYTES, projectAchievementsDiskCache } = require("./achievements-disk-cache");
 const { astudioUsageRowsFromSessions } = require("./astudio-derived-rows");
 const { inspectLock } = require("./fs");
 const { captureBadgeEarnedValues } = require("./badge-earned-values");
@@ -218,12 +220,18 @@ async function streamSessionSidecarLines(sidecarPath, onRow, { yieldEvery = 100 
   }
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   let processed = 0;
+  let zcodePolicy;
   try {
     for await (const line of rl) {
       if (!line) continue;
       let session;
       try { session = JSON.parse(line); } catch { continue; }
       if (!session || typeof session !== "object") continue;
+      if (session.source === "zcode") {
+        const { readZcodeGatewayPolicy, projectZcodeGatewayRow } = require("./session-analytics");
+        zcodePolicy ||= await readZcodeGatewayPolicy({ trackerDir: path.dirname(sidecarPath) });
+        session = projectZcodeGatewayRow(session, zcodePolicy);
+      }
       onRow(session);
       if (++processed % yieldEvery === 0) await yieldToRequests();
     }
@@ -3130,6 +3138,8 @@ function createLocalApiHandler({
 }) {
   const defaultQueuePath = resolveQueuePath();
   const qp = queuePath || defaultQueuePath;
+  // The queue location is fixed by local startup, not by HTTP parameters.
+  const achievementsDiskPath = derivedCachePath(path.dirname(qp), "achievements-cache.json");
   // Isolated tests and custom queue paths must not pick up the real JoyCode
   // workspace (that turned a 120-token fixture into 681,980 tokens).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
@@ -3324,11 +3334,7 @@ function createLocalApiHandler({
       clearTimeout(_achievementsRecomputeTimer);
       _achievementsRecomputeTimer = null;
     }
-    try {
-      fs.unlinkSync(path.join(path.dirname(qp), "achievements-cache.json"));
-    } catch {
-      /* derived cache file may not exist */
-    }
+    invalidateDerivedJson(achievementsDiskPath);
   };
   const achievementsColdReads = new Map();
   const ACHIEVEMENTS_CACHE_TTL_MS = achievementsCacheTtlMs;
@@ -3339,7 +3345,6 @@ function createLocalApiHandler({
   // 且 60 秒内最多算一次（成就本来就是累计值，分钟级延迟可接受）。
   // Schema 4 (TT-OAI-V4 W07): the cumulative-token badge now counts the official
   // supplement, so a schema-3 file would keep serving a lower tier.
-  const ACHIEVEMENTS_DISK_SCHEMA = 4;
   // 冷启动后首屏要拉 HTML/JS/66 张徽章图；本机实测页面安静下来约 2-3 秒，
   // 留 4 秒让路，避免重算把刚发起的静态请求压在 CPU 后面。
   const ACHIEVEMENTS_REBUILD_GRACE_MS = achievementsRebuildGraceMs;
@@ -5766,6 +5771,34 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       }
     }
 
+    // Gateway evidence is local and non-additive. Never project it through
+    // scopedQueueRows, account views, cloud upload or leaderboard statistics.
+    if (p === "/functions/tokentracker-gateway-observations") {
+      if (!["GET", "HEAD"].includes(String(req.method || "GET").toUpperCase()) ||
+          url.searchParams.get("account") === "1") {
+        json(res, { available: false, included_in_totals: false }, 405);
+        return true;
+      }
+      try {
+        const { readCursorStateSummary } = require("./cursor-store");
+        const { gatewayObservationView } = require("./gateway-observations");
+        const state = await readCursorStateSummary({ trackerDir: trackerDataDir, strictCurrentGeneration: true });
+        if (state?.legacyDrift) throw new Error("Gateway observation snapshot unavailable");
+        const tz = getTimeZoneContext(url);
+        const from = url.searchParams.get("from") || "";
+        const to = url.searchParams.get("to") || "";
+        json(res, gatewayObservationView(state?.cursors, (start) => {
+          const date = new Date(start);
+          if (!Number.isFinite(date.getTime())) return false;
+          const day = formatPartsDayKey(getZonedParts(date, tz));
+          return (!from || day >= from) && (!to || day <= to);
+        }));
+      } catch {
+        json(res, { available: false, included_in_totals: false, gateways: [] }, 503);
+      }
+      return true;
+    }
+
     // --- usage-summary ---
     if (p === "/functions/tokentracker-usage-summary") {
       const from = url.searchParams.get("from") || "";
@@ -7343,34 +7376,24 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
 
       // 落盘的只是同一份本机载荷（约 20KB），随队列/侧车一起放在 tracker 目录；
       // schema 不符或时区变化就忽略旧文件，不会把旧形状硬塞给前端。
-      const achievementsDiskPath = () => path.join(path.dirname(qp), "achievements-cache.json");
-      const readAchievementsDiskCache = () => {
-        try {
-          const parsed = JSON.parse(fs.readFileSync(achievementsDiskPath(), "utf8"));
-          if (parsed?.schema !== ACHIEVEMENTS_DISK_SCHEMA) return null;
-          if (parsed.tzKey !== tzKey) return null;
-          if (!Array.isArray(parsed.payload?.achievements)) return null;
-          return parsed;
-        } catch {
-          return null;
-        }
-      };
+      const readAchievementsDiskCache = () => projectAchievementsDiskCache(
+        readDerivedJson(achievementsDiskPath, ACHIEVEMENTS_DISK_MAX_BYTES), tzKey,
+      );
       const persistAchievementsDiskCache = () => {
         const cache = _achievementsCache;
         if (!cache) return;
-        try {
-          const body = JSON.stringify({
-            schema: ACHIEVEMENTS_DISK_SCHEMA,
-            tzKey: cache.tzKey,
-            savedAt: Date.now(),
-            payload: cache.payload,
-            earnedValues: cache.earnedValues || {},
-          });
-          if (body === _achievementsDiskSignature) return;
-          _achievementsDiskSignature = body;
-          fs.writeFileSync(achievementsDiskPath(), body);
-        } catch {
-          /* 缓存写失败不影响接口；下次重算会再试 */
+        const snapshot = projectAchievementsDiskCache({
+          schema: ACHIEVEMENTS_DISK_SCHEMA,
+          tzKey: cache.tzKey,
+          savedAt: Date.now(),
+          payload: cache.payload,
+          earnedValues: cache.earnedValues || {},
+        }, cache.tzKey);
+        if (!snapshot) return;
+        const signature = JSON.stringify(snapshot);
+        if (signature === _achievementsDiskSignature) return;
+        if (writeDerivedJson(achievementsDiskPath, snapshot, ACHIEVEMENTS_DISK_MAX_BYTES)) {
+          _achievementsDiskSignature = signature;
         }
       };
 
@@ -7430,7 +7453,10 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
             timestamp: Date.now(),
             tzKey,
             payload: disk.payload,
-            localAchievements: disk.payload.achievements,
+            // Prior derived snapshot (including older legitimate thresholds)
+            // is display-only. Only a current ledger computation establishes
+            // the local unlock set for account sync.
+            localAchievements: null,
             earnedValues: disk.earnedValues || {},
             queueRows: null,
             projectRows: null,

@@ -6,6 +6,17 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.1] - 2026-12-29
+
+- Improve local usage attribution and reconciliation: unverified gateway observations are shown separately and never added to verified totals; preserve native session usage and existing history.
+- Keep legacy CSV exports compatible, with optional usage-precision metadata; improve diagnostic accounting across day and account boundaries.
+- Preserve existing cached quota information during temporary provider failures, with clearer unavailable and stale states.
+- Harden historical Codex repair, derived caches and Windows update handoff; improve test fixture cleanup and privacy regression coverage.
+
+## [1.65.0] - 2026-12-28
+
+- **Signed Windows in-app updates (`#103`)**: After confirmation, the tray update check downloads `TokenTracker-Setup.exe` with its ECDSA P-256 signed `windows-update.json` manifest, verifies the version, size and SHA-256, installs silently into the current folder and relaunches. Without a bundled public key or a signed manifest it keeps opening the release page.
+
 ## [1.64.6] - 2026-12-28
 
 - Improve usage accuracy for Antigravity forks, partial session records and Codex archives, preserve dashboard date links, exclude transient Git entries from outcome estimates, and refresh official Codex usage daily.

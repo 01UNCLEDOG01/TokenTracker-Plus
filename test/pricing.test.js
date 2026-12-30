@@ -36,8 +36,9 @@ test("Claude 5.5 SKUs use official rates and Claude thinking is already billed i
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 
-function tmpCachePath() {
+function tmpCachePath(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-pricing-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return path.join(dir, "pricing.json");
 }
 
@@ -676,8 +677,8 @@ test("matcher: buildLitellmPerMillionMap skips _meta and entries without cost fi
 // ─────────────────────────────────────────────────────────────────────────────
 // litellm-fetcher.js — disk cache + seed fallback
 
-test("fetcher: fresh disk cache is loaded without invoking fetch", async () => {
-  const cachePath = tmpCachePath();
+test("fetcher: fresh disk cache is loaded without invoking fetch", async (t) => {
+  const cachePath = tmpCachePath(t);
   await fsp.writeFile(
     cachePath,
     JSON.stringify({
@@ -698,8 +699,8 @@ test("fetcher: fresh disk cache is loaded without invoking fetch", async () => {
   assert.ok(result.data["fake-model"], "data round-trips through cache");
 });
 
-test("fetcher: stale disk cache triggers fetch, writes new cache", async () => {
-  const cachePath = tmpCachePath();
+test("fetcher: stale disk cache triggers fetch, writes new cache", async (t) => {
+  const cachePath = tmpCachePath(t);
   // Write a "stale" file (mtime 25h ago).
   await fsp.writeFile(cachePath, JSON.stringify({ _meta: {}, "old-model": {} }));
   const stale = Date.now() - 25 * 60 * 60 * 1000;
@@ -719,8 +720,8 @@ test("fetcher: stale disk cache triggers fetch, writes new cache", async () => {
   assert.ok(!onDisk["old-model"], "stale entry replaced");
 });
 
-test("fetcher: fetch failure with no cache falls back to seed snapshot", async () => {
-  const cachePath = tmpCachePath();
+test("fetcher: fetch failure with no cache falls back to seed snapshot", async (t) => {
+  const cachePath = tmpCachePath(t);
   // Don't pre-populate; ensure ENOENT path.
   const result = await fetcher.loadLitellmData({
     cachePath,
@@ -731,8 +732,8 @@ test("fetcher: fetch failure with no cache falls back to seed snapshot", async (
   assert.ok(result.data["gpt-5"], "seed must contain gpt-5");
 });
 
-test("fetcher: fetch failure with stale cache prefers stale cache over seed", async () => {
-  const cachePath = tmpCachePath();
+test("fetcher: fetch failure with stale cache prefers stale cache over seed", async (t) => {
+  const cachePath = tmpCachePath(t);
   await fsp.writeFile(
     cachePath,
     JSON.stringify({ _meta: {}, "stale-but-real": { input_cost_per_token: 5e-6 } }),
@@ -751,9 +752,9 @@ test("fetcher: fetch failure with stale cache prefers stale cache over seed", as
 // ─────────────────────────────────────────────────────────────────────────────
 // index.js — public API + negative cache + computeRowCost contract
 
-test("index: ensurePricingLoaded + getModelPricing returns CURATED for kiro entries", async () => {
+test("index: ensurePricingLoaded + getModelPricing returns CURATED for kiro entries", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -767,9 +768,9 @@ test("index: ensurePricingLoaded + getModelPricing returns CURATED for kiro entr
   assert.equal(kiro.cache_write, 3.75);
 });
 
-test("index: getModelPricing resolves claude-fable-5 from CURATED (not yet in LiteLLM)", async () => {
+test("index: getModelPricing resolves claude-fable-5 from CURATED (not yet in LiteLLM)", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -794,9 +795,9 @@ test("index: getModelPricing resolves claude-fable-5 from CURATED (not yet in Li
   assert.equal(cost, 10);
 });
 
-test("index: Claude Fable 5.2 standard ids price at $8/$40 and never fall through to Fable 5", async () => {
+test("index: Claude Fable 5.2 standard ids price at $8/$40 and never fall through to Fable 5", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -869,9 +870,9 @@ test("matcher: the fable-latest guard beats a broad fable fuzzy needle", () => {
   assert.equal(pinned.value.input, 8);
 });
 
-test("index: Claude Fable 5.2 fast is its own 2x SKU and -latest stays unpriced", async () => {
+test("index: Claude Fable 5.2 fast is its own 2x SKU and -latest stays unpriced", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -900,9 +901,9 @@ test("index: Claude Fable 5.2 fast is its own 2x SKU and -latest stays unpriced"
   }
 });
 
-test("index: Claude Mythos 5.2 and Fast mode price at official rates and do not fall through to Mythos 5", async () => {
+test("index: Claude Mythos 5.2 and Fast mode price at official rates and do not fall through to Mythos 5", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -947,9 +948,9 @@ test("index: Claude Mythos 5.2 and Fast mode price at official rates and do not 
   }
 });
 
-test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", async () => {
+test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1053,9 +1054,9 @@ test("index: GPT-6.2 long-context tier, Astra Law, and dated Ultrafast promo", a
   }
 });
 
-test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates (TT #1145/#1149/#1179)", async () => {
+test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates (TT #1145/#1149/#1179)", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1144,9 +1145,9 @@ test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates 
   }
 });
 
-test("index: hy4-flash-free bills at the Hy4 preview card — free ≠ 0 (站主裁定 2026-11-20)", async () => {
+test("index: hy4-flash-free bills at the Hy4 preview card — free ≠ 0 (站主裁定 2026-11-20)", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1162,9 +1163,9 @@ test("index: hy4-flash-free bills at the Hy4 preview card — free ≠ 0 (站主
   }
 });
 
-test("index: GPT-6.2 Astra/Sol, GPT-6 Cyber, GPT-6.1 Terra price at official rates", async () => {
+test("index: GPT-6.2 Astra/Sol, GPT-6 Cyber, GPT-6.1 Terra price at official rates", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1184,9 +1185,9 @@ test("index: GPT-6.2 Astra/Sol, GPT-6 Cyber, GPT-6.1 Terra price at official rat
   }
 });
 
-test("index: getModelPricing resolves GLM-5.2 from CURATED for ZCode rows", async () => {
+test("index: getModelPricing resolves GLM-5.2 from CURATED for ZCode rows", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1310,9 +1311,9 @@ test("index: iFlytek MaaS reasoning 已计入输出且不继承 DeepSeek 分时�
   assert.equal(offPeak.output, 3.33);
 });
 
-test("index: getModelPricing resolves glm-5.3-flash at the LiteLLM flash rate, not glm-5", async () => {
+test("index: getModelPricing resolves glm-5.3-flash at the LiteLLM flash rate, not glm-5", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1339,9 +1340,9 @@ test("index: getModelPricing resolves glm-5.3-flash at the LiteLLM flash rate, n
   assert.equal(cost, 0.65);
 });
 
-test("index: getModelPricing resolves Sakana Fugu Ultra from CURATED (issue #214)", async () => {
+test("index: getModelPricing resolves Sakana Fugu Ultra from CURATED (issue #214)", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1374,9 +1375,9 @@ test("index: getModelPricing resolves Sakana Fugu Ultra from CURATED (issue #214
   assert.equal(cost, 35); // 5 (input) + 30 (output)
 });
 
-test("index: getModelPricing resolves Claude Opus 4.8 aliases from CURATED", async () => {
+test("index: getModelPricing resolves Claude Opus 4.8 aliases from CURATED", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1671,9 +1672,9 @@ test("index: Cursor Fast SKUs keep their distinct curated pricing (#446)", () =>
   }), 60);
 });
 
-test("index: getModelPricing finds LiteLLM mainstream models with correct unit conversion", async () => {
+test("index: getModelPricing finds LiteLLM mainstream models with correct unit conversion", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1685,9 +1686,9 @@ test("index: getModelPricing finds LiteLLM mainstream models with correct unit c
   assert.equal(sonnet.cache_write, 3.75);
 });
 
-test("index: computeRowCost scopes Antigravity-only model aliases by source", async () => {
+test("index: computeRowCost scopes Antigravity-only model aliases by source", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1705,9 +1706,9 @@ test("index: computeRowCost scopes Antigravity-only model aliases by source", as
   assert.equal(pricing.computeRowCost({ ...row, model: "gpt-oss-20b", source: "antigravity" }), 0);
 });
 
-test("index: negative cache is scoped by source for Antigravity aliases", async () => {
+test("index: negative cache is scoped by source for Antigravity aliases", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1719,9 +1720,9 @@ test("index: negative cache is scoped by source for Antigravity aliases", async 
   );
 });
 
-test("index: getModelPricing populates negativeCache and short-circuits second call", async () => {
+test("index: getModelPricing populates negativeCache and short-circuits second call", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1736,9 +1737,9 @@ test("index: getModelPricing populates negativeCache and short-circuits second c
   assert.equal(second.input, 0, "negative cache must short-circuit");
 });
 
-test("index: computeRowCost on Codex row does NOT double-count reasoning", async () => {
+test("index: computeRowCost on Codex row does NOT double-count reasoning", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1789,9 +1790,9 @@ test("index: computeRowCost applies GPT-5.6 Sol long-context pricing to only the
   }) - 0.93) < 1e-12);
 });
 
-test("index: computeRowCost on non-Codex source DOES bill reasoning tokens", async () => {
+test("index: computeRowCost on non-Codex source DOES bill reasoning tokens", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -1913,10 +1914,10 @@ test("index: getModelPricing returns ZERO for empty/null model", () => {
   assert.equal(pricing.getModelPricing(undefined).input, 0);
 });
 
-test("index: ensurePricingLoaded is idempotent (concurrent callers share one fetch)", async () => {
+test("index: ensurePricingLoaded is idempotent (concurrent callers share one fetch)", async (t) => {
   pricing.resetPricingForTests();
   const revisionBeforeLoad = pricing.getPricingRevision();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   let fetchCalls = 0;
   const fetchImpl = async () => {
     fetchCalls++;
@@ -2045,9 +2046,9 @@ test("Qoder credits rows are priced at the rate their tokens were derived from",
   const row = { source: "qoder", model: "Qwen3.8-Flash（积分）", input_tokens: 1e6, output_tokens: 0, total_cost_usd: 0.25 };
   assert.equal(pricing.computeRowCost(row), 0.25, "the credits money still wins when the row carries it");
 });
-test("index: Antigravity -free variants keep the list-price card (fork rule)", async () => {
+test("index: Antigravity -free variants keep the list-price card (fork rule)", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
@@ -2126,10 +2127,10 @@ test("GPT-6.3 rejected raw variants cannot be reopened by source-specific normal
   }
 });
 
-test("GPT-6.3 provider-prefixed raw variants cannot evade source-specific normalization", async () => {
+test("GPT-6.3 provider-prefixed raw variants cannot evade source-specific normalization", async (t) => {
   pricing.resetPricingForTests();
   await pricing.ensurePricingLoaded({
-    cachePath: tmpCachePath(),
+    cachePath: tmpCachePath(t),
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
   });
 
@@ -2210,10 +2211,10 @@ test("GPT-6.3 provider-prefixed raw variants cannot evade source-specific normal
   }
 });
 
-test("GPT-6.3 separator variants cannot evade rejected raw matching", async () => {
+test("GPT-6.3 separator variants cannot evade rejected raw matching", async (t) => {
   pricing.resetPricingForTests();
   await pricing.ensurePricingLoaded({
-    cachePath: tmpCachePath(),
+    cachePath: tmpCachePath(t),
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),
   });
 
@@ -2285,9 +2286,9 @@ test("GPT-6.3 separator variants cannot evade rejected raw matching", async () =
   }
 });
 
-test("GPT-6.3 Astra official Standard, cache, long-context, Fast, and strict matching", async () => {
+test("GPT-6.3 Astra official Standard, cache, long-context, Fast, and strict matching", async (t) => {
   pricing.resetPricingForTests();
-  const cachePath = tmpCachePath();
+  const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
     cachePath,
     fetchImpl: makeFetchImpl(FIXTURE_LITELLM),

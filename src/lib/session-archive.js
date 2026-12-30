@@ -80,6 +80,20 @@ function snapshotSession(row) {
     }
     if (Object.keys(kept).length > 0) out.usage_precision_by_component = kept;
   }
+  if (row.source === "zcode" && typeof row.gateway_usage_policy?.key === "string" &&
+      /^zcode-gateway-v[23]:[a-f0-9]{64}$/.test(row.gateway_usage_policy.key)) {
+    out.gateway_usage_policy = { key: row.gateway_usage_policy.key, native_only: row.gateway_usage_policy.native_only === true,
+      ...(row.gateway_usage_policy.native_input_incomplete === true ? { native_input_incomplete: true } : {}) };
+    const native = row.gateway_usage_policy.native;
+    if (!out.gateway_usage_policy.native_only && native?.tokens && Array.isArray(native.model_usage) && Array.isArray(native.usage_buckets)) {
+      out.gateway_usage_policy.native = { tokens: numbers(native.tokens, TOKEN_FIELDS),
+        model_usage: native.model_usage.map(value => usageRow(value)),
+        usage_buckets: native.usage_buckets.map(value => usageRow(value, true)) };
+    }
+  }
+  if (row.source === "zcode" && typeof row.gateway_usage_status === "string") {
+    out.gateway_usage_status = row.gateway_usage_status;
+  }
   out.tokens = numbers(row.tokens || row, TOKEN_FIELDS);
   out.performance = numbers(row.performance, PERFORMANCE_FIELDS);
   if (Array.isArray(row.model_usage)) out.model_usage = row.model_usage.map((value) => usageRow(value));

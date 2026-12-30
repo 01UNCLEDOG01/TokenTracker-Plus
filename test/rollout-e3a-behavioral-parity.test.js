@@ -254,7 +254,7 @@ function createGitRepo(dir, repoSlug) {
   );
 }
 
-async function runBeforeAfter(t, scenarioFn) {
+async function runBeforeAfter(t, scenarioFn, compareIntentionalDelta) {
   const refDir = makeTempDir("tt-e3a-r-");
   t.after(() => fs.rmSync(refDir, { recursive: true, force: true }));
   const refOut = await scenarioFn(refactoredRollout, refDir);
@@ -264,7 +264,8 @@ async function runBeforeAfter(t, scenarioFn) {
     const baseDir = makeTempDir("tt-e3a-b-");
     t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
     const baseOut = await scenarioFn(baselineState.module, baseDir);
-    assert.deepStrictEqual(
+    if (compareIntentionalDelta) compareIntentionalDelta(refOut, baseOut);
+    else assert.deepStrictEqual(
       scrubNonDeterministicFields(normalizeForDiff(refOut, refDir)),
       scrubNonDeterministicFields(normalizeForDiff(baseOut, baseDir), { isBaseline: true }),
       "refactored adapter behavior diverged from isolated frozen pre-E3 baseline",
@@ -1353,12 +1354,22 @@ test("E3-A behavioral parity: agent2api + magpie gateway split, client attributi
     const a1 = await api.parseAgent2ApiIncremental({ cursors, queuePath, dbPath, env: {} });
     const m1 = await api.parseMagpieIncremental({ cursors, queuePath, logPath: magpieLog });
     return { steps: [a1, m1], cursors, queueRows: readJsonl(queuePath) };
+  }, (candidate, baseline) => {
+    // Intentionally superseded product contract: baseline counted unknown
+    // gateway usage and credited ZCode. Neither has proven independence.
+    assert.equal(baseline.steps[0].bucketsQueued, 2);
+    assert.equal(baseline.steps[1].eventsAggregated, 1);
+    assert.equal(baseline.queueRows.find((r) => r.source === "agent2api").input_tokens, 1000);
+    assert.equal(baseline.queueRows.find((r) => r.source === "magpie").input_tokens, 1000);
+    assert.deepEqual(candidate.queueRows, []);
+    t.diagnostic("Gateway policy: explicit non-additive observation delta, not byte parity");
   });
 
-  assert.equal(out.steps[0].bucketsQueued, 2);
-  assert.equal(out.steps[1].eventsAggregated, 1);
-  assert.equal(out.queueRows.find((r) => r.source === "agent2api").input_tokens, 1000);
-  assert.equal(out.queueRows.find((r) => r.source === "magpie").input_tokens, 1000);
+  assert.equal(out.steps[0].observationsRecorded, 2);
+  assert.equal(out.steps[1].observationsRecorded, 2);
+  assert.equal(out.steps[0].bucketsQueued, 0);
+  assert.equal(out.steps[1].eventsAggregated, 0);
+  assert.deepEqual(out.queueRows, []);
 });
 
 test("E3-A behavioral parity accounting: report contract-only vs isolated frozen baseline dual-run", (t) => {

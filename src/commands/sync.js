@@ -242,8 +242,6 @@ const {
 
   resolveAgent2ApiDbPath,
   parseAgent2ApiIncremental,
-  repairGatewayClientAttribution,
-  rebuildAgent2ApiCardFromUnknown,
   resolveMagpieUsageLogPath,
   parseMagpieIncremental,
   resolveDevinDbPath,
@@ -632,7 +630,7 @@ async function cmdSync(argv, context = {}) {
         ? cursorStoreOptions
         : {}),
     });
-    const cursors = cursorStore.cursors;
+    let cursors = cursorStore.cursors;
     if (cursorImport) {
       // Explicit local import only. No other provider scan or upload.
       const result = await parseCursorApiIncremental({
@@ -641,6 +639,61 @@ async function cmdSync(argv, context = {}) {
       await cursorStore.commit(cursors);
       process.stdout.write(`Cursor: ${result.recordsProcessed} events, ${result.bucketsQueued} buckets updated\n`);
       return result;
+    }
+    const autoSourceScope = resolveAutoSourceScope(opts);
+    // --background controls local scan breadth; --drain only controls upload
+    // depth and lock priority. Plain `sync --drain` remains a full source scan.
+    const isBackgroundLightweightSync = opts.auto && opts.background;
+    const isBackgroundAllLocalSync = isBackgroundLightweightSync && opts.allLocalSources;
+    const isFullSourceScan = !autoSourceScope && !isBackgroundLightweightSync;
+    const sourceAllowed = (...sources) => {
+      if (Array.isArray(context.scanSources) && !sources.some(source => context.scanSources.includes(source))) return false;
+      if (isBackgroundLightweightSync) {
+        if (autoSourceScope) {
+          return (
+            (isBackgroundAllLocalSync || BACKGROUND_AUTO_SYNC_SOURCES.has(autoSourceScope)) &&
+            sources.includes(autoSourceScope)
+          );
+        }
+        if (isBackgroundAllLocalSync) {
+          return sources.some((source) => AUTO_SYNC_SOURCES.has(source));
+        }
+        return sources.some((source) => BACKGROUND_AUTO_SYNC_SOURCES.has(source));
+      }
+      if (autoSourceScope) return sources.includes(autoSourceScope);
+      return true;
+    };
+    // Freeze prospective accounting only on a run that can read those
+    // sources (or invoke the existing full-scan Claude repair). A Codex-only
+    // sync must not publish a gateway checkpoint, consume its tail-commit
+    // failure injection, or clear its pending audit/shard-commit state.
+    if (isFullSourceScan || ["claude", "agent2api", "magpie"].some(source => sourceAllowed(source))) {
+      const priorAccounting = Boolean(
+        Object.keys(cursors?.files || {}).length || Object.keys(cursors?.hourly?.buckets || {}).length ||
+        cursors?.claudeHashes?.length || cursors?.agent2api?.lastRowId || cursors?.magpie?.size
+      );
+      // A queue is also evidence of earlier accounting, even after cursor loss.
+      let nonemptyQueue = false;
+      try { nonemptyQueue = (await fs.stat(queuePath)).size > 0; }
+      catch (err) { if (err?.code !== "ENOENT") nonemptyQueue = true; }
+      if (require("../lib/gateway-observations").ensureGatewayObservationPolicy(
+        cursors, new Date().toISOString(), {
+          preserveLegacyHistory: priorAccounting || nonemptyQueue,
+          legacyGatewayRisk: Boolean(cursors?.agent2api?.lastRowId || cursors?.magpie?.size ||
+            (nonemptyQueue && !priorAccounting)),
+        },
+      )) {
+        // Persist the boundary before parsing: a failed write cannot publish
+        // new observations under a later retry time. V2 commits replace the
+        // live core, so rebind before any parser/checkpoint uses that state.
+        await cursorStore.commit(cursors);
+        cursors = cursorStore.cursors;
+        if (syncDiagnostics) {
+          syncDiagnostics.cursor_commits = Number(syncDiagnostics.cursor_commits || 0) + 1;
+          syncDiagnostics.cursor_bytes = Number(syncDiagnostics.cursor_bytes || 0) + (await fs.stat(cursorStore.currentCorePath)).size;
+          syncDiagnostics.cursor_path = cursorStore.currentCorePath;
+        }
+      }
     }
     // Mid-run checkpointing (see createCursorCommitThrottle): a timer beats
     // per-source instrumentation because the source list keeps growing and a
@@ -702,29 +755,6 @@ async function cmdSync(argv, context = {}) {
       ? resolveOpenclawSignal({ env: process.env })
       : null;
 
-    const autoSourceScope = resolveAutoSourceScope(opts);
-    // --background controls local scan breadth; --drain only controls upload
-    // depth and lock priority. Plain `sync --drain` remains a full source scan.
-    const isBackgroundLightweightSync = opts.auto && opts.background;
-    const isBackgroundAllLocalSync = isBackgroundLightweightSync && opts.allLocalSources;
-    const isFullSourceScan = !autoSourceScope && !isBackgroundLightweightSync;
-    const sourceAllowed = (...sources) => {
-      if (Array.isArray(context.scanSources) && !sources.some(source => context.scanSources.includes(source))) return false;
-      if (isBackgroundLightweightSync) {
-        if (autoSourceScope) {
-          return (
-            (isBackgroundAllLocalSync || BACKGROUND_AUTO_SYNC_SOURCES.has(autoSourceScope)) &&
-            sources.includes(autoSourceScope)
-          );
-        }
-        if (isBackgroundAllLocalSync) {
-          return sources.some((source) => AUTO_SYNC_SOURCES.has(source));
-        }
-        return sources.some((source) => BACKGROUND_AUTO_SYNC_SOURCES.has(source));
-      }
-      if (autoSourceScope) return sources.includes(autoSourceScope);
-      return true;
-    };
     // W08: capture immutable routing/usage provenance for every Codex session
     // parsed this run (including historical rebuild migrations). Created before
     // the repair migrations below so rebuilds populate the same separate
@@ -1236,6 +1266,7 @@ async function cmdSync(argv, context = {}) {
           );
         }
       } else {
+        const deferredBefore = cursors.gatewayObservations?.legacyClaudeRepairDeferred;
         await repairClaudeQueueFromGroundTruth({
           cursors,
           queuePath,
@@ -1244,6 +1275,9 @@ async function cmdSync(argv, context = {}) {
           projectQueueStatePath,
           rootDirs: claudeProjectsDirs,
         });
+        if (deferredBefore !== cursors.gatewayObservations?.legacyClaudeRepairDeferred) {
+          cursorStore.requiresCommit = true;
+        }
       }
     }
     let claudeResult = { filesProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
@@ -2198,10 +2232,6 @@ async function cmdSync(argv, context = {}) {
     }
 
     // ── Agent2API — local multi-provider gateway (server-side usage truth) ──
-    // Ceiling of rows the OLD attribution rule already consumed; the one-time
-    // repair may only touch those, because this parser handles everything after
-    // it with the current rule.
-    const gatewayLegacyRowId = Number(cursors.agent2api?.lastRowId) || 0;
     let agent2apiResult = { recordsProcessed: 0, eventsAggregated: 0, bucketsQueued: 0 };
     if (sourceAllowed("agent2api")) {
       const agent2apiDbPath = resolveAgent2ApiDbPath(process.env);
@@ -3951,50 +3981,9 @@ async function cmdSync(argv, context = {}) {
       await applyCloudConversationsBackfill({ cursors, queueStatePath });
     }
 
-    // One-shot (2026-10-29): re-attribute historical Agent2API rows. Runs after
-    // every parser so the client buckets it credits already exist in state.
-    let gatewayRepairResult = { skipped: true, touched: 0, bucketsQueued: 0 };
-    let gatewayRepairFailed = false;
-    try {
-      gatewayRepairResult = await repairGatewayClientAttribution({
-        cursors,
-        queuePath,
-        dbPath: resolveAgent2ApiDbPath(process.env),
-        maxRowId: gatewayLegacyRowId,
-      });
-      if (!gatewayRepairResult.skipped && !opts.auto) {
-        console.log(`Gateway attribution repair: ${gatewayRepairResult.removals} removals, `
-          + `${gatewayRepairResult.credits} credits, ${gatewayRepairResult.touched} buckets, `
-          + `${gatewayRepairResult.warnings} clamps`);
-      }
-    } catch (err) {
-      gatewayRepairFailed = true;
-      warnProviderParseFailure("Gateway attribution repair", err, opts);
-    }
-
-    // Exact follow-up: rebuild the agent2api card from the DB so the delta
-    // pass's clamps cannot leave a wrong model split. Skipped when the repair
-    // failed: the rebuild records its own key, so running it without the
-    // repair would leave the zcode/claude side permanently uncorrected.
-    let gatewayRebuildResult = { skipped: true };
-    if (!gatewayRepairFailed) {
-      try {
-        gatewayRebuildResult = await rebuildAgent2ApiCardFromUnknown({
-          cursors,
-          queuePath,
-          queueStatePath,
-          dbPath: resolveAgent2ApiDbPath(process.env),
-        });
-        if (!gatewayRebuildResult.skipped && !opts.auto) {
-          console.log(`Agent2API card rebuild: ${gatewayRebuildResult.removed} rows replaced, `
-            + `${gatewayRebuildResult.rebuilt} buckets, ${gatewayRebuildResult.models} models, `
-            + `${gatewayRebuildResult.unknownRows} unattributed rows`);
-        }
-      } catch (err) {
-        warnProviderParseFailure("Agent2API card rebuild", err, opts);
-      }
-    }
-
+    // The gateway observation policy does not re-attribute or rebuild old
+    // booked usage. The historical repair helpers remain available for their
+    // existing explicit migration tooling, but no normal sync invokes them.
     const totalParsed =
       parseResult.filesProcessed +
       openclawResult.filesProcessed +
@@ -4039,6 +4028,7 @@ async function cmdSync(argv, context = {}) {
 
       kiloResult.recordsProcessed +
       dumateResult.recordsProcessed +
+      agent2apiResult.recordsProcessed +
       magpieResult.recordsProcessed +
       mimoResult.recordsProcessed +
       zcodeResult.recordsProcessed +
@@ -4110,8 +4100,7 @@ async function cmdSync(argv, context = {}) {
       dshResult.bucketsQueued +
       quworkResult.bucketsQueued +
       commandCodeResult.bucketsQueued +
-      droidResult.bucketsQueued +
-      (gatewayRepairResult.bucketsQueued || 0);
+      droidResult.bucketsQueued;
     const skipNoOpCursorCommit =
       opts.auto &&
       !isFullSourceScan &&
@@ -4119,8 +4108,8 @@ async function cmdSync(argv, context = {}) {
       cursorStore.requiresCommit !== true &&
       totalParsed === (commandCodeResult.cursorUnchanged ? commandCodeResult.recordsProcessed : 0) &&
       totalBuckets === 0 &&
-      !(gatewayRepairResult.touched > 0) &&
-      gatewayRebuildResult.skipped &&
+      !agent2apiResult.observationChanged &&
+      !magpieResult.observationChanged &&
       !(workbuddyResult.projectBucketsQueued > 0) &&
       !(workbuddyAiResult.projectBucketsQueued > 0) &&
       !workbuddyResult.projectCursorUpdated &&
@@ -7475,7 +7464,21 @@ async function repairClaudeQueueFromGroundTruth({
 }) {
   if (!cursors || typeof cursors !== "object") return false;
   const migrations = (cursors.migrations ||= {});
-  if (migrations[CLAUDE_GROUND_TRUTH_REPAIR_KEY]) return false;
+  const observationPolicy = cursors.gatewayObservations;
+  if (migrations[CLAUDE_GROUND_TRUTH_REPAIR_KEY]) {
+    if (observationPolicy?.legacyClaudeRepairDeferred) {
+      cursors.gatewayObservations = { ...observationPolicy, legacyClaudeRepairDeferred: false };
+    }
+    return false;
+  }
+  // Only defer the previously approved independent repair when a legacy
+  // gateway-credit overlap (or missing accounting evidence) is plausible.
+  // Preserve its original marker/contract for a separately authorized repair.
+  if (observationPolicy?.version === 1 && observationPolicy.legacyGatewayRisk !== false &&
+      observationPolicy.preserveLegacyHistory !== false) {
+    cursors.gatewayObservations = { ...observationPolicy, legacyClaudeRepairDeferred: true };
+    return false;
+  }
 
   let result;
   try {
@@ -7484,7 +7487,8 @@ async function repairClaudeQueueFromGroundTruth({
     // claude buckets and replaces claudeHashes wholesale, so scanning fewer
     // roots than sync would silently drop the missing install's history.
     result = await computeClaudeGroundTruthBuckets(
-      Array.isArray(rootDirs) && rootDirs.length > 0 ? { rootDirs } : {},
+      { ...(Array.isArray(rootDirs) && rootDirs.length > 0 ? { rootDirs } : {}),
+        captureOutputOnly: observationPolicy?.version === 1 },
     );
   } catch (e) {
     console.error("[sync] claude ground-truth repair: scan failed:", e?.message || e);
@@ -7723,6 +7727,12 @@ async function repairClaudeQueueFromGroundTruth({
     }
   }
 
+  if (observationPolicy?.version === 1 && result.outputOnly) {
+    cursors.gatewayObservations = {
+      ...cursors.gatewayObservations, claudeOutputOnly: result.outputOnly,
+      claudePartialRequests: result.partialRequests || {}, legacyClaudeRepairDeferred: false,
+    };
+  }
   migrations[CLAUDE_GROUND_TRUTH_REPAIR_KEY] = {
     appliedAt: new Date().toISOString(),
     bucketsWritten: rows.length,

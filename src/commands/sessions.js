@@ -21,7 +21,7 @@ async function cmdSessions(args = []) {
   if (!args.includes("--no-git")) await buildGitOutcomes(sessions);
   const summary = summarizeSessions(sessions, { from: option(args, "--from"), to: option(args, "--to") });
   const content = format === "csv"
-    ? sessionsToCsv(summary.sessions)
+    ? sessionsToCsv(summary.sessions, { includePrecision: args.includes("--include-precision") })
     : `${JSON.stringify(summary, null, 2)}\n`;
   if (out) {
     fs.writeFileSync(out, content, { encoding: "utf8", mode: 0o600 });

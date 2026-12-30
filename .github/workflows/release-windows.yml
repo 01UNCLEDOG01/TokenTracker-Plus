@@ -222,8 +222,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-          TT_WINDOWS_UPDATE_PUBLIC_KEY: ${{ vars.TT_WINDOWS_UPDATE_PUBLIC_KEY }}
-          TT_WINDOWS_UPDATE_PRIVATE_KEY: ${{ secrets.TT_WINDOWS_UPDATE_PRIVATE_KEY }}
         run: |
           $tag = "v$env:VERSION"
           # Build artifacts carry the version in their filename (clearer on the
@@ -257,13 +255,11 @@ jobs:
             $h = (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $_"
           } | Set-Content -Path $sums -Encoding utf8
-          $assets = @($zip, $setup, $sums)
-          if ($env:TT_WINDOWS_UPDATE_PUBLIC_KEY -or $env:TT_WINDOWS_UPDATE_PRIVATE_KEY) {
-            $manifest = "windows-update.json"
-            node scripts/sign-windows-update.cjs $env:VERSION $setup $manifest
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $assets += $manifest
-          }
+          # The signed windows-update.json manifest is NOT produced in CI: the
+          # private signing key never leaves the maintainer's machine. After this
+          # draft is built, sign the uploaded TokenTracker-Setup.exe locally with
+          # `node scripts/sign-windows-update-local.cjs <version> <setup> <manifest>`
+          # and attach windows-update.json to the same draft before publishing.
           $releaseJson = gh release view $tag --json isDraft 2>$null
           if ($LASTEXITCODE -ne 0) {
             # No macOS workflow creates the draft any more: this job owns it.
@@ -278,5 +274,5 @@ jobs:
             Write-Host "::error::Release $tag is already published. Published assets are immutable; bump the version instead."
             exit 1
           }
-          gh release upload $tag @assets --clobber
+          gh release upload $tag $zip $setup $sums --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -393,7 +393,67 @@ test("V08 | week, month and total all refresh normally without throttle skip", a
   assert.equal(requested.length, 3);
 });
 
+// V09 uses exact synthetic secret amounts. A random UUID or a legitimate USD
+// estimate may contain the same digits without being either private amount.
+// Check the complete response tree for raw fields and exact monetary values;
+// keep the text-leak guard for strings other than typed public identifiers,
+// timestamps and ordinary numeric data.
+const PUBLIC_BILLING_FIXTURE = { credits: 1234, cost_cny: 5678 };
+const PUBLIC_BILLING_VALUES = Object.values(PUBLIC_BILLING_FIXTURE);
+const PUBLIC_ID_FIELDS = new Set(["user_id", "device_id", "snapshot_id"]);
+const PUBLIC_DATE_FIELDS = new Set(["from", "to", "date", "generated_at"]);
+const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PUBLIC_DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
+const NUMERIC_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
+
+function assertPublicBillingRedacted(value, label, field = "") {
+  if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      const childLabel = `${label}.${key}`;
+      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+      assert.ok(!["credits", "costcny"].includes(normalizedKey), `${childLabel}: private billing field exposed`);
+      assert.ok(!PUBLIC_BILLING_VALUES.some((amount) => key.includes(String(amount))), `${childLabel}: private billing key exposed`);
+      assertPublicBillingRedacted(child, childLabel, key);
+    }
+    return;
+  }
+  if (typeof value === "number" || (typeof value === "string" && NUMERIC_TEXT.test(value))) {
+    assert.ok(!PUBLIC_BILLING_VALUES.includes(Number(value)), `${label}: private billing amount exposed`);
+    return;
+  }
+  if (typeof value === "string") {
+    if ((PUBLIC_ID_FIELDS.has(field) && PUBLIC_UUID.test(value)) ||
+        (PUBLIC_DATE_FIELDS.has(field) && PUBLIC_DATE.test(value))) return;
+    assert.ok(!PUBLIC_BILLING_VALUES.some((amount) => value.includes(String(amount))), `${label}: private billing text exposed`);
+  }
+}
+
+function assertPublicBillingFixtureControls() {
+  const legal = {
+    snapshot_id: "12345678-abcd-4abc-8abc-123456789abc",
+    user_id: "00000000-abcd-4abc-8abc-000000001234",
+    devices: [{ device_id: "abcd5678-abcd-4abc-8abc-111111111111", generated_at: "2026-12-13T01:00:00.1234Z",
+      total_tokens: 812345, estimated_cost_usd: 0.0012345 }],
+    totals: { estimated_cost_usd: "0.0056789" },
+  };
+  // The replaced whole-JSON predicate falsely rejects this compliant shape.
+  assert.equal(JSON.stringify(legal).includes("1234"), true);
+  assert.equal(JSON.stringify(legal).includes("5678"), true);
+  assert.doesNotThrow(() => assertPublicBillingRedacted(legal, "legal fixture"));
+  for (const leak of [
+    { nested: [{ credits: null }] }, { nested: [{ credits: 0 }] },
+    { nested: [{ cost_cny: null }] }, { nested: [{ costCny: 0 }] },
+    { nested: [{ renamed_amount: 1234 }] }, { nested: [{ renamed_amount: 5678 }] },
+    { nested: [{ renamed_amount: "1234.00" }] }, { nested: [{ renamed_amount: "5678" }] },
+    { nested: [{ display_name: "Credits: 1234" }] },
+    { nested: [{ renamed_1234: null }] }, { nested: [{ "5678": true }] },
+  ]) {
+    assert.throws(() => assertPublicBillingRedacted(leak, "leak fixture"), /private billing (field|amount|text|key) exposed/);
+  }
+}
+
 test("V09 | real refresh then public list/detail hide identity, bills, credits and unauthorized amounts", async () => {
+  assertPublicBillingFixtureControls();
   instance.control.clear(); instance.control.clearRequests();
   const W = windows();
   const anon = await seedWeekUser("V09 anonymous", { input: 1000, hits: 900 });
@@ -413,7 +473,13 @@ test("V09 | real refresh then public list/detail hide identity, bills, credits a
     VALUES ($1,'Secret Real Name','https://example.test/private.png')
     ON CONFLICT (user_id) DO UPDATE SET display_name=EXCLUDED.display_name, avatar_url=EXCLUDED.avatar_url`,
   [anon.owner]);
-  await instance.db.query(`UPDATE public.tokentracker_hourly SET credits=1234, cost_cny=5678 WHERE user_id=$1`, [pub.owner]);
+  await instance.db.query(`UPDATE public.tokentracker_hourly SET credits=$2, cost_cny=$3 WHERE user_id=$1`,
+    [pub.owner, PUBLIC_BILLING_FIXTURE.credits, PUBLIC_BILLING_FIXTURE.cost_cny]);
+  const privateAmounts = await instance.db.query(`SELECT credits, cost_cny FROM public.tokentracker_hourly WHERE user_id=$1`, [pub.owner]);
+  assert.equal(privateAmounts.rows.length, 1, "fixture must contain the billed public account's source row");
+  for (const [field, amount] of Object.entries(PUBLIC_BILLING_FIXTURE)) {
+    assert.equal(Number(privateAmounts.rows[0][field]), amount, `fixture must contain private ${field}`);
+  }
   assert.equal((await refresh("week")).response.status, 200);
 
   const list = await instance.request("tokentracker-leaderboard", undefined, undefined, { period: "week", limit: 100 });
@@ -422,8 +488,17 @@ test("V09 | real refresh then public list/detail hide identity, bills, credits a
   assert.equal(listText.includes("Secret Real Name"), false, "anonymous real name must not leak");
   assert.equal(listText.includes("https://example.test/private.png"), false, "anonymous avatar must not leak");
   assert.equal(listText.includes("V09 private"), false, "private account must not appear");
-  assert.equal(listText.includes("5678"), false, "CNY bill must not leak");
-  assert.equal(listText.includes("1234"), false, "credits must not leak");
+  assertPublicBillingRedacted(list.data, "public list");
+  for (const id of [anon.owner, anon.device, priv.owner, priv.device]) {
+    assert.equal(listText.includes(id), false, "hidden account/device identity must not leak");
+  }
+  const publicRow = (list.data.entries || []).find((row) => row.user_id === pub.owner);
+  assert.ok(publicRow, "public account must still appear");
+  assert.equal(publicRow.github_url, "https://github.com/public-user");
+  assert.equal(Number(publicRow.total_tokens), 600);
+  const publicDevice = (publicRow.devices || []).find((row) => row.device_id === pub.device);
+  assert.ok(publicDevice, "public device must still appear");
+  assert.equal(Number(publicDevice.total_tokens), 600);
   const anonRow = (list.data.entries || []).find((row) => row.is_anonymous === true);
   assert.ok(anonRow, "anonymous aggregate row must exist");
   for (const field of ["user_id", "github_url", "avatar_url"]) {
@@ -435,9 +510,10 @@ test("V09 | real refresh then public list/detail hide identity, bills, credits a
 
   const detail = await instance.request("tokentracker-leaderboard-profile", undefined, undefined, { period: "week", user_id: pub.owner });
   assert.equal(detail.response.status, 200, JSON.stringify(detail.data));
-  const detailText = JSON.stringify(detail.data);
-  assert.equal(detailText.includes("5678"), false, "detail must not disclose CNY bill");
-  assert.equal(detailText.includes("1234"), false, "detail must not disclose credits");
+  assertPublicBillingRedacted(detail.data, "public detail");
+  assert.equal(detail.data.user?.user_id, pub.owner, "public detail must preserve identity");
+  assert.equal(detail.data.user?.github_url, "https://github.com/public-user");
+  assert.equal(Number(detail.data.totals?.total_tokens), 600);
   const privateDetail = await instance.request("tokentracker-leaderboard-profile", undefined, undefined, { period: "week", user_id: priv.owner });
   assert.equal(privateDetail.response.status, 404);
 

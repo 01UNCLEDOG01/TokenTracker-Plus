@@ -28,7 +28,9 @@ const {
   buildExecStatsEntry,
   allocateByLargestRemainder,
 } = require("./categorizer-utils");
-const { claudeMessageDedupKeys, claudeMessageAlreadySeen, rememberClaudeMessage } = require("./rollout");
+const { claudeMessageDedupKeys, claudeMessageAlreadySeen, rememberClaudeMessage, normalizeClaudeUsage } = require("./rollout");
+const { normalizeModelInput } = require("./rollout/core/shared");
+const { nativeClaudeIdentity, nativeUsagePlan, applyNativeUsagePlan, retainNativePartials, canReplaceNativeContribution } = require("./claude-partial-usage");
 
 const CATEGORY_KEYS = [
   "system_prefix",
@@ -1190,7 +1192,7 @@ function toUtcHalfHourStart(ts) {
   ).toISOString();
 }
 
-async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null } = {}) {
+async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null, captureOutputOnly = false } = {}) {
   // Multi-root (#307): a Windows host may scan a native ~/.claude/projects
   // plus a WSL install over \\wsl$. `rootDirs` wins over the legacy single
   // `rootDir`; duplicated session files synced between environments collapse
@@ -1208,6 +1210,8 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       }
     }
   }
+  const outputOnly = {};
+  const partialRequests = {};
   const buckets = new Map(); // `${model}|${hourStart}` → totals
   const seenHashes = new Set();
   const userMessageBuckets = new Map(); // for conversation_count tracking
@@ -1265,30 +1269,54 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
         continue;
       }
       const usage = obj?.message?.usage;
-      const totals = readClaudeUsageTotals(usage);
+      const totals = captureOutputOnly ? normalizeClaudeUsage(usage) : readClaudeUsageTotals(usage);
       if (!totals || !hasNonZeroClaudeUsage(usage)) continue;
-
       const keys = claudeMessageDedupKeys(obj);
-      if (claudeMessageAlreadySeen(seenHashes, keys)) continue;
-      rememberClaudeMessage(seenHashes, keys);
-
-      const model = (obj?.message?.model || obj?.model || "unknown").trim() || "unknown";
+      const alreadySeen = claudeMessageAlreadySeen(seenHashes, keys);
+      const rawModel = (obj?.message?.model || obj?.model || "unknown").trim() || "unknown";
+      const model = captureOutputOnly ? normalizeModelInput(rawModel) || "unknown" : rawModel;
       const ts = typeof obj?.timestamp === "string" ? obj.timestamp : null;
       const hourStart = ts ? toUtcHalfHourStart(ts) : null;
       if (!hourStart) continue;
-
-      const key = `${model}|${hourStart}`;
+      let delta = totals;
+      let bookedStart = hourStart;
+      let bookedModel = model;
+      let plan = null;
+      let rememberedKeys = keys;
+      if (captureOutputOnly) {
+        const identity = nativeClaudeIdentity(obj, keys, seenHashes, true);
+        plan = nativeUsagePlan({ totals, ...identity, partials: partialRequests,
+          allowPartial: true, model, bucketStart: hourStart });
+        if (!plan) continue;
+        if (plan.unattributed) {
+          applyNativeUsagePlan(plan, partialRequests, outputOnly);
+          continue;
+        }
+        delta = plan.delta;
+        bookedStart = plan.bucketStart;
+        bookedModel = plan.model;
+        rememberedKeys = identity.rememberKeys || keys;
+        if (plan.prior && plan.prior.model !== bookedModel) {
+          const prior = buckets.get(`${plan.prior.model}|${bookedStart}`);
+          if (!canReplaceNativeContribution({ totals: prior }, plan.prior)) throw new Error("Missing Claude native partial model bucket");
+          for (const field of Object.keys(plan.prior.totals)) prior[field] -= plan.prior.totals[field];
+          delta = totals;
+        }
+      } else if (alreadySeen) continue;
+      rememberClaudeMessage(seenHashes, rememberedKeys);
+      const key = `${bookedModel}|${bookedStart}`;
       let acc = buckets.get(key);
       if (!acc) {
         acc = bucketAccumulator();
         buckets.set(key, acc);
       }
-      acc.input_tokens += totals.input_tokens;
-      acc.cached_input_tokens += totals.cached_input_tokens;
-      acc.cache_creation_input_tokens += totals.cache_creation_input_tokens;
-      acc.output_tokens += totals.output_tokens;
-      acc.reasoning_output_tokens += totals.reasoning_output_tokens;
-      acc.total_tokens += totals.total_tokens;
+      acc.input_tokens += delta.input_tokens;
+      acc.cached_input_tokens += delta.cached_input_tokens;
+      acc.cache_creation_input_tokens += delta.cache_creation_input_tokens;
+      acc.output_tokens += delta.output_tokens;
+      acc.reasoning_output_tokens += delta.reasoning_output_tokens;
+      acc.total_tokens += delta.total_tokens;
+      if (plan) applyNativeUsagePlan(plan, partialRequests, outputOnly);
     }
     rl.close();
     stream.close?.();
@@ -1319,11 +1347,13 @@ async function computeClaudeGroundTruthBuckets({ rootDir = null, rootDirs = null
       billable_total_tokens: totals.total_tokens,
     });
   }
+  const retained = captureOutputOnly ? Array.from(seenHashes).slice(-100_000) : Array.from(seenHashes);
   return {
     rows: out,
-    seenHashes: Array.from(seenHashes),
+    seenHashes: retained,
     forkAliases,
     fileList: files,
+    ...(captureOutputOnly ? { outputOnly, partialRequests: retainNativePartials(partialRequests, retained) } : {}),
   };
 }
 

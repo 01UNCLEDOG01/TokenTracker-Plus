@@ -103,6 +103,8 @@ Every managed version location must match or `validate:versions` fails. The auth
 
 When the user says "release" or "发 release", that is explicit approval for the release commit(s) + push — do not ask again for commit/push permission within that scope.
 
+Signed Windows in-app updates: CI embeds only the public signing key (`vars.TT_WINDOWS_UPDATE_PUBLIC_KEY`); the private key is never stored in GitHub. After the Windows draft is built, download its `TokenTracker-Setup.exe`, sign it locally with `node scripts/sign-windows-update-local.cjs <version> <setup.exe> windows-update.json` (key file defaults to `~/.tokentracker/windows-update-signing-key.pem`, override with `TT_WINDOWS_UPDATE_PRIVATE_KEY_FILE`; set `TT_WINDOWS_UPDATE_PUBLIC_KEY` to fail closed if the key file is not the bundled one), upload `windows-update.json` to the same draft, and verify its payload matches the draft asset before publishing. Without that manifest the in-app updater falls back to opening the release page.
+
 ### Package verification
 
 - Both bundle scripts must include PET and quota pages and verify the Node checksum. Never substitute a bare dashboard build. Windows: stage with robocopy /MIR into the verified publish target. Before ISCC require matching version, matchedInputs > 0 and coreclr/hostfxr/hostpolicy. Under Git Bash use MSYS_NO_PATHCONV=1 and /DMyAppVersion=X.Y.Z. Stop the app, install /VERYSILENT, verify FileVersion, runtime endpoints and hashes. Check unexpected package size/file-count drops.

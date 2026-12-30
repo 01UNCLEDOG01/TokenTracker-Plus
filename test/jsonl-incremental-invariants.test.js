@@ -250,16 +250,17 @@ test("regression: grok-build and gateway-local never shift committed offset back
   fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2Buf.subarray(0, mCjkIdx + 1)]));
   await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
   assert.equal(mCursors.magpie.size, m1Len, "magpie offset must stop cleanly at end of m1, never step backward");
-  assert.equal(readLatestTotals(magpieQueue).total, 110);
+  assert.equal(require("../src/lib/gateway-observations").gatewayObservationView(mCursors).gateways[1].segments[0].reasons[0].observed_tokens, 110);
+  assert.equal(fs.existsSync(magpieQueue), false);
 
   // Complete m2 without trailing newline, then append newline: counted once.
   const m2NoNl = m2Buf.subarray(0, m2Buf.length - 1);
   fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2NoNl]));
   await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
-  assert.equal(readLatestTotals(magpieQueue).total, 330);
+  assert.equal(require("../src/lib/gateway-observations").gatewayObservationView(mCursors).gateways[1].segments[0].reasons[0].observed_tokens, 330);
 
   fs.writeFileSync(magpieFile, Buffer.concat([Buffer.from(m1, "utf8"), m2Buf]));
   const mAgain = await parseMagpieIncremental({ logPath: magpieFile, cursors: mCursors, queuePath: magpieQueue });
   assert.equal(mAgain.eventsAggregated, 0);
-  assert.equal(readLatestTotals(magpieQueue).total, 330);
+  assert.equal(require("../src/lib/gateway-observations").gatewayObservationView(mCursors).gateways[1].segments[0].reasons[0].observed_tokens, 330);
 });
