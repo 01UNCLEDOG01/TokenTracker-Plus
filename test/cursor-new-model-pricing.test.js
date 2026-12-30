@@ -10,11 +10,12 @@ const pricing = require("../src/lib/pricing");
 const { lookupPricing, normalizeCursorModel } = require("../src/lib/pricing/matcher");
 const curated = require("../src/lib/pricing/curated-overrides.json");
 
-// Cursor Models & Pricing (verified 2026-10-14):
-// https://cursor.com/docs/models-and-pricing
-// Gemini 4 Argon also matches Google's introductory list rate through 2026-11-30:
-// https://ai.google.dev/gemini-api/docs/pricing
-const argon = { input: 2, output: 10, cache_read: 0.1, cache_write: 0 };
+// Cursor Models & Pricing, with Gemini ids reconciled against Google's own
+// list on 2026-12-30: Argon is deprecated and routes to Gemini 4 Carbon, whose
+// Standard card is $4 input / $20 output / $0.20 implicit cached input.
+// https://aistudio.google.com/docs/pricing
+// https://aistudio.google.com/docs/models/gemini-4-argon
+const argon = { input: 4, output: 20, cache_read: 0.2, cache_write: 0 };
 const grok47 = { input: 2, output: 6, cache_read: 0.5, cache_write: 0 };
 const grok47Fast = { input: 4, output: 12, cache_read: 1, cache_write: 0 };
 const grok46 = { input: 2, output: 6, cache_read: 0.5, cache_write: 0 };
@@ -137,7 +138,7 @@ test("1MTok row costs match published Cursor rates", () => {
     input_tokens: 1_000_000,
     cached_input_tokens: 1_000_000,
     output_tokens: 1_000_000,
-  }) - 12.1) < 1e-9);
+  }) - 24.2) < 1e-9);
   assert.ok(Math.abs(pricing.computeRowCost({
     source: "cursor",
     model: "grok-4.7-high-fast",

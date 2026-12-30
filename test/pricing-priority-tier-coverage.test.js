@@ -1,18 +1,22 @@
 "use strict";
 
 // Every Codex model that can emit Priority (Fast) usage must carry the
-// published 2x rate in the local curated table AND in all six cloud account
+// published Fast rate in the local curated table AND in all six cloud account
 // endpoints. On 2026-12-30 gpt-6.1-terra and gpt-6-luna had no
 // priority_multiplier anywhere, so 26 terra and 29 luna Priority rows were
 // billed at Standard on the Mac and in the cloud, and the private-account
 // settlement path (which defaults to 2x) disagreed with the main pricer.
 //
-// OpenAI's model pages are the authority here:
-//   gpt-6.1-terra: "Fast mode prices are 2x Standard"
-//   gpt-6-luna:    "Fast mode is priced at 2x the applicable rates"
-// Models whose page publishes no Fast tier (gpt-5.6-*, gpt-6-cyber) and the
-// Law variant (documented as having no Fast/Ultrafast price) must stay absent
-// so nobody invents a multiplier for them.
+// OpenAI's pricing page is the authority here. Re-read 2026-12-30 at
+// https://developers.openai.com/api/docs/pricing.md?latest-pricing=fast:
+//   gpt-6.3-astra 16/80 (2x), gpt-6.2-sol 4/20 (2x), gpt-6.2-astra 16/80 (2x)
+//   gpt-6.1-terra 2/10 (2x), gpt-6-luna 0.20/1.00 (2x), gpt-6.1-sol 4/20 (2x)
+//   gpt-6-sol 4/20 (2x), gpt-6-astra 20/100 (2x)
+//   gpt-5.6-sol 10/60, gpt-5.6-terra 4/24, gpt-5.6-luna 0.40/2.40 (all 2x)
+//   gpt-5.5 12.50/75 (2.5x — NOT linear 2x)
+//   gpt-5.4 5/30 (2x)
+// The Fast table lists no Pro SKU, so gpt-5.5-pro / gpt-5.4-pro keep no
+// multiplier: inventing one is worse than reporting Standard.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -32,8 +36,24 @@ const EDGE_FILES = [
     .map((name) => path.join("supabase/functions", name, "index.ts")),
 ];
 
-const COVERED = ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-sol"];
-const NO_FAST_TIER = ["gpt-6.2-astra-law", "gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-6-cyber"];
+// model -> published Fast multiplier.
+const FAST = {
+  "gpt-6.3-astra": 2,
+  "gpt-6.2-sol": 2,
+  "gpt-6.2-astra": 2,
+  "gpt-6.1-terra": 2,
+  "gpt-6-luna": 2,
+  "gpt-6.1-sol": 2,
+  "gpt-6-sol": 2,
+  "gpt-6-astra": 2,
+  "gpt-5.6-sol": 2,
+  "gpt-5.6-terra": 2,
+  "gpt-5.6-luna": 2,
+  "gpt-5.5": 2.5,
+  "gpt-5.4": 2,
+};
+const COVERED = Object.keys(FAST);
+const NO_FAST_TIER = ["gpt-6.2-astra-law", "gpt-6-cyber", "gpt-5.5-pro", "gpt-5.4-pro"];
 
 function rowFor(model, overrides) {
   return {
@@ -49,11 +69,11 @@ function rowFor(model, overrides) {
   };
 }
 
-test("every Fast-capable Codex model carries the 2x local multiplier", () => {
-  for (const model of COVERED) {
+test("every Fast-capable Codex model carries its published local multiplier", () => {
+  for (const [model, multiplier] of Object.entries(FAST)) {
     const entry = curated.exact[model];
     assert.ok(entry, `${model}: curated entry exists`);
-    assert.equal(entry.priority_multiplier, 2, `${model}: curated priority_multiplier is 2`);
+    assert.equal(entry.priority_multiplier, multiplier, `${model}: curated priority_multiplier is ${multiplier}`);
   }
   for (const model of NO_FAST_TIER) {
     const entry = curated.exact[model];
@@ -100,6 +120,55 @@ test("Standard, pure Priority and mixed tiers price terra and luna at 2x", () =>
   assert.ok(Math.abs(lunaMixed - 0.9) < 1e-12, `luna half priority ${lunaMixed}`);
 });
 
+test("GPT-5.x Fast tiers price at the published multiple, including 5.5's 2.5x", () => {
+  // Standard cards (per MTok): sol 5/30, terra 2/12, luna 0.2/1.2, 5.5 5/30, 5.4 2.5/15.
+  const expected = {
+    "gpt-5.6-sol": { standard: 35, fast: 70 },
+    "gpt-5.6-terra": { standard: 14, fast: 28 },
+    "gpt-5.6-luna": { standard: 1.4, fast: 2.8 },
+    // 5.5 Fast is 12.50 + 75.00 = 87.50, not 2 * 35.
+    "gpt-5.5": { standard: 35, fast: 87.5 },
+    "gpt-5.4": { standard: 17.5, fast: 35 },
+  };
+  for (const [model, want] of Object.entries(expected)) {
+    const standard = computeRowCost(rowFor(model, { output_tokens: 1_000_000, total_tokens: 2_000_000 }));
+    assert.ok(Math.abs(standard - want.standard) < 1e-9, `${model}: standard ${standard} != ${want.standard}`);
+    const full = computeRowCost(rowFor(model, {
+      output_tokens: 1_000_000,
+      total_tokens: 2_000_000,
+      priority_input_tokens: 1_000_000,
+      priority_output_tokens: 1_000_000,
+    }));
+    assert.ok(Math.abs(full - want.fast) < 1e-9, `${model}: Fast ${full} != ${want.fast}`);
+    // A half-Priority row lands halfway between the two tiers.
+    const half = computeRowCost(rowFor(model, {
+      output_tokens: 1_000_000,
+      total_tokens: 2_000_000,
+      priority_input_tokens: 500_000,
+      priority_output_tokens: 500_000,
+    }));
+    const midpoint = (want.standard + want.fast) / 2;
+    assert.ok(Math.abs(half - midpoint) < 1e-9, `${model}: half-Priority ${half} != ${midpoint}`);
+  }
+});
+
+test("gpt-5.6-sol carries the current official Standard card, not the 2026-10 one", () => {
+  const entry = curated.exact["gpt-5.6-sol"];
+  assert.equal(entry.input, 5);
+  assert.equal(entry.output, 30);
+  assert.equal(entry.cache_read, 0.5);
+  assert.equal(entry.cache_write, 6.25);
+  // 1M cache write, 1M cached read, 1M output.
+  const cost = computeRowCost(rowFor("gpt-5.6-sol", {
+    input_tokens: 0,
+    cache_creation_input_tokens: 1_000_000,
+    cached_input_tokens: 1_000_000,
+    output_tokens: 1_000_000,
+    total_tokens: 2_000_000,
+  }));
+  assert.ok(Math.abs(cost - (6.25 + 0.5 + 30)) < 1e-9, `sol component cost ${cost}`);
+});
+
 test("Priority subsets never exceed the base columns they annotate", () => {
   for (const model of COVERED) {
     const row = rowFor(model, {
@@ -116,7 +185,8 @@ test("Priority subsets never exceed the base columns they annotate", () => {
       input_tokens: 1000, cached_input_tokens: 2000, output_tokens: 400, total_tokens: 3400,
     }));
     const priced = computeRowCost(row);
-    assert.ok(priced <= 2 * standard + 1e-12, `${model}: clamp keeps the premium at or below 2x`);
+    const ceiling = FAST[model] * standard + 1e-12;
+    assert.ok(priced <= ceiling, `${model}: clamp keeps the premium at or below ${FAST[model]}x`);
     assert.ok(priced > standard, `${model}: a recorded subset still adds its premium`);
   }
 });
@@ -132,8 +202,9 @@ test("all six cloud account endpoints list the same Fast-capable set", () => {
     const source = fs.readFileSync(path.join(ROOT, file), "utf8");
     const table = source.match(tableRe)?.[0];
     assert.ok(table, `${file}: priority multiplier table found`);
-    for (const model of COVERED) {
-      assert.ok(table.includes(`"${model}": 2`), `${file}: table carries ${model}`);
+    for (const [model, multiplier] of Object.entries(FAST)) {
+      const needle = new RegExp(`"${model.replace(/\./g, "\\.")}": ${String(multiplier).replace(/\./g, "\\.")}(?![\\d.])`);
+      assert.ok(needle.test(table), `${file}: table carries ${model}: ${multiplier}`);
     }
     for (const model of NO_FAST_TIER) {
       assert.ok(!table.includes(`"${model}":`), `${file}: table leaves ${model} alone`);
@@ -149,6 +220,8 @@ test("decorated Codex ids keep the terra/luna Fast premium", () => {
     ["gpt-6-luna", "gpt-6-luna-high"],
     ["gpt-6-luna", "gpt-6-luna-fast"],
     ["gpt-6-luna", "openai/gpt-6-luna"],
+    ["gpt-5.5", "gpt-5.5-high"],
+    ["gpt-5.4", "gpt-5.4-priority"],
   ]) {
     // A decorated id must resolve to the same card as the bare one. gpt-6-luna
     // had no substring rule, so every decorated form resolved to $0.
@@ -158,13 +231,44 @@ test("decorated Codex ids keep the terra/luna Fast premium", () => {
     assert.ok(resolved && Number(resolved.input) > 0, `${decorated}: resolves to a real card`);
     assert.equal(resolved.input, bare.input, `${decorated}: keeps the ${model} input rate`);
     assert.equal(resolved.output, bare.output, `${decorated}: keeps the ${model} output rate`);
-    assert.equal(resolved.priority_multiplier, 2, `${decorated}: keeps the Fast multiplier`);
+    assert.equal(resolved.priority_multiplier, FAST[model], `${decorated}: keeps the Fast multiplier`);
 
     const base = rowFor(decorated, { output_tokens: 1_000_000, total_tokens: 2_000_000 });
     const full = { ...base, priority_input_tokens: 1_000_000, priority_output_tokens: 1_000_000 };
     const standard = computeRowCost(base);
-    const priced = computeRowCost(full);
+    const pricedCost = computeRowCost(full);
     assert.ok(standard > 0, `${decorated}: standard cost is non-zero`);
-    assert.ok(Math.abs(priced - 2 * standard) < 1e-12, `${model}: ${decorated} keeps 2x`);
+    assert.ok(
+      Math.abs(pricedCost - FAST[model] * standard) < 1e-9,
+      `${model}: ${decorated} keeps ${FAST[model]}x`,
+    );
+  }
+});
+
+test("gpt-5.5 / gpt-5.4 never enter the long-context tier (Fast table prints no long rate)", () => {
+  // OpenAI's Fast table leaves every long column "-" for these two SKUs, and the
+  // cloud account endpoints have no long tier at all. If they were added to the
+  // local long-tier list, a Fast request above 272K input would be charged the
+  // long premium AND the Fast multiplier, i.e. more than the account total.
+  for (const model of ["gpt-5.5", "gpt-5.5-high", "gpt-5.4", "gpt-5.4-priority"]) {
+    const mult = getModelPricing(model).priority_multiplier;
+    assert.ok(Number(mult) > 1, `${model}: carries its published Fast multiplier`);
+    const row = rowFor(model, {
+      input_tokens: 1_000_000,
+      output_tokens: 1_000_000,
+      long_context_input_tokens: 1_000_000,
+      long_context_output_tokens: 1_000_000,
+    });
+    const standard = computeRowCost(row);
+    assert.ok(
+      Math.abs(standard - getModelPricing(model).input - 1e6 * 0 - getModelPricing(model).output) < 1e-9,
+      `${model}: long subset does not change the standard cost`,
+    );
+    const priority = { ...row, priority_input_tokens: 1_000_000, priority_output_tokens: 1_000_000 };
+    const priced = computeRowCost(priority);
+    assert.ok(
+      Math.abs(priced - mult * standard) < 1e-9,
+      `${model}: a long Fast request still bills at the flat ${mult}x`,
+    );
   }
 });

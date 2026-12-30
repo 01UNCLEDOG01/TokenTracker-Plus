@@ -39,7 +39,8 @@ const CURATED_RATES = {
   "minimax-m3.1-flash": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
-  "antigravity-orchestrator": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
+  // Argon is deprecated and routes to Gemini 4 Carbon (Google model page, 2026-12-30).
+  "antigravity-orchestrator": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
   // Official Xiaomi MiMo V2.6 Pro overseas USD rate (re-verified 2026-12-26; replaces stale 0.8x LiteLLM rate).
   "mimo-v2.6-pro": { input: 0.435, output: 0.87, cache_read: 0.0036, cache_write: 0 },
 };

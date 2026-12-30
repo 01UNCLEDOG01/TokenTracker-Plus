@@ -161,11 +161,15 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // (suffix-strip → gpt-5.4 at 2.5/15) by 40% until 2026-06.
   "gpt-5.4-pro": { input: 30, output: 180, cache_read: 3 },
   "gpt-5.5": { input: 5, output: 30, cache_read: 0.5 },
+  // Pro and nano SKUs need their own cards: the plain 5.5 / 5.4 substring
+  // rules below would otherwise price them 6x low and 12x high respectively.
+  "gpt-5.5-pro": { input: 30, output: 180, cache_read: 3 },
+  "gpt-5.4-nano": { input: 0.2, output: 1.25, cache_read: 0.02 },
   // GPT-5.6 family (public 2026-07-09), developers.openai.com/api/docs/pricing.
   // Three durable capability tiers: sol (flagship and public alias) / terra (balanced) /
   // luna (lightweight). Codex reports the tier in the model id (gpt-5.6-sol,
   // + reasoning-effort variants like gpt-5.6-solhigh). Not yet in LiteLLM.
-  "gpt-5.6-sol": { input: 4, output: 20, cache_read: 0.4, cache_write: 5 },
+  "gpt-5.6-sol": { input: 5, output: 30, cache_read: 0.5, cache_write: 6.25 },
   "gpt-5.6-terra": { input: 2, output: 12, cache_read: 0.2, cache_write: 2.5 },
   "gpt-5.6-luna": { input: 0.2, output: 1.2, cache_read: 0.02, cache_write: 0.25 },
   // GPT-6.3 Astra Standard USD/MTok, verified 2026-12-12:
@@ -223,10 +227,10 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "composer-2.5": { input: 0.5, output: 2.5, cache_read: 0.2 },
   "composer-2.5-fast": { input: 3, output: 15, cache_read: 0.5 },
   // Google Gemini 4 Argon (Cursor Other Models / Google introductory list rate)
-  "gemini-4-argon": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
-  "antigravity-orchestrator": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
-  "antigravity-orchestrator-argon": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
-  "gemini-4-carbon": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
+  "gemini-4-argon": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
+  "antigravity-orchestrator": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
+  "antigravity-orchestrator-argon": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
+  "gemini-4-carbon": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
   "gemini-4-hydrogen": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
   "gemini-4-neon": { input: 3, output: 15, cache_read: 0.15, cache_write: 0 },
   "gemini-4-helium": { input: 1.5, output: 7.5, cache_read: 0.075, cache_write: 0 },
@@ -239,10 +243,15 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "kimi-k2.5-free": { input: 0, output: 0, cache_read: 0 },
   "kimi-k2.6": { input: 0.95, output: 4, cache_read: 0.16 },
   "kimi-k2.7-code": { input: 0.95, output: 4, cache_read: 0.19 },
+  // Faster K2.7 serving tier is exactly 2x the base card (Moonshot list,
+  // read 2026-12-30). Must precede the kimi-k2.7-code substring rule.
+  "kimi-k2.7-code-highspeed": { input: 1.9, output: 8, cache_read: 0.38 },
   // Kimi K3 (released 2026-07-16; reported rates $3/M in, $15/M out, $0.30/M
   // cached). Kimi Code records the alias as bare "k3" (kimi-code/k3), hence
   // the separate "k3" exact key below. Not yet in LiteLLM.
   "kimi-k3": { input: 3, output: 15, cache_read: 0.3 },
+  // K3.2 Flash is a tenth of the K3 card (Moonshot list, 2026-12-30).
+  "kimi-k3.2-flash": { input: 0.3, output: 1.2, cache_read: 0.006 },
   "kimi-k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
   "kimi-k3.1-pro-highspeed": { input: 4, output: 20, cache_read: 0.2, cache_write: 4 },
   "k3.1-pro": { input: 2, output: 10, cache_read: 0.2, cache_write: 2 },
@@ -296,6 +305,8 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // chain captures minimax-m3 and doubles the cache-read rate (2026-11-16).
   "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "minimax-m4": { input: 0.8, output: 3.1, cache_read: 0.05, cache_write: 0.8 },
+  // M4 Highspeed is exactly 2x M4 (platform.minimax.io, 2026-12-30).
+  "minimax-m4-highspeed": { input: 1.6, output: 6.2, cache_read: 0.1, cache_write: 1.6 },
   // MiniMax Code's agent model (litellm:prefix-strip, 2026-11-16).
   "agnes-2.5-flash": { input: 0.03, output: 0.15, cache_read: 0, cache_write: 0 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
@@ -363,7 +374,10 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "hy4-preview": { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
   "xing4.1-preview": { input: 0.2083, output: 0.8333, cache_read: 0, cache_write: 0.2083 },
   "hy4-preview-agent": { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
-  "hy4-flash-free": { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
+  // Hy4.1 flash is a separate, much cheaper SKU than Hy4 (TokenHub CNY
+  // 0.5/2/0.02 per MTok at the repo's 7.2 basis, 2026-12-30).
+  "hy4-flash": { input: 0.0694, output: 0.2778, cache_read: 0.0028, cache_write: 0.0694 },
+  "hy4-flash-free": { input: 0.0694, output: 0.2778, cache_read: 0.0028, cache_write: 0.0694 },
   // ── Misc / Free ──
   "glm-4.7-free": { input: 0, output: 0, cache_read: 0 },
   "nemotron-3-super-free": { input: 0, output: 0, cache_read: 0 },
@@ -710,6 +724,9 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gpt-5.6-terra")) return MODEL_PRICING["gpt-5.6-terra"];
   if (lower.includes("gpt-5.6-luna")) return MODEL_PRICING["gpt-5.6-luna"];
   if (lower.includes("gpt-5.6")) return MODEL_PRICING["gpt-5.6-sol"];
+  if (lower.includes("gpt-5.5-pro")) return MODEL_PRICING["gpt-5.5-pro"];
+  if (lower.includes("gpt-5.4-nano")) return MODEL_PRICING["gpt-5.4-nano"];
+  if (lower.includes("gpt-5.4-mini")) return MODEL_PRICING["gpt-5.4-mini"];
   if (lower.includes("gpt-5.4-pro")) return MODEL_PRICING["gpt-5.4-pro"];
   if (lower.includes("gpt-5.4")) return MODEL_PRICING["gpt-5.4"];
   if (lower.includes("gpt-5.5")) return MODEL_PRICING["gpt-5.5"];
@@ -735,6 +752,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("gemini-3") && lower.includes("pro")) return MODEL_PRICING["gemini-3-pro-preview"];
   if (lower.includes("gemini-3")) return MODEL_PRICING["gemini-3-flash-preview"];
   if (lower.includes("gemini-2.5")) return MODEL_PRICING["gemini-2.5-pro"];
+  if (lower.includes("minimax-m4-highspeed")) return MODEL_PRICING["minimax-m4-highspeed"];
   if (lower.includes("minimax-m4")) return MODEL_PRICING["minimax-m4"];
   if (lower.includes("minimax-m3")) return MODEL_PRICING["minimax-m3"];
   if (lower.includes("minimax-m2.7-highspeed")) return MODEL_PRICING["MiniMax-M2.7-highspeed"];
@@ -772,10 +790,12 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("grok-4")) return MODEL_PRICING["grok-4"];
   if (lower.includes("kimi-k3.1-pro-highspeed") || lower.includes("k3.1-pro-highspeed") || lower.includes("k3.1pro-highspeed")) return MODEL_PRICING["kimi-k3.1-pro-highspeed"];
   if (lower.includes("kimi-k3.1-pro") || lower.includes("k3.1-pro") || lower.includes("k3.1pro")) return MODEL_PRICING["kimi-k3.1-pro"];
+  if (lower.includes("kimi-k3.2-flash") || lower.includes("kimi-k3-2-flash")) return MODEL_PRICING["kimi-k3.2-flash"];
   if (lower.includes("kimi-k3")) return MODEL_PRICING["kimi-k3"];
   // Bare "k3" alias from Kimi Code (or provider-prefixed "*/k3"); the exact
   // key above only catches the unprefixed form.
   if (lower === "k3" || lower.endsWith("/k3")) return MODEL_PRICING["kimi-k3"];
+  if (lower.includes("kimi-k2.7-code-highspeed")) return MODEL_PRICING["kimi-k2.7-code-highspeed"];
   if (lower.includes("kimi-k2.7-code")) return MODEL_PRICING["kimi-k2.7-code"];
   if (lower.includes("kimi-k2.6")) return MODEL_PRICING["kimi-k2.6"];
   if (lower.includes("kimi")) return MODEL_PRICING["kimi-k2.5"];
@@ -832,6 +852,7 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("qwen-3.7-plus") || lower.includes("qwen3.7-plus")) return MODEL_PRICING["qwen3.7-plus"];
   if (lower.includes("qwen3.7-flash")) return MODEL_PRICING["qwen3.7-flash"];
   if (lower.includes("xing4")) return MODEL_PRICING["xing4.1-preview"];
+  if (lower.includes("hy4-flash") || lower.includes("hy4.1-flash")) return MODEL_PRICING["hy4-flash"];
   if (lower.includes("hy4")) return MODEL_PRICING["hy4-preview"];
   if (lower.includes("composer-2.5") && lower.includes("fast")) return MODEL_PRICING["composer-2.5-fast"];
   if (lower.includes("composer-2.5")) return MODEL_PRICING["composer-2.5"];
@@ -1252,6 +1273,10 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
     "gpt-6.2-astra": 2, "gpt-6.2-astra-healthcare": 2,
     "gpt-6.2-sol-healthcare": 2, "gpt-6.2-sol": 2,
     "gpt-6.1-terra": 2, "gpt-6-luna": 2,
+    // GPT-5.x Fast (formerly Priority) tiers, official Fast table read
+    // 2026-12-30: 5.6 sol/terra/luna 2x, 5.5 2.5x (non-linear), 5.4 2x.
+    "gpt-5.6-sol": 2, "gpt-5.6-terra": 2, "gpt-5.6-luna": 2,
+    "gpt-5.5": 2.5, "gpt-5.4": 2,
   } as Record<string, number>)[codexPriorityKey] || 1 : 1;
   const priorityPremium = priorityMultiplier > 1 ? (priorityMultiplier - 1) * (
     (Number(row.priority_input_tokens) || 0) * (p.input || 0) +

@@ -252,7 +252,7 @@ test("Codex session analytics attributes one session across selected and reroute
   assert.equal(terra.rerouted_usage_events, 1);
   assert.deepEqual(terra.selected_models, ["gpt-5.6-sol"]);
   assert.deepEqual(terra.reroute_reasons, ["capacity"]);
-  assert.ok(Math.abs(session.cost_usd - 0.000954) < 1e-12);
+  assert.ok(Math.abs(session.cost_usd - 0.001254) < 1e-12);
 
   const summary = summarizeSessions([session]);
   assert.equal(summary.summary.sessions, 1);
@@ -287,7 +287,7 @@ test("Codex session analytics preserves the exact GPT-5.6 Sol long-context reque
   assert.equal(modelUsage.long_context_cached_input_tokens, 250_000);
   assert.equal(modelUsage.long_context_output_tokens, 10_000);
   assert.equal(modelUsage.long_context_usage_events, 1);
-  assert.ok(Math.abs(session.cost_usd - 0.9) < 1e-12);
+  assert.ok(Math.abs(session.cost_usd - 1.2) < 1e-12);
   const scoped = listSessionsForBrowser([session], { from: "2026-07-18", to: "2026-07-18" }).sessions[0];
   assert.equal(scoped.model_usage[0].long_context_input_tokens, 50_000);
   assert.equal(scoped.cost_usd, session.cost_usd);
