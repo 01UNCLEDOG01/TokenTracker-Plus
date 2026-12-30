@@ -32,6 +32,13 @@ function card(model) {
   return getModelPricing(model, { source: "trae-cn" });
 }
 
+// Regex-escape a literal for use inside a new RegExp source string. Escaping
+// only "." left backslashes (and the rest of the metacharacters) live; the
+// CodeQL report on this file was about that gap, so escape the full set.
+function reEscape(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function close(actual, expected, label) {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${label}: ${actual} != ${expected}`);
 }
@@ -139,7 +146,7 @@ test("cloud substring chains resolve specific SKUs before their parent family", 
       ["gemini-4-argon", 4],
       ["gpt-5.5-pro", 30],
     ]) {
-      const re = new RegExp(`"${model.replace(/\./g, "\\.")}": \\{ input: ${String(input).replace(/\./g, "\\.")}(?![\\d.])`);
+      const re = new RegExp(`"${reEscape(model)}": \\{ input: ${reEscape(input)}(?![\\d.])`);
       assert.ok(re.test(source), `${file}: carries ${model} at input ${input}`);
     }
   }
@@ -181,7 +188,7 @@ test("cloud mirrors carry the alias cards and the tiered/control regex", () => {
       ["gpt-4.1-mini", 0.4],
       ["gpt-4.1-nano", 0.1],
     ]) {
-      const re = new RegExp(`"${model.replace(/\./g, "\\.")}": \\{ input: ${String(input).replace(/\./g, "\\.")}(?![\\d.])`);
+      const re = new RegExp(`"${reEscape(model)}": \\{ input: ${reEscape(input)}(?![\\d.])`);
       assert.ok(re.test(source), `${file}: carries ${model} at input ${input}`);
     }
     assert.ok(

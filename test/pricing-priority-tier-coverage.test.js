@@ -27,6 +27,14 @@ const ROOT = path.join(__dirname, "..");
 const curated = require("../src/lib/pricing/curated-overrides.json");
 const { computeRowCost, getModelPricing } = require("../src/lib/pricing");
 
+// Regex-escape a literal for use inside a new RegExp source string. Escaping
+// only "." left backslashes (and the rest of the metacharacters) live; the
+// CodeQL report on this file was about that gap, so escape the full set.
+function reEscape(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+
 const EDGE_FILES = [
   ...fs.readdirSync(path.join(ROOT, "dashboard/edge-patches"))
     .filter((name) => name.startsWith("tokentracker-account-") && name.endsWith(".ts"))
@@ -203,7 +211,7 @@ test("all six cloud account endpoints list the same Fast-capable set", () => {
     const table = source.match(tableRe)?.[0];
     assert.ok(table, `${file}: priority multiplier table found`);
     for (const [model, multiplier] of Object.entries(FAST)) {
-      const needle = new RegExp(`"${model.replace(/\./g, "\\.")}": ${String(multiplier).replace(/\./g, "\\.")}(?![\\d.])`);
+      const needle = new RegExp(`"${reEscape(model)}": ${reEscape(multiplier)}(?![\\d.])`);
       assert.ok(needle.test(table), `${file}: table carries ${model}: ${multiplier}`);
     }
     for (const model of NO_FAST_TIER) {
