@@ -1,0 +1,33 @@
+/* 桌面工具 · 温暖克制 · 蜂蜜金 · 固定导航、分区工作台与逐层详情 */
+@font-face{font-family:GeistMono;src:url("./mono.woff2") format("woff2");font-weight:400;font-display:swap}
+.nd-shell{
+ color-scheme:light;
+ --paper:#f7f7f3;--side:#fbfbf8;--card:#fff;--tint:#f6f6f2;--wash:#eeeeea;
+ --ink:#20211f;--ink2:#50514e;--muted:#70716c;--faint:#959792;--rule:#e4e5de;--strong:#d5d6ce;
+ --sun:#ffbf29;--hot:#f3ac16;--amber:#915504;--light:#fff3d3;--pollen:#fffaec;
+ --good:#137856;--goodbg:#e9f7f0;--bad:#b53f33;--badbg:#fff0eb;--cool:#395c93;--coolbg:#edf3ff;
+ --purple:#735494;--purplebg:#f4effb;--focus:#a2640b;--active:#242521;--onactive:#fcfcfa;--hint:rgba(20,20,15,.035);
+ --free:#f9b926;--sub:#8880d7;--api:#39a58d;--self:#5497ce;--unknown:#939599;
+ --lift:0 1px 2px rgba(36,36,16,.035);--float:0 20px 70px #15161124,0 3px 12px #1516110a;
+ --sans:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+ --num:"Segoe UI Variable Display","Segoe UI",Arial,"Microsoft YaHei",sans-serif;
+ --mono:GeistMono,"SF Mono",Consolas,monospace;
+ --xs:4px;--sm:8px;--md:12px;--lg:16px;--xl:20px;--xxl:24px;--big:32px;
+ --control:8px;--radius:14px;--cover:18px;--ease-out:cubic-bezier(.2,.65,.3,1);--fast:160ms;
+ --rail:208px;--frame:1336px;--head:62px;--gap:16px;--pad:32px;--inside:20px;
+}
+.nd-shell[data-theme="dark"]{
+ color-scheme:dark;--paper:#181916;--side:#1f201d;--card:#242522;--tint:#2d2e2a;--wash:#393a35;--ink:#f6f6f0;--ink2:#d2d3c9;--muted:#afafa4;--faint:#898a81;--rule:#393a34;--strong:#515248;--sun:#ffc442;--hot:#e5a01b;--amber:#faca66;--light:#43371e;--pollen:#352e20;--good:#76dcb2;--goodbg:#1f3b30;--bad:#ff9e8c;--badbg:#472925;--cool:#a6c5ff;--coolbg:#283649;--purple:#c4a7fa;--purplebg:#392f49;--focus:#ffce69;--active:#f3f4ee;--onactive:#21221f;--hint:rgba(244,244,210,.05);--lift:none;--float:0 20px 72px #07070550;
+}
+@media(max-width:1279px){.nd-shell{--rail:186px;--pad:24px;--inside:18px;--gap:14px}}
+@media(max-width:1119px){.nd-shell{--rail:72px;--pad:20px;--inside:16px}}
+@media(max-width:800px){.nd-shell{--rail:0px;--head:54px;--pad:16px;--gap:12px;--inside:16px}}
+@media(max-width:480px){.nd-shell{--pad:14px;--inside:15px;--gap:12px;--radius:13px;--cover:15px}}
+@media(max-width:359px){.nd-shell{--pad:10px;--inside:12px;--gap:10px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.nd-shell{--heat0:#ebebe6;--heat1:#ffe6a7;--heat2:#ffd266;--heat3:#ffae34;--heat4:#ad570d;--heat5:#347e63;--heat6:#165544;--heat7:#0a352f}
+.nd-shell[data-theme="dark"]{--heat0:#3e403e;--heat1:#ffe5a9;--heat2:#ffc447;--heat3:#ee9d18;--heat4:#aa5010;--heat5:#287055;--heat6:#1c5f51;--heat7:#053f33}
+
+
+.nd-shell{--ctx0:var(--free);--ctx1:var(--sub);--ctx2:var(--api);--ctx3:var(--self);--ctx4:var(--unknown)}

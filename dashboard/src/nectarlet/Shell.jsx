@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ChevronDown, Moon, Sun } from "lucide-react";
 import { copy } from "../lib/copy";
@@ -40,6 +41,19 @@ export function NectarletShell({ children }) {
   const isLocal = typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
+  // On initial load and route change, bring the active nav item into view in the
+  // horizontally-scrollable small-screen bar without disturbing manual scrolling.
+  const navRef = useRef(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !active) return;
+    const r = active.getBoundingClientRect(), nr = nav.getBoundingClientRect();
+    if (r.left < nr.left || r.right > nr.right) {
+      nav.scrollLeft += (r.left - nr.left) - (nr.width - r.width) / 2;
+    }
+  }, [current]);
+
   // getNavGroups already returns translated labels via copy(); rendering the
   // label directly avoids looking up an already-translated string as a key.
   const link = (item, role, onClick) => (
@@ -58,7 +72,7 @@ export function NectarletShell({ children }) {
             <img src={mark} alt="" />
             <strong>{copy("nectarlet.nav")}</strong>
           </Link>
-          <nav aria-label={copy("nectarlet.navigation")}>
+          <nav ref={navRef} aria-label={copy("nectarlet.navigation")}>
             {inline.map((item) => link(item))}
           </nav>
           <div className="nl-actions">

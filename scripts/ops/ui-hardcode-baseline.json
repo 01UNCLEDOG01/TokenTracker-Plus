@@ -6,8 +6,8 @@
     "rawText": "JSX text nodes containing letters or digits"
   },
   "totals": {
-    "colors": 511,
-    "rawText": 179
+    "colors": 524,
+    "rawText": 257
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -619,6 +619,98 @@
       "rawText": 1,
       "rawTextTokens": [
         "0 &&"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignDrawers.tsx": {
+      "colors": 7,
+      "rawText": 40,
+      "rawTextTokens": [
+        "0 ?",
+        "0) &&",
+        "0) as [string, number][]; return",
+        "0); return",
+        "12月30日 · 本机时区",
+        "Token",
+        "Token 构成",
+        "a + b, 0) || 1; const colors = [\"#f9b926\", \"#8880d7\", \"#39a58d\", \"#5497ce\", \"#939599\"]; return",
+        "s.id === sessionId); if (!e) return",
+        "s.source === m.id); const t = totalsOf(items); return",
+        "仅本机",
+        "会话",
+        "依据",
+        "分项相加",
+        "剩余 / 已用",
+        "参考价值",
+        "参考价值合计",
+        "只显示用量、模型和时间等统计字段。这里不保存对话内容。",
+        "完成",
+        "已计价合计",
+        "持续时间",
+        "按模型查看",
+        "推理（已含在输出）",
+        "数据范围",
+        "最后更新",
+        "查看会话",
+        "查看来源 ↗",
+        "模型",
+        "统计时间",
+        "缺少可用的模型价格，未计入参考价值。",
+        "计价明细",
+        "记录设备",
+        "该会话不在当前筛选范围内，请返回会话列表。",
+        "请求",
+        "返回",
+        "连接与账户",
+        "追溯到来源"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignHome.tsx": {
+      "colors": 6,
+      "rawText": 29,
+      "rawTextTokens": [
+        "4 项可尝试",
+        "Token 用量",
+        "s.id === id); return",
+        "一键领取",
+        "今天",
+        "今日收获",
+        "价值",
+        "会话",
+        "免费算力",
+        "全部会话 ›",
+        "关注的来源",
+        "凭据实付",
+        "剩余 / 已用",
+        "已连接 Magpie",
+        "成长 1.10B Token",
+        "成长手记",
+        "我的成就 ›",
+        "抱蜜蜂 · 繁花",
+        "最近会话",
+        "未定价",
+        "本月",
+        "查看 ›",
+        "查看全部福利 →",
+        "查看计价依据 ↗",
+        "用量",
+        "算力参考价值",
+        "缓存读取",
+        "近 7 天",
+        "🎁 每日福利"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignShell.tsx": {
+      "colors": 0,
+      "rawText": 9,
+      "rawTextTokens": [
+        "); return",
+        "Nectarlet",
+        "抱蜜蜂",
+        "拾",
+        "拾蜜",
+        "收获与陪伴",
+        "模拟数据",
+        "繁花 · 1.10B"
       ]
     }
   }

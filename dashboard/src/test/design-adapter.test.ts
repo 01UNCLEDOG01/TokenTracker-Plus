@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fromFirstSlice, totalsOf, bySource, money, smallTokens } from "../nectarlet/design/adapter";
+// The synthetic slice lives outside the product bundle and is read at test time
+// only, so fictional sessions never enter the shipped client.
+const raw = JSON.parse(readFileSync(
+  "D:/TokenTrackerPlus/outputs/Nectarlet-UI-20261230/guide/first-slice.json", "utf8"));
+
+const slice = fromFirstSlice(raw as any);
+const expected = raw.expected;
+
+describe("first-slice view contract", () => {
+  it("reproduces the P001 overview totals from inputs alone", () => {
+    const t = totalsOf(slice.sessions);
+    expect(t.tokens).toBe(expected.day.tokens);
+    expect(t.value).toBe(expected.day.value);
+    expect(t.paid).toBe(expected.day.paid);
+    expect(t.unpriced).toBe(expected.day.unpriced);
+    expect(t.count).toBe(expected.day.count);
+    expect(t.cache).toBe(expected.day.cache);
+    expect(t.write).toBe(expected.day.write);
+    expect(t.output).toBe(expected.day.output);
+    expect(t.input).toBe(expected.day.input);
+    expect(t.reasoning).toBe(expected.day.reasoning);
+    expect(money(t.value)).toBe("¥1,286.50");
+    expect(money(t.paid)).toBe("¥18.30");
+    expect(smallTokens(t.tokens)).toBe("12.84M");
+  });
+
+  it("reproduces each funding split including P095 free usage", () => {
+    const t = totalsOf(slice.sessions);
+    for (const f of ["free", "subscription", "api", "self", "unknown"] as const) {
+      expect(t.split[f].tokens).toBe(expected.day.split[f].tokens);
+      expect(t.split[f].value).toBe(expected.day.split[f].value);
+      expect(t.split[f].count).toBe(expected.day.split[f].count);
+    }
+    expect(t.split.free.count).toBe(7);
+    expect(t.split.free.tokens).toBe(3800000);
+    expect(money(t.split.free.value)).toBe("¥337.72");
+    expect(t.split.unknown.value).toBeNull();
+    expect(t.split.unknown.unpriced).toBe(120000);
+  });
+
+  it("reproduces P097 Gemini CLI source detail", () => {
+    const s = bySource(slice).gemini;
+    expect(s.count).toBe(4);
+    expect(s.tokens).toBe(2260000);
+    expect(money(s.value)).toBe("¥178.60");
+  });
+
+  it("reproduces P015 single session S261230-304 without double counting reasoning", () => {
+    const e = slice.sessions.find((s) => s.id === expected.trace.sessionId)!;
+    expect(e.tokens).toBe(expected.trace.sessionTokens);
+    expect(e.value).toBe(expected.trace.sessionValue);
+    expect(e.input + e.cache + e.write + e.output).toBe(e.tokens);
+    expect(e.reasoning).toBeLessThanOrEqual(e.output);
+    expect(money(e.value)).toBe("¥53.58");
+  });
+
+  it("keeps unknown value as null, never coerces to zero", () => {
+    const unknown = slice.sessions.filter((s) => s.value == null);
+    expect(unknown.length).toBeGreaterThan(0);
+    expect(unknown.every((s) => s.value === null)).toBe(true);
+    expect(money(null)).toBe("—");
+  });
+});

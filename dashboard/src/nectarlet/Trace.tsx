@@ -31,7 +31,7 @@ function EntryDetail({ entry: e, fmt, source }: { entry: Entry; fmt: Formatter; 
       <ChevronDown size={15} />
     </summary>
     <div className="nl-entry-body">
-      <p>{basis[e.basis]}{e.partial && " · " + copy("nectarlet.partial")}</p>
+      <p>{basis[e.basis]}{e.partial && " · " + copy("nectarlet.costIncomplete")}</p>
       {e.basis === "official" && <p>{copy("nectarlet.utc")}</p>}
       <dl>{[
         [copy("nectarlet.total"), value(e.tokens)],

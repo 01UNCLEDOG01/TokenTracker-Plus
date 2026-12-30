@@ -1328,6 +1328,10 @@ export default defineConfig(({ mode }) => {
     rollupInput.pet = path.resolve(ROOT_DIR, "pet.html");
     rollupInput.quota = path.resolve(ROOT_DIR, "quota.html");
   }
+  // Test-only design comparison harness; excluded from normal builds.
+  if (process.env.TOKENTRACKER_DESIGN_TEST === "1") {
+    rollupInput.designTest = path.resolve(ROOT_DIR, "design-test.html");
+  }
 
   return {
     plugins: [

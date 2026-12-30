@@ -158,7 +158,7 @@ export function Workbench(props: Props) {
               </button>
               <button type="button" onClick={() => inspect()}>
                 <span>{copy("nectarlet.reported")}</span><strong>{fmt.money(all.reported)}</strong>
-                {all.partial && <em>{copy("nectarlet.partial")}</em>}
+                {all.partial && <em>{copy("nectarlet.costIncomplete")}</em>}
               </button>
               <button type="button" className="nl-open-trace" onClick={() => inspect()}>
                 <FileSearch size={17} />{copy("nectarlet.trace")}<ChevronRight size={14} />
