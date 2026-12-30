@@ -112,6 +112,11 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "claude-3-5-haiku-20241022": { input: 1, output: 5, cache_read: 0.1, cache_write: 1.25 },
   // ── OpenAI GPT / Codex ──
   "gpt-5": { input: 1.25, output: 10, cache_read: 0.125 },
+  // GPT-4.1 official 2 / 8 / 0.50; without a card the row priced to $0 here
+  // while the Mac billed it, so the two totals disagreed.
+  "gpt-4.1": { input: 2, output: 8, cache_read: 0.5, cache_write: 2.5 },
+  "gpt-4.1-mini": { input: 0.4, output: 1.6, cache_read: 0.1, cache_write: 0.5 },
+  "gpt-4.1-nano": { input: 0.1, output: 0.4, cache_read: 0.025, cache_write: 0.125 },
   "gpt-5-fast": { input: 1.25, output: 10, cache_read: 0.125 },
   "gpt-5-high": { input: 1.25, output: 10, cache_read: 0.125 },
   "gpt-5-high-fast": { input: 1.25, output: 10, cache_read: 0.125 },
@@ -370,6 +375,9 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   //    smallest provider key the matcher deterministically picks). ──
   "mimo-v2.5-pro": { input: 1, output: 3, cache_read: 0.2 },
   "mimo-v2.5": { input: 0.4, output: 2, cache_read: 0.08 },
+  // MiMo V2.5 Flash official $0.14 / $0.28 / $0.0028: the plain v2.5 card is
+  // 3x that, so the flash and -free ids need their own entry before it.
+  "mimo-v2.5-flash": { input: 0.14, output: 0.28, cache_read: 0.0028, cache_write: 0.14 },
   "mimo-v2-flash": { input: 0.1, output: 0.3, cache_read: 0.02 },
   // Official Xiaomi MiMo V2.6 overseas USD rates re-verified 2026-12-26
   // (cache write is limited-time free; replaces stale 0.8x Pro drift).
@@ -716,11 +724,16 @@ function getModelPricing(model: string, source = "") {
   // the broader gpt-5.1 matcher — the base codex rate is 5x the mini rate.
   if (lower.includes("gpt-5.1-codex-mini")) return MODEL_PRICING["gpt-5.1-codex-mini"];
   if (lower.includes("gpt-5.1")) return MODEL_PRICING["gpt-5.1-codex"];
+  // Only the plain gpt-4.1 and its effort suffixes: 4.1-mini / 4.1-nano are
+  // cheaper SKUs and must not inherit the flagship card.
+  if (/(?:^|\/)gpt-4\.1-mini(?:-(?:high|low|medium|minimal))?$/.test(lower.trim())) return MODEL_PRICING["gpt-4.1-mini"];
+  if (/(?:^|\/)gpt-4\.1-nano(?:-(?:high|low|medium|minimal))?$/.test(lower.trim())) return MODEL_PRICING["gpt-4.1-nano"];
+  if (/(?:^|\/)gpt-4\.1(?:-(?:high|low|medium|minimal))?$/.test(lower.trim())) return MODEL_PRICING["gpt-4.1"];
   if (lower.includes("gpt-5")) return MODEL_PRICING["gpt-5"];
   // Standard Gemini 4 SKUs and their effort levels; other variants have
   // independent prices, including Carbon Cyber Permissive.
   if (lower.includes("gemini-4-argon") || lower.includes("gemini-4.argon") || lower.includes("orchestrator")) return MODEL_PRICING["gemini-4-argon"];
-  const gemini4 = lower.trim().match(/(?:^|\/)gemini-4[.-](carbon|hydrogen|neon)(?:-(?:minimal|low|medium|high|xhigh))?$/);
+  const gemini4 = lower.trim().match(/(?:^|\/)gemini-4[.-](carbon|hydrogen|neon)(?:-(?:control|tiered))?(?:-(?:minimal|low|medium|high|xhigh))?$/);
   if (gemini4) return MODEL_PRICING[`gemini-4-${gemini4[1]}`];
   if (/(?:^|\/)(?:gemini-4[.-]helium|gemini-helium|gemini4helium)(?:-(?:control|tiered)(?:-(?:minimal|low|medium|high|xhigh))?|-(?:minimal|low|medium|high|xhigh)(?:-(?:control|tiered))?)?$/.test(lower.trim())) {
     return MODEL_PRICING["gemini-4-helium"];
@@ -786,6 +799,8 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("mimo-v2.6-flash")) return MODEL_PRICING["mimo-v2.6-flash"];
   if (lower.includes("mimo-v2-pro-free")) return MODEL_PRICING["mimo-v2-pro-free"];
   if (lower.includes("mimo-v2.5-pro")) return MODEL_PRICING["mimo-v2.5-pro"];
+  if (lower.includes("mimo-v2.5-free")) return MODEL_PRICING["mimo-v2.5-flash"];
+  if (lower.includes("mimo-v2.5-flash")) return MODEL_PRICING["mimo-v2.5-flash"];
   if (lower.includes("mimo-v2.5")) return MODEL_PRICING["mimo-v2.5"];
   if (lower.includes("mimo-v2-flash")) return MODEL_PRICING["mimo-v2-flash"];
   // GLM ordering: more specific suffixes (-airx/-air/-x/-flash/-flashx/-turbo)

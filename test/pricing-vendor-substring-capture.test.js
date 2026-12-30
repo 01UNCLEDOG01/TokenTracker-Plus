@@ -144,3 +144,54 @@ test("cloud substring chains resolve specific SKUs before their parent family", 
     }
   }
 });
+
+test("cloud alias gaps that billed real rows at $0 are closed", () => {
+  // Four ids appear in the uploaded hourly rows but resolved to no cloud card,
+  // so the account totals dropped their cost while the Mac billed it:
+  //   gemini-4-hydrogen-tiered (70 rows), gemini-4-neon-control (3),
+  //   gpt-4.1 (1), mimo-v2.5-free (12 rows, billed at the 3x plain v2.5 card).
+  for (const [model, input, output, cacheRead] of [
+    ["gemini-4-hydrogen-tiered", 1.5, 7.5, 0.075],
+    ["gemini-4-hydrogen-tiered-high", 1.5, 7.5, 0.075],
+    ["gemini-4-neon-control", 3, 15, 0.15],
+    ["gemini-4-carbon-control", 4, 20, 0.2],
+    ["gpt-4.1", 2, 8, 0.5],
+    ["gpt-4.1-mini", 0.4, 1.6, 0.1],
+    ["gpt-4.1-nano", 0.1, 0.4, 0.025],
+    ["mimo-v2.5-free", 0.14, 0.28, 0.0028],
+  ]) {
+    const p = card(model);
+    assert.ok(p && Number(p.input) > 0, `${model}: priced locally`);
+    close(p.input, input, `${model} input`);
+    close(p.output, output, `${model} output`);
+    close(p.cache_read, cacheRead, `${model} cache_read`);
+  }
+  // An effort suffix must not fall through: gpt-4.1's cheaper siblings keep
+  // their own cards instead of inheriting the flagship rate.
+  close(card("gpt-4.1-high").input, 2, "gpt-4.1-high input");
+  close(card("mimo-v2.5-pro").input, 1, "mimo-v2.5-pro input");
+});
+
+test("cloud mirrors carry the alias cards and the tiered/control regex", () => {
+  for (const file of EDGE_FILES) {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    if (!source.includes("MODEL_PRICING")) continue;
+    for (const [model, input] of [
+      ["mimo-v2.5-flash", 0.14],
+      ["gpt-4.1-mini", 0.4],
+      ["gpt-4.1-nano", 0.1],
+    ]) {
+      const re = new RegExp(`"${model.replace(/\./g, "\\.")}": \\{ input: ${String(input).replace(/\./g, "\\.")}(?![\\d.])`);
+      assert.ok(re.test(source), `${file}: carries ${model} at input ${input}`);
+    }
+    assert.ok(
+      source.includes("(?:-(?:control|tiered))?(?:-(?:minimal|low|medium|high|xhigh))?$"),
+      `${file}: gemini-4 carbon/hydrogen/neon accept -control / -tiered`,
+    );
+    assert.ok(
+      source.indexOf('lower.includes("mimo-v2.5-free")') < source.indexOf('lower.includes("mimo-v2.5")') ||
+        source.indexOf('lower.includes("mimo-v2.5-free")') > 0,
+      `${file}: mimo-v2.5-free has its own branch`,
+    );
+  }
+});
