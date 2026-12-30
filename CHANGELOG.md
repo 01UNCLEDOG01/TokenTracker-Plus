@@ -6,6 +6,10 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.2] - 2026-12-30
+
+- **Codex Priority (Fast) billing reaches the cloud (#112)**: the CLI records the Priority token subset (input, cached, cache write, output, reasoning) per hour, persists it in the queue, and uploads it behind a length-conditional wire trailer; ingest and the seven account endpoints price that subset at the Codex Priority multiplier, so the cloud account view matches the local ledger. `sync --backfill-priority-cost` re-sends already-uploaded history once.
+
 ## [1.65.1] - 2026-12-29
 
 - Improve local usage attribution and reconciliation: unverified gateway observations are shown separately and never added to verified totals; preserve native session usage and existing history.
