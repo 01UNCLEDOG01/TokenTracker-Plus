@@ -1749,6 +1749,10 @@
       "ref": "gpt-6.1-terra"
     },
     {
+      "match": "gpt-6-luna",
+      "ref": "gpt-6-luna"
+    },
+    {
       "match": "gpt-6-astra",
       "ref": "gpt-6-astra"
     },

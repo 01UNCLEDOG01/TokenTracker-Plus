@@ -21,7 +21,7 @@ const assert = require("node:assert");
 
 const ROOT = path.join(__dirname, "..");
 const curated = require("../src/lib/pricing/curated-overrides.json");
-const { computeRowCost } = require("../src/lib/pricing");
+const { computeRowCost, getModelPricing } = require("../src/lib/pricing");
 
 const EDGE_FILES = [
   ...fs.readdirSync(path.join(ROOT, "dashboard/edge-patches"))
@@ -148,11 +148,23 @@ test("decorated Codex ids keep the terra/luna Fast premium", () => {
     ["gpt-6.1-terra", "openai/gpt-6.1-terra"],
     ["gpt-6-luna", "gpt-6-luna-high"],
     ["gpt-6-luna", "gpt-6-luna-fast"],
+    ["gpt-6-luna", "openai/gpt-6-luna"],
   ]) {
+    // A decorated id must resolve to the same card as the bare one. gpt-6-luna
+    // had no substring rule, so every decorated form resolved to $0.
+    const bare = getModelPricing(model);
+    const resolved = getModelPricing(decorated);
+    assert.ok(bare && Number(bare.input) > 0, `${model}: bare id is priced`);
+    assert.ok(resolved && Number(resolved.input) > 0, `${decorated}: resolves to a real card`);
+    assert.equal(resolved.input, bare.input, `${decorated}: keeps the ${model} input rate`);
+    assert.equal(resolved.output, bare.output, `${decorated}: keeps the ${model} output rate`);
+    assert.equal(resolved.priority_multiplier, 2, `${decorated}: keeps the Fast multiplier`);
+
     const base = rowFor(decorated, { output_tokens: 1_000_000, total_tokens: 2_000_000 });
     const full = { ...base, priority_input_tokens: 1_000_000, priority_output_tokens: 1_000_000 };
     const standard = computeRowCost(base);
     const priced = computeRowCost(full);
+    assert.ok(standard > 0, `${decorated}: standard cost is non-zero`);
     assert.ok(Math.abs(priced - 2 * standard) < 1e-12, `${model}: ${decorated} keeps 2x`);
   }
 });

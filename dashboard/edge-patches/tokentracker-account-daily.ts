@@ -751,6 +751,9 @@ function getModelPricing(model: string, source = "") {
   // The terra family carries reasoning-effort suffixes like sol/luna do; the
   // bare key alone would bill gpt-6.1-terra-high at $0 (2026-11-16).
   if (lower.includes("gpt-6.1-terra")) return MODEL_PRICING["gpt-6.1-terra"];
+  // gpt-6-luna takes the same reasoning-effort and Fast suffixes; without
+  // this line the decorated id resolves to no card and bills at $0 (2026-12-30).
+  if (lower.includes("gpt-6-luna")) return MODEL_PRICING["gpt-6-luna"];
   // Prefixed/free-suffixed gemma spellings route to the same card the local
   // curated fuzzy entry uses (2026-11-16).
   if (lower.includes("gemma-4-26b-a4b-it")) return MODEL_PRICING["google/gemma-4-26b-a4b-it:free"];
