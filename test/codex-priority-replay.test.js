@@ -77,8 +77,9 @@ const HOURS = [
 test("the backfill replays already-uploaded history from byte 0 without moving the drain cursor", async (t) => {
   const { dir, queuePath, queueStatePath } = tempQueue("tt-priority-replay-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(queuePath, HOURS.map((h) => JSON.stringify(codexRow(h))).join("\n") + "\n");
-  const size = fs.statSync(queuePath).size;
+  const queueContent = HOURS.map((h) => JSON.stringify(codexRow(h))).join("\n") + "\n";
+  fs.writeFileSync(queuePath, queueContent);
+  const size = Buffer.byteLength(queueContent, "utf8");
   // Pre-upgrade state: the whole queue was already uploaded and watermarked.
   fs.writeFileSync(queueStatePath, JSON.stringify({ offset: size, cloudBaselineOffset: size }));
 
@@ -109,8 +110,9 @@ test("the backfill replays already-uploaded history from byte 0 without moving t
 test("an interrupted backfill resumes from its own cursor, then never repeats", async (t) => {
   const { dir, queuePath, queueStatePath } = tempQueue("tt-priority-resume-");
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(queuePath, HOURS.map((h) => JSON.stringify(codexRow(h))).join("\n") + "\n");
-  const size = fs.statSync(queuePath).size;
+  const queueContent = HOURS.map((h) => JSON.stringify(codexRow(h))).join("\n") + "\n";
+  fs.writeFileSync(queuePath, queueContent);
+  const size = Buffer.byteLength(queueContent, "utf8");
   fs.writeFileSync(queueStatePath, JSON.stringify({ offset: size, cloudBaselineOffset: size }));
 
   const first = installIngestMock();
@@ -136,7 +138,7 @@ test("an interrupted backfill resumes from its own cursor, then never repeats", 
   assert.equal(resumed.replayed, true);
   const firstBucket = second.calls[0]?.buckets?.[0];
   assert.ok(firstBucket, "a follow-up request was made");
-  const rows = fs.readFileSync(queuePath, "utf8").split("\n").filter(Boolean);
+  const rows = queueContent.split("\n").filter(Boolean);
   assert.equal(firstBucket.hour_start, JSON.parse(rows[2]).hour_start, "resume picks up at the record after the committed cursor");
 
   const done = readState(queueStatePath);
