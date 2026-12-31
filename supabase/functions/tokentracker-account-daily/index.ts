@@ -562,6 +562,57 @@ const SOURCE_EXACT_PRICING = {
   },
 };
 
+// ── Date-effective list prices ───────────────────────────────────────────────
+// Mirrors `dated_pricing` on the curated entry in
+// src/lib/pricing/curated-overrides.json (the single source for the values;
+// test/pricing-dated-effective.test.js pins the two together). A record is
+// priced with the step in force on its own calendar day — the row's
+// `pricing_day` (stamped by the era split on day-folded wires) or the day part
+// of its local `bucket` — never the render date, so re-pricing an old row
+// after the boundary keeps the old rate. Google publishes only the date
+// ("starting January 1, 2027"), so the boundary is the first local calendar
+// day of that date in the timezone the row was bucketed in. A row with no
+// usable day keeps the base (pre-change) rate: a historical record is never
+// doubled on a guess.
+const DATED_PRICING: Record<string, { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number }[]> = {
+  "gemini-3.8-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+};
+
+function datedPricingKey(model: string): string {
+  let key = String(model || "").trim().toLowerCase();
+  key = key.slice(key.lastIndexOf("/") + 1);
+  key = key.replace(/^gemini-(\d+)-(\d+)/, "gemini-$1.$2");
+  for (let i = 0; i < 3; i++) {
+    const stripped = key.replace(/-(?:n|tiered)$/, "").replace(/-(?:minimal|low|medium|high|xhigh|thinking|fast)$/, "");
+    if (stripped === key) break;
+    key = stripped;
+  }
+  return DATED_PRICING[key] ? key : "";
+}
+
+function datedPriceDay(row: any): string {
+  for (const field of [row?.pricing_day, row?.bucket]) {
+    const match = typeof field === "string" ? field.trim().match(/^(\d{4}-\d{2})(?:-(\d{2}))?/) : null;
+    if (match) return `${match[1]}-${match[2] || "01"}`;
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing: any, model: string, row: any): any {
+  const key = datedPricingKey(model);
+  if (!key) return pricing;
+  const day = datedPriceDay(row);
+  if (!day) return pricing;
+  let step: { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number } | null = null;
+  for (const candidate of DATED_PRICING[key]) {
+    if (day >= candidate.effective_from && (!step || candidate.effective_from >= step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  return { ...pricing, input: step.input, output: step.output, cache_read: step.cache_read, cache_write: step.cache_write ?? 0 };
+}
+
 function getModelPricing(model: string, source = "") {
   const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
@@ -886,8 +937,8 @@ function getModelPricing(model: string, source = "") {
   return ZERO_PRICING;
 }
 
-function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string }) {
-  const pricing = getModelPricing(row.model || "", row.source);
+function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string; bucket?: string; pricing_day?: string }) {
+  const pricing = applyDatedPricing(getModelPricing(row.model || "", row.source), row.model || "", row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the reference
   // model's blended rate. Price them at that rate whatever router name the row

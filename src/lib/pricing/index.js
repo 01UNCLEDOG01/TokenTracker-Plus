@@ -304,8 +304,70 @@ function isDeepSeekOffPeak(row) {
   return !((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10));
 }
 
+// ── Date-effective list prices ──────────────────────────────────────────────
+// A curated entry may carry `dated_pricing`: steps whose `effective_from`
+// calendar date changes the listed rate (Gemini 3.8 Flash doubles on
+// 2027-01-01 — https://ai.google.dev/gemini-api/docs/pricing). Keeping the
+// schedule on the curated entry means the same matcher resolves it as every
+// other price, it wins over LiteLLM (a stale LiteLLM table cannot hold the old
+// number), and both the local ledger and the cloud copies read one schedule.
+// The step is chosen from the record's OWN local calendar day — the same day
+// the UI buckets rows by — never the render date, so re-querying a December
+// row in January keeps December's rate. Google publishes only the dates
+// ("through December 31, 2026" / "starting January 1, 2027") without a
+// timezone; the product rule is the record's local day, matching the day
+// bucket the dashboards and the cloud day wires already use.
+function localDayKey(ms) {
+  const date = new Date(ms);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+// The usage day of a row in the host's local calendar (the same calendar the
+// row's day bucket uses). Unlike rowTimeMs there is no "now" fallback: a row
+// with no usable timestamp keeps the base (pre-change) price instead of being
+// repriced by the day it happens to be re-read.
+function datedRowDay(row) {
+  for (const key of ROW_TIME_KEYS) {
+    const value = row?.[key];
+    if (value == null || value === "") continue;
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const ms = typeof value === "number"
+      ? (value < 1e12 ? value * 1000 : value)
+      : Date.parse(value);
+    if (Number.isFinite(ms)) return localDayKey(ms);
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing, row) {
+  const steps = pricing && Array.isArray(pricing.dated_pricing) ? pricing.dated_pricing : null;
+  if (!steps || !steps.length) return pricing;
+  const day = datedRowDay(row);
+  if (!day) return pricing;
+  let step = null;
+  for (const candidate of steps) {
+    const from = String(candidate?.effective_from || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || day < from) continue;
+    if (!step || from >= String(step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  const out = {
+    ...pricing,
+    input: Number(step.input),
+    output: Number(step.output),
+    cache_read: Number(step.cache_read),
+    cache_write: Number(step.cache_write ?? 0),
+  };
+  if (step.cache_storage_per_mtok_hour != null) {
+    out.cache_storage_per_mtok_hour = Number(step.cache_storage_per_mtok_hour);
+  }
+  return out;
+}
+
 function getRowPricing(row) {
-  const pricing = getModelPricing(row?.model, { source: row?.source });
+  const pricing = applyDatedPricing(getModelPricing(row?.model, { source: row?.source }), row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the
   // reference model's blended rate. Price them at that rate whatever router

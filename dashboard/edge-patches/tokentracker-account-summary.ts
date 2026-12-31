@@ -602,6 +602,57 @@ const SOURCE_EXACT_PRICING = {
   },
 };
 
+// ── Date-effective list prices ───────────────────────────────────────────────
+// Mirrors `dated_pricing` on the curated entry in
+// src/lib/pricing/curated-overrides.json (the single source for the values;
+// test/pricing-dated-effective.test.js pins the two together). A record is
+// priced with the step in force on its own calendar day — the row's
+// `pricing_day` (stamped by the era split on day-folded wires) or the day part
+// of its local `bucket` — never the render date, so re-pricing an old row
+// after the boundary keeps the old rate. Google publishes only the date
+// ("starting January 1, 2027"), so the boundary is the first local calendar
+// day of that date in the timezone the row was bucketed in. A row with no
+// usable day keeps the base (pre-change) rate: a historical record is never
+// doubled on a guess.
+const DATED_PRICING: Record<string, { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number }[]> = {
+  "gemini-3.8-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+};
+
+function datedPricingKey(model: string): string {
+  let key = String(model || "").trim().toLowerCase();
+  key = key.slice(key.lastIndexOf("/") + 1);
+  key = key.replace(/^gemini-(\d+)-(\d+)/, "gemini-$1.$2");
+  for (let i = 0; i < 3; i++) {
+    const stripped = key.replace(/-(?:n|tiered)$/, "").replace(/-(?:minimal|low|medium|high|xhigh|thinking|fast)$/, "");
+    if (stripped === key) break;
+    key = stripped;
+  }
+  return DATED_PRICING[key] ? key : "";
+}
+
+function datedPriceDay(row: any): string {
+  for (const field of [row?.pricing_day, row?.bucket]) {
+    const match = typeof field === "string" ? field.trim().match(/^(\d{4}-\d{2})(?:-(\d{2}))?/) : null;
+    if (match) return `${match[1]}-${match[2] || "01"}`;
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing: any, model: string, row: any): any {
+  const key = datedPricingKey(model);
+  if (!key) return pricing;
+  const day = datedPriceDay(row);
+  if (!day) return pricing;
+  let step: { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number } | null = null;
+  for (const candidate of DATED_PRICING[key]) {
+    if (day >= candidate.effective_from && (!step || candidate.effective_from >= step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  return { ...pricing, input: step.input, output: step.output, cache_read: step.cache_read, cache_write: step.cache_write ?? 0 };
+}
+
 function getModelPricing(model: string, source = "") {
   const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
@@ -926,8 +977,8 @@ function getModelPricing(model: string, source = "") {
   return ZERO_PRICING;
 }
 
-function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string }) {
-  const pricing = getModelPricing(row.model || "", row.source);
+function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string; bucket?: string; pricing_day?: string }) {
+  const pricing = applyDatedPricing(getModelPricing(row.model || "", row.source), row.model || "", row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the reference
   // model's blended rate. Price them at that rate whatever router name the row
@@ -1005,6 +1056,7 @@ interface GroupedRow {
   priority_reasoning_output_tokens?: number | null;
   conversations: number | null;
   pricing_tier?: string;
+  pricing_day?: string;
 }
 
 /**
@@ -1028,6 +1080,12 @@ interface CompactSummary {
   cost_dims: [string | null, string | null, string | null, number | string, number | string, number | string, number | string, number | string, ...(number | string)[]][];
   day_rollup: [string, number | string, number | string][];
   range_totals: Record<string, number | string>;
+  // A day-folded wire loses the day dimension before the edge sees it, so a
+  // requested range that straddles a dated-price boundary is fetched once per
+  // price step and every part carries the day its rows are priced under
+  // (datedPriceDay reads it). Windows inside one step keep the single-request
+  // shape: one part whose pricing_day is the range start.
+  pricing_parts?: { pricing_day: string; cost_dims: CompactSummary["cost_dims"] }[];
 }
 
 interface SummaryWire {
@@ -1174,7 +1232,72 @@ async function fetchAccountQuality(
   return value;
 }
 
+// Day-granular split of an inclusive [rangeFrom, rangeTo] day range at every
+// dated-price boundary in the shared schedule, so each part lies inside one
+// price step. The anchor is the part's first day, which datedPriceDay maps to
+// the step in force for that whole part.
+function datedBoundaryDays(): string[] {
+  const days = new Set<string>();
+  for (const steps of Object.values(DATED_PRICING)) {
+    for (const step of steps) if (/^\d{4}-\d{2}-\d{2}$/.test(step.effective_from)) days.add(step.effective_from);
+  }
+  return [...days].sort();
+}
+
+function splitPricingRangeDays(rangeFrom: string, rangeTo: string): { from: string; to: string; pricingDay: string }[] {
+  const parts: { from: string; to: string; pricingDay: string }[] = [];
+  let cursor = rangeFrom;
+  for (const boundary of datedBoundaryDays()) {
+    if (boundary <= cursor || boundary > rangeTo) continue;
+    const lastDayBefore = new Date(Date.parse(`${boundary}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    if (lastDayBefore < cursor) continue;
+    parts.push({ from: cursor, to: lastDayBefore, pricingDay: cursor });
+    cursor = boundary;
+  }
+  parts.push({ from: cursor, to: rangeTo, pricingDay: cursor });
+  return parts;
+}
+
 async function fetchCompactSummary(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  requestedDeviceId: string | null,
+  fromIso: string,
+  toIso: string,
+  rangeFrom: string,
+  rangeTo: string,
+  tz: string | null,
+  tzOffsetMinutes: number | null,
+  epoch = "",
+): Promise<CompactSummary> {
+  const parts = splitPricingRangeDays(rangeFrom, rangeTo);
+  if (parts.length === 1) {
+    const compact = await fetchCompactSummaryPart(client, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes, epoch);
+    return { ...compact, pricing_parts: [{ pricing_day: parts[0].pricingDay, cost_dims: compact.cost_dims }] };
+  }
+  const fetched = await Promise.all(parts.map((part) =>
+    fetchCompactSummaryPart(client, userId, requestedDeviceId, fromIso, toIso, part.from, part.to, tz, tzOffsetMinutes, epoch)));
+  const range_totals: Record<string, number | string> = { ...fetched[0].range_totals };
+  for (const extra of fetched.slice(1)) {
+    for (const [key, value] of Object.entries(extra.range_totals)) {
+      const left = Number(range_totals[key]);
+      const right = Number(value);
+      if (Number.isFinite(left) || Number.isFinite(right)) {
+        range_totals[key] = (Number.isFinite(left) ? left : 0) + (Number.isFinite(right) ? right : 0);
+      }
+    }
+  }
+  return {
+    cost_dims: fetched.flatMap((compact) => compact.cost_dims),
+    // day_rollup is the unfiltered day list of the window (the SQL days CTE
+    // ignores the range filter), so every part returns the same list.
+    day_rollup: fetched[0].day_rollup,
+    range_totals,
+    pricing_parts: parts.map((part, index) => ({ pricing_day: part.pricingDay, cost_dims: fetched[index].cost_dims })),
+  };
+}
+
+async function fetchCompactSummaryPart(
   client: ReturnType<typeof createClient>,
   userId: string,
   requestedDeviceId: string | null,
@@ -1304,9 +1427,10 @@ interface DayRoll {
 // source / model / pricing_tier and the five priced token columns, so the
 // remaining GroupedRow fields are filled with the neutral values the per-day
 // rows would have contributed.
-function dimToRow(dim: CompactSummary["cost_dims"][number]): GroupedRow & { cache_observed_input_tokens: number | null } {
+function dimToRow(dim: CompactSummary["cost_dims"][number], pricingDay = ""): GroupedRow & { cache_observed_input_tokens: number | null } {
   return {
     bucket: "",
+    ...(pricingDay ? { pricing_day: pricingDay } : {}),
     source: dim[0] ?? "",
     model: dim[1] ?? "unknown",
     pricing_tier: dim[2] ?? undefined,
@@ -1569,10 +1693,14 @@ export default async function (req: Request): Promise<Response> {
     const dimsInRange = rawDims.filter((r) => String(r.bucket || "") >= from && String(r.bucket || "") <= to);
     const foldedDims = new Map<string, any>();
     for (const r of dimsInRange) {
-      const k = componentKey("", r.source, r.model, r.pricing_tier);
+      // Dated-price models are folded per price step: the scoped wire keeps the
+      // day in `bucket`, so keep it as the row's pricing anchor instead of
+      // merging every day into one row priced at the base rate.
+      const datedDay = datedPricingKey(String(r.model || "")) ? datedPriceDay({ bucket: r.bucket }) : "";
+      const k = componentKey("", r.source, r.model, r.pricing_tier) + (datedDay ? `|${datedDay}` : "");
       const ex = foldedDims.get(k);
       if (!ex) {
-        foldedDims.set(k, { ...r, bucket: "" });
+        foldedDims.set(k, { ...r, bucket: "", ...(datedDay ? { pricing_day: datedDay } : {}) });
       } else {
         for (const col of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "cache_creation_input_tokens", "reasoning_output_tokens", "cache_observed_input_tokens", "conversations"]) {
           ex[col] = (Number(ex[col]) || 0) + (Number(r[col]) || 0);
@@ -1585,7 +1713,7 @@ export default async function (req: Request): Promise<Response> {
     const reported = reportedCostsByKey(componentsInRange(
       Array.isArray(scopedResult.payload.reported) ? scopedResult.payload.reported : [], from, to), false);
     const deps = { computeRowCost, getRowPricing };
-    const mainKeys = new Set(foldedDims.keys());
+    const mainKeys = new Set([...foldedDims.values()].map((row) => componentKey("", row.source, row.model, row.pricing_tier)));
     assertComponentsCovered(mainKeys, components, false);
     assertReportedComponentsCovered(mainKeys, reported, false);
     let scopedCost = 0;
@@ -1690,12 +1818,15 @@ export default async function (req: Request): Promise<Response> {
   const rt = compact.range_totals;
   const num = (key: string) => Number(rt[key]) || 0;
   const deps = { computeRowCost, getRowPricing };
+  const summaryParts = compact.pricing_parts && compact.pricing_parts.length
+    ? compact.pricing_parts
+    : [{ pricing_day: "", cost_dims: compact.cost_dims }];
   const mainKeys = new Set(compact.cost_dims.map((dim) => componentKey("", dim[0], dim[1], dim[2])));
   assertComponentsCovered(mainKeys, components, false);
   assertReportedComponentsCovered(mainKeys, reported, false);
   let totalCost = 0;
-  for (const dim of compact.cost_dims) {
-    const row = dimToRow(dim);
+  for (const part of summaryParts) for (const dim of part.cost_dims) {
+    const row = dimToRow(dim, part.pricing_day);
     const source = String(row.source || "").toLowerCase();
     const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
     totalCost += source === "trae" || source === "trae-cn"

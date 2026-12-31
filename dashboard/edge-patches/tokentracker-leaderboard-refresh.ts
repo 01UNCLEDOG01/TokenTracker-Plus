@@ -660,6 +660,57 @@ const SOURCE_EXACT_PRICING = {
   },
 };
 
+// ── Date-effective list prices ───────────────────────────────────────────────
+// Mirrors `dated_pricing` on the curated entry in
+// src/lib/pricing/curated-overrides.json (the single source for the values;
+// test/pricing-dated-effective.test.js pins the two together). A record is
+// priced with the step in force on its own calendar day — the row's
+// `pricing_day` (stamped by the era split on day-folded wires) or the day part
+// of its local `bucket` — never the render date, so re-pricing an old row
+// after the boundary keeps the old rate. Google publishes only the date
+// ("starting January 1, 2027"), so the boundary is the first local calendar
+// day of that date in the timezone the row was bucketed in. A row with no
+// usable day keeps the base (pre-change) rate: a historical record is never
+// doubled on a guess.
+const DATED_PRICING: Record<string, { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number }[]> = {
+  "gemini-3.8-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+};
+
+function datedPricingKey(model: string): string {
+  let key = String(model || "").trim().toLowerCase();
+  key = key.slice(key.lastIndexOf("/") + 1);
+  key = key.replace(/^gemini-(\d+)-(\d+)/, "gemini-$1.$2");
+  for (let i = 0; i < 3; i++) {
+    const stripped = key.replace(/-(?:n|tiered)$/, "").replace(/-(?:minimal|low|medium|high|xhigh|thinking|fast)$/, "");
+    if (stripped === key) break;
+    key = stripped;
+  }
+  return DATED_PRICING[key] ? key : "";
+}
+
+function datedPriceDay(row: any): string {
+  for (const field of [row?.pricing_day, row?.bucket]) {
+    const match = typeof field === "string" ? field.trim().match(/^(\d{4}-\d{2})(?:-(\d{2}))?/) : null;
+    if (match) return `${match[1]}-${match[2] || "01"}`;
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing: any, model: string, row: any): any {
+  const key = datedPricingKey(model);
+  if (!key) return pricing;
+  const day = datedPriceDay(row);
+  if (!day) return pricing;
+  let step: { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number } | null = null;
+  for (const candidate of DATED_PRICING[key]) {
+    if (day >= candidate.effective_from && (!step || candidate.effective_from >= step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  return { ...pricing, input: step.input, output: step.output, cache_read: step.cache_read, cache_write: step.cache_write ?? 0 };
+}
+
 function getModelPricing(model: string, source = "") {
   const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
@@ -984,8 +1035,8 @@ function getModelPricing(model: string, source = "") {
   return ZERO_PRICING;
 }
 
-function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string }) {
-  const pricing = getModelPricing(row.model || "", row.source);
+function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string; bucket?: string; pricing_day?: string }) {
+  const pricing = applyDatedPricing(getModelPricing(row.model || "", row.source), row.model || "", row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the reference
   // model's blended rate. Price them at that rate whatever router name the row
@@ -1413,6 +1464,21 @@ interface DateRange {
   to_day: string;
 }
 
+// The leaderboard wires fold every day away before the edge sees a row, so a
+// snapshot window is priced at the dated-price step in force for its first day
+// only when the whole window sits inside one step. A window that straddles a
+// boundary keeps the base (pre-change) price rather than repricing days that
+// were already billed — total is therefore anchored only once it no longer
+// overlaps the boundary window (still the base rate for pre-boundary days).
+function leaderboardPricingDay(fromDay: string, toDay: string): string {
+  for (const steps of Object.values(DATED_PRICING)) {
+    for (const step of steps) {
+      if (step.effective_from > fromDay && step.effective_from <= toDay) return "";
+    }
+  }
+  return fromDay;
+}
+
 function computeDateRange(period: Period): DateRange {
   const now = new Date();
   if (period === "week") {
@@ -1455,6 +1521,8 @@ interface HourlyRow {
   reasoning_output_tokens: number;
   total_cost_usd?: number | null;
   pricing_tier?: string;
+  // Window-level anchor for dated prices (see leaderboardPricingDay).
+  pricing_day?: string;
 }
 
 interface CompactLeaderboardUsage {
@@ -1942,6 +2010,7 @@ export default async function (req: Request): Promise<Response> {
     const nextDay = new Date(to_day + "T00:00:00Z");
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     const rangeEnd = nextDay.toISOString();
+    const pricingDay = leaderboardPricingDay(from_day, to_day);
 
     // Keep the cluster-aware historical rollup on a closed-day watermark.
     // This is cheap in scheduled total refreshes (normally zero or one day)
@@ -2068,6 +2137,7 @@ export default async function (req: Request): Promise<Response> {
       return json({ error: rpcErr.message, stage: "rpc_aggregate" }, 500);
     }
     const grouped = (Array.isArray(groupedData) ? groupedData : []) as HourlyRow[];
+    if (pricingDay) for (const row of grouped) row.pricing_day = pricingDay;
     const scannedRows = grouped.length; // pre-aggregated groups (not raw rows)
     const pageCount = 1; // single RPC round-trip
 
@@ -2747,6 +2817,7 @@ export default async function (req: Request): Promise<Response> {
         deviceRowsRaw.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
       }
 
+      if (pricingDay) for (const row of deviceRowsRaw) row.pricing_day = pricingDay;
       const accountRowByUser = new Map(upsertRows.map((row) => [row.user_id, row]));
       const deviceAggMap = new Map<string, {
         userId: string;
