@@ -63,4 +63,38 @@ describe("first-slice view contract", () => {
     expect(unknown.every((s) => s.value === null)).toBe(true);
     expect(money(null)).toBe("—");
   });
+
+  it("is invariant to reverse source order and arbitrary two-part recombination", () => {
+    const base = totalsOf(slice.sessions);
+    const reversed = totalsOf([...slice.sessions].reverse());
+    expect(reversed.value).toBe(base.value);
+    expect(reversed.tokens).toBe(base.tokens);
+    expect(reversed.paid).toBe(base.paid);
+    expect(reversed.unpriced).toBe(base.unpriced);
+    expect(reversed.split.free.value).toBe(base.split.free.value);
+    // Split into two arbitrary halves and recombine.
+    const cut = Math.floor(slice.sessions.length / 3);
+    const a = totalsOf(slice.sessions.slice(0, cut));
+    const b = totalsOf(slice.sessions.slice(cut));
+    expect((a.value ?? 0) + (b.value ?? 0)).toBe(base.value);
+    expect(a.tokens + b.tokens).toBe(base.tokens);
+    expect((a.paid ?? 0) + (b.paid ?? 0)).toBe(base.paid);
+    expect(a.unpriced + b.unpriced).toBe(base.unpriced);
+  });
+
+  it("never double counts reasoning or cache beyond the token formula", () => {
+    for (const s of slice.sessions) {
+      expect(s.input + s.cache + s.write + s.output).toBe(s.tokens);
+      expect(s.reasoning).toBeLessThanOrEqual(s.output);
+    }
+    const t = totalsOf(slice.sessions);
+    expect(t.input + t.cache + t.write + t.output).toBe(t.tokens);
+    expect(t.reasoning).toBeLessThanOrEqual(t.output);
+  });
+
+  it("does not let a subscription billed outside the day enter today's paid", () => {
+    // The sample's only subscription charge (¥150) is on 2026-12-01, not today.
+    expect(slice.context.previouslyBilledOutsideDay[0].date).not.toBe(slice.context.localDate);
+    expect(totalsOf(slice.sessions).totalPaid).toBe(1830); // ¥18.30 API receipt only
+  });
 });

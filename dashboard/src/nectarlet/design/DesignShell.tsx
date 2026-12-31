@@ -1,4 +1,5 @@
 import { useState } from "react";
+import "./shell-extra.css";
 import "./tokens.css";
 import "./base.css";
 import "./harvest.css";
@@ -9,7 +10,7 @@ import "./more.css";
 // Shared Nectarlet design shell (P001 family). Styles and DOM class names come
 // verbatim from Nectarlet-UI-20261230/design. Data is supplied by the adapter
 // contract, never by the design's fictional demo generator.
-export type DesignNav = { id: string; title: string; badge?: number };
+export type DesignNav = { id: string; title: string; badge?: number; icon?: string };
 
 export const MAIN_NAV: DesignNav[] = [
   { id: "home", title: "总览" },
@@ -25,8 +26,9 @@ export const MAIN_NAV: DesignNav[] = [
   { id: "more", title: "更多工具" },
 ];
 export const PHONE_NAV: DesignNav[] = [
-  { id: "home", title: "总览" }, { id: "limits", title: "额度" },
-  { id: "perks", title: "福利" }, { id: "pets", title: "桌宠" }, { id: "more", title: "更多" },
+  { id: "home", title: "总览", icon: "▦" }, { id: "limits", title: "额度", icon: "◔" },
+  { id: "perks", title: "福利", icon: "🎁" }, { id: "pets", title: "桌宠", icon: "🐝" },
+  { id: "more", title: "更多", icon: "▦" },
 ];
 export const MARK = "/nectarlet-mark.svg";
 
@@ -67,14 +69,20 @@ export function DesignShell({ page = "home", title = "总览", theme = "light",
       <header className="topbar">
         <div className="topInner">
           <div className="topLeft">
+            <button type="button" className="tool mobileShow" aria-label="打开导航" title="打开导航">☰</button>
             <span className="mobileBrand"><img width={25} height={25} src={MARK} alt="" />Nectarlet</span>
             <span className="crumb">拾蜜 <span className="ic">›</span> <b>{title}</b></span>
             <span className="mock">模拟数据</span>
           </div>
           <div className="topTools">
             {headerRight}
-            <button type="button" className="tool" aria-label="刷新" title="刷新">↻</button>
-            <button type="button" className="tool" aria-label="切换配色" title="切换配色" onClick={onTheme}>{theme === "dark" ? "☀" : "☾"}</button>
+            <label className="search notPhone" style={{ width: 200 }} aria-label="搜索">
+              <span>🔍 搜索</span><kbd>Ctrl K</kbd>
+            </label>
+            <span className="scope notPhone">本机 ⌄</span>
+            <button type="button" className="tool notPhone" aria-label="刷新" title="刷新">↻</button>
+            <button type="button" className="tool notPhone" aria-label="切换配色" title="切换配色" onClick={onTheme}>{theme === "dark" ? "☀" : "☾"}</button>
+            <button type="button" className="tool mobileShow" aria-label="切换配色" title="切换配色" onClick={onTheme}>{theme === "dark" ? "☀" : "☾"}</button>
             <span className="avatar">拾</span>
           </div>
         </div>
@@ -83,7 +91,9 @@ export function DesignShell({ page = "home", title = "总览", theme = "light",
     </div>
     <nav className="phoneNav" aria-label="手机导航">
       {PHONE_NAV.map((n) => <a key={n.id} className={page === n.id ? "current" : ""}
-        href={"#" + n.id} onClick={(e) => { e.preventDefault(); onNav?.(n.id); }}>{n.title}</a>)}
+        href={"#" + n.id} onClick={(e) => { e.preventDefault(); onNav?.(n.id); }}>
+        <span aria-hidden="true" style={{ fontSize: 17 }}>{n.icon}</span><span>{n.title}</span>
+      </a>)}
     </nav>
   </div>;
 }

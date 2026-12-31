@@ -7,7 +7,7 @@
   },
   "totals": {
     "colors": 524,
-    "rawText": 257
+    "rawText": 260
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -701,16 +701,19 @@
     },
     "dashboard/src/nectarlet/design/DesignShell.tsx": {
       "colors": 0,
-      "rawText": 9,
+      "rawText": 12,
       "rawTextTokens": [
         "); return",
+        "Ctrl K",
         "Nectarlet",
         "抱蜜蜂",
         "拾",
         "拾蜜",
         "收获与陪伴",
+        "本机 ⌄",
         "模拟数据",
-        "繁花 · 1.10B"
+        "繁花 · 1.10B",
+        "🔍 搜索"
       ]
     }
   }

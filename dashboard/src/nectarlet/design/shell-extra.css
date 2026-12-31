@@ -1,0 +1,12 @@
+/* Small additive rules for the React design shell on top of the design CSS. */
+.nd-shell .mobileShow { display: none; }
+.nd-shell .search { display: inline-flex; align-items: center; gap: 8px; width: 200px; justify-content: space-between; }
+.nd-shell .search kbd { font-family: var(--mono); }
+.nd-shell .scope { font-size: 13px; color: var(--ink2); white-space: nowrap; }
+@media (max-width: 800px) {
+  .nd-shell .mobileShow { display: flex; }
+  .nd-shell .topTools .tool.mobileShow { width: 36px; height: 36px; align-items: center; justify-content: center; }
+}
+@media (max-width: 660px) {
+  .nd-shell .notPhone { display: none !important; }
+}
