@@ -197,3 +197,26 @@ test("computeQualityPerDollar: ignores undated rows even without a day window", 
   assert.strictEqual(res.totals.total_tokens, 1_000_000);
   assert.ok(Math.abs(res.totals.cost_usd - 0.95) < 1e-9);
 });
+
+test("computeQualityPerDollar: totals denominator excludes models with no outcomes", () => {
+  const queueRows = [
+    { source: "opencode", model: "kimi-k2.6", hour_start: "2026-06-30T10:00:00Z", input_tokens: 1_000_000, total_tokens: 1_000_000 },
+    { source: "codex", model: "gpt-4o", hour_start: "2026-06-30T10:00:00Z", input_tokens: 1_000_000, total_tokens: 1_000_000 },
+  ];
+  const outcomes = [
+    { timestamp: "2026-06-30T10:30:00Z", model: "kimi-k2.6", tool: "opencode", accepted: true },
+    { timestamp: "2026-06-30T10:40:00Z", model: "kimi-k2.6", tool: "opencode", accepted: false },
+  ];
+  const res = computeQualityPerDollar(queueRows, outcomes, {});
+  const matched = res.by_model.find((r) => r.key === "kimi-k2.6");
+  const unmatched = res.by_model.find((r) => r.key === "gpt-4o");
+  assert.ok(Math.abs(matched.cost_usd - 0.95) < 1e-9);
+  assert.ok(Math.abs(unmatched.cost_usd - 2.5) < 1e-9);
+  assert.strictEqual(unmatched.outcomes, 0);
+  // Totals cover the outcome-affiliated model only.
+  assert.ok(Math.abs(res.totals.cost_usd - 0.95) < 1e-9);
+  assert.strictEqual(res.totals.total_tokens, 1_000_000);
+  assert.ok(Math.abs(res.totals.quality_per_dollar - 1 / 0.95) < 1e-9);
+  assert.ok(Math.abs(res.totals.acceptance_rate - 0.5) < 1e-9);
+  assert.ok(Math.abs(res.totals.effective_tokens - 500_000) < 1e-6);
+});

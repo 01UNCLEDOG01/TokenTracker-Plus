@@ -423,7 +423,7 @@ test("leaderboard surcharge boundaries cover only windows that straddle a price 
   assert.ok(datedModelPatterns().includes("gemini-3.8-flash"));
   assert.ok(datedModelPatterns().includes("gemini-3-8-flash"), "digit-dash spelling matches the SQL prefilter");
   assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("2026-12-28", "2027-01-03"))), ["2027-01-01"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("1970-01-01", "2027-06-01"))), ["2027-01-01"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("1970-01-01", "2027-06-01"))), ["2027-01-01", "2027-04-01"]);
   assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("2026-12-21", "2026-12-27"))), []);
   assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("2027-01-01", "2027-01-31"))), []);
   assert.deepEqual(JSON.parse(JSON.stringify(datedWindowBoundaries("2027-01-04", "2027-01-10"))), []);

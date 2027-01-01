@@ -75,8 +75,16 @@ test("every previously-swallowed SKU resolves to its own published card", () => 
 });
 
 test("the parent SKUs keep their own cards", () => {
-  // Hy4 (not flash) is 6 / 0.3 / 18 RMB per MTok -> 0.833 / 0.042 / 2.5 USD.
-  for (const model of ["hy4", "hy4-free", "hy4-preview", "hy4-preview-f", "hy4-preview-x"]) {
+  // hy4 / hy4-agent / hy4-free follow the official Hy4 card: 6/18/0.3 RMB list
+  // with the 50% discount through 2027-03-31 Beijing -> 0.4167 / 1.25 / 0.0208 USD.
+  for (const model of ["hy4", "hy4-free", "hy4-agent"]) {
+    const p = card(model);
+    close(p.input, 0.4167, `${model} input`);
+    close(p.output, 1.25, `${model} output`);
+    close(p.cache_read, 0.0208, `${model} cache_read`);
+  }
+  // hy4-preview and its decorated variants are a separate SKU at list 6/18/0.3 RMB.
+  for (const model of ["hy4-preview", "hy4-preview-f", "hy4-preview-x"]) {
     const p = card(model);
     close(p.input, 0.833, `${model} input`);
     close(p.output, 2.5, `${model} output`);

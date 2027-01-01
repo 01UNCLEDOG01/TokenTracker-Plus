@@ -146,22 +146,32 @@ function firstString(row, keys) {
   return "";
 }
 
-function normalizeResetAt(value) {
+// The billing service returns numeric epoch times (milliseconds) and
+// zone-less date strings. Zone-less billing strings are China Standard Time
+// (+08:00), never the host's local timezone — otherwise a user outside China
+// sees expiry boundaries shifted by their UTC offset. (Tencent Buddy provider
+// contract; the same rule used for Status 3 expiry filtering.)
+function parseBillingTimeMs(value) {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    const ms = value > 10_000_000_000 ? value : value * 1000;
-    const date = new Date(ms);
-    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    return value > 10_000_000_000 ? value : value * 1000;
   }
   const text = String(value).trim();
   if (!text) return null;
-  // "2026-10-31 23:59:59" is the cycle boundary the app shows. Without a
-  // zone, Date parses the T form as local time, matching the desktop app.
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)
-    ? text.replace(" ", "T")
-    : text;
+  if (/^\d{10,16}$/.test(text)) {
+    const numeric = Number(text);
+    if (!Number.isFinite(numeric) || numeric <= 0) return null;
+    return numeric > 10_000_000_000 ? numeric : numeric * 1000;
+  }
+  const zoneLess = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.exec(text);
+  const normalized = zoneLess ? `${zoneLess[1]}T${zoneLess[2]}+08:00` : text;
   const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeResetAt(value) {
+  const ms = parseBillingTimeMs(value);
+  return ms === null ? null : new Date(ms).toISOString();
 }
 
 function clampPercent(value) {
@@ -169,6 +179,38 @@ function clampPercent(value) {
   if (value <= 0) return 0;
   if (value >= 100) return 100;
   return value;
+}
+
+function readPackageStatus(row) {
+  for (const key of ["Status", "status", "packageStatus"]) {
+    const value = row?.[key];
+    if (value === null || value === undefined || value === "") continue;
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) return numeric;
+  }
+  return null;
+}
+
+function readPackageEnd(row) {
+  // PackageEndTime/ExpiredTime are overall package bounds; DeductionEndTime
+  // or expireAt may be the only end the older payloads carry. CycleEndTime is
+  // the current cycle's reset and comes last for package expiry.
+  for (const key of ["PackageEndTime", "DeductionEndTime", "ExpiredTime", "CycleEndTime", "expireAt"]) {
+    const value = row?.[key];
+    if (value === null || value === undefined || value === "") continue;
+    const ms = parseBillingTimeMs(value);
+    if (ms !== null) return new Date(ms).toISOString();
+  }
+  return "";
+}
+
+function firstRawValue(row, keys) {
+  for (const key of keys) {
+    const value = row?.[key];
+    if (value === null || value === undefined || value === "") continue;
+    return value;
+  }
+  return null;
 }
 
 function normalizePackageRow(row) {
@@ -188,15 +230,46 @@ function normalizePackageRow(row) {
     "left",
   ]);
   const used = firstCount(row, ["CycleUsedCapacity", "cycleUsed", "used"]);
+  const cycleEndRaw = firstRawValue(row, ["CycleEndTime", "cycleEnd", "cycle_end", "DeductionEndTime", "expireAt"]);
+  const cycleEndMs = parseBillingTimeMs(cycleEndRaw);
   return {
     code,
     name: firstString(row, ["PackageName", "packageName", "name"]),
     total,
     remain,
     used,
-    cycleEnd: firstString(row, ["CycleEndTime", "cycleEnd", "cycle_end"])
-      || firstString(row, ["DeductionEndTime", "expireAt"]),
+    status: readPackageStatus(row),
+    packageEnd: readPackageEnd(row),
+    cycleEnd: cycleEndMs !== null
+      ? new Date(cycleEndMs).toISOString()
+      : (typeof cycleEndRaw === "string" ? cycleEndRaw.trim() : ""),
   };
+}
+
+// Official WorkBuddy package states: 0 = active, 3 = exhausted but unexpired
+// (spent rewards move to 3; a spent plan stays 0). Status 3 rows count toward
+// the pool as fully used with zero remaining until they expire; other statuses
+// and expired Status 3 rows are ignored. Rows from older payloads without a
+// Status field keep their historical handling unchanged.
+function effectivePackageRow(row, nowMs = Date.now()) {
+  if (!row) return null;
+  const status = row.status;
+  if (status !== null && status !== undefined) {
+    if (status !== 0 && status !== 3) return null;
+    if (status === 3) {
+      const endMs = parseBillingTimeMs(row.packageEnd) ?? parseBillingTimeMs(row.cycleEnd);
+      if (endMs !== null && endMs <= nowMs) return null;
+      const total = row.total ?? row.used ?? null;
+      return { ...row, remain: 0, used: total };
+    }
+  }
+  return row;
+}
+
+function dropExpiredPackageRow(row, nowMs) {
+  const endMs = parseBillingTimeMs(row?.packageEnd) ?? parseBillingTimeMs(row?.cycleEnd);
+  if (endMs !== null && endMs <= nowMs) return null;
+  return row;
 }
 
 function unwrapBillingBody(payload) {
@@ -307,7 +380,11 @@ function beijingDayKey(iso) {
 }
 
 function selectWorkbuddyRewardWindow(rows, { nowMs = Date.now() } = {}) {
-  const rewards = mergePackageRows(rows.filter(Boolean)).filter((row) => REWARD_CODES.has(row.code));
+  const rewards = mergePackageRows(
+    rows
+      .map((row) => effectivePackageRow(row, nowMs))
+      .filter((row) => row && dropExpiredPackageRow(row, nowMs)),
+  ).filter((row) => REWARD_CODES.has(row.code));
   if (rewards.length === 0) return null;
   let total = 0, used = 0, hasTotal = false, soonest = null;
   const expiringGrants = [];
@@ -371,8 +448,8 @@ function selectWorkbuddyLimits(china, international) {
 // Pick the one subscription-plan package. Reward rows are ignored. When
 // several plan packages exist, the highest tier that still has credit wins,
 // matching the desktop app's pickActivePlanBase.
-function selectWorkbuddyPlanQuota(rows, identity = {}, variantId = "workbuddy") {
-  const merged = mergePackageRows(rows.filter(Boolean));
+function selectWorkbuddyPlanQuota(rows, identity = {}, variantId = "workbuddy", { nowMs = Date.now() } = {}) {
+  const merged = mergePackageRows(rows.map((row) => effectivePackageRow(row, nowMs)).filter(Boolean));
   const subscriptionPackageCode = identity.code || "";
   const candidates = merged.filter((row) => isSelectablePlan(row, subscriptionPackageCode));
   if (candidates.length === 0) return null;
@@ -651,7 +728,7 @@ async function fetchPlanQuota(post, variantId, nowMs = Date.now) {
     throw new Error("WorkBuddy quota package list was incomplete.");
   }));
   const allRows = [...collectPackageRows(summary), ...packageRows.flat()];
-  const quota = selectWorkbuddyPlanQuota(allRows, identity, variantId);
+  const quota = selectWorkbuddyPlanQuota(allRows, identity, variantId, { nowMs: nowMs() });
   return {
     configured: true, error: null,
     plan_label: quota?.plan_label || englishPlanLabel({ code: identity.code }, identity, variantId),

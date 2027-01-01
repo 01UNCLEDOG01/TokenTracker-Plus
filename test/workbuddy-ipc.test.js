@@ -44,7 +44,7 @@ test("encrypted desktop sessions use authenticated IPC and merge quota with the 
   assert.equal(result.source, "ipc");
   assert.equal(result.plan_label, "Free");
   assert.equal(result.primary_window.used_percent, 50.586);
-  assert.equal(result.primary_window.reset_at, new Date("2026-10-31T23:59:59").toISOString());
+  assert.equal(result.primary_window.reset_at, new Date("2026-10-31T23:59:59+08:00").toISOString());
   assert.equal(broker.requests.length, 3);
   assert.ok(broker.requests.every(({ path: apiPath }) => apiPath.startsWith("/billing/meter/")));
   assert.ok(broker.requests.slice(1).every(({ body }) => body.PackageCodes.includes(PLAN) && !body.PackageCodes.includes(REWARD)));

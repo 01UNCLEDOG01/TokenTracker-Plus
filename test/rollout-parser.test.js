@@ -16400,3 +16400,125 @@ test("parseCodeartsIncremental skips a missing db without touching cursors", asy
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
+
+// ─── pi side usage (compaction / branch_summary / usage entries) ────────────
+// Upstream TT #1384 fixtures adapted to this repo's modular pi adapter.
+// A compaction/branch_summary call inherits the session's current model
+// route; a usage entry names its own model; kind:"subagent" repeats a child's
+// usage and must not be counted again; replaying the same entry id dedupes.
+
+function piSideUsage(input, output) {
+  return { input, output, cacheRead: 0, cacheWrite: 0, reasoning: output, totalTokens: input + output };
+}
+
+function piSideEntry(type, id, baseTs, seconds, fields = {}) {
+  return {
+    type,
+    id,
+    parentId: "parent",
+    timestamp: new Date(baseTs + seconds * 1000).toISOString(),
+    ...fields,
+  };
+}
+
+test("parsePiIncremental counts pi compaction, branch summary and usage entries once with route attribution", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tt-pi-side-"));
+  try {
+    const filePath = path.join(tmp, "session.jsonl");
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const ts = Date.UTC(2026, 9, 10, 12, 0, 0);
+    const lines = [
+      JSON.parse(buildOmpSessionHeader()),
+      JSON.parse(buildOmpAssistantLine({ id: "a1", provider: "anthropic", model: "claude-sonnet-4-5", input: 100, output: 20, timestamp: ts, totalTokens: 120 })),
+      piSideEntry("compaction", "c1", ts, 3, { summary: "SECRET_SUMMARY", usage: piSideUsage(40, 10) }),
+      // A fork replays the entry under the same id: must count once.
+      piSideEntry("compaction", "c1", ts, 3, { summary: "SECRET_SUMMARY", usage: piSideUsage(40, 10) }),
+      piSideEntry("branch_summary", "b1", ts, 4, { summary: "SECRET_SUMMARY", usage: piSideUsage(15, 5) }),
+      // usage entries carry their own provider/model and are not a user turn.
+      piSideEntry("usage", "w1", ts, 5, { kind: "cache_warm", provider: "openai", model: "gpt-5", usage: piSideUsage(2, 1) }),
+      // Older pi compaction entries had no usage: ignored, not an error.
+      piSideEntry("compaction", "c2", ts, 6, { summary: "SECRET_SUMMARY" }),
+    ];
+    await fs.writeFile(filePath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const res = await parsePiIncremental({ sessionFiles: [filePath], cursors, queuePath });
+    assert.equal(res.eventsAggregated, 4, "assistant + compaction + branch_summary + cache_warm");
+
+    const rows = await readJsonLines(queuePath);
+    const bySourceModel = new Map(rows.map((r) => [`${r.source}|${r.model}`, r]));
+    const anthropic = bySourceModel.get("pi-anthropic|claude-sonnet-4-5");
+    assert.equal(anthropic.total_tokens, 190, "120 + 50 compaction + 20 branch summary");
+    assert.equal(anthropic.conversation_count, 1, "side usage does not add a conversation turn");
+    assert.equal(anthropic.reasoning_output_tokens, 0);
+    const openai = bySourceModel.get("pi-openai|gpt-5");
+    assert.equal(openai.total_tokens, 3);
+    assert.equal(openai.conversation_count, 0, "model-less side usage counts no turn");
+    assert.equal(JSON.stringify(rows).includes("SECRET_SUMMARY"), false);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test("parsePiIncremental attributes a compaction appended after a resume to the prior model route", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tt-pi-side-resume-"));
+  try {
+    const filePath = path.join(tmp, "session.jsonl");
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const ts = Date.UTC(2026, 9, 10, 12, 0, 0);
+    await fs.writeFile(
+      filePath,
+      [buildOmpSessionHeader(), buildOmpAssistantLine({ id: "a1", provider: "anthropic", model: "claude-sonnet-4-5", input: 100, output: 20, timestamp: ts, totalTokens: 120 })].join("\n") + "\n",
+      "utf8",
+    );
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    const first = await parsePiIncremental({ sessionFiles: [filePath], cursors, queuePath });
+    assert.equal(first.eventsAggregated, 1);
+
+    await fs.appendFile(
+      filePath,
+      JSON.stringify(piSideEntry("compaction", "c1", ts, 3, { usage: piSideUsage(40, 10) })) + "\n",
+      "utf8",
+    );
+    const second = await parsePiIncremental({ sessionFiles: [filePath], cursors, queuePath });
+    assert.equal(second.eventsAggregated, 1);
+    const rows = await readJsonLines(queuePath);
+    const latest = rows.at(-1);
+    assert.equal(latest.source, "pi-anthropic");
+    assert.equal(latest.model, "claude-sonnet-4-5");
+    assert.equal(latest.total_tokens, 170);
+    assert.equal(latest.conversation_count, 1);
+
+    const third = await parsePiIncremental({ sessionFiles: [filePath], cursors, queuePath });
+    assert.equal(third.eventsAggregated, 0);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
+test("parsePiIncremental excludes pi-subagents usage entries and follows model_change", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "tt-pi-side-sub-"));
+  try {
+    const filePath = path.join(tmp, "session.jsonl");
+    const queuePath = path.join(tmp, "queue.jsonl");
+    const ts = Date.UTC(2026, 9, 10, 12, 0, 0);
+    const lines = [
+      JSON.parse(buildOmpSessionHeader()),
+      JSON.parse(buildOmpAssistantLine({ id: "a1", provider: "anthropic", model: "claude-sonnet-4-5", input: 100, output: 20, timestamp: ts, totalTokens: 120 })),
+      // Repeated child usage in the parent: excluded (child transcript owns it).
+      piSideEntry("usage", "s1", ts, 2, { kind: "subagent", provider: "openai", model: "gpt-5", usage: piSideUsage(40, 10) }),
+      // Explicit route change: the next model-less compaction inherits it.
+      piSideEntry("model_change", "m1", ts, 3, { provider: "openai", modelId: "gpt-5" }),
+      piSideEntry("compaction", "c3", ts, 4, { usage: piSideUsage(10, 5) }),
+    ];
+    await fs.writeFile(filePath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+    const cursors = { version: 1, files: {}, updatedAt: null };
+    await parsePiIncremental({ sessionFiles: [filePath], cursors, queuePath });
+    const rows = await readJsonLines(queuePath);
+    const bySourceModel = new Map(rows.map((r) => [`${r.source}|${r.model}`, r]));
+    assert.equal(bySourceModel.get("pi-anthropic|claude-sonnet-4-5").total_tokens, 120);
+    assert.equal(bySourceModel.get("pi-openai|gpt-5").total_tokens, 15, "only compaction 10+5; subagent usage excluded");
+    assert.equal(bySourceModel.get("pi-openai|gpt-5").conversation_count, 0);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});

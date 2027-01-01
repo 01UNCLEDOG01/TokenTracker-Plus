@@ -98,7 +98,7 @@ enum Strings {
     }
     static var kimiWeeklyLabel: String { t("Weekly", "周", "周", "週間", "주간", "Woche") }
     static var kimiFiveHourLabel: String { t("5h", "5h", "5h", "5h", "5h", "5h") }
-    static var kimiTotalLabel: String { t("Total", "总量", "總量", "合計", "총량", "Gesamt") }
+    static var kimiTotalLabel: String { t("Monthly", "月度", "月度", "月間", "월간", "Monatlich") }
     static var kiroMonthLabel: String { t("Month", "本月", "本月", "今月", "이번 달", "Monatlich") }
     static var kiroBonusLabel: String { t("Bonus", "奖励", "獎勵", "ボーナス", "보너스", "Bonus") }
     // Qoder / Qoder CN plan and bonus windows — shared by the menu-bar panel

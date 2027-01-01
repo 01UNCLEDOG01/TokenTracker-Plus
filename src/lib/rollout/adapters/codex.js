@@ -205,12 +205,18 @@ function isCompressedRolloutPath(filePath) {
   return isCompressedRolloutFileName(path.basename(filePath));
 }
 
-async function readCodexRolloutSnapshot(filePath, { maxOutputBytes = CODEX_ROLLOUT_TEXT_MAX_BYTES } = {}) {
+function classifyCodexSnapshotDecodeReason(error) {
+  const message = String(error?.message || error || "").toLowerCase();
+  if (message.includes("exceeds") && message.includes("bytes")) return "size_limit";
+  return "decode_error";
+}
+
+async function readCodexRolloutSnapshotDetailed(filePath, { maxOutputBytes = CODEX_ROLLOUT_TEXT_MAX_BYTES } = {}) {
   const handle = await fs.open(filePath, "r").catch(() => null);
-  if (!handle) return null;
+  if (!handle) return { snapshot: null, reason: "read_error" };
   try {
     const initialStat = await handle.stat().catch(() => null);
-    if (!initialStat || !initialStat.isFile()) return null;
+    if (!initialStat || !initialStat.isFile()) return { snapshot: null, reason: "read_error" };
     const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0
       ? maxOutputBytes
       : CODEX_ROLLOUT_TEXT_MAX_BYTES;
@@ -220,22 +226,22 @@ async function readCodexRolloutSnapshot(filePath, { maxOutputBytes = CODEX_ROLLO
     } catch (_error) {
       // Transient mount/IO failures (e.g. WSL ESTALE) must not abort the rest
       // of sync; treat like a missing archive and keep the prior cursor.
-      return null;
+      return { snapshot: null, reason: "read_error" };
     }
     const metadata = {
       size: data.length,
       mtimeMs: Number.isFinite(initialStat.mtimeMs) ? initialStat.mtimeMs : 0,
       inode: initialStat.ino || 0,
     };
-    if (data.length === 0) return { ...metadata, unchanged: false, lines: [] };
+    if (data.length === 0) return { snapshot: { ...metadata, unchanged: false, lines: [] }, reason: null };
     let decoded;
     try {
       const inspected = inspectDshZstdFrames(data, outputLimit);
       decoded = await decodeDshZstd(data, { maxOutputBytes: outputLimit, inspected });
-    } catch (_error) {
+    } catch (error) {
       // Malformed / truncated / oversized archives must not abort the rest of
       // the sync: return null so the caller keeps the prior cursor and retries.
-      return null;
+      return { snapshot: null, reason: classifyCodexSnapshotDecodeReason(error) };
     }
     // Fatal UTF-8: uncompressed JSONL parsing rejects invalid bytes under
     // invalidRecordPolicy=throw. toString("utf8") would silently replace them
@@ -245,12 +251,20 @@ async function readCodexRolloutSnapshot(filePath, { maxOutputBytes = CODEX_ROLLO
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(decoded);
     } catch (_error) {
-      return null;
+      return { snapshot: null, reason: "invalid_utf8" };
     }
-    return { ...metadata, unchanged: false, lines: text.length > 0 ? text.split("\n") : [] };
+    return {
+      snapshot: { ...metadata, unchanged: false, lines: text.length > 0 ? text.split("\n") : [] },
+      reason: null,
+    };
   } finally {
     await handle.close().catch(() => {});
   }
+}
+
+async function readCodexRolloutSnapshot(filePath, options = {}) {
+  const { snapshot } = await readCodexRolloutSnapshotDetailed(filePath, options);
+  return snapshot;
 }
 
 function isValidInventorySubdirName(name) {
@@ -564,6 +578,43 @@ function isForkedReplayToken({ isForkedRollout, rolloutDate, currentDate }) {
   return Boolean(isForkedRollout && rolloutDate && currentDate && currentDate < rolloutDate);
 }
 
+// UUIDv7 embeds a 48-bit Unix millisecond timestamp in its leading 12 hex
+// digits. Codex mints a fresh UUIDv7 session id for a fork and UUIDv7 turn ids
+// for turns: a user-fork turn copied from the parent keeps the parent's turn
+// id and therefore sorts strictly before the child session id; turns started
+// after the fork sort at or after it. The random tail is not causal, so only
+// the 12-hex timestamp prefix is compared. Non-v7 ids return null and the
+// caller must fail open.
+function codexUuidV7MillisecondPrefix(id) {
+  const match = /^([0-9a-f]{8})-([0-9a-f]{4})-(7[0-9a-f]{3})-[0-9a-f]{4}-[0-9a-f]{12}$/i.exec(
+    typeof id === "string" ? id.trim() : "",
+  );
+  return match ? `${match[1]}${match[2]}${match[3]}`.toLowerCase() : null;
+}
+
+// Classify the turn that owns a token_count row in a human (`thread_source:
+// "user"`) forked Codex rollout. Only an explicit pre-fork identity is skipped:
+// a v7 turn id strictly earlier than the child session's v7 timestamp, or a
+// legacy turn with a task_started.started_at second strictly before the
+// child's fork second. Missing ids, non-v7 turns without started_at, and
+// same-millisecond ties all fail open ("own") so genuine usage is never dropped
+// from UUID ordering alone. Mirrors the identity rule in Javis603/tokscale#76
+// (Token Monitor #2506), adapted to this row-level adapter.
+function classifyCodexUserForkTurnReplay({ childSessionId, turnId, startedAt }) {
+  const childPrefix = codexUuidV7MillisecondPrefix(childSessionId);
+  if (!childPrefix) return "own";
+  const normalizedTurnId = typeof turnId === "string" ? turnId.trim() : "";
+  if (!normalizedTurnId) return "own";
+  const turnPrefix = codexUuidV7MillisecondPrefix(normalizedTurnId);
+  if (turnPrefix) return turnPrefix < childPrefix ? "pre" : "own";
+  const started = Number(startedAt);
+  if (Number.isFinite(started) && started > 0) {
+    const childStartedSecond = Math.floor(Number.parseInt(childPrefix, 16) / 1000);
+    return started < childStartedSecond ? "pre" : "own";
+  }
+  return "own";
+}
+
 // OpenCode v1 stores the model as flat strings on every assistant message
 // (`modelID`, `providerID`), while OpenCode v2 (the `opencode2` beta, which
 // moved messages into the `session_message` table) nests them inside a single
@@ -856,6 +907,7 @@ function createCodexAdapter({
     invalidRecordPolicy,
     provenanceCapture = null,
     previousProvenanceContext = null,
+    previousForkReplayState = null,
   }) {
     const st = fileStat || (await fs.stat(filePath));
     const endOffset = st.size;
@@ -879,11 +931,13 @@ function createCodexAdapter({
           lastServiceTier: typeof lastServiceTier === "string" ? lastServiceTier : null,
           modelAttributionState: previousModelAttributionState,
           usageRecordState: previousUsageRecordState,
+          forkReplayState: previousForkReplayState,
           eventsAggregated: 0,
           projectFileContexts,
         };
       }
-      const snapshot = await readCodexRolloutSnapshot(filePath);
+      const snapshotResult = await readCodexRolloutSnapshotDetailed(filePath);
+      const snapshot = snapshotResult.snapshot;
       if (!snapshot) {
         // Soft sync skips a bad archive and keeps the prior cursor so later
         // files still count. Strict rebuilds (invalidRecordPolicy=throw), used
@@ -907,6 +961,7 @@ function createCodexAdapter({
           // archive inode changed under a transient decode miss, overwriting the
           // prior cursor would drop historical-dedup baselines and double-count.
           snapshotUnavailable: true,
+          snapshotUnavailableReason: snapshotResult.reason || "unknown",
         };
       }
       // Decompressed lines have no meaningful compressed-byte offsets; the
@@ -958,6 +1013,7 @@ function createCodexAdapter({
         invalidRecordPolicy,
         provenanceCapture,
         previousProvenanceContext,
+        previousForkReplayState: null,
       });
       // parseRolloutRecords counts streamed bytes; snapshots have none, so pin
       // the cursor to the compressed size — the (inode, size) identity that
@@ -974,6 +1030,7 @@ function createCodexAdapter({
         lastServiceTier: typeof lastServiceTier === "string" ? lastServiceTier : null,
         modelAttributionState: previousModelAttributionState,
         usageRecordState: previousUsageRecordState,
+        forkReplayState: previousForkReplayState,
         eventsAggregated: 0,
         projectFileContexts,
       };
@@ -1022,6 +1079,7 @@ function createCodexAdapter({
       invalidRecordPolicy,
       provenanceCapture,
       previousProvenanceContext,
+      previousForkReplayState,
     });
   }
 
@@ -1054,6 +1112,7 @@ function createCodexAdapter({
     invalidRecordPolicy,
     provenanceCapture = null,
     previousProvenanceContext = null,
+    previousForkReplayState = null,
   }) {
     let activeProvenanceContext = previousProvenanceContext && previousProvenanceContext.provenance_id
       ? previousProvenanceContext
@@ -1079,12 +1138,34 @@ function createCodexAdapter({
     let latestTotal = lastTotal && typeof lastTotal === "object" ? lastTotal : null;
     let currentCwd = null;
     let currentDate = null;
-    let isForkedRollout = false;
+    let isForkedRollout = Boolean(previousForkReplayState?.isForkedRollout);
+    // Human (`thread_source: "user"`) forks copy parent turn_context/token_count
+    // rows without an embedded parent session_meta and may stamp them with
+    // child-local timestamps, so the burst heuristic alone misses the first
+    // copied row and loses its state across resumed scans. Carry the child
+    // session id and active turn identity in the cursor while the replay prefix
+    // is open; skip only turns explicitly proven pre-fork (see
+    // classifyCodexUserForkTurnReplay), and stop persisting as soon as a turn
+    // after the fork is seen. Subagent forks keep the burst + date guards.
+    let isUserForkRollout = Boolean(previousForkReplayState?.isUserFork);
+    let userForkChildSessionId = typeof previousForkReplayState?.childSessionId === "string"
+      ? previousForkReplayState.childSessionId
+      : null;
+    let activeUserForkTurnId = typeof previousForkReplayState?.activeTurnId === "string"
+      ? previousForkReplayState.activeTurnId
+      : null;
+    let activeUserForkTurnStartedAt = Number.isFinite(previousForkReplayState?.activeTurnStartedAt)
+      ? previousForkReplayState.activeTurnStartedAt
+      : null;
+    let userForkReplayDone = Boolean(previousForkReplayState?.replayDone);
+    let pendingTaskStartedTurnId = null;
+    let pendingTaskStartedAt = null;
     // The replay prefix only ever exists at the head of a freshly-forked file. A
     // resumed scan (startOffset > 0) can never see it — and never re-reads the
-    // session_meta line, so isForkedRollout stays false there anyway — but gate
-    // on the offset explicitly so correctness does not hinge on that distant
-    // invariant. Known accepted limitation: if a sync's read races the fork's
+    // session_meta line — but the persisted forkReplayState restores the user
+    // fork identity above. The burst heuristic still gates on the offset so its
+    // correctness does not hinge on that distant invariant. Known accepted
+    // limitation for generic/subagent forks: if a sync's read races the fork's
     // single-flush write and persists a cursor INSIDE the burst, the resumed
     // scan counts the remaining burst tail (bounded over-count, ms-wide window;
     // self-heals on any inode-changing rescan and never drops genuine usage).
@@ -1200,9 +1281,14 @@ function createCodexAdapter({
           line.includes('"model"') ||
           line.includes('"cwd"') ||
           line.includes('"current_date"') ||
-          line.includes('"forked_from_id"'));
-      const maybeServiceTier =
+          line.includes('"forked_from_id"') ||
+          (line.includes('"turn_context"') && line.includes('"turn_id"')));
+      const maybeTaskStarted =
         !maybeTokenCount && !maybeModelReroute && !maybeTurnContext &&
+        line.includes('"task_started"') &&
+        (line.includes('"turn_id"') || line.includes('"started_at"'));
+      const maybeServiceTier =
+        !maybeTokenCount && !maybeModelReroute && !maybeTurnContext && !maybeTaskStarted &&
         line.includes(CODEX_SERVICE_TIER_MARKER);
       const maybeUsageRecord =
         !maybeTokenCount &&
@@ -1214,6 +1300,7 @@ function createCodexAdapter({
         !maybeTokenCount &&
         !maybeTurnContext &&
         !maybeModelReroute &&
+        !maybeTaskStarted &&
         !maybeServiceTier &&
         !maybeUsageRecord
       ) {
@@ -1254,7 +1341,15 @@ function createCodexAdapter({
         typeof obj.payload === "object"
       ) {
         if (obj.type === "session_meta" && typeof obj.payload.forked_from_id === "string") {
-          isForkedRollout = obj.payload.forked_from_id.trim().length > 0;
+          const forkedFromId = obj.payload.forked_from_id.trim();
+          if (forkedFromId) {
+            isForkedRollout = true;
+            const childId = typeof obj.payload.id === "string" ? obj.payload.id.trim() : "";
+            if (!userForkChildSessionId && childId) {
+              userForkChildSessionId = childId;
+              isUserForkRollout = obj.payload.thread_source === "user";
+            }
+          }
         }
         if (obj.type === "session_meta" && provenanceCapture && typeof provenanceCapture.onSessionMeta === "function") {
           const payload = obj.payload;
@@ -1274,6 +1369,29 @@ function createCodexAdapter({
         if (obj.type === "turn_context" && typeof obj.payload.current_date === "string") {
           currentDate = normalizeIsoDate(obj.payload.current_date);
         }
+        if (obj.type === "turn_context" && typeof obj.payload.turn_id === "string") {
+          const nextTurnId = obj.payload.turn_id.trim();
+          if (nextTurnId) {
+            if (nextTurnId !== activeUserForkTurnId) {
+              activeUserForkTurnId = nextTurnId;
+              activeUserForkTurnStartedAt =
+                pendingTaskStartedTurnId === nextTurnId ? pendingTaskStartedAt : null;
+            } else if (activeUserForkTurnStartedAt == null && pendingTaskStartedTurnId === nextTurnId) {
+              activeUserForkTurnStartedAt = pendingTaskStartedAt;
+            }
+            if (
+              isForkedRollout &&
+              isUserForkRollout &&
+              classifyCodexUserForkTurnReplay({
+                childSessionId: userForkChildSessionId,
+                turnId: activeUserForkTurnId,
+                startedAt: activeUserForkTurnStartedAt,
+              }) === "own"
+            ) {
+              userForkReplayDone = true;
+            }
+          }
+        }
         if (projectState && typeof obj.payload.cwd === "string") {
           const nextCwd = obj.payload.cwd.trim();
           if (nextCwd && nextCwd !== currentCwd) {
@@ -1289,6 +1407,26 @@ function createCodexAdapter({
             currentProjectKey = context?.projectKey || null;
             addProjectFileContext(projectFileContexts, context);
           }
+        }
+        continue;
+      }
+
+      if (
+        obj?.type === "event_msg" &&
+        obj.payload &&
+        typeof obj.payload === "object" &&
+        obj.payload.type === "task_started" &&
+        typeof obj.payload.turn_id === "string"
+      ) {
+        const startedTurnId = obj.payload.turn_id.trim();
+        const rawStartedAt = Number(obj.payload.started_at);
+        pendingTaskStartedTurnId = startedTurnId || null;
+        pendingTaskStartedAt =
+          obj.payload.started_at != null && Number.isFinite(rawStartedAt) && rawStartedAt > 0
+            ? rawStartedAt
+            : null;
+        if (pendingTaskStartedTurnId && pendingTaskStartedTurnId === activeUserForkTurnId) {
+          activeUserForkTurnStartedAt = pendingTaskStartedAt;
         }
         continue;
       }
@@ -1351,6 +1489,34 @@ function createCodexAdapter({
       // worse failure, so we bias against it. `usageDeltaState` is already advanced above,
       // keeping the cumulative lineage correct for the live turns we keep.
       // Scoped to forked Codex/Acode rollouts. (issue #169 follow-up.)
+      // User-fork identity guard: only explicit pre-fork turns are skipped.
+      // Unlike the burst heuristic this also covers the first replayed row and
+      // survives a cursor persisted between copied rows (previousForkReplayState).
+      let userForkTurnReplaySkip = false;
+      if (
+        isForkedRollout &&
+        isUserForkRollout &&
+        !userForkReplayDone &&
+        (source === DEFAULT_SOURCE || source === "acode")
+      ) {
+        if (activeUserForkTurnId) {
+          const turnReplayClass = classifyCodexUserForkTurnReplay({
+            childSessionId: userForkChildSessionId,
+            turnId: activeUserForkTurnId,
+            startedAt: activeUserForkTurnStartedAt,
+          });
+          if (turnReplayClass === "pre") {
+            userForkTurnReplaySkip = true;
+          } else {
+            userForkReplayDone = true;
+          }
+        } else {
+          // A row with no turn identity cannot be proven pre-fork: count it
+          // and close the gate rather than skip later rows by UUID alone.
+          userForkReplayDone = true;
+        }
+      }
+
       let forkedReplaySkip = false;
       if (
         isForkedRollout &&
@@ -1379,7 +1545,11 @@ function createCodexAdapter({
 
       // date matching is conservative; same-day fork replays are caught by the
       // burst detector above rather than this cross-day date guard.
-      if (forkedReplaySkip || isForkedReplayToken({ isForkedRollout, rolloutDate, currentDate })) {
+      if (
+        userForkTurnReplaySkip ||
+        forkedReplaySkip ||
+        isForkedReplayToken({ isForkedRollout, rolloutDate, currentDate })
+      ) {
         continue;
       }
 
@@ -1443,6 +1613,11 @@ function createCodexAdapter({
       eventsAggregated += 1;
     }
 
+    const persistUserForkReplayState =
+      isForkedRollout &&
+      isUserForkRollout &&
+      Boolean(codexUuidV7MillisecondPrefix(userForkChildSessionId));
+
     return {
       endOffset: committedEndOffset,
       lastTotal: latestTotal,
@@ -1453,6 +1628,16 @@ function createCodexAdapter({
       usageRecordState: usageRecordState
         ? snapshotUsageRecordState(usageRecordState)
         : previousUsageRecordState,
+      forkReplayState: persistUserForkReplayState
+        ? {
+            isForkedRollout: true,
+            isUserFork: true,
+            replayDone: userForkReplayDone,
+            childSessionId: userForkChildSessionId,
+            activeTurnId: activeUserForkTurnId,
+            activeTurnStartedAt: activeUserForkTurnStartedAt,
+          }
+        : null,
       eventsAggregated,
       projectFileContexts,
       ...((provenanceCapture || previousProvenanceContext)
@@ -1498,7 +1683,8 @@ function createCodexAdapter({
     // then walk decompressed lines for cwd changes. Pin the cursor to the
     // compressed size so the next sync's unchanged check keeps working.
     if (isCompressedRolloutPath(filePath)) {
-      const snapshot = await readCodexRolloutSnapshot(filePath);
+      const snapshotResult = await readCodexRolloutSnapshotDetailed(filePath);
+      const snapshot = snapshotResult.snapshot;
       if (!snapshot) {
         if (invalidRecordPolicy === "throw") {
           throw new Error(`unreadable Codex compressed archive: ${filePath}`);
@@ -1513,6 +1699,7 @@ function createCodexAdapter({
           eventsAggregated: 0,
           projectFileContexts,
           snapshotUnavailable: true,
+          snapshotUnavailableReason: snapshotResult.reason || "unknown",
         };
       }
       let currentCwd = null;
@@ -1789,6 +1976,9 @@ function createCodexAdapter({
       return acodeEventDedup;
     };
     let cursorSessionPaths = null;
+    let snapshotUnavailableCount = 0;
+    const snapshotUnavailableReasons = {};
+    const snapshotUnavailableFiles = [];
     if (syncDiagnostics) {
       const codexParseCandidates = (Array.isArray(rolloutFiles) ? rolloutFiles : []).reduce((count, entry) => {
         const entrySource = typeof entry === "string"
@@ -2065,6 +2255,14 @@ function createCodexAdapter({
             previousProvenanceContext: startOffset > 0 && sameInode && !truncated && prev?.codexProvenanceContext
               ? prev.codexProvenanceContext
               : null,
+            previousForkReplayState:
+              startOffset > 0 &&
+              sameInode &&
+              !truncated &&
+              !isCompressedRolloutPath(filePath) &&
+              prev?.codexForkReplayState
+                ? prev.codexForkReplayState
+                : null,
             seenCodexEvents: codexEventTracker,
             sessionId: codexSessionIdFromPath(filePath),
             invalidRecordPolicy,
@@ -2072,7 +2270,31 @@ function createCodexAdapter({
 
       if (result.snapshotUnavailable) {
         // Leave cursors.files[key] untouched so the next readable snapshot is
-        // compared against the prior (inode, offset, baselines).
+        // compared against the prior (inode, offset, baselines). Report the
+        // skip through diagnostics and the returned summary instead of silently
+        // retrying an oversized/corrupt archive on every sync.
+        const reason = result.snapshotUnavailableReason || "unknown";
+        snapshotUnavailableCount += 1;
+        snapshotUnavailableReasons[reason] = (snapshotUnavailableReasons[reason] || 0) + 1;
+        if (snapshotUnavailableFiles.length < 10 && !snapshotUnavailableFiles.includes(filePath)) {
+          snapshotUnavailableFiles.push(filePath);
+        }
+        if (syncDiagnostics) {
+          const archiveDiagnostics = (syncDiagnostics.codex_archive_unavailable ||= {
+            count: 0,
+            reasons: {},
+            files: [],
+          });
+          archiveDiagnostics.count += 1;
+          archiveDiagnostics.reasons[reason] = (archiveDiagnostics.reasons[reason] || 0) + 1;
+          if (
+            Array.isArray(archiveDiagnostics.files) &&
+            archiveDiagnostics.files.length < 10 &&
+            !archiveDiagnostics.files.includes(filePath)
+          ) {
+            archiveDiagnostics.files.push(filePath);
+          }
+        }
         if (cb) {
           cb({
             index: idx + 1,
@@ -2107,6 +2329,10 @@ function createCodexAdapter({
           ? prev.codexProvenanceContext
           : null);
       if (nextProvenanceContext) nextCursor.codexProvenanceContext = nextProvenanceContext;
+      const nextForkReplayState = projectContextOnlyScan
+        ? (startOffset > 0 && sameInode && !truncated ? prev?.codexForkReplayState : null)
+        : result.forkReplayState;
+      if (nextForkReplayState) nextCursor.codexForkReplayState = nextForkReplayState;
       // Files whose usage only exists as token_usage_record rows are not
       // counted (issue #652); keep them in core cursor state so sync and status
       // can warn without loading per-file cursor shards.
@@ -2214,6 +2440,16 @@ function createCodexAdapter({
       eventsAggregated,
       bucketsQueued,
       projectBucketsQueued,
+      ...(snapshotUnavailableCount > 0
+        ? {
+            codexArchiveUnavailable: {
+              count: snapshotUnavailableCount,
+              reasons: { ...snapshotUnavailableReasons },
+              files: [...snapshotUnavailableFiles],
+              maxBytes: CODEX_ROLLOUT_TEXT_MAX_BYTES,
+            },
+          }
+        : {}),
       ...(provenanceFlush && provenanceFlushHasActivity ? { provenanceFlush } : {}),
     };
   }
