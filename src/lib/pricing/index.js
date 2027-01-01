@@ -479,13 +479,20 @@ function computeRowCost(row) {
   // long tier at all. Adding them locally would charge the long x fast
   // intersection twice and diverge from the account totals. Revisit only
   // together with a cloud-side long tier.
+  // Only Codex collection writes priority_*/ultrafast_* subset columns
+  // (Cursor/Trae/Claude do not), so the premium applies only to a Codex row —
+  // mirroring the cloud endpoints' `src === "codex"` guard. The multiplier
+  // itself still comes from the model's price card; other tiers/models keep
+  // Standard, and a non-Codex row carrying stale subset columns is never
+  // upcharged.
+  const isCodexSource = String(row?.source || "").toLowerCase() === "codex";
   // Only models whose curated entry carries an explicit Fast/priority rate get
   // the tier premium. The other OpenAI tiers have no published priority price,
   // and inventing one is worse than reporting Standard.
-  const priorityMultiplier = Number(pricing.priority_multiplier);
+  const priorityMultiplier = isCodexSource ? Number(pricing.priority_multiplier) : NaN;
   const hasPriorityRates = Number.isFinite(priorityMultiplier) && priorityMultiplier > 1;
-  const ultrafastMultiplierEarly = Number(pricing.ultrafast_multiplier);
-  const ultrafastRegularMultiplier = Number(pricing.ultrafast_regular_multiplier);
+  const ultrafastMultiplierEarly = isCodexSource ? Number(pricing.ultrafast_multiplier) : NaN;
+  const ultrafastRegularMultiplier = isCodexSource ? Number(pricing.ultrafast_regular_multiplier) : NaN;
   const ultrafastPromotionEndsAt = Date.parse(pricing.ultrafast_promotion_ends_at || "");
   // A dated promotion can lower the Ultrafast multiplier temporarily (GPT-6.2
   // is 3x through 2027-03-01, then 6x). Pick the rate in force at request time,
