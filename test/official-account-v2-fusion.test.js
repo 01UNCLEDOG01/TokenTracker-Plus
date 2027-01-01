@@ -4,6 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
+
+// Proof fixtures are valid from 2026-01-01 to 2027-01-01; evaluate at a fixed
+// instant inside that window instead of depending on the wall clock.
+const FIXED_NOW = '2026-12-15T12:00:00.000Z';
 const {
   LOCAL_COMPONENTS,
   FUSION_STATUS,
@@ -51,7 +55,7 @@ test('exact fusion replaces covered first-party rows and requires proof for ever
     { date: '2026-12-09', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: 5 }
   ];
   // W08: unproven OTHER_TOOLS stays in the risk band.
-  const bounded = computeFusion({ official, localRows: rows });
+  const bounded = computeFusion({ official, localRows: rows, now: FIXED_NOW });
   assert.equal(bounded.status, FUSION_STATUS.BOUNDED);
   assert.equal(bounded.exact_total_tokens, null);
   assert.equal(bounded.lower_bound_tokens, '110');
@@ -68,7 +72,8 @@ test('exact fusion replaces covered first-party rows and requires proof for ever
   });
   const exact = computeFusion({
     official,
-    localRows: rows.map((r, i) => (i === 2 ? { ...r, source: 'claude', non_overlap_proof: otherToolsProof } : r))
+    localRows: rows.map((r, i) => (i === 2 ? { ...r, source: 'claude', non_overlap_proof: otherToolsProof } : r)),
+    now: FIXED_NOW
   });
   assert.equal(exact.status, FUSION_STATUS.EXACT);
   assert.equal(exact.exact_total_tokens, '115');

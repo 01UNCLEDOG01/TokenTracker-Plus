@@ -481,6 +481,8 @@ describe("PerksPage album & vitrine", () => {
   });
 
   it("活动截止日：详情卡渲染「还剩 N 天」，未写截止日的卡不渲染", () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-06T10:00:00+08:00"));
     render(
       <ToastProvider>
         <PerksPage />
