@@ -81,8 +81,11 @@ test("the local chain resolves the drifted models at the recorded rates", async 
   const state = pricing.__getStateForTests();
   const litellmLive = typeof state?.source === "string" &&
     (state.source.startsWith("disk-cache") || state.source === "upstream");
+  // Pin the pre-change day: getModelPricingInfo() without a day shows the rate
+  // in force today (gemini-3.8-flash doubles on 2027-01-01); the recorded rates
+  // in this fixture are the baseline list prices before any dated step.
   for (const [model, rates] of Object.entries(CURATED_RATES)) {
-    const resolved = pricing.getModelPricingInfo(model, { source: undefined });
+    const resolved = pricing.getModelPricingInfo(model, { source: undefined, day: "2026-12-31" });
     for (const [key, value] of Object.entries(rates)) {
       assert.equal(resolved[key], value, `${model}: ${key} (local chain moved — re-check the curated source and re-sync the edge copies)`);
     }
@@ -96,7 +99,7 @@ test("the local chain resolves the drifted models at the recorded rates", async 
     return;
   }
   for (const [model, rates] of Object.entries(LITELLM_RATES)) {
-    const resolved = pricing.getModelPricingInfo(model, { source: undefined });
+    const resolved = pricing.getModelPricingInfo(model, { source: undefined, day: "2026-12-31" });
     for (const [key, value] of Object.entries(rates)) {
       assert.equal(resolved[key], value, `${model}: ${key} (local chain moved — re-check the LiteLLM source and re-sync the edge copies)`);
     }
