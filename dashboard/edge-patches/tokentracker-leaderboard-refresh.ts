@@ -1479,6 +1479,143 @@ function leaderboardPricingDay(fromDay: string, toDay: string): string {
   return fromDay;
 }
 
+// Boundaries that fall inside a window (fromDay, toDay]. A window that crosses
+// one is priced at its base rate as a whole by leaderboardPricingDay, so the
+// usage on/after each boundary is fetched separately (dated-priced models
+// only) and its price step delta is added on top of the base estimate.
+function datedWindowBoundaries(fromDay: string, toDay: string): string[] {
+  const days = new Set<string>();
+  for (const steps of Object.values(DATED_PRICING)) {
+    for (const step of steps) {
+      if (step.effective_from > fromDay && step.effective_from <= toDay) days.add(step.effective_from);
+    }
+  }
+  return [...days].sort();
+}
+
+// Model-name substrings the database prefilter matches (it re-filters nothing:
+// the edge re-checks each returned row with datedPricingKey).
+function datedModelPatterns(): string[] {
+  const patterns = new Set<string>();
+  for (const key of Object.keys(DATED_PRICING)) {
+    patterns.add(key);
+    // datedPricingKey() folds digit-dash names (gemini-3-8-flash) onto the
+    // dotted key, so the SQL substring prefilter must accept that spelling too.
+    const dashed = key.replace(/(\d+)\.(\d+)/g, "$1-$2");
+    if (dashed !== key) patterns.add(dashed);
+  }
+  return [...patterns];
+}
+
+// TRAE and authoritative-supplement rows are priced from their pricing
+// components, not from list prices on tokens; the dated step delta only
+// applies to the estimate-priced rows the edge computes itself.
+function rowUsesDatedEstimate(row: { source?: string; model?: string }): boolean {
+  const src = normalizeLeaderboardSource(row.source || "");
+  if (src === "trae" || src === "trae-cn") return false;
+  if (SOURCES_WITH_AUTHORITATIVE_COST.has(src)) return false;
+  if (SUPPLEMENT_COST_SOURCES.has(src)) return false;
+  return datedPricingKey(row.model || "") !== "";
+}
+
+function datedStepDelta(row: HourlyRow, day: string, previousDay: string): number {
+  return computeRowCost({ ...row, pricing_day: day }) - computeRowCost({ ...row, pricing_day: previousDay });
+}
+
+async function fetchDatedUsageSince(
+  client: any,
+  sinceStart: string,
+  rangeEnd: string,
+  patterns: string[],
+): Promise<HourlyRow[]> {
+  if (!patterns.length) return [];
+  const result = await client.database.rpc("leaderboard_usage_compact_dated_since", {
+    p_from: sinceStart, p_to: rangeEnd, p_model_patterns: patterns,
+  });
+  if (result.error) throw new Error(result.error.message);
+  return decodeCompactLeaderboardUsage(result.data as CompactLeaderboardUsage);
+}
+
+async function fetchDatedDeviceUsageSince(
+  client: any,
+  period: string,
+  sinceStart: string,
+  rangeEnd: string,
+  patterns: string[],
+): Promise<DeviceUsageRow[]> {
+  if (!patterns.length) return [];
+  const rows: DeviceUsageRow[] = [];
+  if (period === "total") {
+    for (let shardIndex = 0; shardIndex < TOTAL_USER_SHARDS.length; shardIndex += 2) {
+      const batch = await Promise.all(
+        TOTAL_USER_SHARDS.slice(shardIndex, shardIndex + 2).map(({ from, to }) =>
+          client.database.rpc("leaderboard_usage_compact_by_device_dated_since", {
+            p_from: sinceStart, p_to: rangeEnd, p_model_patterns: patterns,
+            p_user_from: from, p_user_to: to,
+          }),
+        ),
+      );
+      const failed = batch.find((x) => x.error);
+      if (failed?.error) throw new Error(failed.error.message);
+      for (const result of batch) {
+        rows.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+      }
+    }
+    return rows;
+  }
+  const result = await client.database.rpc("leaderboard_usage_compact_by_device_dated_since", {
+    p_from: sinceStart, p_to: rangeEnd, p_model_patterns: patterns,
+  });
+  if (result.error) throw new Error(result.error.message);
+  rows.push(...decodeCompactLeaderboardUsageByDevice(result.data as DeviceCompactUsage));
+  return rows;
+}
+
+interface DatedSurcharge {
+  account: Map<string, number>;
+  device: Map<string, number>;
+}
+
+// Sums the dated price-step delta for every model token that falls on/after a
+// boundary inside the window. Rows are fetched once per boundary (from the
+// boundary to the window end); each boundary applies price(day) -
+// price(previous step) to that slice, so tokens after several steps
+// telescope to price(latest) - base. Returns empty maps (no RPC) when the
+// window does not cross a boundary.
+async function fetchDatedSurcharges(
+  client: any,
+  period: string,
+  fromDay: string,
+  rangeEnd: string,
+  boundaries: string[],
+): Promise<DatedSurcharge> {
+  const account = new Map<string, number>();
+  const device = new Map<string, number>();
+  const patterns = datedModelPatterns();
+  if (!boundaries.length || !patterns.length) return { account, device };
+  let previousDay = fromDay;
+  for (const boundary of boundaries) {
+    const sinceStart = `${boundary}T00:00:00Z`;
+    const rows = await fetchDatedUsageSince(client, sinceStart, rangeEnd, patterns);
+    for (const row of rows) {
+      if (!rowUsesDatedEstimate(row)) continue;
+      const delta = datedStepDelta(row, boundary, previousDay);
+      if (!Number.isFinite(delta) || delta === 0) continue;
+      account.set(row.user_id, (account.get(row.user_id) || 0) + delta);
+    }
+    const deviceRows = await fetchDatedDeviceUsageSince(client, period, sinceStart, rangeEnd, patterns);
+    for (const row of deviceRows) {
+      if (!rowUsesDatedEstimate(row)) continue;
+      const delta = datedStepDelta(row, boundary, previousDay);
+      if (!Number.isFinite(delta) || delta === 0) continue;
+      const key = `${row.user_id}|${row.device_id}`;
+      device.set(key, (device.get(key) || 0) + delta);
+    }
+    previousDay = boundary;
+  }
+  return { account, device };
+}
+
 function computeDateRange(period: Period): DateRange {
   const now = new Date();
   if (period === "week") {
@@ -2223,6 +2360,27 @@ export default async function (req: Request): Promise<Response> {
       return json({ error: (reportedErr as Error).message, stage: "leaderboard_reported_cost_components" }, 500);
     }
 
+    // Dated list prices: a window that crosses a price boundary keeps the base
+    // rate on every row, so the post-boundary slice of dated-priced models is
+    // fetched on its own and its step delta is added below. Windows that do not
+    // cross a boundary issue no extra RPC.
+    let datedSurcharge: DatedSurcharge = { account: new Map(), device: new Map() };
+    try {
+      datedSurcharge = await fetchDatedSurcharges(
+        client, period, from_day, rangeEnd, datedWindowBoundaries(from_day, to_day));
+    } catch (datedErr) {
+      logRefreshEvent({
+        event: "period_error",
+        request_id: requestId,
+        source: requestSource,
+        period,
+        stage: "leaderboard_dated_pricing_usage",
+        error: (datedErr as Error).message,
+        duration_ms: Date.now() - periodStartedAt,
+      });
+      return json({ error: (datedErr as Error).message, stage: "leaderboard_dated_pricing_usage" }, 500);
+    }
+
     const aggMap = new Map<string, UserAgg>();
     const seenAccountComponents = new Set<string>();
     const seenAccountReported = new Set<string>();
@@ -2268,6 +2426,10 @@ export default async function (req: Request): Promise<Response> {
     }
     for (const blockedUserId of BLOCKED_LEADERBOARD_USER_IDS) {
       aggMap.delete(blockedUserId);
+    }
+    for (const [userId, surcharge] of datedSurcharge.account) {
+      const agg = aggMap.get(userId);
+      if (agg && Number.isFinite(surcharge)) agg.estimated_cost_usd += surcharge;
     }
 
     for (const [key, component] of componentCosts.account) {
@@ -2857,6 +3019,10 @@ export default async function (req: Request): Promise<Response> {
           : (authoritative || supplement) && reportedEntry
             ? reportedCostForRow(row, reportedEntry, { computeRowCost, getRowPricing })
             : computeRowCost(row);
+      }
+      for (const [key, surcharge] of datedSurcharge.device) {
+        const entry = deviceAggMap.get(key);
+        if (entry && Number.isFinite(surcharge)) entry.agg.estimated_cost_usd += surcharge;
       }
 
       deviceUpsertRows = Array.from(deviceAggMap.values()).map((entry) => {

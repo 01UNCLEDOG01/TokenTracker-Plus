@@ -198,23 +198,31 @@ const pricingInfoCache = { revision: -1, entries: new Map() };
 
 // Preserve matcher provenance: a known zero rate is free, a missing model is
 // unpriced. Both return zero dollars, but they mean different things in the UI.
+// Display rule for dated prices: a badge with no explicit day shows the step in
+// force today (the current list price); a historical record passes its own day
+// (`opts.day`) so the detail shows the rate the record was billed at — both go
+// through the same curated dated_pricing schedule as pricing itself.
 function getModelPricingInfo(model, opts = {}) {
   const source = typeof opts === "string" ? opts : opts.source;
   const sourceKey = typeof source === "string" ? source.toLowerCase() : null;
+  const explicitDay = opts && typeof opts === "object" ? (opts.day ?? opts.pricing_day) : null;
+  const displayDay = typeof explicitDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(explicitDay)
+    ? explicitDay
+    : localDayKey(Date.now());
   if (pricingInfoCache.revision !== state.revision) {
     pricingInfoCache.revision = state.revision;
     pricingInfoCache.entries.clear();
   }
-  const cacheKey = `${sourceKey || ""}\0${model || ""}`;
+  const cacheKey = `${sourceKey || ""}\0${model || ""}\0${displayDay}`;
   let info = pricingInfoCache.entries.get(cacheKey);
   if (!info) {
-    info = computeModelPricingInfo(model, opts, sourceKey);
+    info = computeModelPricingInfo(model, opts, sourceKey, displayDay);
     pricingInfoCache.entries.set(cacheKey, info);
   }
   return { ...info };
 }
 
-function computeModelPricingInfo(model, opts, sourceKey) {
+function computeModelPricingInfo(model, opts, sourceKey, displayDay) {
   if (LOCAL_INFERENCE_SOURCES.has(sourceKey) || PI_SUBSCRIPTION_SOURCES.has(sourceKey)) {
     return { status: "free", source: LOCAL_INFERENCE_SOURCES.has(sourceKey) ? "local_inference" : "subscription", ...ZERO_PRICING };
   }
@@ -239,9 +247,10 @@ function computeModelPricingInfo(model, opts, sourceKey) {
       result = { hit: true, source: "curated:qoder-intl-reference", value: reference };
     }
   }
-  const rates = result.hit && result.source === "curated:qoder-intl-reference"
+  const baseRates = result.hit && result.source === "curated:qoder-intl-reference"
     ? result.value
     : getModelPricing(model, opts);
+  const rates = applyDatedPricing(baseRates, { day: displayDay });
   return {
     status: !result.hit ? "unpriced" : [rates.input, rates.output, rates.cache_read, rates.cache_write]
       .some((value) => Number(value) > 0) ? "priced" : "free",
@@ -642,6 +651,7 @@ module.exports = {
   getModelPricing,
   getModelPricingInfo,
   getRowPricing,
+  datedRowDay,
   computeRowCost,
   computeRowSpeedTierSplit,
   hasAuthoritativeRowCost,

@@ -1450,6 +1450,11 @@ async function fetchCompactDimsPart(
 }
 
 function getUsageModelPricing(model: string, source: string, pricingDay = "") {
+  // Badge display rule (mirrors local getModelPricingInfo): with no explicit
+  // day the badge shows the rate in force today — the current list price —
+  // while the rows' costs above are priced at the step for each usage day.
+  // Both read the same getModelPricing + applyDatedPricing schedule.
+  const displayDay = /^\d{4}-\d{2}-\d{2}$/.test(pricingDay) ? pricingDay : new Date().toISOString().slice(0, 10);
   const lower = model.toLowerCase();
   const localInference = source === "lmstudio";
   const subscriptionBacked = source === "pi-github-copilot" || source === "pi-copilot";
@@ -1465,7 +1470,7 @@ function getUsageModelPricing(model: string, source: string, pricingDay = "") {
       : getModelPricing(modelForPricing, source);
   const pricing = localInference || subscriptionBacked || source.toLowerCase() === "qoder"
     ? basePricing
-    : applyDatedPricing(basePricing, modelForPricing, { pricing_day: pricingDay });
+    : applyDatedPricing(basePricing, modelForPricing, { pricing_day: displayDay });
   const pricingModel = modelForPricing.toLowerCase();
   const hasRates = [pricing.input, pricing.output, pricing.cache_read, pricing.cache_write]
     .some((rate) => Number(rate) > 0);
@@ -1702,9 +1707,6 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     date_unknown?: boolean;
     totals: Totals;
     totalCostUsd: number;
-    // Latest usage day seen for this model, used to show the badge rate in
-    // force for the window (dated prices). Absent for date-unknown rows.
-    pricing_day?: string;
   }
   interface SourceAgg {
     source: string;
@@ -1758,7 +1760,6 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       ma = { model: mdl, model_id: mdl, totals: newTotals(), totalCostUsd: 0 };
       sa.models.set(mdl, ma);
     }
-    if (row.pricing_day && (!ma.pricing_day || row.pricing_day > ma.pricing_day)) ma.pricing_day = row.pricing_day;
     ma.totals.total_tokens += tt;
     ma.totals.billable_total_tokens += tt;
     ma.totals.input_tokens += Number(row.input_tokens) || 0;
@@ -1868,10 +1869,13 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       : null;
   };
 
+  // Badge day: the requester's current calendar day (current effective list
+  // price), while each row's cost above used its own usage day.
+  const badgePricingDay = zonedDayKey(new Date().toISOString(), tz, tzOffsetMinutes);
   const sources = Array.from(bySource.values()).map((s) => {
     const models = Array.from(s.models.values())
       .map((m) => {
-        const pricing = getUsageModelPricing(m.model, s.source, m.pricing_day || "");
+        const pricing = getUsageModelPricing(m.model, s.source, badgePricingDay);
         if (pricing.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
