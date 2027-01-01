@@ -428,7 +428,6 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   // Tencent Hy4 official list 6/18/0.3 RMB, 50% off through 2027-03-31 Beijing (2027-01-01 read);
   // 7.2 RMB/USD basis; restores to list on 2027-04-01 local day through DATED_PRICING.
   "hy4": { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 },
-  "hy4-agent": { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 },
   "hy4-free": { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 },
   // Hy4.1 flash is a separate, much cheaper SKU than Hy4 (TokenHub CNY
   // 0.5/2/0.02 per MTok at the repo's 7.2 basis, 2026-12-30).
@@ -643,9 +642,6 @@ const DATED_PRICING: Record<string, { effective_from: string; input: number; out
   ],
   // Tencent Hy4 discount ends 2027-03-31 23:59:59 Beijing; list rate from 2027-04-01 local day.
   "hy4": [
-    { effective_from: "2027-04-01", input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
-  ],
-  "hy4-agent": [
     { effective_from: "2027-04-01", input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
   ],
   "hy4-free": [
@@ -996,8 +992,9 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("qwen3.7-flash")) return MODEL_PRICING["qwen3.7-flash"];
   if (lower.includes("xing4")) return MODEL_PRICING["xing4.1-preview"];
   if (lower.includes("hy4-flash") || lower.includes("hy4.1-flash")) return MODEL_PRICING["hy4-flash"];
-  if (/(?:^|\/)hy4(?:-free|-agent)?$/.test(lower.trim())) {
-    const hy4Key = lower.trim().endsWith("-agent") ? "hy4-agent" : lower.trim().endsWith("-free") ? "hy4-free" : "hy4";
+  if (lower.includes("hy4-agent")) return MODEL_PRICING["hy4-preview"];
+  if (/(?:^|\/)hy4(?:-free)?$/.test(lower.trim())) {
+    const hy4Key = lower.trim().endsWith("-free") ? "hy4-free" : "hy4";
     return MODEL_PRICING[hy4Key];
   }
   if (lower.includes("hy4-preview")) return MODEL_PRICING["hy4-preview"];

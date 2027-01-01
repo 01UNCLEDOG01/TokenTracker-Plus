@@ -1,8 +1,9 @@
 "use strict";
 
 // Official price refresh verified 2027-01-01:
-// - Tencent Hy4 / hy4-agent / hy4-free: TokenHub list 6/18/0.3 RMB, 50% off
-//   through 2027-03-31 23:59:59 Beijing, restoring 2027-04-01.
+// - Tencent Hy4 / hy4-free: TokenHub list 6/18/0.3 RMB, 50% off from the
+//   2026-11-04 launch through 2027-03-31 23:59:59 Beijing, restoring 2027-04-01.
+//   hy4-agent lacks official id/alias evidence and is isolated from this card.
 // - Google Gemini 3.6 / 3.7 Flash: 0.75/3.75/0.075 through 2026-12-31,
 //   1.5/7.5/0.15 from 2027-01-01 (3.7 deprecated, routed to 3.8).
 // - Meituan LongCat-2.5: $0.30 / $0.006 / $1.20 per MTok, no cache-write fee.
@@ -62,7 +63,7 @@ const GEMINI_OLD = { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 
 const GEMINI_NEW = { input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 };
 
 test("curated entries carry the official fields and dated schedules", () => {
-  for (const key of ["hy4", "hy4-agent", "hy4-free"]) {
+  for (const key of ["hy4", "hy4-free"]) {
     const entry = curated.exact[key];
     assert.ok(entry, `${key} exists`);
     assertRates(entry, HY4_DISCOUNT, `curated ${key}`);
@@ -70,6 +71,13 @@ test("curated entries carry the official fields and dated schedules", () => {
       { effective_from: "2027-04-01", ...HY4_LIST },
     ], `${key} dated step`);
   }
+  // hy4-agent is isolated pending official id/alias evidence; keep the prior preview mapping.
+  assert.equal(curated.exact["hy4-agent"], undefined, "hy4-agent is not in the active curated exact cards");
+  assert.deepEqual(
+    curated.fuzzy.find((rule) => rule && rule.match === "hy4-agent"),
+    { match: "hy4-agent", ref: "hy4-preview" },
+    "hy4-agent keeps its prior preview fallback",
+  );
   for (const key of ["gemini-3.6-flash", "gemini-3.7-flash"]) {
     const entry = curated.exact[key];
     assert.ok(entry, `${key} exists`);
@@ -94,9 +102,14 @@ test("local dated pricing applies by record day and never rewrites old rows", ()
   assertRates(hy4After, HY4_LIST, "hy4 2027-04-01");
   // Undated historical row keeps the base (pre-step) rate.
   assertRates(local.getRowPricing({ model: "hy4", source: "workbuddy" }), HY4_DISCOUNT, "hy4 undated");
-  for (const model of ["hy4-agent", "hy4-free"]) {
+  {
+    const model = "hy4-free";
     assertRates(local.getRowPricing({ model, hour_start: "2027-03-31T23:00:00" }), HY4_DISCOUNT, `${model} before`);
     assertRates(local.getRowPricing({ model, hour_start: "2027-04-01T00:30:00" }), HY4_LIST, `${model} after`);
+  }
+  // Isolated hy4-agent keeps the baseline preview card on both sides of the Hy4 date step.
+  for (const hour_start of ["2027-03-31T23:00:00", "2027-04-01T00:30:00"]) {
+    assertRates(local.getRowPricing({ model: "hy4-agent", hour_start }), HY4_LIST, `hy4-agent isolated ${hour_start}`);
   }
   for (const model of ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"]) {
     assertRates(local.getRowPricing({ model, hour_start: "2026-12-31T12:00:00" }), GEMINI_OLD, `${model} 2026-12-31`);
@@ -109,8 +122,8 @@ test("local dated pricing applies by record day and never rewrites old rows", ()
 
 test("local matcher resolves the new official SKUs without collateral changes", () => {
   for (const [model, rates] of [
-    ["hy4", HY4_DISCOUNT], ["hy4-agent", HY4_DISCOUNT], ["hy4-free", HY4_DISCOUNT],
-    ["tencent/hy4", HY4_DISCOUNT], ["tencent/hy4-agent", HY4_DISCOUNT],
+    ["hy4", HY4_DISCOUNT], ["hy4-free", HY4_DISCOUNT], ["hy4-agent", HY4_LIST],
+    ["tencent/hy4", HY4_DISCOUNT], ["tencent/hy4-agent", HY4_LIST],
     ["hy4-preview", HY4_LIST], ["hy4-preview-agent", HY4_LIST],
     ["longcat-2.5", { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 }],
     ["grok-5-beta", { input: 1, output: 3, cache_read: 0.1, cache_write: 0 }],
@@ -133,19 +146,20 @@ test("local matcher resolves the new official SKUs without collateral changes", 
 
 test("all 8 Edge copies carry the same cards, matchers and dated steps", () => {
   for (const [name, edge] of EDGES) {
-    for (const key of ["hy4", "hy4-agent", "hy4-free"]) {
+    for (const key of ["hy4", "hy4-free"]) {
       assert.deepEqual(JSON.parse(JSON.stringify(edge.DATED_PRICING[key])), [
         { effective_from: "2027-04-01", ...HY4_LIST },
       ], `${name} DATED_PRICING ${key}`);
     }
+    assert.equal(edge.DATED_PRICING["hy4-agent"], undefined, `${name} isolates hy4-agent date step`);
     for (const key of ["gemini-3.6-flash", "gemini-3.7-flash"]) {
       assert.deepEqual(JSON.parse(JSON.stringify(edge.DATED_PRICING[key])), [
         { effective_from: "2027-01-01", ...GEMINI_NEW },
       ], `${name} DATED_PRICING ${key}`);
     }
     for (const [model, rates] of [
-      ["hy4", HY4_DISCOUNT], ["hy4-agent", HY4_DISCOUNT], ["hy4-free", HY4_DISCOUNT],
-      ["tencent/hy4", HY4_DISCOUNT], ["HY4", HY4_DISCOUNT],
+      ["hy4", HY4_DISCOUNT], ["hy4-agent", HY4_LIST], ["hy4-free", HY4_DISCOUNT],
+      ["tencent/hy4", HY4_DISCOUNT], ["tencent/hy4-agent", HY4_LIST], ["HY4", HY4_DISCOUNT],
       ["hy4-preview", HY4_LIST], ["tencent/hy4-preview", HY4_LIST],
       ["longcat-2.5", { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 }],
       ["longcat/longcat-2.5", { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 }],
@@ -166,7 +180,7 @@ test("all 8 Edge copies carry the same cards, matchers and dated steps", () => {
     // Dated rows on Edge: before/after boundaries and undated base.
     assertRates(edge.getRowPricing({ model: "hy4", source: "workbuddy", bucket: "2027-03-31" }), HY4_DISCOUNT, `${name} hy4 old`);
     assertRates(edge.getRowPricing({ model: "hy4", source: "workbuddy", bucket: "2027-04-01" }), HY4_LIST, `${name} hy4 new`);
-    assertRates(edge.getRowPricing({ model: "hy4-agent", source: "workbuddy", bucket: "2027-04-01" }), HY4_LIST, `${name} hy4-agent new`);
+    assertRates(edge.getRowPricing({ model: "hy4-agent", source: "workbuddy", bucket: "2027-04-01" }), HY4_LIST, `${name} hy4-agent isolated`);
     assertRates(edge.getRowPricing({ model: "gemini-3.6-flash", bucket: "2026-12-31" }), GEMINI_OLD, `${name} gemini 3.6 old`);
     assertRates(edge.getRowPricing({ model: "gemini-3.6-flash", bucket: "2027-01-01" }), GEMINI_NEW, `${name} gemini 3.6 new`);
     assertRates(edge.getRowPricing({ model: "gemini-3.7-flash-n", source: "antigravity", bucket: "2027-01-01" }), GEMINI_NEW, `${name} gemini 3.7-n new`);
