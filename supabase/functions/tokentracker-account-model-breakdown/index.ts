@@ -605,6 +605,57 @@ const SOURCE_EXACT_PRICING = {
   },
 };
 
+// ── Date-effective list prices ───────────────────────────────────────────────
+// Mirrors `dated_pricing` on the curated entry in
+// src/lib/pricing/curated-overrides.json (the single source for the values;
+// test/pricing-dated-effective.test.js pins the two together). A record is
+// priced with the step in force on its own calendar day — the row's
+// `pricing_day` (stamped by the era split on day-folded wires) or the day part
+// of its local `bucket` — never the render date, so re-pricing an old row
+// after the boundary keeps the old rate. Google publishes only the date
+// ("starting January 1, 2027"), so the boundary is the first local calendar
+// day of that date in the timezone the row was bucketed in. A row with no
+// usable day keeps the base (pre-change) rate: a historical record is never
+// doubled on a guess.
+const DATED_PRICING: Record<string, { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number }[]> = {
+  "gemini-3.8-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+};
+
+function datedPricingKey(model: string): string {
+  let key = String(model || "").trim().toLowerCase();
+  key = key.slice(key.lastIndexOf("/") + 1);
+  key = key.replace(/^gemini-(\d+)-(\d+)/, "gemini-$1.$2");
+  for (let i = 0; i < 3; i++) {
+    const stripped = key.replace(/-(?:n|tiered)$/, "").replace(/-(?:minimal|low|medium|high|xhigh|thinking|fast)$/, "");
+    if (stripped === key) break;
+    key = stripped;
+  }
+  return DATED_PRICING[key] ? key : "";
+}
+
+function datedPriceDay(row: any): string {
+  for (const field of [row?.pricing_day, row?.bucket]) {
+    const match = typeof field === "string" ? field.trim().match(/^(\d{4}-\d{2})(?:-(\d{2}))?/) : null;
+    if (match) return `${match[1]}-${match[2] || "01"}`;
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing: any, model: string, row: any): any {
+  const key = datedPricingKey(model);
+  if (!key) return pricing;
+  const day = datedPriceDay(row);
+  if (!day) return pricing;
+  let step: { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number } | null = null;
+  for (const candidate of DATED_PRICING[key]) {
+    if (day >= candidate.effective_from && (!step || candidate.effective_from >= step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  return { ...pricing, input: step.input, output: step.output, cache_read: step.cache_read, cache_write: step.cache_write ?? 0 };
+}
+
 function getModelPricing(model: string, source = "") {
   const sourceKey = typeof source === "string" ? source.trim().toLowerCase() : "";
   if (!model) return ZERO_PRICING;
@@ -929,8 +980,8 @@ function getModelPricing(model: string, source = "") {
   return ZERO_PRICING;
 }
 
-function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string }) {
-  const pricing = getModelPricing(row.model || "", row.source);
+function getRowPricing(row: { model?: string; source?: string; hour_start?: string; pricing_tier?: string; bucket?: string; pricing_day?: string }) {
+  const pricing = applyDatedPricing(getModelPricing(row.model || "", row.source), row.model || "", row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the reference
   // model's blended rate. Price them at that rate whatever router name the row
@@ -1299,7 +1350,58 @@ function computeRowCost(row: GroupedRow & { cache_observed_input_tokens?: number
   return standardCost + priorityPremium;
 }
 
+// Day-granular split of an inclusive [rangeFrom, rangeTo] day range at every
+// dated-price boundary in the shared schedule, so each part lies inside one
+// price step. The anchor is the part's first day, which datedPriceDay maps to
+// the step in force for that whole part.
+function datedBoundaryDays(): string[] {
+  const days = new Set<string>();
+  for (const steps of Object.values(DATED_PRICING)) {
+    for (const step of steps) if (/^\d{4}-\d{2}-\d{2}$/.test(step.effective_from)) days.add(step.effective_from);
+  }
+  return [...days].sort();
+}
+
+function splitPricingRangeDays(rangeFrom: string, rangeTo: string): { from: string; to: string; pricingDay: string }[] {
+  const parts: { from: string; to: string; pricingDay: string }[] = [];
+  let cursor = rangeFrom;
+  for (const boundary of datedBoundaryDays()) {
+    if (boundary <= cursor || boundary > rangeTo) continue;
+    const lastDayBefore = new Date(Date.parse(`${boundary}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    if (lastDayBefore < cursor) continue;
+    parts.push({ from: cursor, to: lastDayBefore, pricingDay: cursor });
+    cursor = boundary;
+  }
+  parts.push({ from: cursor, to: rangeTo, pricingDay: cursor });
+  return parts;
+}
+
+// The breakdown wire is day-folded, so a range that straddles a dated-price
+// boundary is fetched once per price step and every part carries the day its
+// rows are priced under. Windows inside one step keep one request.
 async function fetchCompactDims(
+  client: ReturnType<typeof createClient>,
+  userId: string,
+  requestedDeviceId: string | null,
+  fromIso: string,
+  toIso: string,
+  rangeFrom: string,
+  rangeTo: string,
+  tz: string | null,
+  tzOffsetMinutes: number | null,
+  epoch = "",
+): Promise<{ pricing_day: string; dims: CompactDim[] }[]> {
+  const parts = splitPricingRangeDays(rangeFrom, rangeTo);
+  if (parts.length === 1) {
+    const dims = await fetchCompactDimsPart(client, userId, requestedDeviceId, fromIso, toIso, rangeFrom, rangeTo, tz, tzOffsetMinutes, epoch);
+    return [{ pricing_day: parts[0].pricingDay, dims }];
+  }
+  const fetched = await Promise.all(parts.map((part) =>
+    fetchCompactDimsPart(client, userId, requestedDeviceId, fromIso, toIso, part.from, part.to, tz, tzOffsetMinutes, epoch)));
+  return parts.map((part, index) => ({ pricing_day: part.pricingDay, dims: fetched[index] }));
+}
+
+async function fetchCompactDimsPart(
   client: ReturnType<typeof createClient>,
   userId: string,
   requestedDeviceId: string | null,
@@ -1347,20 +1449,28 @@ async function fetchCompactDims(
   return pending;
 }
 
-function getUsageModelPricing(model: string, source: string) {
+function getUsageModelPricing(model: string, source: string, pricingDay = "") {
+  // Badge display rule (mirrors local getModelPricingInfo): with no explicit
+  // day the badge shows the rate in force today — the current list price —
+  // while the rows' costs above are priced at the step for each usage day.
+  // Both read the same getModelPricing + applyDatedPricing schedule.
+  const displayDay = /^\d{4}-\d{2}-\d{2}$/.test(pricingDay) ? pricingDay : new Date().toISOString().slice(0, 10);
   const lower = model.toLowerCase();
   const localInference = source === "lmstudio";
   const subscriptionBacked = source === "pi-github-copilot" || source === "pi-copilot";
   const modelForPricing = source === "unsloth" && /^(local|unpriced)\//i.test(model)
     ? "__tokentracker_unpriced_unsloth_model__"
     : source === "workbuddy" && lower === "auto" ? "hy3-preview-agent" : model;
-  const pricing = localInference || subscriptionBacked
+  const basePricing = localInference || subscriptionBacked
     ? ZERO_PRICING : source.toLowerCase() === "qoder"
       // A credits-derived Qoder row is priced at the reference rate its tokens
       // were derived from (see getRowPricing), so the badge must not call that
       // model unpriced. Mirrors getModelPricingInfo in src/lib/pricing/index.js.
       ? getModelPricing("qwen3.8-flash")
       : getModelPricing(modelForPricing, source);
+  const pricing = localInference || subscriptionBacked || source.toLowerCase() === "qoder"
+    ? basePricing
+    : applyDatedPricing(basePricing, modelForPricing, { pricing_day: displayDay });
   const pricingModel = modelForPricing.toLowerCase();
   const hasRates = [pricing.input, pricing.output, pricing.cache_read, pricing.cache_write]
     .some((rate) => Number(rate) > 0);
@@ -1516,7 +1626,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     trunc: "day" as const, tz, offsetMinutes: tzOffsetMinutes,
   };
   let readBundle: {
-    dims: CompactDim[];
+    dimParts: { pricing_day: string; dims: CompactDim[] }[];
     evidence: TraeEvidenceState;
     components: ReturnType<typeof componentsByDim>;
     reported: ReturnType<typeof reportedCostsByKey>;
@@ -1524,7 +1634,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   };
   try {
     ({ value: readBundle } = await runConsistentAccountRead(client, async (epoch) => {
-      const dims = await fetchCompactDims(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
+      const dimParts = await fetchCompactDims(client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, epoch);
       const evidence = await fetchTraeEvidence(client, userId, epoch);
       const components = componentsByDim(componentsInRange(await fetchAccountPricingComponents(client, {
         userId,
@@ -1537,17 +1647,17 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       }), from, to));
       const reported = reportedCostsByKey(
         componentsInRange(await fetchAccountReportedCosts(client, reportedParams), from, to), false);
-      const hasAstudio = dims.some((d) => String(d[0] || "").toLowerCase() === "astudio");
+      const hasAstudio = dimParts.some((part) => part.dims.some((d) => String(d[0] || "").toLowerCase() === "astudio"));
       const quality = await fetchAccountQuality(
         client, userId, requestedDeviceId, rangeStart, rangeEnd, from, to, tz, tzOffsetMinutes, allTime,
         epoch, allTime || hasAstudio,
       );
-      return { dims, evidence, components, reported, quality };
+      return { dimParts, evidence, components, reported, quality };
     }));
   } catch (_e) {
     return json({ error: "Failed to fetch model breakdown" }, 500);
   }
-  const { dims, evidence, components, reported, quality } = readBundle;
+  const { dimParts, evidence, components, reported, quality } = readBundle;
 
   // The RPC bucketed each row to its local day (honoring tz / tz_offset_minutes)
   // and kept only the days in [from, to] — same inclusive semantics as the
@@ -1561,8 +1671,9 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     cache_observed_input_tokens: number | null;
     credits: number;
     cost_cny: number;
-  })[] = dims.map((d) => ({
+  })[] = dimParts.flatMap((part) => part.dims.map((d) => ({
     bucket: "",
+    ...(part.pricing_day ? { pricing_day: part.pricing_day } : {}),
     source: d[0] as string,
     model: d[1] as string,
     pricing_tier: d[2] ?? undefined,
@@ -1588,7 +1699,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     priority_cache_creation_input_tokens: d.length > 15 ? Number(d[15]) || 0 : 0,
     priority_output_tokens: d.length > 16 ? Number(d[16]) || 0 : 0,
     priority_reasoning_output_tokens: d.length > 17 ? Number(d[17]) || 0 : 0,
-  }));
+  })));
 
   interface ModelAgg {
     model: string;
@@ -1758,10 +1869,13 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       : null;
   };
 
+  // Badge day: the requester's current calendar day (current effective list
+  // price), while each row's cost above used its own usage day.
+  const badgePricingDay = zonedDayKey(new Date().toISOString(), tz, tzOffsetMinutes);
   const sources = Array.from(bySource.values()).map((s) => {
     const models = Array.from(s.models.values())
       .map((m) => {
-        const pricing = getUsageModelPricing(m.model, s.source);
+        const pricing = getUsageModelPricing(m.model, s.source, badgePricingDay);
         if (pricing.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;

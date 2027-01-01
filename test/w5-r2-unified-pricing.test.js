@@ -1,6 +1,7 @@
 // TT-LB-02 W5-R2: unified account pricing acceptance (Part 1).
 // R2-A starts with real counterexamples against the unmodified handlers.
 const test = require("node:test");
+const { mock } = require("node:test");
 const assert = require("node:assert/strict");
 const { fixture } = require("./helpers/self-host-fixture.cjs");
 const { computeRowCost, __setTraeFoldStateForTest } = require("../src/lib/local-api");
@@ -442,8 +443,16 @@ test("two-tier community fallback: empty evidence folds kimi-k3.1-pro consistent
   await instance.db.query(
     `INSERT INTO public.tokentracker_user_settings (user_id,leaderboard_public) VALUES ($1,true)
      ON CONFLICT (user_id) DO UPDATE SET leaderboard_public=true`, [owner]);
-  const profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
-    { period: "month", user_id: owner });
+  // The seeded hours are fixed calendar dates; freeze the handler clock inside
+  // that month so the monthly profile window does not follow the wall clock.
+  let profile;
+  mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-22T12:00:00Z") });
+  try {
+    profile = await instance.request("tokentracker-leaderboard-profile", undefined, undefined,
+      { period: "month", user_id: owner });
+  } finally {
+    mock.timers.reset();
+  }
   assert.equal(profile.response.status, 200, JSON.stringify(profile.data));
   assert.ok(Math.abs(Number(profile.data.totals.estimated_cost_usd) - expected) < 1e-6,
     `leaderboard profile: ${profile.data.totals.estimated_cost_usd} != ${expected}`);

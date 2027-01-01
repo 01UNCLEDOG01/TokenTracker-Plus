@@ -83,7 +83,7 @@ const {
   workbuddyUsageFromRawUsage,
 } = require("./rollout");
 const { parseCodexRolloutFile } = require("./codex-rollout-parser");
-const { computeRowCost, getModelPricingInfo } = require("./pricing");
+const { computeRowCost, getModelPricingInfo, datedRowDay } = require("./pricing");
 const { lookupTokenMonitorSessionTotals } = require("./token-monitor-speed");
 const { sessionArchivePath, readSessionArchiveAsync, reconcileSessionArchive, serializeSessionArchiveAsync } = require("./session-archive");
 const { normalizePerformance, mergePerformance, createClaudePerformanceCollector, createCodexPerformanceCollector, createZcodePerformanceCollector } = require("./session-performance");
@@ -397,19 +397,62 @@ function serializeSessionRecord(row) {
 
 const { resolvePricingModel } = require("./routed-model-pricing");
 
+const DATED_MODEL_TOKEN_FIELDS = [
+  "input_tokens", "cached_input_tokens", "cache_creation_input_tokens",
+  "output_tokens", "reasoning_output_tokens", "total_tokens",
+];
+
 function repriceSessionRecord(record) {
+  // Buckets carry timestamps, so their cost is priced at the dated step in
+  // force on the usage day (computeRowCost reads the bucket timestamp). The
+  // model_usage rows are folded sums with no timestamp of their own: reuse the
+  // bucket cost for the same pricing model when the token columns agree, so a
+  // session after a dated boundary is not folded back to the old base rate.
+  const bucketCostByModel = new Map();
+  const bucketTokensByModel = new Map();
+  const bucketDayByModel = new Map();
   if (Array.isArray(record.usage_buckets)) {
-    record.usage_buckets = record.usage_buckets.map((bucket) => ({
-      ...bucket, cost_usd: computeRowCost({ source: record.source, ...bucket, model: resolvePricingModel({ model: bucket.model, source: record.source }) }),
-    }));
+    record.usage_buckets = record.usage_buckets.map((bucket) => {
+      const pricingModel = resolvePricingModel({ model: bucket.model, source: record.source });
+      const cost = computeRowCost({ source: record.source, ...bucket, model: pricingModel });
+      bucketCostByModel.set(pricingModel, (bucketCostByModel.get(pricingModel) || 0) + finite(cost));
+      let sums = bucketTokensByModel.get(pricingModel);
+      if (!sums) {
+        sums = {};
+        bucketTokensByModel.set(pricingModel, sums);
+      }
+      for (const field of DATED_MODEL_TOKEN_FIELDS) sums[field] = (sums[field] || 0) + finite(bucket[field]);
+      const bucketDay = datedRowDay(bucket);
+      if (bucketDay) {
+        const previous = bucketDayByModel.get(pricingModel);
+        if (!previous || bucketDay > previous) bucketDayByModel.set(pricingModel, bucketDay);
+      }
+      return { ...bucket, cost_usd: cost };
+    });
   }
+  const recordDisplayDay = datedRowDay({
+    timestamp: record?.ended_at || record?.started_at || record?.created_at || record?.timestamp,
+  });
   const modelUsage = normalizeModelUsageRows(record?.model_usage);
   if (modelUsage.length > 0) {
     let hasUnpricedUsage = false;
     for (const row of modelUsage) {
       const pricingModel = resolvePricingModel({ model: row.model, source: record.source });
-      row.cost_usd = computeRowCost({ source: record.source, ...row, model: pricingModel });
-      row.pricing = getModelPricingInfo(pricingModel, { source: record.source });
+      const bucketSums = bucketTokensByModel.get(pricingModel);
+      const bucketsMatch = bucketSums != null
+        && DATED_MODEL_TOKEN_FIELDS.every((field) => finite(bucketSums[field]) === finite(row[field]));
+      row.cost_usd = bucketsMatch
+        ? bucketCostByModel.get(pricingModel)
+        : computeRowCost({
+          source: record.source,
+          ...row,
+          model: pricingModel,
+          ...(recordDisplayDay ? { day: recordDisplayDay } : {}),
+        });
+      row.pricing = getModelPricingInfo(pricingModel, {
+        source: record.source,
+        day: bucketDayByModel.get(pricingModel) || recordDisplayDay,
+      });
       if (row.total_tokens > 0 && row.pricing.status === "unpriced") hasUnpricedUsage = true;
     }
     record.model_usage = modelUsage;

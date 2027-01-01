@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { computeRowCost, computeRowSpeedTierSplit } = require("../src/lib/pricing/index");
+const { computeRowCost, computeRowSpeedTierSplit, getModelPricing } = require("../src/lib/pricing/index");
 
 // gpt-6.1-sol carries priority_multiplier 2 and ultrafast_multiplier 6 in the
 // curated overrides.
@@ -80,4 +80,78 @@ test("an entirely Ultrafast long-context row includes the tier's base and contex
     ultrafast_long_context_input_tokens: 2_000_000, ultrafast_long_context_output_tokens: 400_000,
   });
   assert.equal(computeRowSpeedTierSplit(row).ultrafast_cost_usd, computeRowCost(row));
+});
+
+test("Priority premium applies only to Codex rows", () => {
+  const base = codexRow({ input_tokens: 2_000_000, output_tokens: 0 });
+  const withPriority = codexRow({
+    input_tokens: 2_000_000,
+    output_tokens: 0,
+    priority_input_tokens: 1_000_000,
+  });
+  const standardCost = computeRowCost(base);
+  const codexCost = computeRowCost(withPriority);
+  const pricing = getModelPricing("gpt-6.1-sol");
+  const expectedPremium = (pricing.priority_multiplier - 1) * (1_000_000 * pricing.input / 1_000_000);
+  assert.ok(Math.abs(codexCost - (standardCost + expectedPremium)) < 1e-9, "Codex Priority bills the card multiplier on the subset");
+
+  for (const source of ["cursor", "trae", "trae-cn", "claude"]) {
+    const other = computeRowCost({ ...withPriority, source });
+    assert.ok(
+      Math.abs(other - standardCost) < 1e-9,
+      `${source}: stale Priority columns must stay Standard (${other} != ${standardCost})`,
+    );
+  }
+});
+
+test("Ultrafast premium applies only to Codex rows", () => {
+  const base = codexRow({ input_tokens: 2_000_000, output_tokens: 0 });
+  const withUltrafast = codexRow({
+    input_tokens: 2_000_000,
+    output_tokens: 0,
+    ultrafast_input_tokens: 1_000_000,
+  });
+  const standardCost = computeRowCost(base);
+  assert.ok(computeRowCost(withUltrafast) > standardCost + 1e-9, "Codex Ultrafast still carries its premium");
+  for (const source of ["cursor", "trae", "claude"]) {
+    const other = computeRowCost({ ...withUltrafast, source });
+    assert.ok(Math.abs(other - standardCost) < 1e-9, `${source}: stale Ultrafast columns stay Standard`);
+  }
+});
+
+test("mixed Standard and Priority usage charges the premium only on the Priority subset", () => {
+  const row = codexRow({
+    input_tokens: 2_000_000,
+    output_tokens: 0,
+    priority_input_tokens: 1_000_000,
+  });
+  const pricing = getModelPricing("gpt-6.1-sol");
+  const baseAll = (2_000_000 * pricing.input) / 1_000_000;
+  const premium = (pricing.priority_multiplier - 1) * (1_000_000 * pricing.input) / 1_000_000;
+  assert.ok(Math.abs(computeRowCost(row) - (baseAll + premium)) < 1e-9);
+  const split = computeRowSpeedTierSplit(row);
+  const standardOnly = computeRowCost(codexRow({ input_tokens: 1_000_000, output_tokens: 0 }));
+  const priorityOnly = computeRowCost(codexRow({
+    input_tokens: 1_000_000,
+    output_tokens: 0,
+    priority_input_tokens: 1_000_000,
+  }));
+  assert.ok(Math.abs(split.priority_cost_usd - priorityOnly) < 1e-9);
+  assert.ok(Math.abs((standardOnly + split.priority_cost_usd) - computeRowCost(row)) < 1e-9);
+});
+
+test("non-2x Priority models use their card multiplier (gpt-5.5 = 2.5x)", () => {
+  const pricing = getModelPricing("gpt-5.5");
+  assert.equal(pricing.priority_multiplier, 2.5);
+  const row = codexRow({
+    model: "gpt-5.5",
+    input_tokens: 1_000_000,
+    output_tokens: 0,
+    priority_input_tokens: 1_000_000,
+  });
+  const standard = (1_000_000 * pricing.input) / 1_000_000;
+  const cost = computeRowCost(row);
+  assert.ok(Math.abs(cost - pricing.priority_multiplier * standard) < 1e-9, `gpt-5.5 Priority ${cost}`);
+  assert.notEqual(cost, 2 * standard);
+  assert.ok(Math.abs(computeRowCost({ ...row, source: "claude" }) - standard) < 1e-9);
 });
