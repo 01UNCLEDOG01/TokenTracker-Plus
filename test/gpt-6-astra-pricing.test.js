@@ -177,14 +177,13 @@ test("priority columns never join any token sum and never price a model without 
   );
   close(pricing.computeRowCost(row), 3.1, "invariant row");
 
-  // gpt-5.6-sol also uses the OpenAI long-context tier but has no published
-  // Fast table. Making one up is worse than reporting Standard.
-  assert.equal(curated.exact["gpt-5.6-sol"].priority_multiplier, undefined);
-  const sol = { ...issueRow, model: "gpt-5.6-sol", ...prioritySubset };
-  assert.equal(
-    pricing.computeRowCost(sol),
-    pricing.computeRowCost({ ...issueRow, model: "gpt-5.6-sol" }),
-  );
+  // gpt-5.6-sol also uses the OpenAI long-context tier. Its Fast tier is
+  // published at 2x (official Fast table, re-read 2026-12-30), so a fully
+  // Priority row must now double instead of silently billing at Standard.
+  assert.equal(curated.exact["gpt-5.6-sol"].priority_multiplier, 2);
+  const solBase = { ...issueRow, model: "gpt-5.6-sol" };
+  const sol = { ...solBase, ...prioritySubset };
+  close(pricing.computeRowCost(sol), 2 * pricing.computeRowCost(solBase), "sol Fast 2x");
   const sonnet = { ...issueRow, source: "claude", model: "claude-sonnet-4-6", ...prioritySubset };
   assert.equal(
     pricing.computeRowCost(sonnet),

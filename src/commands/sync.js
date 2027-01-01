@@ -44,6 +44,7 @@ const {
 const {
   readQueueBatch,
   drainQueueToCloud,
+  replayQueueForPriorityCloudCost,
   safeStatSize,
   UPLOAD_BUDGET_MS,
 } = require("../lib/sync/queue-upload");
@@ -4232,6 +4233,34 @@ async function cmdSync(argv, context = {}) {
       throw error;
     };
 
+    // Explicit one-time history replay (`sync --backfill-priority-cost`).
+    // Rows uploaded before step 61 carry no Codex Priority token subsets, so the
+    // account view billed them at Standard. The queue is append-only and the
+    // cloud upsert is keyed by (user,device,hour,source,model), so re-sending it
+    // fills those columns in place instead of double counting. Opt-in on
+    // purpose: an automatic pass would add an upload request to every routine
+    // sync, so the owner runs it once after upgrading.
+    if (opts.backfillPriorityCost) {
+      if (!canUpload()) throw new Error("sync --backfill-priority-cost cannot run while uploads are disabled");
+      if (!runtime.deviceToken || !runtime.baseUrl) {
+        throw new Error("sync --backfill-priority-cost needs a signed-in device token and cloud base URL");
+      }
+      const priorityReplay = await replayQueueForPriorityCloudCost({
+        baseUrl: runtime.baseUrl,
+        anonKey: runtime.anonKey,
+        deviceToken: runtime.deviceToken,
+        queuePath,
+        queueStatePath,
+        maxBatches: 200,
+        batchSize: 200,
+        maxDurationMs: UPLOAD_BUDGET_MS,
+        canUpload,
+      });
+      console.log(
+        `[cloud] Priority cost backfill: ${priorityReplay.batches} batch(es), ${priorityReplay.inserted} row(s) re-sent, ${priorityReplay.replayed ? "complete" : "partial (re-runs resume)"}`,
+      );
+    }
+
     if (uploadEligible) {
       const uploadStateBefore = (await readJson(queueStatePath)) || { offset: 0 };
       let queueSizeBefore;
@@ -4624,6 +4653,7 @@ function parseArgs(argv) {
     publishAccount: false,
     allLocalSources: false,
     repairGrok: false,
+    backfillPriorityCost: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -4642,6 +4672,7 @@ function parseArgs(argv) {
     else if (a === "--publish-account") out.publishAccount = true;
     else if (a === "--all-local-sources") out.allLocalSources = true;
     else if (a === "--repair-grok") out.repairGrok = true;
+    else if (a === "--backfill-priority-cost") out.backfillPriorityCost = true;
     else if (a === "--cursor-csv") {
       if (argv.length !== 2 || i !== 0 || !argv[1] || argv[1].startsWith("--")) {
         throw new Error("Use sync --cursor-csv <file> alone");

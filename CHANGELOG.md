@@ -6,6 +6,12 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.2] - 2026-12-30
+
+- **Codex Priority (Fast) billing reaches the cloud (#112)**: the CLI records the Priority token subset (input, cached, cache write, output, reasoning) per hour, persists it in the queue, and uploads it behind a length-conditional wire trailer; ingest and the seven account endpoints price that subset at the Codex Priority multiplier, so the cloud account view matches the local ledger. `sync --backfill-priority-cost` re-sends already-uploaded history once.
+- **gpt-6.1-terra and gpt-6-luna Priority rows are priced at the published 2x**: both model pages state Fast mode costs 2x Standard, but neither carried a multiplier, so their recorded Priority subsets were billed at Standard locally and in the cloud while the private-account settlement path already assumed 2x. Standard, pure-Priority and mixed rows now agree across the local ledger, the account endpoints and settlement.
+- **Decorated gpt-6-luna ids no longer fall to $0**: the local fuzzy table and the cloud matcher only recognised the bare id, so `gpt-6-luna-high`, `-fast`, `-priority` or an `openai/` prefix priced as unpriced. They now resolve to the same card as the bare id, matching how terra and sol already behaved.
+
 ## [1.65.1] - 2026-12-29
 
 - Improve local usage attribution and reconciliation: unverified gateway observations are shown separately and never added to verified totals; preserve native session usage and existing history.

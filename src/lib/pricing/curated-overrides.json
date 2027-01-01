@@ -251,25 +251,66 @@
       "note": "Official Standard USD/MTok rates verified 2026-09-24: https://developers.openai.com/api/docs/models/gpt-6-sol. Same rules as gpt-6-astra: requests above 272K input tokens use 2x input/cache and 1.5x output for the full request, applied only to observed long-context request subsets; Fast mode is published as 2x the applicable rates (priority_multiplier). Reasoning-effort suffixes use the same base rates."
     },
     "gpt-5.6-sol": {
-      "input": 4,
-      "output": 20,
-      "cache_read": 0.4,
-      "cache_write": 5,
-      "note": "Official GPT-5.6 Sol standard pricing: $4 input, $0.40 cached input, $5 cache write, and $20 output per MTok. Requests above 272K input are repriced from their preserved per-request long-context subset. Codex emits gpt-5.6-sol plus reasoning-effort variants caught by fuzzy matching."
+      "input": 5,
+      "output": 30,
+      "cache_read": 0.5,
+      "cache_write": 6.25,
+      "priority_multiplier": 2,
+      "note": "Official GPT-5.6 Sol standard pricing re-read 2026-12-30 at https://developers.openai.com/api/docs/pricing.md: $5 input, $30 output, $0.50 cached input, $6.25 cache write (30m), $12.50 cache write (12h); long context (>272K) 10/45/1.00. The previous $4/$20/$0.40/$5 card described the rate in force when this fork started (2026-10-09) — OpenAI has not published the change date, so no dated price history is modelled here. Requests above 272K input are repriced from their preserved per-request long-context subset. Fast mode is published as 2x this tier (https://developers.openai.com/api/docs/guides/fast-mode.md). Codex emits gpt-5.6-sol plus reasoning-effort variants caught by fuzzy matching."
     },
     "gpt-5.6-terra": {
       "input": 2,
       "output": 12,
       "cache_read": 0.2,
       "cache_write": 2.5,
-      "note": "GPT-5.6 balanced default tier. Official short-context rates: $2/$12 per MTok (not the earlier $2.5/$15 snapshot). See gpt-5.6-sol."
+      "priority_multiplier": 2,
+      "note": "GPT-5.6 balanced default tier. Official short-context rates: $2/$12 per MTok (not the earlier $2.5/$15 snapshot). Fast mode is 2x Standard (official Fast table re-read 2026-12-30: 4/24/0.40). See gpt-5.6-sol."
     },
     "gpt-5.6-luna": {
       "input": 0.2,
       "output": 1.2,
       "cache_read": 0.02,
       "cache_write": 0.25,
-      "note": "GPT-5.6 lightweight tier. Official short-context rates: $0.20/$1.20 per MTok (previous curated values $1/$6 overcounted 5x). See gpt-5.6-sol."
+      "priority_multiplier": 2,
+      "note": "GPT-5.6 lightweight tier. Official short-context rates: $0.20/$1.20 per MTok (previous curated values $1/$6 overcounted 5x). Fast mode is 2x Standard (official Fast table re-read 2026-12-30: 0.40/2.40/0.04). See gpt-5.6-sol."
+    },
+    "gpt-5.5": {
+      "input": 5,
+      "output": 30,
+      "cache_read": 0.5,
+      "priority_multiplier": 2.5,
+      "note": "Official GPT-5.5 standard pricing re-read 2026-12-30 at https://developers.openai.com/api/docs/pricing.md: $5 input, $30 output, $0.50 cached input; long context (>272K) 10/45/1.00. Fast mode is 2.5x Standard, not 2x (official Fast table: 12.50/75.00/1.25) — verified 2026-12-30 together with the Fast-mode guide. Explicit card so the Fast multiplier cannot fall back to the generic 2x default. Previously resolved from the LiteLLM snapshot."
+    },
+    "gpt-5.4": {
+      "input": 2.5,
+      "output": 15,
+      "cache_read": 0.25,
+      "priority_multiplier": 2,
+      "note": "Official GPT-5.4 standard pricing re-read 2026-12-30 at https://developers.openai.com/api/docs/pricing.md: $2.50 input, $15 output, $0.25 cached input; long context (>272K) 5/22.50/0.50. Fast mode is 2x Standard (official Fast table: 5/30/0.50). Explicit card so the Fast multiplier cannot fall back to the generic 2x default. Previously resolved from the LiteLLM snapshot."
+    },
+    "gpt-5.4-pro": {
+      "input": 30,
+      "output": 180,
+      "cache_read": 3,
+      "note": "Official GPT-5.4 Pro standard pricing re-read 2026-12-30: $30 input, $180 output per MTok (long context 60/270). The pricing page prints \"-\" for cached input, i.e. no published cache rate; cache_read stays at the LiteLLM figure (3) rather than inventing 0 or 30. The Fast table lists no Pro SKU, so no priority_multiplier. Pinned here only so the effort-decorated ids (gpt-5.4-pro-high) keep this card instead of falling through to LiteLLM's suffix strip."
+    },
+    "gpt-5.4-mini": {
+      "input": 0.75,
+      "output": 4.5,
+      "cache_read": 0.075,
+      "note": "Official GPT-5.4 mini standard pricing re-read 2026-12-30: $0.75 input, $4.50 output, $0.075 cached input per MTok. Pinned so the generic gpt-5.4 fuzzy rule cannot pull mini rows onto the full-size card."
+    },
+    "gpt-5.4-nano": {
+      "input": 0.2,
+      "output": 1.25,
+      "cache_read": 0.02,
+      "note": "Official GPT-5.4 nano standard pricing re-read 2026-12-30: $0.20 input, $1.25 output, $0.02 cached input per MTok. Pinned so the generic gpt-5.4 fuzzy rule cannot pull nano rows onto the full-size card."
+    },
+    "gpt-5.5-pro": {
+      "input": 30,
+      "output": 180,
+      "cache_read": 3,
+      "note": "Official GPT-5.5 Pro standard pricing re-read 2026-12-30: $30 input, $180 output per MTok (long context 60/270). Cached input is published as \"-\", so cache_read stays at the LiteLLM figure (3); the Fast table lists no Pro SKU, so no priority_multiplier. Pinned so decorated ids keep this card."
     },
     "kiro-agent": {
       "input": 3,
@@ -346,12 +387,19 @@
       "cache_write": 0.833,
       "note": "See hy4-preview. CodeBuddy's auto-router emits the -agent suffixed form."
     },
+    "hy4-flash": {
+      "input": 0.0694,
+      "output": 0.2778,
+      "cache_read": 0.0028,
+      "cache_write": 0.0694,
+      "note": "Tencent Hunyuan Hy4.1 flash (TokenHub API parameter hy4-flash). Official postpaid list verified 2026-12-30 at https://cloud.tencent.com/document/product/1823/130055 (updated 2026-12-29): 0.5 RMB input / 2 RMB output / 0.02 RMB cache hit per MTok, converted at the repo's 7.2 RMB/USD basis to 0.0694 / 0.2778 / 0.0028. The international list (https://www.tencentcloud.com/document/product/1300/78937?lang=en) shows 0.07 / 0.281 / 0.003 USD, consistent within rounding. No cache-write rate is published, so cache_write carries input per the hy4 convention. This is a distinct, much cheaper SKU than Hy4 — before this card, hy4-flash fuzzy-matched the hy4 fuzzy rule and was billed at the Hy4 card, overcounting ~12x."
+    },
     "hy4-flash-free": {
-      "input": 0.833,
-      "output": 2.5,
-      "cache_read": 0.042,
-      "cache_write": 0.833,
-      "note": "Tencent Hunyuan Hy4 Flash limited-free window id (WorkBuddy-CN emits the -free suffix; window 2026-11-16 → 11-30). 站主裁定 2026-11-20: 免费≠0成本 — 记账按模型实际价值，即 hy4-preview 的 TokenHub 牌价（6 / 0.3 cache-hit / 18 RMB per MTok, ~7.2 RMB/USD）；Hy4 Flash 无独立刊例，腾讯刊价后重估。显式条目把 hy4 模糊继承钉成有意行为，防止未来被改成 0。"
+      "input": 0.0694,
+      "output": 0.2778,
+      "cache_read": 0.0028,
+      "cache_write": 0.0694,
+      "note": "Tencent Hunyuan Hy4 Flash limited-free window id (WorkBuddy-CN emits the -free suffix; window 2026-11-16 → 11-30). 站主裁定 2026-11-20: 免费≠0成本 — 记账按模型实际价值。The actual value is the Hy4.1 flash card (0.5 / 2 / 0.02 RMB per MTok = 0.0694 / 0.2778 / 0.0028 USD), verified 2026-12-30; the earlier note billed it at the Hy4 preview rate because Hy4 Flash had no separate list price then. Explicit entry keeps the fuzzy inheritance pinned so it can never be rewritten to 0."
     },
     "composer-1": {
       "input": 1.25,
@@ -386,32 +434,32 @@
       "note": "Cursor Composer 2.5 Fast. Cursor Models & Pricing: $3/M input, $0.50/M cached input, $15/M output. Kept separate from the cheaper base SKU."
     },
     "gemini-4-argon": {
-      "input": 2,
-      "output": 10,
-      "cache_read": 0.1,
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
       "cache_write": 0,
-      "note": "Google Gemini 4 Argon introductory list rate (through 2026-11-30) matching Cursor Other Models pool: $2/M input, $0.10/M cached input, $10/M output. Effort suffixes (-high/-medium/-low/-minimal) are stripped by normalizeCursorModel. Sources: https://cursor.com/docs/models-and-pricing and https://ai.google.dev/gemini-api/docs/pricing"
+      "note": "Official Gemini 4 Argon model page (https://aistudio.google.com/docs/models/gemini-4-argon, read 2026-12-30) marks gemini-4-argon deprecated: requests from existing projects are automatically routed to gemini-4-carbon and new projects cannot call it. It therefore carries the Carbon Standard card ($4 input / $20 output / $0.20 implicit cached input), not the withdrawn $2/$10 introductory rate that expired 2026-11-30. Effort suffixes (-high/-medium/-low/-minimal) are stripped by normalizeCursorModel."
     },
     "antigravity-orchestrator": {
-      "input": 2,
-      "output": 10,
-      "cache_read": 0.1,
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
       "cache_write": 0,
-      "note": "Google Antigravity Orchestrator (Argon) list rate: $2/M input, $0.10/M cached input, $10/M output. Maps to Gemini 4 Argon list rate."
+      "note": "Google Antigravity Orchestrator (Argon) — see gemini-4-argon: Argon is deprecated and routes to Gemini 4 Carbon, so it carries the Carbon Standard card $4/$20/$0.20."
     },
     "antigravity-orchestrator-argon": {
-      "input": 2,
-      "output": 10,
-      "cache_read": 0.1,
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
       "cache_write": 0,
-      "note": "Google Antigravity Orchestrator (Argon) list rate: $2/M input, $0.10/M cached input, $10/M output. Maps to Gemini 4 Argon list rate."
+      "note": "Google Antigravity Orchestrator (Argon) — see gemini-4-argon: Argon is deprecated and routes to Gemini 4 Carbon, so it carries the Carbon Standard card $4/$20/$0.20."
     },
     "gemini-4-carbon": {
-      "input": 2,
-      "output": 10,
-      "cache_read": 0.1,
+      "input": 4,
+      "output": 20,
+      "cache_read": 0.2,
       "cache_write": 0,
-      "note": "Google Gemini 4 Carbon (Cursor Other Models pool): $2/M input, $0.10/M cached input, $10/M output. Effort suffixes ride the substring rule. Carbon Cyber Permissive variants have independent prices — not listed here, add a specific entry if traffic appears. Ported from upstream TT v1.5.22 c58cf51."
+      "note": "Google Gemini 4 Carbon official Standard paid-tier list, re-read 2026-12-30 at https://ai.google.dev/gemini-api/docs/pricing (resolves to https://aistudio.google.com/docs/pricing, section gemini-4-carbon): $4/M input, $20/M output (thinking tokens included), $0.20/M context caching — implicit caching only, explicit caching is not supported, so cache_write stays 0. Replaces the earlier $2/$10/$0.10 Cursor-pool figure. Effort suffixes ride the substring rule. Carbon Cyber Permissive variants have independent prices — not listed here, add a specific entry if traffic appears."
     },
     "gemini-4-hydrogen": {
       "input": 1.5,
@@ -492,6 +540,13 @@
       "cache_read": 0.05,
       "cache_write": 0.8,
       "note": "MiniMax M4 international pricing (platform.minimax.io, verified 2026-12-07; absorbed from upstream TT #1237). $0.80/M input, $3.10/M output, $0.05/M cache hit, cache write = input."
+    },
+    "minimax-m4-highspeed": {
+      "input": 1.6,
+      "output": 6.2,
+      "cache_read": 0.1,
+      "cache_write": 1.6,
+      "note": "MiniMax M4 Highspeed international pricing, re-read 2026-12-30 at https://platform.minimax.io/docs/pricing: $1.60/M input, $6.20/M output, $0.10/M cache-hit, cache write = input — exactly 2x the M4 card, which is what the faster serving tier costs (2–3x output speed, pay-as-you-go only). Before this card the id was captured by the MiniMax-M4 rule and billed at half the real rate."
     },
     "deepseek-v4-flash": {
       "input": 0.3,
@@ -675,11 +730,23 @@
       "output": 4,
       "cache_read": 0.19
     },
+    "kimi-k2.7-code-highspeed": {
+      "input": 1.9,
+      "output": 8,
+      "cache_read": 0.38,
+      "note": "Moonshot Kimi K2.7 Code Highspeed official USD list, read 2026-12-30 at https://platform.moonshot.ai/docs/pricing: $1.90 input, $8.00 output, $0.38 cached input per MTok — exactly 2x the kimi-k2.7-code card, which is what the faster serving tier costs. No cache-write rate is published for the K2 series. Before this card the id was captured by the kimi-k2.7-code substring rule and billed at half the real rate."
+    },
     "kimi-k3": {
       "input": 3,
       "output": 15,
       "cache_read": 0.3,
-      "note": "Kimi K3 (released 2026-07-16). Reported API rates: $3/M input, $15/M output, $0.30/M cached input (0.1x). Not yet in LiteLLM; remove once it carries k3. Kimi Code records the alias as bare \"k3\" (kimi-code/k3), hence the separate exact key below."
+      "note": "Kimi K3 (released 2026-07-16). Official USD list re-read 2026-12-30 at https://platform.moonshot.ai/docs/pricing: $3/M input, $15/M output, $0.30/M cached input (0.1x). Not yet in LiteLLM; remove once it carries k3. Kimi Code records the alias as bare \"k3\" (kimi-code/k3), hence the separate exact key below."
+    },
+    "kimi-k3.2-flash": {
+      "input": 0.3,
+      "output": 1.2,
+      "cache_read": 0.006,
+      "note": "Moonshot Kimi K3.2 Flash official USD list, read 2026-12-30 at https://platform.moonshot.ai/docs/pricing: $0.30 input, $1.20 output, $0.006 cached input per MTok — the first three columns of the row (input / output / cached input), the only ones whose meaning the page makes unambiguous. A tenth of the kimi-k3 card; before this entry the fuzzy kimi-k3 rule captured the id and overcounted 10x. No cache-write rate is modelled."
     },
     "kimi-k3.1-pro": {
       "input": 2,
@@ -917,7 +984,8 @@
       "output": 0.5,
       "cache_read": 0.01,
       "cache_write": 0.125,
-      "note": "GPT-6 Luna (OpenAI, released 2026-09-22). Official short-context rates $0.10 input / $0.01 cached input / $0.50 output per MTok, confirmed by four independent write-ups dated 2026-10-04..09. Above 272K input the rate steps to $0.20/$0.75; computeRowCost applies long-context premiums only to observed request subsets, so the base entry stays short-context. cache_write follows this file's OpenAI convention (1.25x input, as in gpt-6-sol). Emitted by GitHub Copilot as gpt-6-luna."
+      "priority_multiplier": 2,
+      "note": "GPT-6 Luna (OpenAI, released 2026-09-22). Official short-context rates $0.10 input / $0.01 cached input / $0.50 output per MTok, confirmed by four independent write-ups dated 2026-10-04..09. Fast mode is priced at 2x the applicable rates (verified 2026-12-30 at https://developers.openai.com/api/docs/models/gpt-6-luna); priority_multiplier carries that Fast tier and applies only to observed Priority request subsets. Above 272K input the rate steps to $0.20/$0.75; computeRowCost applies long-context premiums only to observed request subsets, so the base entry stays short-context and no long-context subset is modeled for this repo's Codex logs. cache_write follows this file's OpenAI convention (1.25x input, as in gpt-6-sol). Emitted by GitHub Copilot as gpt-6-luna."
     },
     "qwen3.7-plus": {
       "input": 0.3333,
@@ -1185,7 +1253,8 @@
       "output": 5,
       "cache_read": 0.05,
       "cache_write": 1.25,
-      "note": "Official OpenAI GPT-6.1 Terra balanced visual reasoning tier: $1 input / $5 output, cache read $0.05, cache write $1.25 per MTok."
+      "priority_multiplier": 2,
+      "note": "Official OpenAI GPT-6.1 Terra balanced visual reasoning tier: $1 input / $5 output, cache read $0.05, cache write $1.25 per MTok. Fast mode prices are 2x Standard (verified 2026-12-30 at https://developers.openai.com/api/docs/models/gpt-6.1-terra); priority_multiplier carries that Fast tier and applies only to observed Priority request subsets. The same page prices >272K-input requests at 2x input/cache and 1.5x output, which computeRowCost does not model for this entry because Codex logs carry no long-context subset for it."
     },
     "agnes-3.0-flash": {
       "input": 0.05,
@@ -1747,6 +1816,10 @@
       "ref": "gpt-6.1-terra"
     },
     {
+      "match": "gpt-6-luna",
+      "ref": "gpt-6-luna"
+    },
+    {
       "match": "gpt-6-astra",
       "ref": "gpt-6-astra"
     },
@@ -1773,6 +1846,30 @@
     {
       "match": "gpt-5.6",
       "ref": "gpt-5.6-sol"
+    },
+    {
+      "match": "gpt-5.5-pro",
+      "ref": "gpt-5.5-pro"
+    },
+    {
+      "match": "gpt-5.5",
+      "ref": "gpt-5.5"
+    },
+    {
+      "match": "gpt-5.4-pro",
+      "ref": "gpt-5.4-pro"
+    },
+    {
+      "match": "gpt-5.4-mini",
+      "ref": "gpt-5.4-mini"
+    },
+    {
+      "match": "gpt-5.4-nano",
+      "ref": "gpt-5.4-nano"
+    },
+    {
+      "match": "gpt-5.4",
+      "ref": "gpt-5.4"
     },
     {
       "match": "gemini-4-argon",
@@ -1869,6 +1966,14 @@
     {
       "match": "hy3",
       "ref": "hy3-preview-agent"
+    },
+    {
+      "match": "hy4-flash",
+      "ref": "hy4-flash"
+    },
+    {
+      "match": "hy4.1-flash",
+      "ref": "hy4-flash"
     },
     {
       "match": "hy4",
