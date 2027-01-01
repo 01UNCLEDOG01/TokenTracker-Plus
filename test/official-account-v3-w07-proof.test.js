@@ -20,6 +20,9 @@ const {
 const { computeFusionPreview } = require('../src/lib/official-account/fusion-input');
 const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
 
+// Proof fixtures are valid 2026-01-01..2027-01-01; evaluate at a fixed instant.
+const FIXED_NOW = '2026-12-15T12:00:00.000Z';
+
 const C = LOCAL_COMPONENTS;
 
 function cleanOfficial(overrides = {}) {
@@ -68,7 +71,8 @@ test('W07 counterexample: same Team workspace with a second account stays in ris
 test('W07 counterexample: different Team workspace accounts only count with explicit distinct-workspace proof', () => {
   const unproven = computeFusion({
     official: cleanOfficial({ plan_type: 'team' }),
-    localRows: [{ date: '2026-01-01', component: C.OTHER_ACCOUNT, tokens: '500' }]
+    localRows: [{ date: '2026-01-01', component: C.OTHER_ACCOUNT, tokens: '500' }],
+    now: FIXED_NOW
   });
   assert.equal(unproven.status, FUSION_STATUS.BOUNDED);
   assert.equal(unproven.lower_bound_tokens, '1000');
@@ -88,7 +92,8 @@ test('W07 counterexample: different Team workspace accounts only count with expl
       component: C.OTHER_ACCOUNT,
       tokens: '500',
       non_overlap_proof: teamProof
-    }]
+    }],
+    now: FIXED_NOW
   });
   assert.equal(proven.status, FUSION_STATUS.EXACT);
   assert.equal(proven.exact_total_tokens, '1500');
@@ -104,7 +109,8 @@ test('W07 counterexample: different Team workspace accounts only count with expl
       component: C.OTHER_ACCOUNT,
       tokens: '500',
       non_overlap_proof: teamProof
-    }]
+    }],
+    now: FIXED_NOW
   });
   assert.equal(rejectedOnPlus.status, FUSION_STATUS.BOUNDED);
   assert.equal(rejectedOnPlus.exact_total_tokens, null);
@@ -154,7 +160,8 @@ test('W07 counterexample: third-party provider with independent billing evidence
   };
   const exact = computeFusion({
     official: cleanOfficial({ plan_type: 'plus' }),
-    localRows: [proofRow]
+    localRows: [proofRow],
+    now: FIXED_NOW
   });
   assert.equal(exact.status, FUSION_STATUS.EXACT);
   assert.equal(exact.exact_total_tokens, '1700');
@@ -169,7 +176,8 @@ test('W07 counterexample: third-party provider with independent billing evidence
       identity_stability: 'unverified',
       merge_blocked_reason: 'workspace_or_member_identity_not_proven'
     }),
-    localRows: [proofRow]
+    localRows: [proofRow],
+    now: FIXED_NOW
   });
   assert.equal(softBlocked.status, FUSION_STATUS.BOUNDED);
   assert.equal(softBlocked.exact_total_tokens, null);
@@ -211,7 +219,8 @@ test('W07 proof adapter: official plan_type passes through buildOfficialFusionIn
       component: C.OTHER_ACCOUNT,
       tokens: '500',
       non_overlap_proof: teamProof
-    }]
+    }],
+    now: FIXED_NOW
   });
   assert.equal(result.status, FUSION_STATUS.EXACT);
   assert.equal(result.exact_total_tokens, '1500');

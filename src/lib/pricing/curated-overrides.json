@@ -433,6 +433,24 @@
       "cache_read": 0.5,
       "note": "Cursor Composer 2.5 Fast. Cursor Models & Pricing: $3/M input, $0.50/M cached input, $15/M output. Kept separate from the cheaper base SKU."
     },
+    "gemini-3.8-flash": {
+      "input": 0.75,
+      "output": 3.75,
+      "cache_read": 0.075,
+      "cache_write": 0,
+      "cache_storage_per_mtok_hour": 0.5,
+      "dated_pricing": [
+        {
+          "effective_from": "2027-01-01",
+          "input": 1.5,
+          "output": 7.5,
+          "cache_read": 0.15,
+          "cache_write": 0,
+          "cache_storage_per_mtok_hour": 1
+        }
+      ],
+      "note": "Google Gemini 3.8 Flash official paid-tier list, read 2026-12-31 at https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash. That page states only the dates ('through December 31, 2026' / 'starting January 1, 2027'), no timezone: Standard $0.75 in / $3.75 out / $0.075 cached input, doubling on 2027-01-01 to $1.50 / $7.50 / $0.15 through dated_pricing. getRowPricing picks the step from the record's own local calendar day (never the render date), so an old row re-priced after the boundary keeps the old rate and the table no longer depends on LiteLLM shipping the new number. Implicit caching only: cache_write stays 0. Google's cache STORAGE price ($0.50 -> $1.00 per 1M tokens per hour) is recorded in cache_storage_per_mtok_hour but this product has no storage-hours dimension, so it is documented, never billed as tokens. Batch/Flex ($0.375/$1.875/$0.0375 -> $0.75/$3.75/$0.075) and Priority ($1.35/$6.75/$0.135 -> $2.70/$13.50/$0.27) are billing modes the row schema does not carry for Gemini (pricing_tier only distinguishes DeepSeek peak/off_peak): records never arrive with those tiers, so they are documented here, not priced into this card. Antigravity -n/-tiered aliases normalize onto this key; -cyber/-tts/-lite are distinct SKUs and stay out."
+    },
     "gemini-4-argon": {
       "input": 4,
       "output": 20,

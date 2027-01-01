@@ -6,6 +6,15 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.3] - 2027-01-01
+
+- **Official model pricing corrections**: reconcile curated and cloud price tables with the latest published rates across affected SKUs and close router-alias gaps that left some rows unpriced or mispriced.
+- **Codex Priority pricing consistency**: carry Priority token subsets through local collection, upload, ingest and account rollups, and apply Priority/UltraFast premiums only to Codex-sourced usage using each model's own price-card multiplier.
+- **Gemini 3.8 Flash usage-day pricing**: select Gemini 3.8 Flash rates by the record's own usage day on both local and cloud pricing, so records before 2027-01-01 keep the old rate and newer records use the new rate.
+- **Leaderboard straddling-period pricing**: split weekly and cumulative leaderboard windows at price effective-date boundaries before pricing, avoiding double-counted or missed tokens in rankings.
+- **Windows tray watchdog**: add an independent Windows watchdog utility that restarts a stopped tray process so usage collection can recover after crashes or sleep.
+- **Cross-platform test stability**: remove real-clock and upstream-price dependencies from year-boundary and pricing-drift tests, and make the Windows Cline parser append-failure test deterministic.
+
 ## [1.65.2] - 2026-12-30
 
 - **Codex Priority (Fast) billing reaches the cloud (#112)**: the CLI records the Priority token subset (input, cached, cache write, output, reasoning) per hour, persists it in the queue, and uploads it behind a length-conditional wire trailer; ingest and the seven account endpoints price that subset at the Codex Priority multiplier, so the cloud account view matches the local ledger. `sync --backfill-priority-cost` re-sends already-uploaded history once.

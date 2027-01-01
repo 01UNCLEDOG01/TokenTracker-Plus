@@ -16,7 +16,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const fsp = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 
@@ -402,7 +401,7 @@ test("Cline message fallback keys include the index when timestamps are equal", 
   }
 });
 
-test("Cline keeps cursor state unchanged when queue append fails", async (t) => {
+test("Cline keeps cursor state unchanged when queue append fails", async () => {
   const ts = Date.UTC(2026, 8, 19, 16, 30, 0);
   const home = setupFixture({
     sessions: [{
@@ -415,26 +414,33 @@ test("Cline keeps cursor state unchanged when queue append fails", async (t) => 
     const cursors = {};
     const files = () => resolveClineSessionFiles(fakeEnv(home));
     await parseClineIncremental({ sessionFiles: files(), cursors, queuePath });
+    // The growth has to change the file's byte length, not only its numbers:
+    // discovery skips a transcript whose size and mtime are unchanged, and a
+    // same-length rewrite can land on a platform whose timestamp resolution
+    // rounds the write away (2026-01-01 Windows CI).
     writeMessages(home, "session-atomic", [{
-      id: "turn", role: "assistant", ts, metrics: { inputTokens: 200, outputTokens: 2 },
+      id: "turn", role: "assistant", ts, metrics: { inputTokens: 2000, outputTokens: 2 },
     }]);
     const before = JSON.parse(JSON.stringify(cursors));
-    t.mock.method(fsp, "appendFile", async () => {
-      throw Object.assign(new Error("queue unavailable"), { code: "EIO" });
-    });
+    // A directory is never appendable on any platform: the write fails with
+    // EISDIR instead of the EIO a mocked fs/promises.appendFile used to inject.
+    // Monkey-patching fs/promises is not portable across Node runtimes on
+    // Windows runners, and a permission-bit simulation is a no-op there, so the
+    // failure is injected with a real path that cannot accept a queue row.
+    const blockedQueue = path.join(home, "queue-blocked.jsonl");
+    fs.mkdirSync(blockedQueue);
     await assert.rejects(
-      parseClineIncremental({ sessionFiles: files(), cursors, queuePath }),
-      { code: "EIO" },
+      parseClineIncremental({ sessionFiles: files(), cursors, queuePath: blockedQueue }),
+      { code: "EISDIR" },
     );
     assert.deepEqual(JSON.parse(JSON.stringify(cursors)), before);
-    t.mock.restoreAll();
+    assert.ok(fs.statSync(blockedQueue).isDirectory());
     await parseClineIncremental({ sessionFiles: files(), cursors, queuePath });
-    assert.equal(queueRows(queuePath).at(-1).total_tokens, 202);
+    assert.equal(queueRows(queuePath).at(-1).total_tokens, 2002);
     assert.equal(queueRows(queuePath).at(-1).conversation_count, 1);
     const idle = await parseClineIncremental({ sessionFiles: files(), cursors, queuePath });
     assert.equal(idle.bucketsQueued, 0);
   } finally {
-    t.mock.restoreAll();
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
