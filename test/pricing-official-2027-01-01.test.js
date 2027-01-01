@@ -102,6 +102,15 @@ test("local dated pricing applies by record day and never rewrites old rows", ()
   assertRates(hy4After, HY4_LIST, "hy4 2027-04-01");
   // Undated historical row keeps the base (pre-step) rate.
   assertRates(local.getRowPricing({ model: "hy4", source: "workbuddy" }), HY4_DISCOUNT, "hy4 undated");
+  // The 50% rate is the launch rate (Hy4 GA 2026-11-04), so the discount is the
+  // base card and only the 2027-04-01 restore needs a dated step: a launch-day
+  // row is discounted, and no earlier hy4 tier is representable because no
+  // pre-launch hy4 usage can exist. Midday timestamps keep the assertion valid
+  // on both UTC CI runners and the +08 host, since the step is picked by the
+  // row's own local calendar day.
+  assertRates(local.getRowPricing({ model: "hy4", source: "workbuddy", hour_start: "2026-11-04T12:00:00" }), HY4_DISCOUNT, "hy4 launch day");
+  assertRates(local.getRowPricing({ model: "hy4-free", source: "workbuddy", hour_start: "2026-11-04T12:00:00" }), HY4_DISCOUNT, "hy4-free launch day");
+  assert.equal(curated.exact.hy4.dated_pricing.length, 1, "hy4 carries only the restore step");
   {
     const model = "hy4-free";
     assertRates(local.getRowPricing({ model, hour_start: "2027-03-31T23:00:00" }), HY4_DISCOUNT, `${model} before`);
