@@ -279,6 +279,10 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "gemini-3.8-flash": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
   "gemini-3.8-flash-n": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
   "gemini-3.8-flash-tiered": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
+  // Gemini 3.6/3.7 Flash: same official paid-tier schedule as 3.8 (verified 2027-01-01);
+  // 3.7 is deprecated and routes to 3.8. From 2027-01-01 via DATED_PRICING: 1.5/7.5/0.15.
+  "gemini-3.6-flash": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
+  "gemini-3.7-flash": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
   "gemini-3-pro-preview": { input: 2, output: 12, cache_read: 0.2 },
   "gemini-3.1-pro-preview": { input: 2, output: 12, cache_read: 0.2 },
   // Codex reports the OpenRouter :free id; the local matcher routes it to the
@@ -414,6 +418,9 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "cursor-grok-4.7-fast": { input: 4, output: 12, cache_read: 1, cache_write: 0 },
   "grok-4.7": { input: 2, output: 6, cache_read: 0.5, cache_write: 0 },
   "grok-4.7-latest": { input: 2, output: 6, cache_read: 0.5, cache_write: 0 },
+  // xAI/SpaceXSI Grok 5 Beta official 2027-01-01: beta 50% off list.
+  "grok-5-beta": { input: 1, output: 3, cache_read: 0.1, cache_write: 0 },
+  "grok-5-beta-576k": { input: 2, output: 6, cache_read: 0.2, cache_write: 0 },
   "grok-4-0709": { input: 3.00, output: 15.00, cache_read: 0.75 },
   "grok-4": { input: 3.00, output: 15.00, cache_read: 0.75 },
   "grok-4-latest": { input: 3.00, output: 15.00, cache_read: 0.75 },
@@ -441,6 +448,10 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   "hy4-preview": { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
   "xing4.1-preview": { input: 0.2083, output: 0.8333, cache_read: 0, cache_write: 0.2083 },
   "hy4-preview-agent": { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
+  // Tencent Hy4 official list 6/18/0.3 RMB, 50% off through 2027-03-31 Beijing (2027-01-01 read);
+  // 7.2 RMB/USD basis; restores to list on 2027-04-01 local day through DATED_PRICING.
+  "hy4": { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 },
+  "hy4-free": { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 },
   // Hy4.1 flash is a separate, much cheaper SKU than Hy4 (TokenHub CNY
   // 0.5/2/0.02 per MTok at the repo's 7.2 basis, 2026-12-30).
   "hy4-flash": { input: 0.0694, output: 0.2778, cache_read: 0.0028, cache_write: 0.0694 },
@@ -482,6 +493,12 @@ const MODEL_PRICING: Record<string, { input: number; output: number; cache_read:
   //    RMB 5/0.10/20 once the promo ends — re-verify before changing. No
   //    cache-write surcharge published, so cache_write = input. ──
   "longcat-2.0": { input: 0.278, output: 1.111, cache_read: 0.00556, cache_write: 0.278 },
+  // LongCat-2.5 official PAYG limited-time USD rate (2027-01-01), no cache-write surcharge.
+  "longcat-2.5": { input: 0.3, output: 1.2, cache_read: 0.006, cache_write: 0.3 },
+  // BuildItOmi Arka 1.3 Max / 1.2 Max / short id arka: $0.10 in / $0.40 out, no separate cache price.
+  "arka-1.3-max": { input: 0.1, output: 0.4, cache_read: 0.1, cache_write: 0.1 },
+  "arka-1.2-max": { input: 0.1, output: 0.4, cache_read: 0.1, cache_write: 0.1 },
+  "arka": { input: 0.1, output: 0.4, cache_read: 0.1, cache_write: 0.1 },
   // ── StepFun Step 3.5/3.7 Flash (#283; mirrored from
   //    src/lib/pricing/curated-overrides.json). Official platform.stepfun.ai
   //    rates: 3.7-flash $0.20/$0.04(cache hit)/$1.15 per MTok in/read/out,
@@ -639,6 +656,19 @@ const SOURCE_EXACT_PRICING = {
 const DATED_PRICING: Record<string, { effective_from: string; input: number; output: number; cache_read: number; cache_write?: number }[]> = {
   "gemini-3.8-flash": [
     { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+  "gemini-3.6-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+  "gemini-3.7-flash": [
+    { effective_from: "2027-01-01", input: 1.5, output: 7.5, cache_read: 0.15, cache_write: 0 },
+  ],
+  // Tencent Hy4 discount ends 2027-03-31 23:59:59 Beijing; list rate from 2027-04-01 local day.
+  "hy4": [
+    { effective_from: "2027-04-01", input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
+  ],
+  "hy4-free": [
+    { effective_from: "2027-04-01", input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 },
   ],
 };
 
@@ -875,6 +905,8 @@ function getModelPricing(model: string, source = "") {
   if (/(?:^|\/)muse-wonder-1[.-]0(?:-(?:minimal|low|medium|high|xhigh|extra-high|max))?$/.test(lower)) return MODEL_PRICING["muse-wonder-1.0"];
   // gemini-3 pro tiers (gemini-3-pro, gemini-3.1-pro, -high, -customtools…)
   // must not fall through to the flash rate (4x undercount).
+  if (lower.includes("gemini-3.6-flash")) return MODEL_PRICING["gemini-3.6-flash"];
+  if (lower.includes("gemini-3.7-flash")) return MODEL_PRICING["gemini-3.7-flash"];
   if (lower.includes("gemini-3") && lower.includes("pro")) return MODEL_PRICING["gemini-3-pro-preview"];
   if (lower.includes("gemini-3")) return MODEL_PRICING["gemini-3-flash-preview"];
   if (lower.includes("gemini-2.5")) return MODEL_PRICING["gemini-2.5-pro"];
@@ -889,6 +921,8 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("deepseek-v4-pro")) return MODEL_PRICING["deepseek-v4-pro"];
   if (lower.includes("deepseek-reasoner")) return MODEL_PRICING["deepseek-reasoner"];
   if (lower.includes("deepseek-chat")) return MODEL_PRICING["deepseek-chat"];
+  if (lower.includes("grok-5-beta-576k")) return MODEL_PRICING["grok-5-beta-576k"];
+  if (/(?:^|\/)grok-5-beta(?:$|[-_.])/.test(lower.trim())) return MODEL_PRICING["grok-5-beta"];
   // Cursor Grok 4.7/4.6/4.5 Fast SKUs must precede the generic grok-4 matcher
   // (substring "grok-4" would otherwise bill Cursor Fast rows at xAI grok-4 rates).
   if (lower.includes("grok-4.7") && lower.includes("fast")) return MODEL_PRICING["cursor-grok-4.7-fast"];
@@ -981,7 +1015,13 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("qwen3.7-flash")) return MODEL_PRICING["qwen3.7-flash"];
   if (lower.includes("xing4")) return MODEL_PRICING["xing4.1-preview"];
   if (lower.includes("hy4-flash") || lower.includes("hy4.1-flash")) return MODEL_PRICING["hy4-flash"];
-  if (lower.includes("hy4")) return MODEL_PRICING["hy4-preview"];
+  if (lower.includes("hy4-agent")) return MODEL_PRICING["hy4-preview"];
+  if (/(?:^|\/)hy4(?:-free)?$/.test(lower.trim())) {
+    const hy4Key = lower.trim().endsWith("-free") ? "hy4-free" : "hy4";
+    return MODEL_PRICING[hy4Key];
+  }
+  if (lower.includes("hy4-preview")) return MODEL_PRICING["hy4-preview"];
+  if (lower.includes("hy4")) return MODEL_PRICING["hy4"];
   if (lower.includes("composer-2.5") && lower.includes("fast")) return MODEL_PRICING["composer-2.5-fast"];
   if (lower.includes("composer-2.5")) return MODEL_PRICING["composer-2.5"];
   if (lower.includes("composer-2-fast")) return MODEL_PRICING["composer-2-fast"];
@@ -989,12 +1029,15 @@ function getModelPricing(model: string, source = "") {
   if (lower.includes("composer-1.5")) return MODEL_PRICING["composer-1.5"];
   if (lower.includes("composer")) return MODEL_PRICING["composer-1"];
   if (lower.includes("fugu")) return MODEL_PRICING["sakana/fugu-ultra"];
+  if (lower.includes("longcat-2.5")) return MODEL_PRICING["longcat-2.5"];
   if (lower.includes("longcat")) return MODEL_PRICING["longcat-2.0"];
   // StepFun ordering: dated snapshots (step-3.5-flash-2603) hit the specific
   // matchers; bare "stepfun" (e.g. openrouter stepfun/…) falls back to 3.7.
   if (lower.includes("step-3.7-flash")) return MODEL_PRICING["step-3.7-flash"];
   if (lower.includes("step-3.5-flash")) return MODEL_PRICING["step-3.5-flash"];
   if (lower.includes("stepfun")) return MODEL_PRICING["step-3.7-flash"];
+  if (lower.includes("arka-1.3-max") || /(?:^|\/)arka$/.test(lower.trim())) return MODEL_PRICING["arka-1.3-max"];
+  if (lower.includes("arka-1.2-max") || /(?:^|\/)arka-1[.-]2$/.test(lower.trim())) return MODEL_PRICING["arka-1.2-max"];
   if (lower === "auto") return sourceKey === "cursor" ? MODEL_PRICING["composer-1"] : ZERO_PRICING;
   return ZERO_PRICING;
 }

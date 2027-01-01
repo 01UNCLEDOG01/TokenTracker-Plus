@@ -1165,11 +1165,19 @@ test("index: hy4-flash ids bill at the Hy4.1 flash card — free ≠ 0 (站主�
     const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
     for (const [k, v] of Object.entries(flashRates)) assert.equal(got[k], v, `${id}.${k}`);
   }
-  // The -agent / -preview / plain Hy4 ids stay on the Hy4 card.
-  const hy4Rates = { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 };
-  for (const id of ["hy4-preview-agent", "hy4", "hy4-free", "hy4-preview"]) {
+  // The preview SKU and isolated hy4-agent stay on their own 6/18/0.3 RMB list card.
+  const hy4PreviewRates = { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 };
+  for (const id of ["hy4-preview-agent", "hy4-preview", "hy4-agent"]) {
     const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
-    for (const [k, v] of Object.entries(hy4Rates)) assert.equal(got[k], v, `${id}.${k}`);
+    for (const [k, v] of Object.entries(hy4PreviewRates)) assert.equal(got[k], v, `${id}.${k}`);
+  }
+  // Official Hy4 (not preview) runs at 50% of list through 2027-03-31 Beijing:
+  // 3/9/0.15 RMB -> 0.4167/1.25/0.0208 USD on the 7.2 basis. hy4-agent is
+  // isolated pending official id/alias evidence.
+  const hy4DiscountedRates = { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 };
+  for (const id of ["hy4", "hy4-free"]) {
+    const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
+    for (const [k, v] of Object.entries(hy4DiscountedRates)) assert.equal(got[k], v, `${id}.${k}`);
   }
 });
 

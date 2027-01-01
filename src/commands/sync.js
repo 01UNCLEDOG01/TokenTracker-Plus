@@ -4597,6 +4597,10 @@ async function cmdSync(argv, context = {}) {
 
     if (!opts.auto) {
       const codexRecordOnlyWarning = formatRecordOnlyWarning(countRecordOnlyFiles(cursors));
+      const codexArchiveUnavailable = parseResult.codexArchiveUnavailable;
+      const codexArchiveWarning = codexArchiveUnavailable && codexArchiveUnavailable.count > 0
+        ? `Codex skipped ${codexArchiveUnavailable.count} compressed archive(s) (${Object.entries(codexArchiveUnavailable.reasons || {}).map(([reason, count]) => `${reason}: ${count}`).join(", ")}; decompressed limit ${codexArchiveUnavailable.maxBytes} bytes): ${(codexArchiveUnavailable.files || []).map((filePath) => path.basename(filePath)).join(", ")}${codexArchiveUnavailable.count > (codexArchiveUnavailable.files || []).length ? ", ..." : ""}`
+        : null;
       process.stdout.write(
         [
           "Sync finished:",
@@ -4611,6 +4615,7 @@ async function cmdSync(argv, context = {}) {
             ? `- Remaining: ${formatBytes(pendingBytes)} pending (run sync again, or use --drain)`
             : null,
           codexRecordOnlyWarning ? `- Warning: ${codexRecordOnlyWarning}` : null,
+          codexArchiveWarning ? `- Warning: ${codexArchiveWarning}` : null,
           "",
         ]
           .filter(Boolean)
