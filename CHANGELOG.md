@@ -6,6 +6,15 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.4] - 2027-01-02
+
+- **Official pricing corrections for new SKUs**: Hy4 (50% launch rate through 2027-03-31 Beijing, restoring the list rate on 2027-04-01), Gemini 3.6/3.7 Flash (rates double on 2027-01-01; 3.7 is deprecated and routes to 3.8), LongCat 2.5, Grok 5 Beta (separate short and long-context tiers), and Arka 1.3 Max/1.2 Max/short id now resolve from published vendor rates instead of falling back to another model's card or $0.
+- **Date-effective prices are chosen by each record's own usage day**, so records before an effective date keep the older rate while newer records use the new one, and an unpriced new SKU no longer inherits a neighbour's rate.
+- **Kimi Code quota windows**: read the new `usages` response (weekly, 5-hour and monthly windows with used ratio and reset time), keep the legacy payload working, and never invent a window the plan does not have.
+- **Codex user-fork replay**: identify user-created Codex forks by their thread origin so the first replayed turn and cross-batch cursor states are counted once, without dropping real usage when identity is uncertain.
+- **Pi side-chain usage and Codex archive diagnostics**: count Pi side-chain model calls with their own provider and model, and report unreadable or oversized Codex compression archives (size limit, decode error, invalid UTF-8, read error) instead of silently skipping them.
+- **Outcome totals use only models with outcomes**: the outcomes denominators no longer mix in models that have no outcome record, while cost-only totals stay available when no model has one.
+
 ## [1.65.3] - 2027-01-01
 
 - **Official model pricing corrections**: reconcile curated and cloud price tables with the latest published rates across affected SKUs and close router-alias gaps that left some rows unpriced or mispriced.
