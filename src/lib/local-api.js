@@ -114,6 +114,7 @@ function withOptionalStatisticsContract(url, payload, includeContract) {
 }
 const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
 const { handleSessionInsights } = require("./local-api/sessions");
+const { createCheckinHandler } = require("./nectarlet/checkin");
 const { handleOverview } = require("./nectarlet/route");
 const { handleSkillQuery } = require("./local-api/skills");
 const { sendPetCatalog, sendPetPreferences } = require("./local-api/pets");
@@ -3146,6 +3147,11 @@ function createLocalApiHandler({
   // Isolated tests and custom queue paths must not pick up the real JoyCode
   // workspace (that turned a 120-token fixture into 681,980 tokens).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
+  // Welfare claims run on Nectarlet's own adapters; an isolated data dir has no
+  // accounts, so the surface stays disabled instead of reaching for anything on
+  // the host.
+  const handleDailyCheckin = dailyCheckin
+    || createCheckinHandler({ disabled: Boolean(isolatedTrackerDataDir || qp !== defaultQueuePath) });
   const scopedRowsForUrl = (url) => scopedQueueRows(qp, url, { includeJoycode: includeJoycodeRows });
 
   // TT-OAI-V4 W02: the official-only supplement is the ONLY derived amount the
@@ -5751,6 +5757,14 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const summary = aggregateWrapped(wrappedRows, year ? { year } : {});
       json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...(wrappedSupplementMeta ? { official_supplement: wrappedSupplementMeta } : {}), ...summary });
       return true;
+    }
+
+    if (p === "/functions/tokentracker-perks-checkin") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleDailyCheckin(req, res, url);
     }
 
     if (p === "/functions/tokentracker-nectarlet") {
