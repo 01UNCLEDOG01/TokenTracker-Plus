@@ -271,6 +271,96 @@ test("extractDshSessionUsage never materializes assistant content", () => {
   assert.equal(leaked, false, "message content was passed to JSON.parse");
 });
 
+test("watermarked extract skips accounted bodies but keeps context and new deltas", () => {
+  const text = [
+    headerLine("sess-1"),
+    requestHeaderLine(0, "deepseek-v4-flash"),
+    assistantLine(1, { inputTokens: 10, outputTokens: 5 }, { model: "deepseek-v4-pro" }),
+    assistantLine(2, { inputTokens: 20, outputTokens: 5 }, { model: "deepseek-v4-pro" }),
+  ].join("\n");
+
+  // Re-syncing the same snapshot at the watermark reads only record heads for
+  // the accounted assistant messages, yet still resolves session identity and
+  // the request/header model even though their seq sits at or below it.
+  const tail = extractDshSessionUsage(text, 2);
+  assert.equal(tail.sessionId, "sess-1");
+  assert.equal(tail.cwd, "/proj");
+  assert.equal(tail.maxSeq, 2);
+  assert.equal(tail.complete, true);
+  assert.equal(tail.deltas.length, 0);
+
+  // The next append still uses the header model that sits below the watermark.
+  const appended = `${text}\n${assistantLine(3, { inputTokens: 7, outputTokens: 3 })}`;
+  const next = extractDshSessionUsage(appended, 2);
+  assert.equal(next.complete, true);
+  assert.equal(next.maxSeq, 3);
+  assert.equal(next.deltas.length, 1);
+  assert.equal(next.deltas[0].seq, 3);
+  assert.equal(next.deltas[0].model, "deepseek-v4-flash");
+  assert.equal(next.deltas[0].totals.total_tokens, 10);
+});
+
+test("watermark head probe never walks assistant content", () => {
+  const secret = "SECRET_PROMPT_MUST_NOT_BE_PARSED";
+  const line = JSON.stringify({
+    type: "assistant/message", seq: 1, time: T0,
+    data: {
+      message: {
+        role: "assistant", content: [{ type: "text", text: secret }],
+        source: { provider: "deepseek-official", model: "deepseek-v4-flash" },
+      },
+      usage: { inputTokens: 4, outputTokens: 2 },
+    },
+  });
+  const originalParse = JSON.parse;
+  let leaked = false;
+  JSON.parse = function privacyGuard(value, ...args) {
+    if (String(value).includes(secret)) leaked = true;
+    return originalParse.call(this, value, ...args);
+  };
+  try {
+    const parsed = extractDshSessionUsage(`${headerLine()}\n${line}\n`, 1);
+    assert.equal(parsed.deltas.length, 0);
+    assert.equal(parsed.maxSeq, 1);
+    assert.equal(parsed.complete, true);
+  } finally {
+    JSON.parse = originalParse;
+  }
+  assert.equal(leaked, false, "watermark probe materialized assistant content");
+});
+
+test("watermark head probe falls back to the full scan when seq sits deep", () => {
+  const wide = (seq) => JSON.stringify({
+    type: "assistant/message",
+    data: {
+      pad: "x".repeat(5000),
+      message: { role: "assistant", content: [],
+        source: { kind: "model", provider: "deepseek-official", model: "deepseek-v4-pro" } },
+      usage: { inputTokens: 4, outputTokens: 2 },
+    },
+    seq, time: T0,
+  });
+  const prefix = `${headerLine()}\n${wide(1)}\n${wide(2)}`;
+  // seq 1 and 2 are accounted; seq 3 is new and its head lies past the probe
+  // budget, so the scanner must reread the whole line instead of skipping it.
+  const next = extractDshSessionUsage(`${prefix}\n${wide(3)}`, 2);
+  assert.equal(next.complete, true);
+  assert.equal(next.maxSeq, 3);
+  assert.deepEqual(next.deltas.map((d) => d.seq), [3]);
+  assert.equal(next.deltas[0].totals.total_tokens, 6);
+});
+
+test("a malformed tail beyond the watermark still stops the prefix", () => {
+  const broken = assistantLine(2, { inputTokens: 5, outputTokens: 1 }).slice(0, -1);
+  const parsed = extractDshSessionUsage(
+    `${headerLine()}\n${assistantLine(1, { inputTokens: 1, outputTokens: 1 })}\n${broken}`,
+    1,
+  );
+  assert.equal(parsed.complete, false);
+  assert.equal(parsed.maxSeq, 1, "an incomplete record must not advance the watermark");
+  assert.equal(parsed.deltas.length, 0);
+});
+
 test("readDshSessionText reassembles concatenated-frame zstd", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-zstd-"));
   const lines = [headerLine(), assistantLine(1, { inputTokens: 1, outputTokens: 1 })];
