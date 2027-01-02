@@ -518,8 +518,10 @@ export default function App() {
               {showSidebar ? <CommandPalette /> : null}
               <LoginModal />
               <SteamAchievementContainer />
-              <Analytics />
-              <SpeedInsights />
+              {/* Vercel analytics scripts only exist on the hosted deployment;
+                  mounting them on a local dashboard issues requests that 404. */}
+              {!isLocalMode && <Analytics />}
+              {!isLocalMode && <SpeedInsights />}
             </Suspense>
           </LoginModalProvider>
         </ToastProvider>
