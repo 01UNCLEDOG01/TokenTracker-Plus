@@ -7,6 +7,16 @@ const { createHash, randomUUID } = require("node:crypto");
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const locks = new Map();
 
+// On Windows a rename onto the live file fails with EPERM/EBUSY while the
+// long-running host process (or a scanner) still holds the target open. Those
+// windows are short, so a bounded retry keeps a single busy read from turning
+// into a failed commit — and a failed commit after a sibling file already
+// published is what leaves the snapshot set inconsistent and forces the next
+// start into a full rebuild. Only transient lock codes retry; a real I/O error
+// still fails immediately.
+const RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RENAME_RETRY_DELAYS_MS = [40, 120, 320];
+
 // Serialize mutations per target path so an observed-hash check and its rename
 // execute without interleaving in-process writers. Callers inside a lock use
 // the unlocked helpers to avoid re-entrant lock acquisition.
@@ -36,10 +46,22 @@ async function writeAtomicUnlocked(file, content, observed) {
     }
     const hash = digest(content);
     if (digest(await fs.readFile(temp)) !== hash) throw new Error("Session write verification failed");
-    if (observed !== undefined && await fileDigest(file) !== observed) {
-      throw new Error("Concurrent snapshot change");
+    for (let attempt = 0; ; attempt += 1) {
+      // Re-check the observed hash on every attempt: a retry only waits for a
+      // transient handle, it never overwrites a snapshot someone else committed
+      // in the meantime.
+      if (observed !== undefined && await fileDigest(file) !== observed) {
+        throw new Error("Concurrent snapshot change");
+      }
+      try {
+        await fs.rename(temp, file);
+        break;
+      } catch (error) {
+        const code = String(error?.code || "");
+        if (!RENAME_RETRY_CODES.has(code) || attempt >= RENAME_RETRY_DELAYS_MS.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAYS_MS[attempt]));
+      }
     }
-    await fs.rename(temp, file);
     return hash;
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => {});

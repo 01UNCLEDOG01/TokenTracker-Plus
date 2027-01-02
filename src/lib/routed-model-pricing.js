@@ -26,11 +26,30 @@ const ROUTED_SOURCE = "teleagent";
 // override read is memoized by file stat; a changed file re-reads.
 let overrideMemo = null;
 
+// The revalidation window for the memoized override. resolvePricingModel runs
+// once per usage bucket of every routed-model session, and each call used to
+// pay a full tracker-path resolution (existsSync chain) plus a statSync — in a
+// 2,632-session cold rebuild that came to ~3.1 s of pure syscall overhead in
+// the CPU profile. A hand-edited config file only needs second-level freshness,
+// so reads inside this window reuse the memo without touching the disk.
+const OVERRIDE_REVALIDATE_MS = 1000;
+
+// resolved tracker dir per home: a pure function of home + TOKENTRACKER_HOME,
+// both fixed for the lifetime of a process, so the existsSync probe only has to
+// happen once per home.
+const trackerDirByHome = new Map();
+
 // Alongside pet-prefs.json in the tracker data dir: this is a user-authored
 // config file, not a cache, so it shares the tracker dir with the other
 // hand-editable preferences.
 function overridePath({ home } = {}) {
-  return path.join(resolveTrackerPathsSync({ home }).trackerDir, FILENAME);
+  const key = `${home ?? ""}\u0000${process.env.TOKENTRACKER_HOME ?? ""}`;
+  let trackerDir = trackerDirByHome.get(key);
+  if (trackerDir === undefined) {
+    trackerDir = resolveTrackerPathsSync({ home }).trackerDir;
+    trackerDirByHome.set(key, trackerDir);
+  }
+  return path.join(trackerDir, FILENAME);
 }
 
 // {"routed-model": "qwen4-max"} → the priced SKU, or null when the file is
@@ -38,6 +57,14 @@ function overridePath({ home } = {}) {
 // broken override file must degrade to "unpriced", not to an error page.
 function readRoutedModelOverride({ home } = {}) {
   const target = overridePath({ home });
+  const now = Date.now();
+  if (
+    overrideMemo
+    && overrideMemo.path === target
+    && now - overrideMemo.checkedAt < OVERRIDE_REVALIDATE_MS
+  ) {
+    return overrideMemo.value;
+  }
   let statKey = null;
   try {
     const stat = fs.statSync(target);
@@ -46,6 +73,7 @@ function readRoutedModelOverride({ home } = {}) {
     statKey = null;
   }
   if (overrideMemo && overrideMemo.path === target && overrideMemo.statKey === statKey) {
+    overrideMemo.checkedAt = now;
     return overrideMemo.value;
   }
   let value = null;
@@ -56,7 +84,7 @@ function readRoutedModelOverride({ home } = {}) {
   } catch {
     value = null;
   }
-  overrideMemo = { path: target, statKey, value };
+  overrideMemo = { path: target, statKey, value, checkedAt: now };
   return value;
 }
 
