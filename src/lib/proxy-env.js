@@ -406,13 +406,19 @@ function applyUndiciProxyIfNeeded({
   commandRunner = cp.spawnSync,
 } = {}) {
   const normalized = normalizeProxyConfig(proxyConfig);
-  const parts = loadUndiciParts({ setGlobalDispatcher, ProxyAgent, Agent });
+  const manual = normalized.mode === "manual";
+  // Requiring undici compiles ~1 MB of dispatcher/fetch/websocket sources. That
+  // cost lands on every CLI start-up (bin/tracker.js applies the proxy before
+  // run()), even for purely local commands. Load it only when this call will
+  // actually touch the dispatcher; the no-op path below returns without it.
+  const loadParts = () => loadUndiciParts({ setGlobalDispatcher, ProxyAgent, Agent });
 
   if (isDeclaredManual(proxyConfig) && normalized.mode !== "manual") {
-    return failManual(normalized.reason || "invalid manual proxy config", warn, parts);
+    return failManual(normalized.reason || "invalid manual proxy config", warn, loadParts());
   }
 
   if (normalized.mode === "off") {
+    const parts = loadParts();
     if (typeof parts.setter !== "function") return null;
     installDirectAgent(parts);
     lastManualApplyError = null;
@@ -421,18 +427,25 @@ function applyUndiciProxyIfNeeded({
 
   const resolved = resolveEffectiveProxyUrl({ env, proxyConfig, platform, commandRunner });
   const proxyUrl = resolved.proxyUrl;
-  const manual = normalized.mode === "manual";
 
   if (manual && !proxyUrl) {
-    return failManual("invalid manual proxy config", warn, parts);
+    return failManual("invalid manual proxy config", warn, loadParts());
   }
 
   if (!proxyUrl) {
-    if (ownedDispatcher) installDirectAgent(parts);
+    // No proxy to install and we never swapped the dispatcher ourselves, so a
+    // direct Agent would be a semantic no-op. Leaving the default dispatcher
+    // untouched keeps "system mode, no proxy detected" free of the undici load.
+    if (!ownedDispatcher) {
+      lastManualApplyError = null;
+      return null;
+    }
+    installDirectAgent(loadParts());
     lastManualApplyError = null;
     return null;
   }
 
+  const parts = loadParts();
   if (typeof parts.setter !== "function") {
     return manual ? failManual("undici dispatcher is unavailable", warn, parts) : null;
   }
