@@ -96,3 +96,8 @@
   .nl-honey-form { grid-template-columns:minmax(0,1fr); }
   .nl-honey-primary { width:100%; justify-content:center; }
 }
+
+/* 2027-01 prototype alignment: guide heading eyebrow + claim title */
+.nl-honey-claimTitle { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 680; letter-spacing: -.02em; }
+.nl-honey-claimTitle svg { color: var(--h-amber); }
+.nl-honey-head .nl-honey-eyebrow { letter-spacing: .12em; }

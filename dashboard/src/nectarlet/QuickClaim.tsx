@@ -15,7 +15,7 @@ import "./welfare.css";
 // 它只读取本地领取账本，不登录任何平台、不调用外部程序。按钮先把「今日可领」
 // 摊开成逐条清单，勾选确认后一次性登记，回执逐条列出平台与账户归属。
 export function QuickClaim({
-  rows, claims, day, accounts, owner = null, inline = false, onChange,
+  rows, claims, day, accounts, owner = null, inline = false, onChange, titleKey = "nectarlet.honey.quick",
 }: {
   rows?: GuideRow[];
   claims?: PerkClaims;
@@ -24,6 +24,7 @@ export function QuickClaim({
   owner?: string | null;
   inline?: boolean;
   onChange?: (next: PerkClaims) => void;
+  titleKey?: string;
 }) {
   const today = day || getPerkClaimDay();
   const catalogue = useMemo(() => rows || guideRowsOf().filter((row) => row.cycle === "daily"),
@@ -67,7 +68,7 @@ export function QuickClaim({
     data-open={open} aria-label={copy("nectarlet.honey.quick")}>
     <div className="nl-claim-copy">
       <div className="nl-claim-label"><Gift size={19} strokeWidth={1.8} />
-        <h2>{copy("nectarlet.honey.quick")}</h2>
+        <h2>{copy(titleKey)}</h2>
         <span>{copy("nectarlet.honey.quickLead", { count: counts.open })}</span>
       </div>
       <div className="nl-honey-split">

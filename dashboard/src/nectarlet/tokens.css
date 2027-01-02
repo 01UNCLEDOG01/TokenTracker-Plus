@@ -18,25 +18,26 @@
  */
 
 .nl {
-  /* Grounds and surfaces */
-  --nl-ground: #f8f6f0;
-  --nl-surface: #fffdfa;
-  --nl-surface-2: #f1eee6;
+  /* Grounds and surfaces — honey-paper palette C from the approved prototype
+     (docs/design/Nectarlet-Final.html): warm paper ground, honey accents. */
+  --nl-ground: #f5f2e9;
+  --nl-surface: #fffdf7;
+  --nl-surface-2: #f0e9d8;
   --nl-surface-3: #2a2b26;
   /* Ink */
-  --nl-ink: #292720;
-  --nl-ink-2: #777165;
-  --nl-ink-3: #8d8577;
+  --nl-ink: #30291e;
+  --nl-ink-2: #6c6353;
+  --nl-ink-3: #817765;
   --nl-ink-invert: #fdfbf5;
   --nl-ink-invert-2: #cbc9c2;
   /* Lines */
-  --nl-line: #e9e2d4;
-  --nl-line-strong: #d8cfbc;
+  --nl-line: #e5ddcd;
+  --nl-line-strong: #d3c7ae;
   --nl-line-invert: #ffffff29;
   /* Accents: honey is earned value, amber is the interactive accent */
-  --nl-honey: #e8c26a;
-  --nl-honey-deep: #c58b24;
-  --nl-accent: #9b671d;
+  --nl-honey: #e9b54d;
+  --nl-honey-deep: #c58b2b;
+  --nl-accent: #ad721c;
   --nl-positive: #2f7355;
   --nl-warning: #c86b3a;
   --nl-kinds: #b59eef;
@@ -93,21 +94,21 @@
 }
 
 .nl[data-theme="dark"] {
-  --nl-ground: #151512;
-  --nl-surface: #1e1e19;
-  --nl-surface-2: #27251e;
+  --nl-ground: #171814;
+  --nl-surface: #24241e;
+  --nl-surface-2: #2f2e25;
   --nl-surface-3: #24241f;
-  --nl-ink: #f4efe3;
-  --nl-ink-2: #aaa292;
-  --nl-ink-3: #8d8677;
+  --nl-ink: #f5edda;
+  --nl-ink-2: #c1b8a5;
+  --nl-ink-3: #b3ab97;
   --nl-ink-invert: #f7f5ee;
   --nl-ink-invert-2: #c6c4bb;
-  --nl-line: #373329;
-  --nl-line-strong: #4a4536;
+  --nl-line: #3c3e32;
+  --nl-line-strong: #4c4e3e;
   --nl-line-invert: #ffffff24;
-  --nl-honey: #d7a544;
-  --nl-honey-deep: #b8823a;
-  --nl-accent: #d7a544;
+  --nl-honey: #e9b65b;
+  --nl-honey-deep: #c9953f;
+  --nl-accent: #eab65b;
   --nl-positive: #86c7a6;
   --nl-warning: #d9885c;
   --nl-kinds: #c3aef5;

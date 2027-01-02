@@ -4,24 +4,50 @@
    and design tokens without applying .nl's global element resets to page
    content (which would strip borders/padding from buttons and inputs). */
 .ns-shell {
-  --ns-ground: #f7f6f2;
-  --ns-frame: #e5e4de;
-  --ns-ink: #222320;
-  --ns-quiet: #74766e;
-  --ns-accent: #a75b00;
-  --ns-surface: #fff;
+  --ns-ground: #f5f2e9;
+  --ns-frame: #e5ddcd;
+  --ns-ink: #30291e;
+  --ns-quiet: #817765;
+  --ns-accent: #ad721c;
+  --ns-surface: #fffdf7;
+  /* Honey-paper bridge for the legacy dashboard surfaces (settings, skills,
+     widgets, …): remap their neutral scale so classic pages sit in the same
+     warm material as the native Nectarlet pages. Semantic greens/ambers stay
+     untouched — they still mean ok / warning. */
+  --oai-gray-50: #faf7ef;
+  --oai-gray-100: #f3eee2;
+  --oai-gray-200: #e7dfcf;
+  --oai-gray-300: #d6cbb6;
+  --oai-gray-400: #b0a48e;
+  --oai-gray-500: #857a68;
+  --oai-gray-600: #665c4c;
+  --oai-gray-700: #463e32;
+  --oai-gray-800: #2c261d;
+  --oai-gray-900: #1f1a13;
+  --oai-gray-950: #14110c;
   min-height: 100vh;
   background: var(--ns-ground);
   color: var(--ns-ink);
   text-align: left;
 }
 .ns-shell[data-theme="dark"] {
-  --ns-ground: #141515;
-  --ns-frame: #343635;
-  --ns-ink: #f3f1e9;
-  --ns-quiet: #a5a69c;
-  --ns-accent: #ffc25a;
-  --ns-surface: #1e1f1f;
+  --ns-ground: #171814;
+  --ns-frame: #3c3e32;
+  --ns-ink: #f5edda;
+  --ns-quiet: #b3ab97;
+  --ns-accent: #eab65b;
+  --ns-surface: #24241e;
+  --oai-gray-50: #1b1c17;
+  --oai-gray-100: #24241e;
+  --oai-gray-200: #34342b;
+  --oai-gray-300: #4c4c3f;
+  --oai-gray-400: #7a7666;
+  --oai-gray-500: #9c9684;
+  --oai-gray-600: #bab3a0;
+  --oai-gray-700: #d5cdb8;
+  --oai-gray-800: #e9e1cd;
+  --oai-gray-900: #f5edda;
+  --oai-gray-950: #fbf5e6;
   background: var(--ns-ground);
   color: var(--ns-ink);
 }

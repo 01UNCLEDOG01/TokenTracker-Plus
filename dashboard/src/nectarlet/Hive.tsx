@@ -77,6 +77,8 @@ export type DailyHiveProps = {
   sourceName: (id: string) => string;
   SourceLogo?: (props: { source: string }) => JSX.Element;
   onOpen: (source: string | null) => void;
+  /** Keep the comb compact: only the largest N sources get a ring cell. */
+  maxSources?: number;
 };
 
 /**
@@ -86,8 +88,11 @@ export type DailyHiveProps = {
  * fill the card it sits in, so two sources read as one compact cluster and a
  * dozen sources fill the same card without shrinking into a corner.
  */
-export function DailyHive({ entries, day, fmt, sourceName, SourceLogo, onOpen }: DailyHiveProps) {
-  const buckets = useMemo(() => bucketBySource(entries), [entries]);
+export function DailyHive({ entries, day, fmt, sourceName, SourceLogo, onOpen, maxSources }: DailyHiveProps) {
+  const buckets = useMemo(() => {
+    const all = bucketBySource(entries);
+    return maxSources && maxSources > 0 ? all.slice(0, maxSources) : all;
+  }, [entries, maxSources]);
   const total = useMemo(() => dayTotals(entries), [entries]);
   const rings = buckets.length <= 6 ? 1 : buckets.length <= 18 ? 2 : 3;
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -123,9 +128,11 @@ export function DailyHive({ entries, day, fmt, sourceName, SourceLogo, onOpen }:
   const unit = visible.map((_, i) => axialToPixel(slots[i].q, slots[i].r, 1));
   const halfW1 = Math.max(Math.sqrt(3) / 2, ...unit.map((p) => Math.abs(p.x) + Math.sqrt(3) / 2));
   const halfH1 = Math.max(1, ...unit.map((p) => Math.abs(p.y) + 1));
-  const floor = 34;
   const availW = stage.w || 640;
   const availH = stage.h || 340;
+  // A narrow column (the vault's side comb on phones) needs a smaller floor,
+  // otherwise the cluster cannot fit and cells would overlap the panel edge.
+  const floor = availW < 300 ? 20 : availW < 420 ? 28 : 34;
   const cellR = Math.max(floor, Math.min(96, Math.floor(Math.min(
     (availW / 2 - 6) / halfW1,
     (availH / 2 - 6) / halfH1,

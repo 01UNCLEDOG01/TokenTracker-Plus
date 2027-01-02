@@ -21,8 +21,12 @@ describe("寻蜜指南（独立福利页）", () => {
     expect(screen.getAllByText(copy("nectarlet.honey.open", { count: dailyOpen })).length).toBeGreaterThan(0);
     expect(screen.getByText(copy("nectarlet.honey.accountEmpty"))).toBeTruthy();
     expect(screen.getByText(copy("nectarlet.honey.historyEmpty"))).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: new RegExp(copy("nectarlet.honey.visit")) }).length)
-      .toBeGreaterThanOrEqual(items.length);
+    // The offer wall opens compact (nine cards) and the show-all control
+    // reveals every catalogue offer with its own site link.
+    const offers = () => screen.getAllByRole("link", { name: new RegExp(copy("nectarlet.honey.visit")) }).length;
+    expect(offers()).toBeLessThan(items.length);
+    fireEvent.click(screen.getByRole("button", { name: copy("nectarlet.honey.showAll", { count: items.length }) }));
+    expect(offers()).toBeGreaterThanOrEqual(items.length);
   });
 
   it("registers a batch only after the owner confirms, then shows receipts and history", () => {

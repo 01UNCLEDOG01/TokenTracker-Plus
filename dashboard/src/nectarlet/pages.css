@@ -1,0 +1,219 @@
+/*
+ * Nectarlet native pages — shared kit and page bodies that follow the approved
+ * prototype (docs/design/Nectarlet-Final.html) in the honey-paper palette.
+ * Every page root is ".nl.np" so it inherits the tokens and element resets.
+ */
+
+.np .nl-wrap { width: min(calc(100% - 104px), 1216px); margin: 0 auto; }
+.np .nl-main { padding: 32px 0 50px; }
+
+/* ---------- page heading ---------- */
+.np-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; margin-bottom: 22px; flex-wrap: wrap; }
+.np-head h1 { margin: 7px 0 0; font-size: clamp(24px, 2.6vw, 30px); line-height: 1.2; letter-spacing: -.03em; font-weight: 700; }
+.np-lead { margin: 8px 0 0; font-size: 13px; color: var(--nl-ink-2); }
+.np-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.np-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 9px;
+  border: 1px solid var(--nl-line); background: var(--nl-surface); color: var(--nl-ink);
+  font-size: 12.5px; font-weight: 560; text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.np-pill:hover { border-color: var(--nl-honey-deep); color: var(--nl-accent); }
+.np-pill[aria-pressed="true"] { border-color: var(--nl-honey-deep); color: var(--nl-accent); background: color-mix(in srgb, var(--nl-honey) 12%, var(--nl-surface)); }
+.np-tag { font-size: 11px; color: var(--nl-accent); background: color-mix(in srgb, var(--nl-honey) 18%, var(--nl-surface)); padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+
+/* ---------- panels, section heads ---------- */
+.np .np-panel {
+  background: var(--nl-surface); border: 1px solid var(--nl-line); border-radius: 18px;
+  padding: 22px 24px; min-width: 0;
+}
+.np-section { margin-top: 22px; }
+.np-section-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.np-section-head h2 { margin: 6px 0 0; font-size: 19px; letter-spacing: -.02em; font-weight: 680; }
+.np-note { margin: 0; font-size: 12px; color: var(--nl-ink-3); line-height: 1.65; }
+.np-muted { color: var(--nl-ink-3); }
+.np-empty { text-align: center; color: var(--nl-ink-3); padding: 28px 12px; font-size: 13px; margin: 0; }
+.np-loading { display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--nl-ink-2); min-height: 180px; font-size: 13px; }
+
+/* ---------- segmented controls & inputs ---------- */
+.np-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--nl-surface-2); flex-wrap: wrap; }
+.np-seg button {
+  border: 0; background: none; padding: 6px 12px; border-radius: 8px; font-size: 12.5px;
+  color: var(--nl-ink-2); font-weight: 550; cursor: pointer; white-space: nowrap;
+}
+.np-seg button[aria-pressed="true"] { background: var(--nl-surface); color: var(--nl-ink); font-weight: 650; box-shadow: 0 1px 4px #30261212; }
+.np-seg button:hover { color: var(--nl-ink); }
+.np-input {
+  width: 100%; min-height: 40px; padding: 9px 13px; border-radius: 11px;
+  border: 1px solid var(--nl-line); background: var(--nl-surface); color: var(--nl-ink);
+  font-size: 13px; outline: none;
+}
+.np-input:focus { border-color: var(--nl-honey-deep); }
+.np-input::placeholder { color: var(--nl-ink-3); }
+.np-select {
+  min-height: 40px; padding: 8px 12px; border-radius: 11px; border: 1px solid var(--nl-line);
+  background: var(--nl-surface); color: var(--nl-ink); font-size: 13px; cursor: pointer;
+}
+.np-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.np-controls .np-input { flex: 1 1 240px; width: auto; }
+
+/* ---------- metric tiles ---------- */
+.np-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.np-metric {
+  border: 1px solid var(--nl-line); border-radius: 14px; padding: 14px 16px;
+  background: color-mix(in srgb, var(--nl-surface-2) 55%, var(--nl-surface)); min-width: 0;
+}
+.np-metric small { display: block; font-size: 11.5px; color: var(--nl-ink-3); }
+.np-metric strong { display: block; margin-top: 6px; font-size: clamp(18px, 2vw, 23px); letter-spacing: -.03em; font-weight: 680; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.np-metric em { display: block; margin-top: 4px; font-style: normal; font-size: 11px; color: var(--nl-ink-3); }
+
+/* ---------- distribution stack & legend ---------- */
+.np-stack { display: flex; height: 10px; border-radius: 8px; overflow: hidden; background: var(--nl-surface-2); margin-top: 18px; gap: 2px; }
+.np-stack i { display: block; height: 100%; min-width: 3px; }
+.np-stack i[data-i="0"], .np-chip[data-i="0"] i { background: #5b8def; }
+.np-stack i[data-i="1"], .np-chip[data-i="1"] i { background: #e3884e; }
+.np-stack i[data-i="2"], .np-chip[data-i="2"] i { background: #47a07f; }
+.np-stack i[data-i="3"], .np-chip[data-i="3"] i { background: #a07ad8; }
+.np-stack i[data-i="4"], .np-chip[data-i="4"] i { background: #d4a13c; }
+.np-stack i[data-i="5"], .np-chip[data-i="5"] i { background: #cf6f8c; }
+.np-stack i[data-i="6"], .np-chip[data-i="6"] i { background: #5ba8c9; }
+.np-stack i[data-i="7"], .np-chip[data-i="7"] i { background: #8a9a6b; }
+.np-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; font-size: 12px; color: var(--nl-ink-2); }
+.np-chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.np-chip i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.np-chip b { color: var(--nl-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.np-chip .np-chip-logo { display: inline-grid; place-items: center; width: 18px; height: 18px; }
+.np-chip .np-chip-logo img, .np-chip .np-chip-logo svg { width: 16px; height: 16px; object-fit: contain; }
+
+/* ---------- tables ---------- */
+.np-table-wrap { overflow-x: auto; margin-top: 8px; }
+.np-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.np-table th {
+  text-align: left; font-weight: 550; font-size: 11.5px; color: var(--nl-ink-3);
+  padding: 8px 10px; border-bottom: 1px solid var(--nl-line); white-space: nowrap;
+}
+.np-table td { padding: 11px 10px; border-bottom: 1px solid var(--nl-line); vertical-align: middle; }
+.np-table tr:last-child td { border-bottom: 0; }
+.np-table .np-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.np-table .np-cell-main { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.np-table .np-cell-logo { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: none; }
+.np-table .np-cell-logo img, .np-table .np-cell-logo svg { width: 20px; height: 20px; object-fit: contain; }
+
+/* ---------- usage page ---------- */
+.np-usage-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.np-usage-head h2 { margin: 6px 0 0; font-size: 19px; letter-spacing: -.02em; font-weight: 680; }
+.np-usage-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.np-breakdown-tabs { margin: 14px 0 4px; }
+.np-gateway { display: grid; gap: 10px; }
+.np-gateway-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--nl-line); font-size: 13px; }
+.np-gateway-row:last-child { border-bottom: 0; padding-bottom: 0; }
+
+/* ---------- quota page ---------- */
+.np-source-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+.np-source {
+  position: relative; display: flex; flex-direction: column; gap: 0; min-width: 0;
+  background: var(--nl-surface); border: 1px solid var(--nl-line); border-radius: 16px; padding: 18px 18px 16px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.np-source:hover { border-color: var(--nl-honey-deep); box-shadow: 0 4px 18px #9d70231a; }
+.np-source-top { display: flex; align-items: flex-start; gap: 9px; }
+.np-source-logo { display: inline-grid; place-items: center; width: 30px; height: 30px; flex: none; }
+.np-source-logo img, .np-source-logo svg { width: 27px; height: 27px; object-fit: contain; }
+.np-source-id { min-width: 0; flex: 1 1 auto; }
+.np-source-id h3 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.np-source-id small { display: block; margin-top: 2px; font-size: 11px; color: var(--nl-ink-3); }
+.np-source-arrow { color: var(--nl-ink-3); flex: none; margin-left: auto; }
+.np-source-value { margin-top: 16px; display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; }
+.np-source-value strong { font-size: 24px; font-weight: 680; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+.np-source-value small { font-size: 11px; color: var(--nl-ink-3); }
+.np-source-price { display: block; margin-top: 3px; font-size: 14px; font-weight: 620; color: var(--nl-accent); font-variant-numeric: tabular-nums; }
+.np-source-funding { margin-top: 6px; font-size: 11px; color: var(--nl-ink-3); }
+.np-source-quota { margin-top: 14px; border-top: 1px solid var(--nl-line); padding-top: 12px; display: grid; gap: 8px; font-size: 11.5px; color: var(--nl-ink-2); }
+.np-window { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+.np-window b { font-weight: 620; font-variant-numeric: tabular-nums; }
+.np-window .np-meter { grid-column: 1 / -1; height: 5px; border-radius: 5px; background: var(--nl-surface-2); overflow: hidden; }
+.np-window .np-meter i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, #e0a53c, #f0c465); }
+.np-window .np-meter i[data-low="true"] { background: var(--nl-warning); }
+.np-window[data-old="true"] .np-meter i { background: var(--nl-ink-3); }
+
+/* ---------- badges page ---------- */
+.np-badge-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.np-badge-tile {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0;
+  border: 1px solid var(--nl-line); border-radius: 14px; background: var(--nl-surface); padding: 16px;
+  text-align: left; cursor: pointer;
+}
+.np-badge-tile:hover { border-color: var(--nl-honey-deep); }
+.np-badge-tile[data-locked="true"] { opacity: .62; }
+.np-badge-hex {
+  width: 46px; height: 46px; display: grid; place-items: center; margin-bottom: 6px;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  background: linear-gradient(160deg, #f6dc98, #d9a13b); color: #4a3410; font-weight: 700; font-size: 15px;
+}
+.np-badge-hex[data-locked="true"] { background: var(--nl-surface-2); color: var(--nl-ink-3); }
+.np-badge-tile h3 { margin: 0; font-size: 14px; font-weight: 650; }
+.np-badge-tile p { margin: 0; font-size: 11.5px; color: var(--nl-ink-3); line-height: 1.5; }
+
+/* ---------- guide (寻蜜指南) offer cards ---------- */
+.np-offer-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 4px; }
+.np-offer {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  background: var(--nl-surface); border: 1px solid var(--nl-line); border-radius: 16px; padding: 16px 18px;
+}
+.np-offer-top { display: flex; align-items: center; gap: 9px; }
+.np-offer-logo { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; }
+.np-offer-logo img, .np-offer-logo svg { width: 24px; height: 24px; object-fit: contain; }
+.np-offer-top h3 { margin: 0; font-size: 15px; font-weight: 660; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.np-offer-top .np-tag { margin-left: auto; }
+.np-offer-cycles { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.np-offer-cycles i { font-style: normal; font-size: 10.5px; padding: 2px 6px; border-radius: 5px; background: var(--nl-surface-2); color: var(--nl-ink-2); }
+.np-offer p { margin: 2px 0 0; font-size: 12px; color: var(--nl-ink-2); line-height: 1.6; }
+.np-offer small { font-size: 11px; color: var(--nl-ink-3); }
+.np-offer a.np-offer-link {
+  margin-top: 8px; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px;
+  padding: 7px 11px; border-radius: 9px; border: 1px solid var(--nl-line);
+  font-size: 12px; font-weight: 560; color: var(--nl-ink); text-decoration: none; background: var(--nl-surface);
+}
+.np-offer a.np-offer-link:hover { border-color: var(--nl-honey-deep); color: var(--nl-accent); }
+
+/* ---------- responsive ---------- */
+@media (max-width: 1100px) {
+  .np-source-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .np-badge-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .np-offer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .np .nl-wrap { width: calc(100% - 32px); }
+  .np .nl-main { padding: 20px 0 36px; }
+  .np-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .np .np-panel { padding: 16px; border-radius: 15px; }
+  .np-head { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 480px) {
+  .np-source-grid { grid-template-columns: 1fr; }
+  .np-badge-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .np-offer-grid { grid-template-columns: 1fr; }
+}
+
+.np-offer-more { margin: 16px auto 0; display: flex; }
+
+/* ---------- badges: real badge art inside a hex tile ---------- */
+.np-badge-art {
+  width: 56px; height: 56px; display: grid; place-items: center; margin-bottom: 6px;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+  background: linear-gradient(160deg, #fae7b4, #e2b75e);
+}
+.np-badge-art img { width: 46px; height: 46px; object-fit: contain; display: block; }
+.np-badge-art[data-locked="true"] { background: var(--nl-surface-2); }
+.np-badge-art[data-locked="true"] img { filter: grayscale(1); opacity: .55; }
+.np-badge-meta { font-size: 11px; color: var(--nl-accent); font-weight: 600; }
+.np-badge-bar { width: 100%; height: 4px; border-radius: 4px; background: var(--nl-surface-2); overflow: hidden; margin-top: 4px; }
+.np-badge-bar i { display: block; height: 100%; background: var(--nl-honey-deep); border-radius: 4px; }
+
+/* ---------- sessions search row ---------- */
+.np-search-row {
+  display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; padding: 0 12px;
+  border: 1px solid var(--nl-line); border-radius: 11px; background: var(--nl-surface); min-height: 42px;
+}
+.np-search-row:focus-within { border-color: var(--nl-honey-deep); }
+.np-search-row svg { color: var(--nl-ink-3); flex: none; }
+.np-search-row .np-input { border: 0; padding-left: 0; min-height: 40px; background: transparent; }

@@ -367,3 +367,117 @@ body:has(.nl-trace[open]) {overflow:hidden}
   opacity: .7;
 }
 .nl[data-theme=dark] .nl-main-grid>.nl-claim::after { opacity: .5; }
+
+/* ---------- 2027-01-02: prototype home ("我的蜂巢") ----------
+   Honey-paper hero: one vault panel (reference value + period comb) beside
+   today's comb and its legend, matching docs/design/Nectarlet-Final.html. */
+.nl-title-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.nl-eyebrow {
+  font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--nl-accent); font-weight: 700;
+}
+.nl-title-copy h1 { font-size: clamp(24px, 2.4vw, 30px); line-height: 1.2; letter-spacing: -.03em; font-weight: 700; }
+.nl-panel {
+  background: var(--nl-surface); border: 1px solid var(--nl-line);
+  border-radius: 20px; box-shadow: 0 8px 32px #70521b08; padding: 24px; min-width: 0;
+}
+.nl[data-theme="dark"] .nl-panel { box-shadow: none; }
+.nl-brief-fallback { min-height: 240px; display: flex; align-items: center; justify-content: center; }
+.nl-brief-fallback .nl-fallback { color: var(--nl-ink-2); }
+
+/* The claim strip reads as the prototype's DAILY NECTAR panel: copy on the
+   left, one primary action and the guide link on the right. */
+.nl > .nl-wrap > .nl-claim {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 10px 20px; margin: 0 0 18px; padding: 20px 24px; border-radius: 18px;
+}
+.nl-claim .nl-honey-sheet, .nl-claim .nl-receipt { grid-column: 1 / -1; }
+.nl-claim .nl-honey-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+
+.nl-hero { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 18px; align-items: stretch; }
+.nl-hero .nl-panel { min-height: 340px; }
+.nl-vault {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .92fr); align-items: center; gap: 10px;
+  background: linear-gradient(125deg, var(--nl-surface) 38%, var(--nl-surface-2));
+  overflow: hidden;
+}
+.nl-vault-copy { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.nl-vault-label { margin: 10px 0 0; font-size: 13px; color: var(--nl-ink-2); }
+.nl-vault .nl-vault-number {
+  display: block; margin: 6px 0 2px; padding: 0; border: 0; background: none; text-align: left;
+  font-size: clamp(32px, 3.6vw, 52px); line-height: 1.08; font-weight: 680; letter-spacing: -.045em;
+  color: var(--nl-ink); font-variant-numeric: tabular-nums;
+}
+.nl-vault .nl-vault-number:hover { color: var(--nl-accent); }
+.nl-vault-tokens { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
+.nl-vault-tokens b { font-size: 20px; font-weight: 640; letter-spacing: -.03em; }
+.nl-vault-tokens span { font-size: 13px; color: var(--nl-ink-2); }
+.nl-tag { font-style: normal; font-size: 10.5px; padding: 2px 6px; border-radius: 6px; background: var(--nl-surface-2); color: var(--nl-accent); }
+.nl-mini { display: flex; gap: 24px; margin-top: 20px; flex-wrap: wrap; }
+.nl-mini button { text-align: left; padding: 0; border: 0; background: none; }
+.nl-mini small { display: block; font-size: 11.5px; color: var(--nl-ink-3); }
+.nl-mini b { display: block; margin-top: 4px; font-size: 18px; font-weight: 620; letter-spacing: -.02em; }
+.nl-mini button:hover b { color: var(--nl-accent); }
+.nl-vault-note { margin: 18px 0 0; font-size: 11px; color: var(--nl-ink-3); }
+.nl-vault-hive { min-width: 0; height: 100%; display: flex; align-items: center; }
+.nl-vault-hive .hv { width: 100%; }
+.nl-vault-hive .hv-stage-box { min-height: 250px; }
+.nl-vault-hive .hv-hint { font-size: 10.5px; }
+
+.nl-daily { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+.nl-daily-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.nl-daily-head h2 { margin: 6px 0 0; font-size: 20px; letter-spacing: -.02em; font-weight: 680; }
+.nl-count-pill {
+  flex: none; font-size: 11px; color: var(--nl-ink-2); padding: 6px 10px;
+  border: 1px solid var(--nl-line); border-radius: 9px; background: var(--nl-surface); white-space: nowrap;
+}
+.nl-daily-body { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .85fr); align-items: center; gap: 14px; flex: 1 1 auto; }
+.nl-daily-body .hv-stage-box { min-height: 210px; }
+.nl-daily-body .hv-hint { display: none; }
+.nl-daily-side { min-width: 0; }
+.nl-daily-value { display: block; font-size: clamp(22px, 2vw, 28px); font-weight: 680; letter-spacing: -.035em; }
+.nl-daily-caption { display: block; margin-top: 4px; font-size: 12px; color: var(--nl-ink-2); }
+.nl-legend-rows { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 9px; }
+.nl-legend-rows li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 8px; font-size: 12px;
+}
+.nl-legend-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nl-ink-2); }
+.nl-legend-logo { display: inline-grid; place-items: center; width: 19px; height: 19px; flex: none; }
+.nl-legend-logo img, .nl-legend-logo svg { width: 17px; height: 17px; object-fit: contain; }
+.nl-legend-rows b { font-weight: 620; font-variant-numeric: tabular-nums; }
+.nl-legend-bar { grid-column: 1 / -1; height: 4px; border-radius: 6px; background: var(--nl-surface-2); overflow: hidden; }
+.nl-legend-bar i { display: block; height: 100%; border-radius: 6px; background: var(--nl-honey-deep); }
+.nl-daily-empty { margin: 14px 0 0; font-size: 12px; color: var(--nl-ink-3); }
+.nl-daily .nl-comb-foot { border-top: 1px solid var(--nl-line); padding-top: 10px; }
+
+@media (max-width: 1080px) {
+  .nl-hero { grid-template-columns: 1fr; }
+  .nl-hero .nl-panel { min-height: 0; }
+}
+@media (max-width: 760px) {
+  .nl > .nl-wrap > .nl-claim { grid-template-columns: 1fr; padding: 18px; }
+  .nl-claim .nl-honey-actions { justify-content: flex-start; }
+  .nl-vault { grid-template-columns: 1fr; padding: 18px; }
+  .nl-vault-hive .hv-stage-box { min-height: 200px; }
+  .nl-daily { padding: 18px; }
+  .nl-daily-body { grid-template-columns: 1fr; gap: 6px; }
+  .nl-daily-body .hv-stage-box { min-height: 190px; }
+  .nl-legend-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+  .nl-panel { border-radius: 16px; padding: 18px; }
+}
+@media (max-width: 430px) {
+  .nl-title-copy h1 { font-size: 22px; }
+  .nl-legend-rows { grid-template-columns: 1fr; }
+  .nl-mini { gap: 16px; }
+}
+
+/* Neutralise the earlier dark hero card: the honey-paper hero is a grid of
+   ordinary panels, so the old background/colour/padding must not leak in. */
+.nl-hero { background: none; color: var(--nl-ink); border: 0; border-radius: 0; padding: 0; min-height: 0; overflow: visible; }
+.nl .nl-hero::before { content: none; }
+.nl > .nl-wrap > .nl-claim {
+  background: linear-gradient(120deg, var(--nl-surface) 42%, color-mix(in srgb, var(--nl-honey) 18%, var(--nl-surface)));
+}
+.nl[data-theme="dark"] > .nl-wrap > .nl-claim {
+  background: linear-gradient(120deg, #272720 40%, #332d1c); border-color: #4a432f;
+}

@@ -154,6 +154,10 @@ const ResetPasswordPage = lazyPage(() =>
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
 const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
 const HoneyGuidePage = lazyPage(() => import("./nectarlet/HoneyGuide.tsx"));
+const NativeUsagePage = lazyPage(() => import("./nectarlet/NativeUsage.jsx"));
+const NativeQuotaPage = lazyPage(() => import("./nectarlet/NativeQuota.jsx"));
+const NativeBadgesPage = lazyPage(() => import("./nectarlet/NativeBadges.jsx"));
+const NativeSessionsPage = lazyPage(() => import("./nectarlet/NativeSessions.jsx"));
 
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
@@ -178,16 +182,16 @@ const PetPage = lazyPage(() =>
   import("./pages/PetPage.jsx").then((m) => ({ default: m.PetPage })),
 );
 
-// Each Nectarlet page reuses the classic feature component under its own slug,
-// so /nectarlet/usage and /dashboard render the same real page body. Values are
-// the already-lazy components above: no extra chunk, no duplicated fetch.
+// Native Nectarlet pages live under their slug; the remaining slugs reuse the
+// classic feature component so every destination keeps its real data and
+// controls without a second implementation.
 const NECTARLET_PAGES = {
-  usage: DashboardPage,
-  sessions: SessionsPage,
-  quota: LimitsPage,
+  usage: NativeUsagePage,
+  sessions: NativeSessionsPage,
+  quota: NativeQuotaPage,
   rank: LeaderboardPage,
   models: GlobalModelsPage,
-  badges: AchievementsPage,
+  badges: NativeBadgesPage,
   guide: HoneyGuidePage,
   ip: IpCheckPage,
   skills: SkillsPage,

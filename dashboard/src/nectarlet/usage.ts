@@ -1,5 +1,6 @@
-export type Period = "today" | "yesterday" | "week" | "month" | "thirty";
-export type Funding = "unknown" | "free" | "subscription" | "api" | "self";
+import { formatUsdCurrency } from "../lib/format";
+
+export type Period = "today" | "yesterday" | "week" | "month" | "thirty";export type Funding = "unknown" | "free" | "subscription" | "api" | "self";
 export type Entry = {
   day: string;
   hour?: number | null;
@@ -169,4 +170,22 @@ export function groupSources(entries: Entry[], providers: Provider[]) {
   for (const p of providers) if (!groups.has(p.source)) groups.set(p.source, []);
   return [...groups].map(([source, items]) => ({ source, items, quota: limits.get(source), ...measure(items) }))
     .sort((a, b) => b.tokens - a.tokens || (b.reference ?? 0) - (a.reference ?? 0) || a.source.localeCompare(b.source));
+}
+
+/**
+ * The single money/token formatter shared by the home comb and the native
+ * pages: same currency rounding, same sub-cent guard as the workbench.
+ */
+export function formatterOf(currency: string, rate: number, tokens: (n: number) => string): Formatter {
+  return {
+    money: (n) => {
+      if (n == null) return "—";
+      const value = formatUsdCurrency(n, { currency, rate, decimals: n * rate < .01 ? 4 : 2 });
+      if (n * rate < .0001 && n > 0) {
+        return "<" + formatUsdCurrency(.0001 / rate, { currency, rate, decimals: 4 });
+      }
+      return value;
+    },
+    tokens,
+  };
 }

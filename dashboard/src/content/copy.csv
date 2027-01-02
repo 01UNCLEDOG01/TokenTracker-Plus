@@ -2721,7 +2721,7 @@ nectarlet.demo,ui,NectarletPage,Workbench,demo,Sample data,,active
 nectarlet.local,ui,NectarletPage,Workbench,local,This device,,active
 nectarlet.theme,ui,NectarletPage,Workbench,theme,Toggle page theme,,active
 nectarlet.classic,ui,NectarletPage,Workbench,classic,Classic view,,active
-nectarlet.harvest,ui,NectarletPage,Workbench,harvest,Your harvest,,active
+nectarlet.harvest,ui,NectarletPage,Workbench,harvest,My hive,,active
 nectarlet.period,ui,NectarletPage,Workbench,period,Usage period,,active
 nectarlet.today,ui,NectarletPage,Workbench,today,Today,,active
 nectarlet.yesterday,ui,NectarletPage,Workbench,yesterday,Yesterday,,active
@@ -2896,3 +2896,67 @@ nectarlet.page.status,ui,NectarletPage,Shell,status,Radar,,active
 nectarlet.page.usage,ui,NectarletPage,Shell,usage,Usage ledger,,active
 nectarlet.page.widgets,ui,NectarletPage,Shell,widgets,Widgets,,active
 nectarlet.homeQuick,ui,NectarletPage,Shell,homeQuick,Hive shortcuts,,active
+nectarlet.harvest.eyebrow,ui,NectarletPage,Workbench,harvestEyebrow,YOUR DAILY HARVEST,,active
+nectarlet.vault.eyebrow,ui,NectarletPage,Workbench,vaultEyebrow,THE HONEY VAULT,,active
+nectarlet.vault.note,ui,NectarletPage,Workbench,vaultNote,Reference value is not an amount actually paid.,,active
+nectarlet.daily.value,ui,NectarletPage,Workbench,dailyValue,Today's reference value,,active
+nectarlet.daily.activeCount,ui,NectarletPage,Workbench,dailyActiveCount,{{count}} active sources,,active
+nectarlet.dailyNectar,ui,NectarletPage,Workbench,dailyNectar,Today's nectar,,active
+nectarlet.usage.eyebrow,ui,NectarletPage,NativeUsage,eyebrow,NECTARLET / USAGE,,active
+nectarlet.usage.title,ui,NectarletPage,NativeUsage,title,Usage ledger,,active
+nectarlet.usage.lead,ui,NectarletPage,NativeUsage,lead,Usage analysis history and model breakdown,,active
+nectarlet.usage.fullAnalysis,ui,NectarletPage,NativeUsage,fullAnalysis,Detailed analytics,,active
+nectarlet.usage.analytics,ui,NectarletPage,NativeUsage,analytics,ANALYTICS / STATS,,active
+nectarlet.usage.overview,ui,NectarletPage,NativeUsage,overview,Usage overview,,active
+nectarlet.usage.totalTokens,ui,NectarletPage,NativeUsage,totalTokens,Total tokens,,active
+nectarlet.usage.activeDays,ui,NectarletPage,NativeUsage,activeDays,Active days,,active
+nectarlet.usage.sourceCount,ui,NectarletPage,NativeUsage,sourceCount,Sources,,active
+nectarlet.usage.distribution,ui,NectarletPage,NativeUsage,distribution,Token share by source,,active
+nectarlet.usage.daily,ui,NectarletPage,NativeUsage,daily,Daily,,active
+nectarlet.usage.model,ui,NectarletPage,NativeUsage,model,Model,,active
+nectarlet.usage.source,ui,NectarletPage,NativeUsage,source,Source,,active
+nectarlet.usage.tableTitle,ui,NectarletPage,NativeUsage,tableTitle,Detailed records,,active
+nectarlet.usage.gatewayTitle,ui,NectarletPage,NativeUsage,gatewayTitle,Gateway observations · excluded from totals,,active
+nectarlet.usage.gatewayNote,ui,NectarletPage,NativeUsage,gatewayNote,Gateway readings with unverified attribution are listed separately and never added to tokens reference value or leaderboards.,,active
+nectarlet.usage.excluded,ui,NectarletPage,NativeUsage,excluded,Excluded account-level sources: {{list}},,active
+nectarlet.usage.gatewayDetail,ui,NectarletPage,NativeUsage,gatewayDetail,Daily detail model device and project views stay in detailed analytics.,,active
+nectarlet.quota.eyebrow,ui,NectarletPage,NativeQuota,eyebrow,NECTARLET / QUOTA,,active
+nectarlet.quota.title,ui,NectarletPage,NativeQuota,title,Nectar sources,,active
+nectarlet.quota.lead,ui,NectarletPage,NativeQuota,lead,Compute sources and quota management,,active
+nectarlet.quota.sourcesEyebrow,ui,NectarletPage,NativeQuota,sourcesEyebrow,YOUR COMPUTE SOURCES,,active
+nectarlet.quota.sourcesTitle,ui,NectarletPage,NativeQuota,sourcesTitle,Sources & quotas,,active
+nectarlet.quota.search,ui,NectarletPage,NativeQuota,search,Search software or plan,,active
+nectarlet.quota.sort,ui,NectarletPage,NativeQuota,sort,Sort,,active
+nectarlet.quota.sortDefault,ui,NectarletPage,NativeQuota,sortDefault,Default,,active
+nectarlet.quota.sortQuota,ui,NectarletPage,NativeQuota,sortQuota,Lowest remaining first,,active
+nectarlet.quota.sortName,ui,NectarletPage,NativeQuota,sortName,Software name,,active
+nectarlet.quota.count,ui,NectarletPage,NativeQuota,count,{{count}} sources,,active
+nectarlet.quota.notice,ui,NectarletPage,NativeQuota,notice,Quota reference value and reported cost are shown separately.,,active
+nectarlet.guide.eyebrow,ui,NectarletPage,HoneyGuide,eyebrow,NECTARLET / GUIDE,,active
+nectarlet.honey.offers,ui,NectarletPage,HoneyGuide,offers,Discover offers,,active
+nectarlet.honey.offersEyebrow,ui,NectarletPage,HoneyGuide,offersEyebrow,OFFERS,,active
+nectarlet.honey.filterAll,ui,NectarletPage,HoneyGuide,filterAll,All,,active
+nectarlet.honey.offersEmpty,ui,NectarletPage,HoneyGuide,offersEmpty,No offers in this cycle yet.,,active
+nectarlet.honey.showAll,ui,NectarletPage,HoneyGuide,showAll,Show all {{count}} offers,,active
+nectarlet.honey.showLess,ui,NectarletPage,HoneyGuide,showLess,Show fewer offers,,active
+nectarlet.badges.eyebrow,ui,NectarletPage,NativeBadges,eyebrow,NECTARLET / BADGES,,active
+nectarlet.badges.title,ui,NectarletPage,NativeBadges,title,Hive badges,,active
+nectarlet.badges.lead,ui,NectarletPage,NativeBadges,lead,Achievements and growth collection,,active
+nectarlet.badges.wall,ui,NectarletPage,NativeBadges,wall,Badge wall,,active
+nectarlet.badges.earned,ui,NectarletPage,NativeBadges,earned,{{earned}} / {{total}} unlocked,,active
+nectarlet.badges.fullWall,ui,NectarletPage,NativeBadges,fullWall,Full badge wall,,active
+nectarlet.badges.more,ui,NectarletPage,NativeBadges,more,Show more badges,,active
+nectarlet.badges.less,ui,NectarletPage,NativeBadges,less,Show fewer badges,,active
+nectarlet.sessions.eyebrow,ui,NectarletPage,NativeSessions,eyebrow,NECTARLET / SESSIONS,,active
+nectarlet.sessions.title,ui,NectarletPage,NativeSessions,title,Harvest trail,,active
+nectarlet.sessions.lead,ui,NectarletPage,NativeSessions,lead,Session records,,active
+nectarlet.sessions.archive,ui,NectarletPage,NativeSessions,archive,Session archive,,active
+nectarlet.sessions.full,ui,NectarletPage,NativeSessions,full,Full session browser,,active
+nectarlet.sessions.today,ui,NectarletPage,NativeSessions,today,Sessions today,,active
+nectarlet.sessions.all,ui,NectarletPage,NativeSessions,all,All devices,,active
+nectarlet.sessions.activeSources,ui,NectarletPage,NativeSessions,activeSources,Active sources,,active
+nectarlet.sessions.bySource,ui,NectarletPage,NativeSessions,bySource,By software,,active
+nectarlet.sessions.search,ui,NectarletPage,NativeSessions,search,Search software, project or session,,active
+nectarlet.sessions.colSession,ui,NectarletPage,NativeSessions,colSession,Project / session,,active
+nectarlet.sessions.colTime,ui,NectarletPage,NativeSessions,colTime,Time,,active
+nectarlet.sessions.empty,ui,NectarletPage,NativeSessions,empty,No sessions in this window yet.,,active
