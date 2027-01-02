@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "react-router-dom";
 import {
   Award,
+  Compass,
   Flower2,
   BarChart3,
   Gauge,
@@ -24,7 +25,7 @@ import {
   Cloud,
 } from "lucide-react";
 import { copy } from "../../lib/copy";
-import { localWorkbenchHost } from "../../nectarlet/checkin";
+import { localWorkbenchHost } from "../../nectarlet/welfare/host";
 import { cn } from "../../lib/cn";
 import { useTheme } from "../../hooks/useTheme.js";
 import { useLocale } from "../../hooks/useLocale.js";
@@ -50,7 +51,10 @@ export function getNavGroups({ localOnly = false, ipCheckVisible = false, workbe
       label: copy("nav.group.general"),
       items: [
         { id: "usage", to: "/dashboard", icon: BarChart3, label: copy("nav.usage") },
-        ...(workbench ? [{ id: "nectarlet", to: "/nectarlet", icon: Flower2, label: copy("nectarlet.nav") }] : []),
+        ...(workbench ? [
+          { id: "nectarlet", to: "/nectarlet", icon: Flower2, label: copy("nectarlet.nav") },
+          { id: "honey", to: "/nectarlet/guide", icon: Compass, label: copy("nectarlet.honey.title") },
+        ] : []),
         { id: "sessions", to: "/sessions", icon: History, label: copy("nav.sessions") },
         { id: "limits", to: "/limits", icon: Gauge, label: copy("nav.limits") },
         { id: "leaderboard", to: "/leaderboard", icon: Trophy, label: copy("nav.leaderboard") },

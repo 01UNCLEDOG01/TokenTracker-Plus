@@ -1,15 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fromFirstSlice, totalsOf, bySource, money, smallTokens } from "../nectarlet/design/adapter";
 // The synthetic slice lives outside the product bundle and is read at test time
 // only, so fictional sessions never enter the shipped client.
-const raw = JSON.parse(readFileSync(
-  "D:/TokenTrackerPlus/outputs/Nectarlet-UI-20261230/guide/first-slice.json", "utf8"));
+//
+// It is still an external artifact of the design handoff, so a checkout without
+// it must skip the contract instead of failing the whole suite: the fixture path
+// can be pointed anywhere with NECTARLET_FIRST_SLICE, and the suite reports
+// itself skipped (never silently green) when the file is absent.
+const FIXTURE = process.env.NECTARLET_FIRST_SLICE ||
+  "D:/TokenTrackerPlus/outputs/Nectarlet-UI-20261230/guide/first-slice.json";
+const available = existsSync(FIXTURE);
+const raw = available ? JSON.parse(readFileSync(FIXTURE, "utf8")) : null;
 
-const slice = fromFirstSlice(raw as any);
-const expected = raw.expected;
+const slice = raw ? fromFirstSlice(raw as any) : ({ context: {}, sources: [], sessions: [] } as any);
+const expected = raw?.expected;
+const suite = available ? describe : describe.skip;
 
-describe("first-slice view contract", () => {
+suite(`first-slice view contract${available ? "" : " (skipped: design fixture not on this machine)"}`, () => {
   it("reproduces the P001 overview totals from inputs alone", () => {
     const t = totalsOf(slice.sessions);
     expect(t.tokens).toBe(expected.day.tokens);

@@ -9,7 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { copy, getCopyLocale } from "../lib/copy";
-import { DailyClaim } from "../nectarlet/DailyClaim";
+import { QuickClaim } from "../nectarlet/QuickClaim";
 import { getPublicVisibility, setPublicVisibility } from "../lib/api";
 import { useInsforgeAuth } from "../contexts/InsforgeAuthContext.jsx";
 import { cn } from "../lib/cn";
@@ -692,7 +692,7 @@ export function PerksPage() {
             </div>
           </div>
 
-          <DailyClaim inline />
+          <QuickClaim inline />
 
           {/* AIHOT 式卡册：统计头 + 扑克卡牌带，常驻页首（站主 2026-11-11 拍板照做） */}
           <AlbumStrip

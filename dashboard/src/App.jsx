@@ -153,6 +153,7 @@ const ResetPasswordPage = lazyPage(() =>
 );
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
 const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
+const HoneyGuidePage = lazyPage(() => import("./nectarlet/HoneyGuide.tsx"));
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage.jsx").then((m) => ({ default: m.SettingsPage })),
@@ -336,6 +337,8 @@ export default function App() {
   let PageComponent = DashboardPage;
   if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet") {
     PageComponent = NectarletPage;
+  } else if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet/guide") {
+    PageComponent = HoneyGuidePage;
   } else if (profileUserId) {
     PageComponent = LeaderboardProfilePage;
   } else if (normalizedPath === "/leaderboard") {

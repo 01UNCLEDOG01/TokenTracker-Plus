@@ -25,9 +25,11 @@
 .nl-claim a.nl-claim-link:hover {text-decoration:underline;text-underline-offset:3px}
 .nl-receipt {font-size:12px;line-height:1.6;border-top:1px solid var(--nl-border);padding-top:10px}
 .nl-receipt summary {cursor:pointer;font-weight:600}
-.nl-receipt ol {padding:0;margin:7px 0;max-height:155px;overflow:auto;list-style:none}
-.nl-receipt li {padding:4px 2px;display:flex;justify-content:space-between;gap:10px}
-.nl-receipt strong {text-align:right;font-weight:570}
+.nl-receipt ol {padding:0;margin:7px 0;max-height:155px;overflow:auto;list-style:none;scrollbar-width:thin}
+.nl-receipt li {padding:4px 2px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.nl-receipt li > span {min-width:0;overflow-wrap:anywhere}
+.nl-receipt li > span i {font-style:normal;display:inline;font-size:11px;color:var(--nl-note);margin-left:5px}
+.nl-receipt strong {text-align:right;font-weight:570;white-space:nowrap}
 .nl-claim .nl-claim-close {margin-left:auto;display:inline-flex;padding:6px;color:inherit;cursor:pointer;background:none;border:1px solid var(--nl-border);border-radius:50%}
 .nl-receipt li i {font-style:normal;display:inline-block;min-width:22px;font-size:11px;color:var(--nl-note)}
 .nl .nl-claim[data-receipt=true] {display:flex;align-items:stretch;padding:16px 22px;gap:6px}

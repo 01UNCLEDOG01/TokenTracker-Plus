@@ -82,7 +82,7 @@ export function DesignHome({ slice, onOpen }: {
       <section className="dailyMini">
         <div className="beePath" aria-hidden="true"><img style={{ width: "100%", height: "100%", objectFit: "contain" }} src={MARK} alt="" /></div>
         <div className="dailyTitle"><div className="dailyStamp">🎁 每日福利</div><h2>4 项可尝试</h2></div>
-        <div className="claimStack"><span className="claimHint">已连接 Magpie</span></div>
+        <div className="claimStack"><span className="claimHint">拾蜜自有账本</span></div>
         <div className="dailyAction">
           <button type="button" className="btn" onClick={open("perks")}>一键领取</button>
           <button type="button" className="jump" onClick={open("perks")}>查看全部福利 →</button>

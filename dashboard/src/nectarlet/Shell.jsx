@@ -8,7 +8,7 @@ import { useLocale } from "../hooks/useLocale.js";
 import { useIpCheckNavPref } from "../hooks/use-ip-check-nav-pref.js";
 import { isLocalOnlyDeployment } from "../lib/insforge-config";
 import { isNativeWindowsApp } from "../lib/native-bridge.js";
-import { localWorkbenchHost } from "./checkin";
+import { localWorkbenchHost } from "./welfare/host";
 import { getNavGroups } from "../ui/components/Sidebar.jsx";
 import mark from "./mark.svg";
 import "./shell.css";

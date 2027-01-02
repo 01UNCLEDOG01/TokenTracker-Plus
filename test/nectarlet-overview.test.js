@@ -6,7 +6,6 @@ const path = require("node:path");
 const { validRange, projectUsage, makeOverview } = require("../src/lib/nectarlet/overview");
 const { handleOverview } = require("../src/lib/nectarlet/route");
 const { createLocalApiHandler } = require("../src/lib/local-api");
-const { createCheckinHandler } = require("../src/lib/nectarlet/checkin");
 
 const day = "2026-12-01";
 const range = { from: day, to: day };
@@ -110,10 +109,9 @@ test("the real handler scopes local rows and writes nothing to the queue", async
     { ...row, source: "cursor" }, { ...row, source: "openai" }];
   const saved = raw.map((r) => JSON.stringify(r) + "\n").join("");
   fs.writeFileSync(queuePath, saved);
-  let supplements = 0, batches = 0;
+  let supplements = 0;
   const query = client(createLocalApiHandler({
     queuePath, trackerDataDir: dir,
-    dailyCheckin: createCheckinHandler({ find: () => "fixture", collect: async () => { batches++; return []; } }),
     officialAccountService: { getSupplementView() {
       supplements++;
       return { status: "computed", workspace_scope_key: "private-workspace", supplement_tokens: "40",
@@ -133,9 +131,6 @@ test("the real handler scopes local rows and writes nothing to the queue", async
   }
   assert.equal((await query(uri, { method: "POST" })).status, 405);
   assert.equal((await query(uri, { headers: { "sec-fetch-site": "cross-site" } })).status, 403);
-  assert.equal((await query("/functions/tokentracker-perks-checkin", { method: "POST",
-    headers: { host: "127.0.0.1:7680", origin: "http://127.0.0.1:7680", "x-nectarlet-action": "daily-checkin" } })).status, 403);
-  assert.equal(batches, 0);
   assert.equal(fs.readFileSync(queuePath, "utf8"), saved);
 });
 

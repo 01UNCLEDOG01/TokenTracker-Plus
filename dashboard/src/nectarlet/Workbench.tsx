@@ -6,12 +6,11 @@ import {
 import { copy } from "../lib/copy";
 import { formatUsdCurrency } from "../lib/format";
 import { isNativeWindowsApp } from "../lib/native-bridge";
-import { DailyClaim } from "./DailyClaim";
+import { QuickClaim } from "./QuickClaim";
 import { Trend } from "./Trend";
 import { Trace, fundingNames } from "./Trace";
 import { assign, groupSources, measure, type Formatter, type Funding, type Period, type Provider,
   type Quota, type Snapshot, type Sources } from "./usage";
-import type { ClaimDevice } from "./checkin";
 import "./workbench.css";
 
 type Props = {
@@ -20,7 +19,7 @@ type Props = {
   data: Snapshot | null; failed: boolean; refreshFailed?: boolean; reload: () => void;
   providers: Provider[]; quotaError?: boolean; quotaLoading?: boolean; refreshing?: boolean; demoTime?: number;
   sourceName: (id: string) => string; SourceLogo: (props: { source: string }) => JSX.Element;
-  formatTokens: (n: number) => string; currency: string; rate: number; device?: ClaimDevice;
+  formatTokens: (n: number) => string; currency: string; rate: number;
 };
 
 function quotaTitle(seconds?: number) {
@@ -47,7 +46,7 @@ function WindowBar({ info, now = Date.now() }: { info: Quota; now?: number }) {
 
 export function Workbench(props: Props) {
   const { demo = false, theme, period, setPeriod, mark, data, failed, reload, from, to,
-    providers, quotaError, quotaLoading, sourceName, SourceLogo, currency, rate, formatTokens, device } = props;
+    providers, quotaError, quotaLoading, sourceName, SourceLogo, currency, rate, formatTokens } = props;
   const [dark, setDark] = useState(theme === "dark");
   const [trace, setTrace] = useState<{ source: string | null; free: boolean } | null>(null);
   const close = () => { setTrace(null); };
@@ -166,7 +165,7 @@ export function Workbench(props: Props) {
             </div>
           </>}
         </section>
-        <DailyClaim device={device} demo={demo} />
+        <QuickClaim inline />
       </div>
       <div className="nl-context">
         <Monitor size={14} /><span>{copy("nectarlet.context")}</span>
