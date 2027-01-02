@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { copy } from "../lib/copy";
 import { measure, type Entry, type Formatter } from "./usage";
 import {
@@ -169,7 +169,16 @@ export function HiveLedger({ entries, from, to, fmt, metric, onMetric, sourceNam
     return { totals, top, state: cellState({ tokens: totals.tokens, reference: totals.reference, partial: totals.partial }) };
   }, [picked, byDay]);
 
-  const size = 30;
+  // Narrow phones get smaller cells so the whole month still fits one column
+  // width without horizontal scrolling.
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 560px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 560px)");
+    const sync = () => setNarrow(query.matches);
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  const size = narrow ? 20 : 30;
   const w = Math.round(size * Math.sqrt(3));
   const h = size * 2;
   const stats = useMemo(() => {
