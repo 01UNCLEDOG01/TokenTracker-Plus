@@ -1,14 +1,17 @@
+@import "./tokens.css";
+
+/* Legacy names stay as aliases so the layout rules below keep working while the
+   real values live in tokens.css. New work should use the --nl-* tokens. */
 .nl {
-  --ground:#f7f6f2;--surface:#fff;--dim:#efeee9;--fg:#222320;--second:#60635e;--quiet:#74766e;
-  --frame:#e5e4de;--accent:#a75b00;--good:#267455;--gold:#ffbf34;--low:#e58446;
-  --font:Inter,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
-  min-height:100vh;color:var(--fg);background:var(--ground);font:14px/1.5 var(--font);font-variant-numeric:tabular-nums;
+  --ground:var(--nl-ground);--surface:var(--nl-surface);--dim:var(--nl-surface-2);
+  --fg:var(--nl-ink);--second:var(--nl-ink-2);--quiet:var(--nl-ink-3);--frame:var(--nl-line);
+  --accent:var(--nl-accent);--good:var(--nl-positive);--gold:var(--nl-honey);--low:var(--nl-warning);
+  --font:var(--nl-font);
+  min-height:100vh;color:var(--fg);background:var(--ground);
+  font:var(--nl-text-base)/var(--nl-leading) var(--font);font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;text-align:left;color-scheme:light;
 }
-.nl[data-theme=dark] {
-  --ground:#141515;--surface:#1e1f1f;--dim:#282a2a;--fg:#f3f1e9;--second:#c2c2b9;--quiet:#a5a69c;
-  --frame:#343635;--accent:#ffc25a;--good:#7ed4a5;--low:#ff8958;color-scheme:dark;
-}
+.nl[data-theme=dark] {color-scheme:dark}
 .nl *,.nl *::before,.nl *::after {box-sizing:border-box}
 .nl :where(h1,h2,h3,p,dl,dt,dd,figure) {margin:0}
 .nl :where(a,button,input,select) {font:inherit;color:inherit;letter-spacing:inherit}
@@ -17,7 +20,7 @@
 .nl a {text-decoration:none}
 .nl button:disabled {cursor:default}
 .nl :where(svg) {flex-shrink:0;display:block}
-.nl :focus-visible,.nl-claim :focus-visible {outline:3px solid #e9a823;outline-offset:3px}
+.nl :focus-visible,.nl-claim :focus-visible {outline:var(--nl-focus);outline-offset:var(--nl-focus-offset)}
 .nl .nl-wrap {width:min(calc(100% - 104px),1216px);margin:0 auto}
 .nl-top {background:color-mix(in srgb,var(--surface) 76%,var(--ground));border-bottom:1px solid var(--frame)}
 .nl .nl-bar,.nl-brand,.nl nav,.nl nav a,.nl-actions,.nl-icon,.nl-classic,.nl-local,.nl-heading,.nl-page-title,.nl-page-title>span,
@@ -99,8 +102,8 @@
 .nl-tools label:focus-within,.nl-search:focus-visible {border-color:var(--gold);outline:1px solid var(--gold)}
 .nl input::placeholder {color:var(--quiet);opacity:.9}
 .nl-list {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.nl .nl-card {border:1px solid var(--frame);border-radius:18px;background:var(--surface);padding:21px 23px 18px;min-width:0;min-height:213px;display:flex;flex-direction:column;text-align:left;transition:border-color .16s,box-shadow .16s}
-.nl .nl-card:hover {border-color:#e4b44f;box-shadow:0 6px 22px #7a5d170d}
+.nl .nl-card {border:1px solid var(--frame);border-radius:18px;background:var(--surface);padding:21px 23px 18px;min-width:0;min-height:213px;display:flex;flex-direction:column;text-align:left;transition:border-color var(--nl-base),box-shadow var(--nl-base)}
+.nl .nl-card:hover {border-color:#e4b44f;box-shadow:var(--nl-shadow-2)}
 .nl-card-title,.nl-card-middle,.nl-windows {width:100%}
 .nl-card-title {gap:10px}
 .nl-card-title>svg {color:var(--quiet);margin-left:auto}

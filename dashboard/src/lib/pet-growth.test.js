@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   GROWTH_STEPS, GROWTH_SIZES, BEE_STAGES, PET_STAGES,
   growthOf, stageNames, stageOf, tokensToNextStage, effectiveTally,
-  applyHighWater, unlockedOrnaments, formatGrowthTokens,
+  applyHighWater, reconcileTally, unlockedOrnaments, formatGrowthTokens,
 } from "./pet-growth";
 
 describe("pet growth", () => {
@@ -62,6 +62,15 @@ describe("pet growth", () => {
     expect(unlockedOrnaments()).toEqual(["auto", "none"]);
     expect(unlockedOrnaments({ greeted: 1, greetedDistinct: 3, imported: 1, sourcesSeen: 4 }))
       .toEqual(["auto", "none", "sun", "rain", "rose", "orbit"]);
+  });
+
+  it("reconciles a lower ledger reading without rolling the stage back", () => {
+    expect(reconcileTally({ reported: 2e8, highWater: 0 })).toEqual({ tally: 2e8, highWater: 2e8, lowered: false });
+    const lowered = reconcileTally({ reported: 5e6, highWater: 2e8 });
+    expect(lowered).toEqual({ tally: 2e8, highWater: 2e8, lowered: true });
+    expect(growthOf(lowered.tally).k).toBe(growthOf(2e8).k);
+    expect(reconcileTally({ reported: -1, highWater: 1e9 }).tally).toBe(1e9);
+    expect(reconcileTally({ reported: NaN, highWater: NaN })).toEqual({ tally: 0, highWater: 0, lowered: false });
   });
 
   it("formats token counts in the prototype's Chinese units", () => {
