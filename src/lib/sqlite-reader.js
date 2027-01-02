@@ -2,6 +2,10 @@ const cp = require("node:child_process");
 const fssync = require("node:fs");
 const { promisify } = require("node:util");
 
+// One stable default runner so the backend memo below can recognise the
+// process-wide exec path instead of a fresh promisified wrapper per call.
+const defaultExecFileAsync = promisify(cp.execFile);
+
 const warnedSqliteReadFailures = new Set();
 
 function isDebugEnabled(env = process.env) {
@@ -28,6 +32,36 @@ function warnSqliteUnavailable({ dbPath, label, cliError, nodeSqliteError, env, 
     out.write(`[tokentracker] sqlite3 CLI failed: ${formatError(cliError)}\n`);
     out.write(`[tokentracker] node:sqlite failed: ${formatError(nodeSqliteError)}\n`);
   }
+}
+
+// Backend memo, keyed by the runner that actually spawns (the execFileSync /
+// execFile function a caller passes in). The CLI is still tried first — order,
+// flags and row semantics unchanged — but once a spawn proves the binary absent
+// (ENOENT on macOS/Linux, "not recognized" on Windows) that runner stops paying
+// for doomed spawns and goes straight to node:sqlite. A machine without the
+// sqlite3 CLI used to pay one failed process spawn per query: measured 24.8s of
+// pure spawnSync in a single cold session-sidecar rebuild (2,700+ reads), none
+// of it doing any work. Keying by runner keeps that win for the process-wide
+// defaults without letting one caller's missing-binary finding leak into another
+// caller's own (mocked or differently configured) runner.
+let missingCliByRunner = new WeakMap();
+
+function resetSqliteBackendMemoForTests() {
+  missingCliByRunner = new WeakMap();
+}
+
+// Reuse the first real failure so diagnostics (and the debug-mode log line)
+// keep reporting the actual system error instead of a synthetic one.
+function rememberMissingCli(runner, err) {
+  if (!runner) return;
+  missingCliByRunner.set(runner, { error: err || null });
+}
+
+function unavailableCliError(memo) {
+  if (memo?.error) return memo.error;
+  const err = new Error("sqlite3 CLI unavailable (backend memo)");
+  err.code = "ENOENT";
+  return err;
 }
 
 function readSqliteRowsWithCli(dbPath, sql, { execFileSync, timeout, maxBuffer, readOnly }) {
@@ -93,10 +127,16 @@ function readSqliteJsonRows(dbPath, sql, options = {}) {
   const label = options.label || "local";
 
   let cliError = null;
-  try {
-    return readSqliteRowsWithCli(dbPath, sql, { execFileSync, timeout, maxBuffer, readOnly: Boolean(options.readOnly) });
-  } catch (err) {
-    cliError = err;
+  const cliMemo = missingCliByRunner.get(execFileSync);
+  if (!cliMemo) {
+    try {
+      return readSqliteRowsWithCli(dbPath, sql, { execFileSync, timeout, maxBuffer, readOnly: Boolean(options.readOnly) });
+    } catch (err) {
+      cliError = err;
+      if (isSqliteCliUnavailable(err)) rememberMissingCli(execFileSync, err);
+    }
+  } else {
+    cliError = unavailableCliError(cliMemo);
   }
 
   let nodeSqliteError = null;
@@ -152,7 +192,7 @@ async function readSqliteJsonRowsAsync(dbPath, sql, options = {}) {
   } catch (_e) {
     return [];
   }
-  const execFile = options.execFile || promisify(cp.execFile);
+  const execFile = options.execFile || defaultExecFileAsync;
   const requireFn = options.requireFn || require;
   const env = options.env || process.env;
   const timeout = Number.isFinite(options.timeout) ? options.timeout : 30_000;
@@ -160,10 +200,16 @@ async function readSqliteJsonRowsAsync(dbPath, sql, options = {}) {
   const label = options.label || "local";
 
   let cliError = null;
-  try {
-    return await readSqliteRowsWithCliAsync(dbPath, sql, { execFile, timeout, maxBuffer, readOnly: Boolean(options.readOnly) });
-  } catch (err) {
-    cliError = err;
+  const cliMemo = missingCliByRunner.get(execFile);
+  if (!cliMemo) {
+    try {
+      return await readSqliteRowsWithCliAsync(dbPath, sql, { execFile, timeout, maxBuffer, readOnly: Boolean(options.readOnly) });
+    } catch (err) {
+      cliError = err;
+      if (isSqliteCliUnavailable(err)) rememberMissingCli(execFile, err);
+    }
+  } else {
+    cliError = unavailableCliError(cliMemo);
   }
 
   let nodeSqliteError = null;
@@ -241,5 +287,6 @@ module.exports = {
   readSqliteJsonRowsAsync,
   readSqliteFirstValue,
   resetSqliteReaderWarningsForTests,
+  resetSqliteBackendMemoForTests,
   detectSqliteBackend,
 };
