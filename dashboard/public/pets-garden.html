@@ -342,7 +342,7 @@ function medal(i){let designs=[
  return '<svg viewBox="0 0 24 24" fill="none" stroke="#543614" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">'+designs[i]+'</svg>'
 }
 const bonus=[['auto','跟随成长','随阶段改变'],['none','原画','仅显示角色'],['sun','初见','和任意桌宠打一次招呼'],['rain','萤火','和三只不同的桌宠打招呼'],['rose','花信','导入一只自制桌宠'],['orbit','星环','体验四种用量来源']]
-function earned(key){return {auto:true,none:true,sun:state.greeted.length>=1,rain:state.greeted.length>=3,rose:state.imported,orbit:state.kinds.length===4}[key]}
+function earned(key){return {auto:true,none:true,sun:state.greeted.length>=1,rain:state.greeted.length>=3,rose:state.imported,orbit:(state.kinds||[]).length>=4}[key]}
 function aura(p,k,f){
  const pieces={sun:'<circle cx="8" cy="17" r="8" fill="#ffeb89" stroke="#ca7215" stroke-width="2"/><path d="M8 3V0M8 31V34M-6 17H-9M22 17H25M-2 7L-5 4M18 7L21 4M-2 27L-5 30M18 27L21 30" stroke="#ca7215" stroke-width="2" stroke-linecap="round"/>',
  rain:'<g fill="#fff392" stroke="#eb970e" stroke-width=".9"><circle cx="5" cy="34" r="3"/><circle cx="123" cy="86" r="4"/><circle cx="113" cy="121" r="3"/><circle cx="22" cy="113" r="4"/><circle cx="107" cy="5" r="4"/></g>',
@@ -693,6 +693,21 @@ async function init(){
    saveLabel('本机用量暂不可用，仅显示上次存档', true);
    toast('无法读取本机累计用量，当前显示上次存档；成长可能不是最新');
  }
+ // Decorations must reflect real usage. Trial boosts never touch `kinds`; the
+ // only writer is the ledger itself — the sources it actually recorded. The
+ // ledger endpoint caps one query at 31 days, so read the latest window and
+ // union it into what has already been seen instead of inventing a total.
+ try {
+   const end = new Date().toISOString().slice(0, 10);
+   const begin = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+   const res = await fetch('/functions/tokentracker-nectarlet?from=' + begin + '&to=' + end + '&scope=personal', { cache: 'no-store' });
+   if (res.ok) {
+     const seen = new Set(state.kinds || []);
+     const before = seen.size;
+     for (const item of (await res.json())?.items || []) if (item && item.source) seen.add(item.source);
+     if (seen.size !== before) { state.kinds = [...seen]; await persist(); }
+   }
+ } catch (_) { /* decorations stay at what was already unlocked */ }
  renderScene();refresh()
  $('#night').onclick=()=>{state.night=!state.night;renderScene();persist()}
  $('#zoom').onclick=()=>{state.close=!state.close;display();persist();toast(state.close?'特写预览，画面会放大':'按页面 100% 缩放时的实际大小显示')}

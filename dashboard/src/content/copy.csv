@@ -2841,7 +2841,7 @@ nectarlet.hive.state.partial,ui,NectarletPage,Hive,partial,partly estimated,,act
 nectarlet.hive.state.unpriced,ui,NectarletPage,Hive,unpriced,unpriced,,active
 nectarlet.hive.state.zero,ui,NectarletPage,Hive,zero,zero tokens,,active
 nectarlet.hive.state.unobserved,ui,NectarletPage,Hive,unobserved,no record,,active
-nectarlet.hive.days,"Days logged"
-nectarlet.hive.active,"Active days"
-nectarlet.hive.peak,"Busiest day"
-nectarlet.hive.sum,"Period total"
+nectarlet.hive.days,ui,NectarletPage,Hive,days,Days logged,,active
+nectarlet.hive.active,ui,NectarletPage,Hive,active,Active days,,active
+nectarlet.hive.peak,ui,NectarletPage,Hive,peak,Busiest day,,active
+nectarlet.hive.sum,ui,NectarletPage,Hive,sum,Period total,,active

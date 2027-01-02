@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T12:30:23.866Z",
+  "generatedAt": "2027-01-02T08:23:58.629Z",
   "root": "dashboard/src",
   "rules": {
     "colors": "hex/rgb(a) literals",
@@ -7,7 +7,7 @@
   },
   "totals": {
     "colors": 511,
-    "rawText": 175
+    "rawText": 178
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -39,9 +39,8 @@
     },
     "dashboard/src/components/leaderboard/LeaderboardProfileModal.jsx": {
       "colors": 6,
-      "rawText": 3,
+      "rawText": 2,
       "rawTextTokens": [
-        "0 && n",
         "1 && (",
         "= 1)) && ("
       ]
@@ -84,6 +83,22 @@
       "colors": 6,
       "rawText": 0,
       "rawTextTokens": []
+    },
+    "dashboard/src/nectarlet/Hive.tsx": {
+      "colors": 0,
+      "rawText": 3,
+      "rawTextTokens": [
+        "b.tokens)); return",
+        "dayTotals(entries), [entries]); const rings = buckets.length",
+        "metric === \"tokens\" ? fmt.tokens(n) : fmt.money(n); return"
+      ]
+    },
+    "dashboard/src/nectarlet/Workbench.tsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "0 &&"
+      ]
     },
     "dashboard/src/pages/DashboardPage.jsx": {
       "colors": 1,
@@ -586,8 +601,8 @@
       "rawText": 4,
       "rawTextTokens": [
         "!v||v",
-        "拾蜜 Nectarlet",
-        "github.com/01UNCLEDOG01/TokenTracker-Plus"
+        "github.com/01UNCLEDOG01/TokenTracker-Plus",
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/ui/share/variants/BroadsheetCard.jsx": {

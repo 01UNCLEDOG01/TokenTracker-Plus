@@ -1299,7 +1299,7 @@
   "nectarlet.hive.unpriced": "未计价",
   "nectarlet.hive.ledger": "蜂巢账本",
   "nectarlet.hive.metric": "账本指标",
-  "nectarlet.hive.metricTokens": "Tokens",
+  "nectarlet.hive.metricTokens": "用量",
   "nectarlet.hive.metricValue": "算力价值",
   "nectarlet.hive.legend.ok": "已有计价",
   "nectarlet.hive.legend.unpriced": "未计价用量",

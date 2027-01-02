@@ -1314,12 +1314,14 @@ export default defineConfig(({ mode }) => {
     define["import.meta.env.VITE_APP_VERSION"] = JSON.stringify(fallbackVersion);
   }
 
-  // Build inputs. The Windows and Linux apps' floating-pet page (pet.html) is an
-  // OPT-IN extra entry, enabled only when TOKENTRACKER_BUILD_PET=1 (set by the
-  // Windows and Linux builds). Adding a rollup entry reshuffles shared chunks, so keeping it
-  // off by default makes the macOS + web builds byte-identical to a no-pet build —
-  // this matters because this project has a history of chunk-split changes subtly
-  // breaking the native OAuth callback (see CLAUDE.md). macOS never loads pet.html.
+  // Build inputs. The floating-pet page (pet.html) is an OPT-IN extra entry,
+  // enabled only when TOKENTRACKER_BUILD_PET=1. Adding a rollup entry reshuffles
+  // shared chunks, so keeping it off by default makes the web build
+  // byte-identical to a no-pet build — this matters because this project has a
+  // history of chunk-split changes subtly breaking the native OAuth callback
+  // (see CLAUDE.md). Every desktop shell that shows the floating pet — the
+  // Windows build and the mac bundle (TokenTrackerMac/scripts/bundle-node.sh)
+  // — must set the flag: PetPanel.swift loads /pet.html?app=1.
   const rollupInput = {
     main: path.resolve(ROOT_DIR, "index.html"),
     share: path.resolve(ROOT_DIR, "share.html"),

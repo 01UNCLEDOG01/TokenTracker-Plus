@@ -39,6 +39,16 @@ describe("pet garden page contract", () => {
     expect(flat).toContain("awaitpersist();");
   });
 
+  it("counts decoration sources from the real ledger, never from trial boosts", () => {
+    const addTokens = page.slice(page.indexOf("function addTokens"), page.indexOf("function simulate"));
+    expect(addTokens).not.toContain("kinds");
+    // The only writer is the ledger's own item list, unioned into the archive.
+    expect(flat).toContain("tokentracker-nectarlet?from=");
+    expect(flat).toContain("for(constitemof(awaitres.json())?.items||[])if(item&&item.source)seen.add(item.source)");
+    expect(flat).toContain("state.kinds=[...seen]");
+    expect(flat).toContain("orbit:(state.kinds||[]).length>=4");
+  });
+
   it("keeps trial boosts out of the archive and out of earned decorations", () => {
     const addTokens = page.slice(page.indexOf("function addTokens"), page.indexOf("function simulate"));
     expect(addTokens).not.toContain("state.kinds.push");
