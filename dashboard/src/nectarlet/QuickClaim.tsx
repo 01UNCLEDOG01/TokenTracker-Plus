@@ -5,7 +5,7 @@ import { getPerkClaimDay, type PerkClaims } from "../lib/perks-claims.mjs";
 import { readPerksClaims, writePerksClaims } from "../pages/perks/album-data.js";
 import { guideRowsOf, type GuideRow } from "./welfare/catalog";
 import { readAccounts, type WelfareAccount } from "./welfare/accounts";
-import { batchRegister, claimDateOf, summary, type Receipt } from "./welfare/claim";
+import { batchRegister, breakdown, claimDateOf, type Receipt } from "./welfare/claim";
 import { cycleCopy } from "./welfare/labels";
 import "./claim.css";
 import "./welfare.css";
@@ -33,7 +33,7 @@ export function QuickClaim({
   const [open, setOpen] = useState(false);
   const [attested, setAttested] = useState(false);
   const [receipts, setReceipts] = useState<Receipt[] | null>(null);
-  const counts = summary(catalogue, ledger, today);
+  const counts = breakdown(catalogue, ledger, today);
 
   function register() {
     if (!attested) return;
@@ -70,7 +70,12 @@ export function QuickClaim({
         <h2>{copy("nectarlet.honey.quick")}</h2>
         <span>{copy("nectarlet.honey.quickLead", { count: counts.open })}</span>
       </div>
-      <p>{copy("nectarlet.honey.quickNote")}</p>
+      <div className="nl-honey-split">
+        <span data-kind="auto"><b>{counts.auto}</b>{copy("nectarlet.honey.splitAuto")}</span>
+        <span data-kind="manual"><b>{counts.manual}</b>{copy("nectarlet.honey.splitManual")}</span>
+        <span data-kind="done"><b>{counts.done}</b>{copy("nectarlet.honey.splitDone")}</span>
+        <em>{copy("nectarlet.honey.splitAutoNote")}</em>
+      </div>
     </div>
     <div className="nl-honey-actions">
       <button type="button" className="nl-claim-button" onClick={() => { setOpen(!open); setReceipts(null); }}>

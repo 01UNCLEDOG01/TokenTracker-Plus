@@ -308,6 +308,9 @@ leaderboard.me_label,dashboard,LeaderboardPage,LeaderboardPage,me_label,You,,act
 leaderboard.anon_label,dashboard,LeaderboardPage,LeaderboardPage,anon_label,Anonymous,,active
 leaderboard.error.unknown,dashboard,LeaderboardPage,LeaderboardPage,error_unknown,Unknown error,,active
 leaderboard.empty,dashboard,LeaderboardPage,LeaderboardPage,state_empty,No data,,active
+leaderboard.stalled.title,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_title,榜单暂时没有返回数据,,active
+leaderboard.stalled.body,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_body,可能是云端榜单请求较慢或尚未开启免费同步；可以重试，或开启同步后重新进入本页。,,active
+leaderboard.stalled.retry,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_retry,重新加载,,active
 leaderboard.column.rank,dashboard,LeaderboardPage,LeaderboardPage,column_rank,Rank,,active
 leaderboard.column.user,dashboard,LeaderboardPage,LeaderboardPage,column_user,User,,active
 leaderboard.column.total,dashboard,LeaderboardPage,LeaderboardPage,column_total,Total,,active
@@ -2837,6 +2840,13 @@ nectarlet.honey.lastClaimed,ui,NectarletPage,HoneyGuide,honey_last_claimed,Last 
 nectarlet.honey.neverClaimed,ui,NectarletPage,HoneyGuide,honey_never_claimed,Not registered this cycle,,active
 nectarlet.honey.quick,ui,NectarletPage,QuickClaim,honey_quick,Daily benefits,,active
 nectarlet.honey.quickLead,ui,NectarletPage,QuickClaim,honey_quick_lead,{{count}} claimable today,,active
+nectarlet.honey.splitAuto,ui,NectarletPage,QuickClaim,honey_split_auto,"Auto-claim",,active
+nectarlet.honey.splitManual,ui,NectarletPage,QuickClaim,honey_split_manual,"Claim on the platform",,active
+nectarlet.honey.splitDone,ui,NectarletPage,QuickClaim,honey_split_done,"Registered today",,active
+nectarlet.honey.splitAutoNote,ui,NectarletPage,QuickClaim,honey_split_auto_note,"No platform exposes a claim interface yet",,active
+nectarlet.rail.collapse,ui,NectarletShell,Shell,rail_collapse,"Collapse sidebar",rail toggle to icon-only,active
+nectarlet.rail.expand,ui,NectarletShell,Shell,rail_expand,"Expand sidebar",rail toggle back to labels,active
+nectarlet.footer.line,ui,NectarletShell,Shell,footer_line,"Nectarlet 拾蜜 — made for everyone working with AI.",zh footer for the Nectarlet frame,active
 nectarlet.honey.quickNote,ui,NectarletPage,QuickClaim,honey_quick_note,Register here after claiming on the platform; Nectarlet never signs in.,,active
 nectarlet.honey.quickGuide,ui,NectarletPage,QuickClaim,honey_quick_guide,Open the honey guide,,active
 nectarlet.honey.statusClaimed,ui,NectarletPage,QuickClaim,honey_status_claimed,Registered,,active

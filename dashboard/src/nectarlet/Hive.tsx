@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { copy } from "../lib/copy";
 import { measure, type Entry, type Formatter } from "./usage";
 import {
@@ -54,16 +54,20 @@ type HiveCellProps = {
   fill: number; tone: string; state: CellState;
   label: string; value: string; sub?: string; title: string;
   centre?: boolean; onClick?: () => void;
+  logo?: React.ReactNode; share?: number;
 };
 
-function HiveCell({ x, y, w, h, fill, tone, state, label, value, sub, title, centre, onClick }: HiveCellProps) {
+function HiveCell({ x, y, w, h, fill, tone, state, label, value, sub, title, centre, onClick, logo, share }: HiveCellProps) {
   return <button type="button" className="hv-cell" data-tone={tone} data-state={state} data-centre={centre ? "1" : undefined}
-    style={{ left: x, top: y, width: w, height: h }} onClick={onClick} aria-label={title} title={title}>
+    style={{ left: x, top: y, width: w, height: h, ["--hv-r" as string]: Math.round(Math.min(w, h / 1.1547) / 2) + "px" }}
+    onClick={onClick} aria-label={title} title={title}>
     <span className="hv-honey" style={{ height: `${Math.round(Math.max(0, Math.min(1, fill)) * 100)}%` }} />
     <span className="hv-body">
+      {logo && <span className="hv-logo">{logo}</span>}
       <span className="hv-label">{label}</span>
       <span className="hv-value">{value}</span>
       {sub && <span className="hv-sub">{sub}</span>}
+      {share != null && <span className="hv-share" style={{ width: Math.round(share * 100) + "%" }} />}
     </span>
   </button>;
 }
@@ -71,57 +75,98 @@ function HiveCell({ x, y, w, h, fill, tone, state, label, value, sub, title, cen
 export type DailyHiveProps = {
   entries: Entry[]; day: string; fmt: Formatter;
   sourceName: (id: string) => string;
+  SourceLogo?: (props: { source: string }) => JSX.Element;
   onOpen: (source: string | null) => void;
 };
 
 /**
  * The day's comb. The centre cell is the day; each ring cell is one source, and
- * only sources that actually reported usage get a cell — the count follows the
- * data instead of a fixed seven.
+ * the ring count follows the data (1 ring holds 6 sources, 2 rings hold 18)
+ * instead of a fixed seven. The stage is measured, not fixed: the comb grows to
+ * fill the card it sits in, so two sources read as one compact cluster and a
+ * dozen sources fill the same card without shrinking into a corner.
  */
-export function DailyHive({ entries, day, fmt, sourceName, onOpen }: DailyHiveProps) {
+export function DailyHive({ entries, day, fmt, sourceName, SourceLogo, onOpen }: DailyHiveProps) {
   const buckets = useMemo(() => bucketBySource(entries), [entries]);
   const total = useMemo(() => dayTotals(entries), [entries]);
-  const rings = buckets.length <= 6 ? 1 : 2;
+  const rings = buckets.length <= 6 ? 1 : buckets.length <= 18 ? 2 : 3;
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
 
-  // Geometry: ring cells use the same circumradius as their own hexagon, so the
-  // axial coordinates pack them edge to edge instead of leaving gaps.
-  const cellR = 62;
-  const centreR = 62;
-  const w = Math.round(cellR * Math.sqrt(3));
-  const h = cellR * 2;
-  const cw = Math.round(centreR * Math.sqrt(3));
-  const ch = centreR * 2;
-  const slots = ringCoordinates(rings).filter((c) => c.ring > 0);
+  useEffect(() => {
+    const node = stageRef.current;
+    if (!node) return;
+    const sync = () => setStage({ w: node.clientWidth, h: node.clientHeight });
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  // Pointy-top packing: width sqrt3*r*(2n+1), height r*(3n+2) for n rings.
+  // Fill sideways first: with one or two sources the cluster reads as a row
+  // around the day cell instead of a diagonal sliver in one corner.
+  const slots = useMemo(() => {
+    const ring = ringCoordinates(rings).filter((c) => c.ring > 0);
+    const key = (c: { q: number; r: number }) => {
+      const p = axialToPixel(c.q, c.r, 1);
+      return [Math.round(Math.abs(p.y) * 100), -Math.round(Math.abs(p.x) * 100), p.x];
+    };
+    return [...ring].sort((a, b) => {
+      const ka = key(a); const kb = key(b);
+      return ka[0] - kb[0] || ka[1] - kb[1] || ka[2] - kb[2];
+    });
+  }, [rings]);
   const visible = buckets.slice(0, slots.length);
+  // Fit the real cluster, not a full ring: three cells in a row must be allowed
+  // to grow past the radius a complete ring would force them into.
+  const unit = visible.map((_, i) => axialToPixel(slots[i].q, slots[i].r, 1));
+  const halfW1 = Math.max(Math.sqrt(3) / 2, ...unit.map((p) => Math.abs(p.x) + Math.sqrt(3) / 2));
+  const halfH1 = Math.max(1, ...unit.map((p) => Math.abs(p.y) + 1));
+  const floor = 34;
+  const availW = stage.w || 640;
+  const availH = stage.h || 340;
+  const cellR = Math.max(floor, Math.min(96, Math.floor(Math.min(
+    (availW / 2 - 6) / halfW1,
+    (availH / 2 - 6) / halfH1,
+  ))));
+  const w = Math.round(cellR * Math.sqrt(3));
+  const h = Math.round(cellR * 2);
+  const cw = w;
+  const ch = h;
   const placed = visible.map((bucket, i) => ({ bucket, pixel: axialToPixel(slots[i].q, slots[i].r, cellR) }));
   const maxX = Math.max(cw / 2, ...placed.map(({ pixel }) => Math.abs(pixel.x) + w / 2));
   const maxY = Math.max(ch / 2, ...placed.map(({ pixel }) => Math.abs(pixel.y) + h / 2));
-  const stageW = Math.round(maxX * 2 + 10);
-  const stageH = Math.round(maxY * 2 + 10);
+  const stageW = Math.round(maxX * 2 + 8);
+  const stageH = Math.round(maxY * 2 + 8);
   const ox = stageW / 2;
   const oy = stageH / 2;
   const maxTokens = Math.max(1, ...visible.map((b) => b.tokens));
+  const totalTokens = Math.max(1, total.tokens);
 
-  return <div className="hv" data-rings={rings}>
-    <div className="hv-stage" style={{ width: stageW, height: stageH }}>
-      <HiveCell x={ox - cw / 2} y={oy - ch / 2} w={cw} h={ch} fill={1}
-        tone={toneOf(buckets[0]?.funding ?? "unknown", total.state)} state={total.state}
-        label={copy("nectarlet.hive.total")} value={fmt.tokens(total.tokens)}
-        sub={total.reference == null ? undefined : fmt.money(total.reference)}
-        title={`${day} · ${fmt.tokens(total.tokens)} · ${fmt.money(total.reference)}`} centre
-        onClick={() => onOpen(null)} />
-      {placed.map(({ bucket, pixel }) => <HiveCell key={bucket.source}
-        x={Math.round(ox + pixel.x - w / 2)} y={Math.round(oy + pixel.y - h / 2)}
-        w={w} h={h} fill={fillFraction(bucket.tokens, maxTokens)}
-        tone={toneOf(bucket.funding, bucket.state)} state={bucket.state}
-        label={sourceName(bucket.source)}
-        value={fmt.tokens(bucket.tokens)}
-        sub={bucket.reference == null ? copy("nectarlet.hive.unpriced") : fmt.money(bucket.reference)}
-        title={`${sourceName(bucket.source)} · ${fmt.tokens(bucket.tokens)}`}
-        onClick={() => onOpen(bucket.source)} />)}
-      {!visible.length && <p className="hv-empty" style={{ left: ox, top: oy }}>
-        {copy("nectarlet.hive.empty")}</p>}
+  return <div className="hv" data-rings={rings} data-size={visible.length ? "data" : "empty"}>
+    <div className="hv-stage-box" ref={stageRef}>
+      <div className="hv-stage" style={{ width: stageW, height: stageH }}>
+        <HiveCell x={ox - cw / 2} y={oy - ch / 2} w={cw} h={ch} fill={1}
+          tone={toneOf(buckets[0]?.funding ?? "unknown", total.state)} state={total.state}
+          label={copy("nectarlet.hive.total")} value={fmt.tokens(total.tokens)}
+          sub={total.reference == null ? undefined : fmt.money(total.reference)}
+          title={`${day} · ${fmt.tokens(total.tokens)} · ${fmt.money(total.reference)}`} centre
+          onClick={() => onOpen(null)} />
+        {placed.map(({ bucket, pixel }) => <HiveCell key={bucket.source}
+          x={Math.round(ox + pixel.x - w / 2)} y={Math.round(oy + pixel.y - h / 2)}
+          w={w} h={h} fill={Math.max(0.16, fillFraction(bucket.tokens, maxTokens))}
+          tone={toneOf(bucket.funding, bucket.state)} state={bucket.state}
+          label={sourceName(bucket.source)}
+          value={fmt.tokens(bucket.tokens)}
+          sub={bucket.reference == null ? copy("nectarlet.hive.unpriced") : fmt.money(bucket.reference)}
+          title={`${sourceName(bucket.source)} · ${fmt.tokens(bucket.tokens)}`}
+          share={bucket.tokens / totalTokens}
+          logo={SourceLogo ? <SourceLogo source={bucket.source} /> : undefined}
+          onClick={() => onOpen(bucket.source)} />)}
+        {!visible.length && <p className="hv-empty" style={{ left: ox, top: oy }}>
+          {copy("nectarlet.hive.empty")}</p>}
+      </div>
     </div>
     <p className="hv-hint">{copy("nectarlet.hive.hint", { count: String(visible.length), day })}</p>
   </div>;

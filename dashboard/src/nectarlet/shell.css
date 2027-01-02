@@ -84,6 +84,22 @@
 .ns-top .nl-local { color: var(--ns-quiet); }
 .ns-top .nl-local i { background: #419972; box-shadow: 0 0 0 3px #55ae7f19; }
 .ns-top .nl-icon { color: var(--ns-ink); }
+.ns-rail-toggle {
+  margin-top: auto; display: flex; align-items: center; gap: 8px;
+  padding: 7px 11px; border: 1px solid var(--ns-frame); border-radius: 9px;
+  background: var(--ns-surface); color: var(--ns-quiet); cursor: pointer;
+  font-size: 12px; font-weight: 560;
+}
+.ns-rail-toggle:hover { background: var(--ns-ground); color: var(--ns-ink); }
+.ns-rail-toggle b { font-weight: inherit; }
+/* Collapsed rail keeps icons only; labels move into the tooltip and the
+   accessible name is carried by the toggle button itself. */
+.ns-shell[data-rail="collapsed"] .ns-side { flex: 0 0 64px; padding: 16px 8px 20px; gap: 10px; }
+.ns-shell[data-rail="collapsed"] .ns-group-label { display: none; }
+.ns-shell[data-rail="collapsed"] .ns-side a { justify-content: center; padding: 9px 0; }
+.ns-shell[data-rail="collapsed"] .ns-side a b,
+.ns-shell[data-rail="collapsed"] .ns-rail-toggle b { display: none; }
+.ns-shell[data-rail="collapsed"] .ns-rail-toggle { justify-content: center; padding: 7px 0; }
 .ns-more { position: relative; }
 .ns-more>button {
   width: 36px; height: 36px; display: grid; place-items: center;

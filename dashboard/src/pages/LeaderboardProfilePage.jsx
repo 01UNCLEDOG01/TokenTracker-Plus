@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Trophy, Download } from "lucide-react";
 import { MetalFx } from "metal-fx";
 import { copy } from "../lib/copy";
@@ -28,6 +28,8 @@ import { RELEASES_URL as RELEASE_URL } from "../lib/config";
 export function LeaderboardProfilePage({ auth, signedIn, sessionSoftExpired, userId }) {
   const { currency, rate } = useCurrency();
   const { theme, resolvedTheme, setTheme } = useTheme();
+  // Inside the Nectarlet frame the footer speaks for 拾蜜, not the old brand.
+  const nectarletFooter = (useLocation().pathname || "").startsWith("/nectarlet");
   const { openLoginModal } = useLoginModal();
   const { signedIn: realSignedIn, loading: authLoading } = useInsforgeAuth();
 
@@ -149,7 +151,7 @@ export function LeaderboardProfilePage({ auth, signedIn, sessionSoftExpired, use
 
       <footer className="border-t border-oai-gray-200 dark:border-oai-gray-900 py-8 px-4 transition-colors duration-200">
         <div className="mx-auto flex max-w-3xl items-center justify-between text-sm text-oai-gray-400 dark:text-oai-gray-500">
-          <p>{copy("landing.v2.footer.line")}</p>
+          <p>{copy(nectarletFooter ? "nectarlet.footer.line" : "landing.v2.footer.line")}</p>
           <ThemeToggle theme={theme} resolvedTheme={resolvedTheme} onSetTheme={setTheme} direction="up" align="right" />
         </div>
       </footer>

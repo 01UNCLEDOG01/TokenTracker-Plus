@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2027-01-02T11:48:51.794Z",
+  "generatedAt": "2027-01-02T12:43:26.186Z",
   "root": "dashboard/src",
   "rules": {
     "colors": "hex/rgb(a) literals",
@@ -7,7 +7,7 @@
   },
   "totals": {
     "colors": 524,
-    "rawText": 273
+    "rawText": 272
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -88,7 +88,7 @@
       "colors": 0,
       "rawText": 3,
       "rawTextTokens": [
-        "b.tokens)); return",
+        "b.tokens)); const totalTokens = Math.max(1, total.tokens); return",
         "dayTotals(entries), [entries]); const rings = buckets.length",
         "metric === \"tokens\" ? fmt.tokens(n) : fmt.money(n); return"
       ]
@@ -118,9 +118,8 @@
     },
     "dashboard/src/nectarlet/Shell.jsx": {
       "colors": 0,
-      "rawText": 2,
+      "rawText": 1,
       "rawTextTokens": [
-        "); return (",
         "0 &&"
       ]
     },

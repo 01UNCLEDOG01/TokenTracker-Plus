@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
-  Activity, Award, BarChart3, ChevronDown, Cloud, Compass, Gauge, Globe, Hexagon,
-  LayoutGrid, Moon, PawPrint, Puzzle, Settings as SettingsIcon, Sun, Trophy, History,
+  Activity, Award, BarChart3, ChevronDown, ChevronLeft, ChevronRight, Cloud, Compass,
+  Gauge, Globe, Hexagon, LayoutGrid, Moon, PawPrint, Puzzle, Settings as SettingsIcon,
+  Sun, Trophy, History,
 } from "lucide-react";
 import { copy } from "../lib/copy";
 import { useTheme } from "../hooks/useTheme.js";
@@ -33,6 +34,13 @@ export function NectarletShell({ children }) {
   const { enabled: ipCheckVisible } = useIpCheckNavPref();
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  // Desktop rail folds to icons; the choice survives reloads and page changes.
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try { return localStorage.getItem("nectarlet-rail") === "collapsed"; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("nectarlet-rail", railCollapsed ? "collapsed" : "open"); } catch { /* ignore */ }
+  }, [railCollapsed]);
   const dark = resolvedTheme === "dark";
   const localOnly = isLocalOnlyDeployment();
   const current = (pathname || "/").replace(/\/+$/, "") || "/";
@@ -77,7 +85,8 @@ export function NectarletShell({ children }) {
   };
 
   return (
-    <div className="ns-shell" data-theme={dark ? "dark" : "light"} data-locale={resolvedLocale}>
+    <div className="ns-shell" data-theme={dark ? "dark" : "light"} data-locale={resolvedLocale}
+      data-rail={railCollapsed ? "collapsed" : "open"}>
       <a href="#app-main-content" className="ns-skip">{copy("a11y.skip_to_content")}</a>
       <header className="nl ns-top" data-theme={dark ? "dark" : "light"}>
         <div className="nl-wrap nl-bar">
@@ -114,6 +123,13 @@ export function NectarletShell({ children }) {
             <span className="ns-group-label">{copy(group.label)}</span>
             {group.items.map((item) => link(item))}
           </div>)}
+          <button type="button" className="ns-rail-toggle"
+            aria-label={copy(railCollapsed ? "nectarlet.rail.expand" : "nectarlet.rail.collapse")}
+            aria-expanded={!railCollapsed}
+            onClick={() => setRailCollapsed((v) => !v)}>
+            {railCollapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+            <b>{copy(railCollapsed ? "nectarlet.rail.expand" : "nectarlet.rail.collapse")}</b>
+          </button>
         </aside>
         <main className="ns-main" id="app-main-content" tabIndex={-1}>
           {children}

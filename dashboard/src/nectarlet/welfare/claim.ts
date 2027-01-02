@@ -46,6 +46,29 @@ export function claimDateOf(row: GuideRow, claims: PerkClaims, day: string): str
   return getPerkCycleClaimState(row.target, claims, row.cycle, day).date;
 }
 
+/**
+ * How many rows the product can actually claim on its own.
+ *
+ * Zero today on purpose: no platform offers a claim interface this product is
+ * allowed to call, and the Windows engine registers no adapters either. Rows are
+ * therefore "manual" — the owner claims on the platform and registers it here.
+ * The moment an adapter ships, this count comes from the adapter registry rather
+ * than from the size of the catalogue, so the shortcut can never advertise the
+ * whole catalogue as one-click claimable.
+ */
+export const AUTO_CLAIM_ADAPTERS: readonly string[] = [];
+
+export type Breakdown = {
+  open: number; done: number; auto: number; manual: number;
+};
+
+export function breakdown(rows: GuideRow[], claims: PerkClaims, day: string): Breakdown {
+  const { open, done } = summary(rows, claims, day);
+  const auto = AUTO_CLAIM_ADAPTERS.length ? openRows(rows, claims, day)
+    .filter((row) => AUTO_CLAIM_ADAPTERS.includes(row.platform)).length : 0;
+  return { open, done, auto, manual: open - auto };
+}
+
 export function summary(rows: GuideRow[], claims: PerkClaims, day: string): { open: number; done: number } {
   let open = 0;
   let done = 0;

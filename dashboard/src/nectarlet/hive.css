@@ -6,22 +6,28 @@
 /* Tone variables live on the page shell: the ledger is a sibling section,
    not a descendant of .hv, and it needs the same palette and hex mask. */
 .nl {
-  --hv-free: linear-gradient(180deg, #f1deaf, #c58b24);
-  --hv-sub: linear-gradient(180deg, #ded4f4, #9d86d8);
-  --hv-api: linear-gradient(180deg, #f5cdb4, #c3703f);
-  --hv-self: linear-gradient(180deg, #cbe6db, #4f9a80);
-  --hv-unknown: linear-gradient(180deg, #e6e3d8, #b8b3a4);
+  /* Palette C: one honey family for the comb, from pale nectar to dark honey.
+     Analytical charts keep their own cooler multicolour scale. */
+  --hv-free: linear-gradient(180deg, #fbe8ab 0%, #efc463 46%, #cf9226 100%);
+  --hv-sub: linear-gradient(180deg, #f9dcb4 0%, #e6b166 46%, #bf7f24 100%);
+  --hv-api: linear-gradient(180deg, #f6cfa2 0%, #dd9c54 46%, #ac6a1c 100%);
+  --hv-self: linear-gradient(180deg, #f2dfa4 0%, #cfa845 46%, #8d6c17 100%);
+  /* Unclassified usage still reads as honey: the comb is the honey language.
+     Funding evidence lives in the legend and the trace panel, not in a grey cell. */
+  --hv-unknown: linear-gradient(180deg, #fbeac0 0%, #efc774 46%, #c8933a 100%);
   --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
   position: relative;
 }
 .nl[data-theme="dark"] {
-  --hv-free: linear-gradient(180deg, #a97f28, #d7a544);
-  --hv-sub: linear-gradient(180deg, #5b4c85, #8d76c9);
-  --hv-api: linear-gradient(180deg, #8a4c2c, #d3855a);
-  --hv-self: linear-gradient(180deg, #2f5f51, #6fb59c);
-  --hv-unknown: linear-gradient(180deg, #3a382f, #6b6759);
+  --hv-free: linear-gradient(180deg, #8a6415 0%, #c48f24 46%, #f0c766 100%);
+  --hv-sub: linear-gradient(180deg, #7a5512 0%, #b37a22 46%, #e0b667 100%);
+  --hv-api: linear-gradient(180deg, #6d4710 0%, #a8631d 46%, #d69a55 100%);
+  --hv-self: linear-gradient(180deg, #5f4a11 0%, #96721b 46%, #cbaa55 100%);
+  --hv-unknown: linear-gradient(180deg, #7d5c15 0%, #b98a26 46%, #e3bb69 100%);
 }
 
+.hv { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.hv-stage-box { flex: 1 1 auto; min-height: 280px; display: grid; place-items: center; }
 .hv-stage { position: relative; margin: 0 auto; max-width: 100%; }
 .hv-stage-origin { position: absolute; width: 1px; height: 1px; }
 
@@ -59,17 +65,24 @@
 .hv-body {
   position: relative; z-index: 2;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 1px; height: 100%; padding: 8px 6px; text-align: center; overflow: hidden;
+  gap: 1px; height: 100%; padding: 8px 8px; text-align: center; overflow: hidden;
 }
+.hv-logo { display: block; width: clamp(16px, 24%, 30px); aspect-ratio: 1; margin-bottom: 3px; }
+.hv-logo img, .hv-logo svg { width: 100%; height: 100%; object-fit: contain; border-radius: 6px; }
 .hv-label {
-  font-size: 10.5px; line-height: 1.15; color: var(--nl-ink-2); letter-spacing: .01em;
+  font-size: clamp(9.5px, 9%, 13px); line-height: 1.15; color: var(--nl-ink-2); letter-spacing: .01em;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.hv-value { font-size: 16px; font-weight: 640; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-.hv-sub { font-size: 10.5px; color: var(--nl-ink-2); }
+.hv-value { font-size: clamp(11px, 13%, 20px); font-weight: 640; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.hv-sub { font-size: clamp(9px, 8.5%, 12px); color: var(--nl-ink-2); }
+.hv-share {
+  display: block; height: 2px; margin-top: 4px; border-radius: 2px;
+  background: color-mix(in srgb, var(--nl-honey-deep) 55%, transparent);
+  opacity: .55;
+}
 .hv-cell[data-centre="1"] { z-index: 2; }
-.hv-cell[data-centre="1"] .hv-label { font-size: 10px; letter-spacing: .1em; color: var(--nl-ink-2); }
-.hv-cell[data-centre="1"] .hv-value { font-size: 26px; font-weight: 660; letter-spacing: -0.045em; }
+.hv-cell[data-centre="1"] .hv-label { font-size: clamp(9.5px, 9%, 12px); letter-spacing: .1em; color: var(--nl-ink-2); }
+.hv-cell[data-centre="1"] .hv-value { font-size: clamp(18px, 22%, 40px); font-weight: 660; letter-spacing: -0.045em; }
 .hv-cell[data-centre="1"] .hv-sub { font-size: 11px; }
 
 .hv-empty {
@@ -78,7 +91,7 @@
   border: 1px dashed var(--nl-line); border-radius: var(--nl-radius-md); padding: 10px 12px;
   background: color-mix(in srgb, var(--nl-surface) 82%, transparent);
 }
-.hv-hint { margin: 14px auto 0; max-width: 460px; text-align: center; font-size: 11.5px; color: var(--nl-ink-3); }
+.hv-hint { margin: 0 auto; max-width: 520px; text-align: center; font-size: 11.5px; color: var(--nl-ink-3); }
 
 /* ---------- ledger ---------- */
 .hv-ledger {
@@ -158,3 +171,13 @@
 .hv-sum dt { font-size: 11px; letter-spacing: .06em; color: var(--nl-ink-3); }
 .hv-sum dd { margin: 0; display: flex; align-items: baseline; gap: 6px; font-size: 17px; font-weight: 620; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
 .hv-sum dd em { font-style: normal; font-size: 11px; font-weight: 500; letter-spacing: 0; color: var(--nl-ink-3); }
+
+/* Cell text sits on honey in both themes, so it keeps a dark ink regardless of
+   the page theme; a soft highlight keeps it legible over the unfilled part. */
+.hv-cell .hv-body { color: #3a2a10; }
+.hv-cell .hv-label, .hv-cell .hv-sub { color: #5b4520; }
+.hv-cell .hv-value { color: #33240c; }
+.hv-cell .hv-body { text-shadow: 0 1px 0 rgba(255, 255, 255, .45); }
+.nl[data-theme="dark"] .hv-cell .hv-label,
+.nl[data-theme="dark"] .hv-cell .hv-sub { color: #5b4520; }
+.nl[data-theme="dark"] .hv-cell .hv-value { color: #33240c; }

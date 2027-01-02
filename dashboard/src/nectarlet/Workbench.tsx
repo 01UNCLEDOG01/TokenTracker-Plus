@@ -164,7 +164,7 @@ export function Workbench(props: Props) {
           {failed || loading ? <div className="nl-fallback" role="status">
             {loading ? <LoaderCircle size={22} className="nl-spinning" /> : <CircleAlert size={22} />}
           </div> : <div className="nl-comb-body">
-            <DailyHive {...{ entries: dayEntries, day, fmt, sourceName }} onOpen={(source) => inspect(source)} />
+            <DailyHive {...{ entries: dayEntries, day, fmt, sourceName, SourceLogo }} onOpen={(source) => inspect(source)} />
             {dayBuckets.length > 0 && <ul className="nl-day-rows">
               {dayBuckets.slice(0, 5).map((bucket) => <li key={bucket.source}>
                 <i data-tone={bucket.funding} />
