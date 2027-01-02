@@ -1,14 +1,17 @@
+@import "./tokens.css";
+
+/* Legacy names stay as aliases so the layout rules below keep working while the
+   real values live in tokens.css. New work should use the --nl-* tokens. */
 .nl {
-  --ground:#f7f6f2;--surface:#fff;--dim:#efeee9;--fg:#222320;--second:#60635e;--quiet:#74766e;
-  --frame:#e5e4de;--accent:#a75b00;--good:#267455;--gold:#ffbf34;--low:#e58446;
-  --font:Inter,"Segoe UI Variable","Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
-  min-height:100vh;color:var(--fg);background:var(--ground);font:14px/1.5 var(--font);font-variant-numeric:tabular-nums;
+  --ground:var(--nl-ground);--surface:var(--nl-surface);--dim:var(--nl-surface-2);
+  --fg:var(--nl-ink);--second:var(--nl-ink-2);--quiet:var(--nl-ink-3);--frame:var(--nl-line);
+  --accent:var(--nl-accent);--good:var(--nl-positive);--gold:var(--nl-honey);--low:var(--nl-warning);
+  --font:var(--nl-font);
+  min-height:100vh;color:var(--fg);background:var(--ground);
+  font:var(--nl-text-base)/var(--nl-leading) var(--font);font-variant-numeric:tabular-nums;
   -webkit-font-smoothing:antialiased;text-align:left;color-scheme:light;
 }
-.nl[data-theme=dark] {
-  --ground:#141515;--surface:#1e1f1f;--dim:#282a2a;--fg:#f3f1e9;--second:#c2c2b9;--quiet:#a5a69c;
-  --frame:#343635;--accent:#ffc25a;--good:#7ed4a5;--low:#ff8958;color-scheme:dark;
-}
+.nl[data-theme=dark] {color-scheme:dark}
 .nl *,.nl *::before,.nl *::after {box-sizing:border-box}
 .nl :where(h1,h2,h3,p,dl,dt,dd,figure) {margin:0}
 .nl :where(a,button,input,select) {font:inherit;color:inherit;letter-spacing:inherit}
@@ -17,7 +20,7 @@
 .nl a {text-decoration:none}
 .nl button:disabled {cursor:default}
 .nl :where(svg) {flex-shrink:0;display:block}
-.nl :focus-visible,.nl-claim :focus-visible {outline:3px solid #e9a823;outline-offset:3px}
+.nl :focus-visible,.nl-claim :focus-visible {outline:var(--nl-focus);outline-offset:var(--nl-focus-offset)}
 .nl .nl-wrap {width:min(calc(100% - 104px),1216px);margin:0 auto}
 .nl-top {background:color-mix(in srgb,var(--surface) 76%,var(--ground));border-bottom:1px solid var(--frame)}
 .nl .nl-bar,.nl-brand,.nl nav,.nl nav a,.nl-actions,.nl-icon,.nl-classic,.nl-local,.nl-heading,.nl-page-title,.nl-page-title>span,
@@ -102,8 +105,8 @@
 .nl-tools label:focus-within,.nl-search:focus-visible {border-color:var(--gold);outline:1px solid var(--gold)}
 .nl input::placeholder {color:var(--quiet);opacity:.9}
 .nl-list {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.nl .nl-card {border:1px solid var(--frame);border-radius:18px;background:var(--surface);padding:21px 23px 18px;min-width:0;min-height:213px;display:flex;flex-direction:column;text-align:left;transition:border-color .16s,box-shadow .16s}
-.nl .nl-card:hover {border-color:#e4b44f;box-shadow:0 6px 22px #7a5d170d}
+.nl .nl-card {border:1px solid var(--frame);border-radius:18px;background:var(--surface);padding:21px 23px 18px;min-width:0;min-height:213px;display:flex;flex-direction:column;text-align:left;transition:border-color var(--nl-base),box-shadow var(--nl-base)}
+.nl .nl-card:hover {border-color:#e4b44f;box-shadow:var(--nl-shadow-2)}
 .nl-card-title,.nl-card-middle,.nl-windows {width:100%}
 .nl-card-title {gap:10px}
 .nl-card-title>svg {color:var(--quiet);margin-left:auto}
@@ -124,7 +127,7 @@
 .nl-windows {margin-top:auto;display:flex;flex-direction:column;gap:7px;color:var(--quiet);font-size:12px;justify-content:center;min-height:52px;border-top:1px solid var(--frame);padding-top:12px}
 .nl-window {display:grid;grid-template-columns:max-content minmax(28px,1fr) max-content minmax(84px,auto);align-items:center;gap:9px;font-size:11px}
 .nl-window strong {font-weight:600;color:var(--fg)}
-.nl-window>span:last-child {text-align:right}
+.nl-window>span:last-child {text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nl-meter {height:6px;border-radius:4px;overflow:hidden;background:var(--dim)}
 .nl-meter i {display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#eda51d,#ffcc58)}
 .nl-meter i[data-low=true] {background:var(--low)}
@@ -266,3 +269,94 @@ body:has(.nl-trace[open]) {overflow:hidden}
   .nl .nl-metrics .nl-open-trace svg {display:block}
 }
 @media (max-width:360px) {.nl .nl-page-title {flex-direction:column;align-items:flex-start}.nl-brand strong {font-size:16px}.nl .nl-period button {font-size:11px}.nl .nl-window {grid-template-columns:auto 1fr auto}.nl .nl-window>span:last-child {grid-column:1/-1;text-align:left}}
+
+/* ---------- 2027-01 workbench shell: brief figures, comb card, trend card ---------- */
+.nl-brief { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto; gap:12px; margin-bottom:18px; }
+.nl-brief .nl-fallback { grid-column:1/-1; min-height:150px; color:var(--second); }
+.nl-figure-tile {
+  display:flex; flex-direction:column; gap:5px; text-align:left; min-width:0;
+  padding:15px 17px; border:1px solid var(--frame); border-radius:var(--nl-radius-md);
+  background:var(--surface); color:var(--fg);
+}
+.nl-figure-tile:hover { border-color:var(--nl-line-strong); }
+.nl-figure-tile>span { font-size:11.5px; letter-spacing:.04em; color:var(--quiet); }
+.nl-figure-tile>strong { font-size:24px; line-height:1.15; letter-spacing:-0.045em; font-weight:645; font-variant-numeric:tabular-nums; }
+.nl-figure-tile>small { font-size:11px; color:var(--quiet); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nl-figure-tile[data-tone=free]>strong { color:var(--accent); }
+.nl-figure-tile em { font-style:normal; margin-left:6px; font-size:10.5px; color:var(--accent); }
+.nl-brief .nl-open-trace { align-self:stretch; min-height:44px; }
+
+.nl-main-grid { grid-template-columns:minmax(0,1.62fr) minmax(300px,1fr); }
+.nl-comb {
+  display:flex; flex-direction:column; gap:12px; min-width:0;
+  border:1px solid var(--frame); border-radius:var(--nl-radius-xl);
+  background:radial-gradient(120% 90% at 80% -30%, color-mix(in srgb, var(--nl-honey) 12%, transparent), transparent 60%), var(--surface);
+  padding:20px 22px 14px;
+}
+.nl-comb-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.nl-comb-head h2 { margin:0; display:flex; align-items:baseline; gap:9px; font-size:17px; font-weight:660; letter-spacing:-0.03em; }
+.nl-comb-head h2 span { font-size:11.5px; color:var(--quiet); font-weight:540; letter-spacing:0; }
+.nl-comb-sub { margin:4px 0 0; font-size:11.5px; color:var(--quiet); font-variant-numeric:tabular-nums; }
+.nl-link { display:inline-flex; align-items:center; gap:5px; color:var(--quiet); font-size:11.5px; background:none; border:0; padding:4px 2px; }
+.nl-link:hover { color:var(--accent); }
+.nl-comb-foot { display:flex; justify-content:flex-end; border-top:1px solid var(--frame); padding-top:10px; }
+.nl-comb-foot button { display:inline-flex; align-items:center; gap:5px; background:none; border:0; color:var(--second); font-size:12px; padding:6px 2px; }
+.nl-comb-foot button:hover { color:var(--accent); }
+
+.nl-trend-card { margin-top:20px; border:1px solid var(--frame); border-radius:var(--nl-radius-lg); background:var(--surface); padding:18px 20px 14px; }
+.nl-trend-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.nl-trend-head h2 { margin:0; font-size:16px; font-weight:650; letter-spacing:-0.03em; }
+.nl-trend-head span { font-size:11px; color:var(--quiet); }
+.nl-trend-card .nl-plot { margin-top:10px; }
+.nl-trend-card .nl-chart { height:96px; }
+.nl-trend-card .nl-chart-label span { color:var(--quiet); }
+.nl-trend-card .nl-chart-label span:nth-child(2) { color:var(--accent); }
+.nl-trend-card .nl-peak { background:var(--accent); border-color:var(--surface); box-shadow:0 0 0 3px color-mix(in srgb, var(--nl-honey) 30%, transparent); }
+.nl-trend-card .nl-line { stroke:var(--accent); }
+.nl-trend-card .nl-fill { stop-color:var(--nl-honey); }
+.nl-trend-card .nl-fade { stop-color:var(--nl-honey); }
+.nl-trend-card .nl-rule { stroke:var(--fg); }
+.nl-trend-card .nl-ticks { color:var(--quiet); }
+
+@media (max-width:1040px) {
+  .nl-brief { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .nl-brief .nl-open-trace { grid-column:1/-1; }
+  .nl-main-grid { grid-template-columns:1fr; }
+}
+@media (max-width:690px) {
+  .nl-brief { grid-template-columns:1fr; gap:10px; }
+  .nl-figure-tile>strong { font-size:21px; }
+  .nl-comb { padding:16px 14px 12px; border-radius:var(--nl-radius-lg); }
+  .nl-comb-head h2 { font-size:15px; }
+}
+
+/* ---------- comb card: hive + the day's source mix ---------- */
+.nl-comb-body { display: grid; grid-template-columns: auto minmax(168px,196px); gap: 44px; align-items: center; justify-content: center; }
+.nl-day-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 13px; align-content: center; }
+.nl-day-rows li { display: grid; grid-template-columns: 7px minmax(0,1fr) auto; grid-template-rows: auto 3px;
+  gap: 5px 7px; align-items: center; font-size: 12px; }
+.nl-day-rows li>i { width: 7px; height: 7px; border-radius: 2px; background: var(--nl-line-strong); }
+.nl-day-rows li>i[data-tone=free] { background: var(--nl-honey-deep); }
+.nl-day-rows li>i[data-tone=subscription] { background: #9d86d8; }
+.nl-day-rows li>i[data-tone=api] { background: #c3703f; }
+.nl-day-rows li>i[data-tone=self] { background: #4f9a80; }
+.nl-day-rows li>span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nl-ink-2); }
+.nl-day-rows li>b { font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.nl-day-rows li>.nl-day-bar { grid-column: 2/-1; height: 3px; border-radius: 2px; background: var(--nl-line); overflow: hidden; }
+.nl-day-rows li>.nl-day-bar>u { display: block; height: 100%; background: var(--nl-honey-deep); border-radius: 2px; }
+@media (max-width: 900px) {
+  .nl-comb-body { grid-template-columns: minmax(0,1fr); }
+  .nl-day-rows { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+
+/* A faint comb prints under the claim panel so the honey note reads as paper,
+   not as an empty block; it stays decorative and never carries data. */
+.nl-main-grid>.nl-claim { position: relative; isolation: isolate; overflow: hidden; }
+.nl-main-grid>.nl-claim::after {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='56' height='48' viewBox='0 0 56 48'><g fill='none' stroke='%23c58b24' stroke-opacity='.13' stroke-width='1'><path d='M14 0h28l14 24-14 24H14L0 24z'/><path d='M42 0h28l14 24-14 24H42'/><path d='M14 48h28l14 24-14 24H14'/></g></svg>");
+  background-size: 56px 48px;
+  mask-image: linear-gradient(200deg, transparent 46%, #000 100%);
+  opacity: .7;
+}
+.nl[data-theme=dark] .nl-main-grid>.nl-claim::after { opacity: .5; }

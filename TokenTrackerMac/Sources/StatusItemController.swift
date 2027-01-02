@@ -81,7 +81,7 @@ final class StatusItemController: NSObject {
         let item = NSStatusBar.system.statusItem(withLength: Self.statusItemWidth)
         if let button = item.button {
             applyTrayStyle(PetSettingsController.shared.settings.trayStyle, button: button)
-            button.toolTip = "TokenTracker Plus"
+            button.toolTip = NativeBrand.name
             button.target = self   // status bar buttons are NOT in the responder chain
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -265,7 +265,7 @@ final class StatusItemController: NSObject {
                 copy.size = NSSize(width: 18, height: 18)
                 button.image = copy
             } else {
-                button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "TokenTracker Plus")
+                button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: NativeBrand.name)
             }
         case "cat":
             // Upstream MenuBarAnimator.buildCatFrames: copy each RunCat frame,
@@ -279,7 +279,7 @@ final class StatusItemController: NSObject {
                 return copy
             }
             guard !frames.isEmpty else {
-                button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "TokenTracker Plus")
+                button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: NativeBrand.name)
                 return
             }
             catFrameIndex = 0
@@ -298,7 +298,7 @@ final class StatusItemController: NSObject {
             RunLoop.main.add(timer, forMode: .common)
             catFrameTimer = timer
         default:
-            button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "TokenTracker Plus")
+            button.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: NativeBrand.name)
         }
         applyMenuBarTitle(button)
         let imageSize = button.image.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "nil"
@@ -317,14 +317,14 @@ final class StatusItemController: NSObject {
             catFrameTimer = nil
             let symbolName = "bolt.badge.xmark"
             if let image = NSImage(systemSymbolName: symbolName,
-                                   accessibilityDescription: "TokenTracker Plus — server \(health.rawValue)") {
+                                   accessibilityDescription: "\(NativeBrand.name) — server \(health.rawValue)") {
                 button.image = image
             }
             button.appearsDisabled = true
             if let reason = serverManager.lastFailureReason {
-                button.toolTip = "TokenTracker Plus — server \(health.rawValue)：\(reason)"
+                button.toolTip = "\(NativeBrand.name) — server \(health.rawValue)：\(reason)"
             } else {
-                button.toolTip = "TokenTracker Plus — server \(health.rawValue)"
+                button.toolTip = "\(NativeBrand.name) — server \(health.rawValue)"
             }
             return
         }
@@ -333,7 +333,7 @@ final class StatusItemController: NSObject {
         // change, so a mascot (static, no animation to restore it) never survived.
         applyTrayStyle(PetSettingsController.shared.settings.trayStyle, button: button)
         button.appearsDisabled = false
-        button.toolTip = "TokenTracker Plus — server \(health.rawValue)"
+        button.toolTip = "\(NativeBrand.name) — server \(health.rawValue)"
     }
 
     // MARK: Click handling
@@ -464,11 +464,11 @@ final class StatusItemController: NSObject {
         login.state = LaunchAtLogin.isEnabled ? .on : .off
         login.isEnabled = LaunchAtLogin.isSupported
         let update = item("检查更新…", #selector(checkUpdates), "")
-        let about = NSMenuItem(title: "TokenTracker Plus \(updateChecker.currentVersion)", action: nil, keyEquivalent: "")
+        let about = NSMenuItem(title: NativeBrand.about(updateChecker.currentVersion), action: nil, keyEquivalent: "")
         about.isEnabled = false
 
         // No bare "q": Cmd+Q is muscle memory for quitting any app.
-        let quit = item("退出 TokenTracker Plus", #selector(quit), "q")
+        let quit = item(NativeBrand.quitTitle(), #selector(quit), "q")
         quit.keyEquivalentModifierMask = [.command, .shift]
 
         [summary, .separator(), dashboard, .separator(), capsule, pet, quota,

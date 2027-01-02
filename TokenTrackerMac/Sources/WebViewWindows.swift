@@ -119,7 +119,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         let window = NSWindow(contentRect: rect,
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "TokenTracker Plus"
+        window.title = NativeBrand.name
         window.contentView = WebHost.makeWebView(frame: rect)
         window.setFrameAutosaveName("TTPDashboardWindow")
         window.center()

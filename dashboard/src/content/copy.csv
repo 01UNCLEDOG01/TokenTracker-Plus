@@ -2841,3 +2841,26 @@ nectarlet.honey.quickNote,ui,NectarletPage,QuickClaim,honey_quick_note,Register 
 nectarlet.honey.quickGuide,ui,NectarletPage,QuickClaim,honey_quick_guide,Open the honey guide,,active
 nectarlet.honey.statusClaimed,ui,NectarletPage,QuickClaim,honey_status_claimed,Registered,,active
 nectarlet.honey.statusAlready,ui,NectarletPage,QuickClaim,honey_status_already,Already registered this cycle,,active
+nectarlet.trend,ui,NectarletPage,Workbench,trend,Trend,,active
+nectarlet.hive.title,ui,NectarletPage,Hive,title,Today's comb,,active
+nectarlet.hive.total,ui,NectarletPage,Hive,total,Day,,active
+nectarlet.hive.empty,ui,NectarletPage,Hive,empty,Nothing recorded for this day yet.,,active
+nectarlet.hive.hint,ui,NectarletPage,Hive,hint,{{count}} sources in this comb · {{day}}. Cell height is the share of the largest source here.,,active
+nectarlet.hive.unpriced,ui,NectarletPage,Hive,unpriced,unpriced,,active
+nectarlet.hive.ledger,ui,NectarletPage,Hive,ledger,Hive ledger,,active
+nectarlet.hive.metric,ui,NectarletPage,Hive,metric,Ledger metric,,active
+nectarlet.hive.metricTokens,ui,NectarletPage,Hive,metricTokens,Tokens,,active
+nectarlet.hive.metricValue,ui,NectarletPage,Hive,metricValue,Value,,active
+nectarlet.hive.legend.ok,ui,NectarletPage,Hive,ok,priced usage,,active
+nectarlet.hive.legend.unpriced,ui,NectarletPage,Hive,unpriced,unpriced tokens,,active
+nectarlet.hive.legend.partial,ui,NectarletPage,Hive,partial,partly estimated,,active
+nectarlet.hive.legend.none,ui,NectarletPage,Hive,none,no record,,active
+nectarlet.hive.state.ok,ui,NectarletPage,Hive,ok,priced,,active
+nectarlet.hive.state.partial,ui,NectarletPage,Hive,partial,partly estimated,,active
+nectarlet.hive.state.unpriced,ui,NectarletPage,Hive,unpriced,unpriced,,active
+nectarlet.hive.state.zero,ui,NectarletPage,Hive,zero,zero tokens,,active
+nectarlet.hive.state.unobserved,ui,NectarletPage,Hive,unobserved,no record,,active
+nectarlet.hive.days,ui,NectarletPage,Hive,days,Days logged,,active
+nectarlet.hive.active,ui,NectarletPage,Hive,active,Active days,,active
+nectarlet.hive.peak,ui,NectarletPage,Hive,peak,Busiest day,,active
+nectarlet.hive.sum,ui,NectarletPage,Hive,sum,Period total,,active

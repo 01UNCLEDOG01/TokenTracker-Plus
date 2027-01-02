@@ -1,0 +1,127 @@
+/*
+ * Nectarlet design language — "蜜蜡与夜巢" (beeswax & night comb).
+ *
+ * These tokens are the single source for the拾蜜 Nectarlet surfaces that do not
+ * come from the TT-Plus dashboard theme: the workbench, the claim card, the trace
+ * drawer and the pet garden. TT-Plus keeps its own palette; adopting a token
+ * here is what makes Nectarlet an independent product rather than a reskin.
+ *
+ * Rules that keep the language coherent:
+ *  1. Warm materials, cool ink. Grounds are paper-warm; type is near-neutral, so
+ *     long token tables stay readable and the honey accent stays meaningful.
+ *  2. Honey (`--nl-honey`) marks "value you earned". It is never decoration and
+ *     never used for anything the ledger cannot prove.
+ *  3. One elevation step per surface level. Cards sit on the ground, the hero
+ *     sits above it, the drawer sits above everything with a scrim.
+ *  4. Motion is short and always optional: every transition is inside the
+ *     reduced-motion guard at the end of this file.
+ */
+
+.nl {
+  /* Grounds and surfaces */
+  --nl-ground: #f8f6f0;
+  --nl-surface: #fffdfa;
+  --nl-surface-2: #f1eee6;
+  --nl-surface-3: #2a2b26;
+  /* Ink */
+  --nl-ink: #292720;
+  --nl-ink-2: #777165;
+  --nl-ink-3: #8d8577;
+  --nl-ink-invert: #fdfbf5;
+  --nl-ink-invert-2: #cbc9c2;
+  /* Lines */
+  --nl-line: #e9e2d4;
+  --nl-line-strong: #d8cfbc;
+  --nl-line-invert: #ffffff29;
+  /* Accents: honey is earned value, amber is the interactive accent */
+  --nl-honey: #e8c26a;
+  --nl-honey-deep: #c58b24;
+  --nl-accent: #9b671d;
+  --nl-positive: #2f7355;
+  --nl-warning: #c86b3a;
+  --nl-kinds: #b59eef;
+
+  /* Type: one scale, tabular numerals, tracking tightens as size grows */
+  --nl-font: Inter, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", sans-serif;
+  --nl-font-brand: "Songti SC", SimSun, serif;
+  --nl-text-2xs: 10px;
+  --nl-text-xs: 11px;
+  --nl-text-sm: 12px;
+  --nl-text-md: 13px;
+  --nl-text-base: 14px;
+  --nl-text-lg: 17px;
+  --nl-text-xl: 21px;
+  --nl-text-2xl: 25px;
+  --nl-text-3xl: 28px;
+  --nl-text-display: clamp(36px, 3.6vw, 54px);
+  --nl-tracking-tight: -0.03em;
+  --nl-tracking-display: -0.055em;
+  --nl-leading: 1.5;
+
+  /* Space: 4px rhythm, named by intent rather than size */
+  --nl-space-1: 4px;
+  --nl-space-2: 8px;
+  --nl-space-3: 12px;
+  --nl-space-4: 16px;
+  --nl-space-5: 22px;
+  --nl-space-6: 28px;
+  --nl-space-7: 38px;
+  --nl-gutter: 52px;
+
+  /* Radii */
+  --nl-radius-xs: 6px;
+  --nl-radius-sm: 10px;
+  --nl-radius-md: 13px;
+  --nl-radius-lg: 18px;
+  --nl-radius-xl: 23px;
+  --nl-radius-pill: 999px;
+
+  /* Elevation */
+  --nl-shadow-1: 0 1px 4px #30261212, 0 0 0 1px #3026120a;
+  --nl-shadow-2: 0 6px 22px #7a5d170d;
+  --nl-shadow-hero: inset 0 0 0 1px #ffffff12;
+
+  /* Motion */
+  --nl-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --nl-fast: 150ms var(--nl-ease);
+  --nl-base: 180ms var(--nl-ease);
+
+  /* Focus: one ring everywhere, on both grounds */
+  --nl-focus: 3px solid var(--nl-honey-deep);
+  --nl-focus-offset: 3px;
+}
+
+.nl[data-theme="dark"] {
+  --nl-ground: #151512;
+  --nl-surface: #1e1e19;
+  --nl-surface-2: #27251e;
+  --nl-surface-3: #24241f;
+  --nl-ink: #f4efe3;
+  --nl-ink-2: #aaa292;
+  --nl-ink-3: #8d8677;
+  --nl-ink-invert: #f7f5ee;
+  --nl-ink-invert-2: #c6c4bb;
+  --nl-line: #373329;
+  --nl-line-strong: #4a4536;
+  --nl-line-invert: #ffffff24;
+  --nl-honey: #d7a544;
+  --nl-honey-deep: #b8823a;
+  --nl-accent: #d7a544;
+  --nl-positive: #86c7a6;
+  --nl-warning: #d9885c;
+  --nl-kinds: #c3aef5;
+  --nl-shadow-1: 0 1px 4px #00000059, 0 0 0 1px #ffffff0a;
+  --nl-shadow-2: 0 6px 22px #00000040;
+}
+
+/* Honour the system preference: no transitions, no hover lift, no spring. */
+@media (prefers-reduced-motion: reduce) {
+  .nl,
+  .nl * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

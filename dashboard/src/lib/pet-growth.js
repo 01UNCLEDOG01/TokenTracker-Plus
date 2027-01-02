@@ -91,6 +91,20 @@ export function applyHighWater(current, highWater) {
   return Math.max(0, current || 0, highWater || 0);
 }
 
+/**
+ * Reconcile a freshly read ledger total against the stored high-water mark.
+ * A lower reading (a correction, dedupe, or a removed device) keeps the
+ * unlocked stage and reports `lowered`, so the UI can explain the difference
+ * instead of silently shrinking the pet. The mark is kept separately from the
+ * statistics and never inferred from a saved browser tally.
+ */
+export function reconcileTally({ reported = 0, highWater = 0 } = {}) {
+  const value = Number.isFinite(reported) && reported > 0 ? reported : 0;
+  const mark = Number.isFinite(highWater) && highWater > 0 ? highWater : 0;
+  const tally = Math.max(value, mark);
+  return { tally, highWater: tally, lowered: value < mark };
+}
+
 export function formatGrowthTokens(n) {
   const t = Number.isFinite(n) ? n : 0;
   if (t === 0) return "0";
