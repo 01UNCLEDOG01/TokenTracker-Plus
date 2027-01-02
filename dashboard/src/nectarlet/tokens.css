@@ -19,26 +19,26 @@
 
 .nl {
   /* Grounds and surfaces */
-  --nl-ground: #f7f6f2;
-  --nl-surface: #ffffff;
-  --nl-surface-2: #efeee9;
+  --nl-ground: #f8f6f0;
+  --nl-surface: #fffdfa;
+  --nl-surface-2: #f1eee6;
   --nl-surface-3: #2a2b26;
   /* Ink */
-  --nl-ink: #222320;
-  --nl-ink-2: #60635e;
-  --nl-ink-3: #74766e;
+  --nl-ink: #292720;
+  --nl-ink-2: #777165;
+  --nl-ink-3: #8d8577;
   --nl-ink-invert: #fdfbf5;
   --nl-ink-invert-2: #cbc9c2;
   /* Lines */
-  --nl-line: #e5e4de;
-  --nl-line-strong: #cfcec6;
+  --nl-line: #e9e2d4;
+  --nl-line-strong: #d8cfbc;
   --nl-line-invert: #ffffff29;
   /* Accents: honey is earned value, amber is the interactive accent */
-  --nl-honey: #ffbf34;
-  --nl-honey-deep: #e9a823;
-  --nl-accent: #a75b00;
-  --nl-positive: #267455;
-  --nl-warning: #e58446;
+  --nl-honey: #e8c26a;
+  --nl-honey-deep: #c58b24;
+  --nl-accent: #9b671d;
+  --nl-positive: #2f7355;
+  --nl-warning: #c86b3a;
   --nl-kinds: #b59eef;
 
   /* Type: one scale, tabular numerals, tracking tightens as size grows */
@@ -93,23 +93,23 @@
 }
 
 .nl[data-theme="dark"] {
-  --nl-ground: #141515;
-  --nl-surface: #1e1f1f;
-  --nl-surface-2: #282a2a;
+  --nl-ground: #151512;
+  --nl-surface: #1e1e19;
+  --nl-surface-2: #27251e;
   --nl-surface-3: #24241f;
-  --nl-ink: #f3f1e9;
-  --nl-ink-2: #c2c2b9;
-  --nl-ink-3: #a5a69c;
+  --nl-ink: #f4efe3;
+  --nl-ink-2: #aaa292;
+  --nl-ink-3: #8d8677;
   --nl-ink-invert: #f7f5ee;
   --nl-ink-invert-2: #c6c4bb;
-  --nl-line: #343635;
-  --nl-line-strong: #474a47;
+  --nl-line: #373329;
+  --nl-line-strong: #4a4536;
   --nl-line-invert: #ffffff24;
-  --nl-honey: #ffc25a;
-  --nl-honey-deep: #ffca56;
-  --nl-accent: #ffc25a;
-  --nl-positive: #7ed4a5;
-  --nl-warning: #ff8958;
+  --nl-honey: #d7a544;
+  --nl-honey-deep: #b8823a;
+  --nl-accent: #d7a544;
+  --nl-positive: #86c7a6;
+  --nl-warning: #d9885c;
   --nl-kinds: #c3aef5;
   --nl-shadow-1: 0 1px 4px #00000059, 0 0 0 1px #ffffff0a;
   --nl-shadow-2: 0 6px 22px #00000040;
