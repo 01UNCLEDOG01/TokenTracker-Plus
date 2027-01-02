@@ -367,7 +367,24 @@ function gallery(){
  bg(n,p);n.onclick=()=>pick(p.id);$('#cards').append(n)}
  if(pets.length%4===0)return;const b=document.createElement('button');b.className='tile add';b.id='pickfile';b.innerHTML='<b>'+ic('plus')+'</b><span>导入桌宠</span><small>ZIP / Codex</small>';b.onclick=()=>openImport();$('#cards').append(b);dropZone(b)
 }
-function pick(id){stopPlay(false);if(state.field.length>1&&!state.field.includes(id))state.field.push(id);else if(state.field.length<2)state.field=[id];state.selected=id;action=0;gaze=null;clearTimeout(poseTimer);refresh();persist()}
+// Solo growth: the ledger total that accrued while this pet was the active
+// companion. Activating a pet records the all-time total as its baseline; when
+// the lead moves, the difference is banked into the previous pet's solo tally.
+// Nothing is invented — a pet that never led keeps tracking from now, and a
+// correction that lowers the ledger clamps at zero instead of going negative.
+function settleSolo(outgoing){
+ const p=pets.find(x=>x.id===outgoing);if(!p)return
+ const v=props(p)
+ if(!Number.isFinite(v.base)){v.base=Math.max(0,state.shared||0);return}
+ v.solo=Math.max(0,(v.solo||0)+Math.max(0,(state.shared||0)-(v.base||0)))
+ v.hw=Math.max(v.hw||0,v.solo)
+ v.base=Math.max(0,state.shared||0)
+}
+function startSolo(id){
+ const p=pets.find(x=>x.id===id);if(!p)return
+ const v=props(p);if(!Number.isFinite(v.base))v.base=Math.max(0,state.shared||0)
+}
+function pick(id){stopPlay(false);if(state.field.length>1&&!state.field.includes(id))state.field.push(id);else if(state.field.length<2)state.field=[id];if(id!==state.selected)settleSolo(state.selected);state.selected=id;startSolo(id);action=0;gaze=null;clearTimeout(poseTimer);refresh();persist()}
 const frames=[[280,110,110,140,140,320],[120,120,120,120,120,120,120,220],[120,120,120,120,120,120,120,220],[140,140,140,280],[140,140,140,140,280],[140,140,140,140,140,140,140,240],[150,150,150,150,150,260],[120,120,120,120,120,220],[150,150,150,150,150,280]]
 const reduce=matchMedia('(prefers-reduced-motion: reduce)')
 function tick(){
@@ -686,6 +703,7 @@ async function init(){
    const lowered = real < (state.highWater || 0);
    state.shared = real;
    state.highWater = Math.max(state.highWater || 0, real);
+   startSolo(state.selected);
    await persist();
    saveLabel(lowered ? '已同步本机用量 · 阶段按解锁记录保留' : '已同步本机累计用量');
    if (lowered) toast('本机累计用量比上次记录少了，已按解锁记录保留成长阶段');
@@ -718,7 +736,7 @@ async function init(){
  $('#locate').onclick=()=>{if(onfield().length>1){pets.forEach(p=>{delete props(p).group})}else Object.assign(props(),{x:pref().x,y:pref().y});fit();persist()}
  $('#limit').oninput=e=>{props().cap=+e.target.value;setMeter();display()};$('#limit').onchange=()=>persist()
  $('#fixed').onchange=e=>{props().fixed=e.target.checked;setMeter();display();persist()}
- all('[data-mode]').forEach(b=>b.onclick=()=>{stopPlay(false);state.mode=b.dataset.mode;refresh();persist()})
+ all('[data-mode]').forEach(b=>b.onclick=()=>{stopPlay(false);state.mode=b.dataset.mode;if(state.mode==='solo')startSolo(state.selected);refresh();persist()})
  all('[data-act]').forEach(b=>b.onclick=()=>+b.dataset.act===3?greet():pose(+b.dataset.act))
  $('#more').onchange=e=>pose(+e.target.value)
  const actor=$('#actor'),scene=$('#scene')

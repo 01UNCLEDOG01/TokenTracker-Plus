@@ -39,6 +39,20 @@ describe("pet garden page contract", () => {
     expect(flat).toContain("awaitpersist();");
   });
 
+  it("attributes solo growth to the pet that actually led", () => {
+    // A stint is settled against the ledger total at switch time; a pet that
+    // never led must not inherit the whole all-time total.
+    expect(flat).toContain("if(id!==state.selected)settleSolo(state.selected)");
+    expect(flat).toContain("state.selected=id;startSolo(id)");
+    expect(flat).toContain("v.solo=Math.max(0,(v.solo||0)+Math.max(0,(state.shared||0)-(v.base||0)))");
+    expect(flat).toContain("if(!Number.isFinite(v.base)){v.base=Math.max(0,state.shared||0);return}");
+    // The ledger sync seeds the active pet's baseline with the total it just read.
+    expect(flat).toContain("startSolo(state.selected);awaitpersist()");
+    // Trials never bank into a pet's solo tally.
+    const addTokens = page.slice(page.indexOf("function addTokens"), page.indexOf("function simulate"));
+    expect(addTokens).not.toContain("solo");
+  });
+
   it("counts decoration sources from the real ledger, never from trial boosts", () => {
     const addTokens = page.slice(page.indexOf("function addTokens"), page.indexOf("function simulate"));
     expect(addTokens).not.toContain("kinds");
