@@ -38,19 +38,49 @@
   background: color-mix(in srgb, var(--ns-surface) 82%, var(--ns-ground));
   border-bottom: 1px solid var(--ns-frame);
 }
+/* The header reuses .nl for its tokens, but .nl is a page root: it sets
+   min-height:100vh and paints the ground. Inside the frame it is only a bar. */
+.ns-shell .ns-top.nl {
+  min-height: 0;
+  background: color-mix(in srgb, var(--ns-surface) 82%, var(--ns-ground));
+}
+.ns-shell .ns-top .nl-wrap.nl-bar { width: 100%; margin: 0; padding: 0 clamp(18px, 2.6vw, 40px); }
 .ns-top .nl-brand { gap: 9px; }
 .ns-top .nl-brand img { width: 34px; height: 34px; filter: none; }
 .ns-top .nl-brand strong { font-size: 19px; font-weight: 750; letter-spacing: -.04em; color: var(--ns-ink); }
+/* 15-page frame: grouped rail on desktop, wrapped strip on phones. */
+.ns-body { display: flex; align-items: flex-start; gap: 0; }
+.ns-side {
+  flex: 0 0 212px; position: sticky; top: 78px; align-self: flex-start;
+  height: calc(100vh - 78px); overflow: auto; scrollbar-width: thin;
+  padding: 16px 12px 26px; display: flex; flex-direction: column; gap: 14px;
+  background: var(--ns-surface); border-right: 1px solid var(--ns-frame);
+}
+.ns-group { display: flex; flex-direction: column; gap: 2px; }
+.ns-group-label {
+  font-size: 11px; letter-spacing: .04em; color: var(--ns-quiet);
+  padding: 4px 11px 6px; font-weight: 600;
+}
+.ns-side a, .ns-strip a {
+  display: flex; align-items: center; gap: 10px; text-decoration: none;
+  color: var(--ns-quiet); border-radius: 9px; padding: 8px 11px;
+  font-size: 13px; font-weight: 550; transition: background .15s, color .15s;
+}
+.ns-side a svg, .ns-strip a svg { flex: 0 0 auto; }
+.ns-side a b { font-weight: inherit; }
+.ns-side a:hover, .ns-strip a:hover { background: var(--ns-ground); color: var(--ns-ink); }
+.ns-side a[aria-current="page"], .ns-strip a[aria-current="page"] {
+  background: color-mix(in srgb, var(--ns-accent) 12%, transparent);
+  color: var(--ns-accent); font-weight: 660;
+}
+/* Beat .nl nav's flex rule (0,2,1) so the strip stays hidden on desktop. */
+.ns-shell .ns-top .ns-strip { display: none; }
+/* The hive page keeps its own honeycomb skin but not its own page frame:
+   inside the shell it must not repaint the ground or add a second header. */
+.ns-main .nl { min-height: 0; background: transparent; }
+.ns-main .nl .nl-wrap { width: 100%; margin: 0; }
+.ns-main .nl .nl-main { padding: 0; }
 .ns-top nav { gap: 6px; }
-.ns-top nav a {
-  gap: 0; padding: 7px 11px; border-radius: 10px; font-size: 13px; font-weight: 560;
-  color: var(--ns-quiet); transition: background .15s, color .15s;
-}
-.ns-top nav a:hover { background: var(--ns-ground); color: var(--ns-ink); }
-.ns-top nav a[aria-current="page"] {
-  background: var(--ns-ground); color: var(--ns-accent); font-weight: 660;
-  box-shadow: inset 0 0 0 1px var(--ns-frame);
-}
 .ns-top .nl-local { color: var(--ns-quiet); }
 .ns-top .nl-local i { background: #419972; box-shadow: 0 0 0 3px #55ae7f19; }
 .ns-top .nl-icon { color: var(--ns-ink); }
@@ -73,31 +103,25 @@
 }
 .ns-more-menu a:hover, .ns-more-menu a[aria-current="page"] { background: var(--ns-ground); color: var(--ns-accent); }
 .ns-main {
-  width: min(calc(100% - 104px), 1216px); margin: 0 auto;
-  padding: 34px 0 48px; min-height: calc(100vh - 77px);
+  flex: 1 1 auto; min-width: 0; width: 100%; margin: 0;
+  padding: 30px clamp(18px, 2.6vw, 40px) 48px; min-height: calc(100vh - 78px);
 }
 .ns-main>*:first-child { margin-top: 0; }
-@media (max-width: 1040px) { .ns-main { width: calc(100% - 64px); } }
-@media (max-width: 885px) {
-  .ns-top .nl-wrap.nl-bar { flex-wrap: wrap; gap: 10px 14px; padding: 12px 0; }
-  .ns-top nav { order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
-  .ns-top nav a { white-space: nowrap; }
-  .ns-main { width: calc(100% - 44px); padding-top: 24px; }
+
+/* ≤900px: the rail folds away and the same 15 destinations become one
+   horizontally scrollable strip under the brand row, in the same group order. */
+@media (max-width: 900px) {
+  .ns-side { display: none; }
+  .ns-shell .ns-top .ns-strip {
+    display: flex; order: 3; width: 100%; flex-wrap: nowrap; gap: 3px;
+    overflow-x: auto; overflow-y: hidden; padding: 2px 0 4px; scrollbar-width: thin;
+  }
+  .ns-strip a { flex: 0 0 auto; white-space: nowrap; font-size: 12px; padding: 7px 10px; }
+  .ns-strip a b { font-weight: 560; }
+  .ns-top .nl-wrap.nl-bar { flex-wrap: wrap; gap: 10px 14px; padding: 10px 0; }
+  .ns-main { min-height: auto; padding: 22px 16px 40px; }
 }
 @media (max-width: 525px) {
   .ns-top .nl-local { display: none; }
-  .ns-main { width: calc(100% - 34px); }
-}
-/* Override workbench.css's 5-column .nl nav grid on small screens: the shared
-   shell carries the full feature set (~7+ entries), so wrap to a horizontally
-   scrollable single row with no clipping or overlap in either language. */
-@media (max-width: 885px) {
-  .ns-shell .ns-top nav {
-    display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-    width: 100%; gap: 4px; padding: 2px 0 4px; scrollbar-width: thin;
-  }
-  .ns-shell .ns-top nav a {
-    flex: 0 0 auto; white-space: nowrap; text-align: left;
-    font-size: 12px; line-height: 1.4; padding: 7px 10px;
-  }
+  .ns-main { padding: 18px 12px 36px; }
 }

@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { ChevronDown, Moon, Sun } from "lucide-react";
+import {
+  Activity, Award, BarChart3, ChevronDown, Cloud, Compass, Gauge, Globe, Hexagon,
+  LayoutGrid, Moon, PawPrint, Puzzle, Settings as SettingsIcon, Sun, Trophy, History,
+} from "lucide-react";
 import { copy } from "../lib/copy";
 import { useTheme } from "../hooks/useTheme.js";
 import { useLocale } from "../hooks/useLocale.js";
@@ -10,15 +12,20 @@ import { isLocalOnlyDeployment } from "../lib/insforge-config";
 import { isNativeWindowsApp } from "../lib/native-bridge.js";
 import { localWorkbenchHost } from "./welfare/host";
 import { getNavGroups } from "../ui/components/Sidebar.jsx";
+import { NECTARLET_ALIASES, NECTARLET_GROUPS, nectarletPath } from "./pages";
 import mark from "./mark.svg";
 import "./shell.css";
 
-// The Nectarlet workbench is the single application frame. Navigation is
-// derived from the same getNavGroups registry as the legacy sidebar so no
-// conditional entry (cloud, pinned IP check, local-only workbench, Windows
-// widgets) is lost. Primary groups show inline; the account group and any
-// overflow live in a compact "More" menu.
-const INLINE_GROUPS = new Set(["general", "tools"]);
+// The Nectarlet frame: five grouped rail sections that mirror the approved
+// prototype navigation, plus a compact strip on phones. Extra classic
+// destinations (perks, self-host, …) stay reachable through the overflow menu so
+// nothing that exists today becomes unreachable.
+const ICONS = {
+  home: Hexagon, usage: BarChart3, sessions: History, quota: Gauge,
+  rank: Trophy, models: Globe, badges: Award,
+  guide: Compass, ip: Globe, skills: Puzzle, status: Activity,
+  pets: PawPrint, widgets: LayoutGrid, cloud: Cloud, settings: SettingsIcon,
+};
 
 export function NectarletShell({ children }) {
   const { resolvedTheme, setTheme } = useTheme();
@@ -30,22 +37,28 @@ export function NectarletShell({ children }) {
   const localOnly = isLocalOnlyDeployment();
   const current = (pathname || "/").replace(/\/+$/, "") || "/";
 
-  const groups = getNavGroups({
-    localOnly,
-    ipCheckVisible,
-    workbench: localWorkbenchHost(),
-  });
-  const inline = groups.filter((g) => INLINE_GROUPS.has(g.id)).flatMap((g) => g.items)
-    .filter((item) => !(item.to === "/widgets" && isNativeWindowsApp()));
-  const more = groups.filter((g) => !INLINE_GROUPS.has(g.id)).flatMap((g) => g.items);
-  const isLocal = typeof window !== "undefined" &&
-    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  // Pages reachable outside the 15-page frame keep their overflow entry.
+  const extra = useMemo(() => {
+    const known = new Set(Object.values(NECTARLET_ALIASES).concat(
+      NECTARLET_GROUPS.flatMap((group) => group.items.map((item) => nectarletPath(item.slug)))),
+    );
+    const items = getNavGroups({ localOnly, ipCheckVisible, workbench: localWorkbenchHost() })
+      .flatMap((group) => group.items);
+    return items.filter((item, index) => !known.has(item.to) && items.findIndex((x) => x.to === item.to) === index);
+  }, [localOnly, ipCheckVisible]);
 
-  // On initial load and route change, bring the active nav item into view in the
-  // horizontally-scrollable small-screen bar without disturbing manual scrolling.
-  const navRef = useRef(null);
+  // Windows never had menu-bar widgets; keep the item off that surface.
+  const groups = useMemo(() => NECTARLET_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !(item.id === "widgets" && isNativeWindowsApp())),
+  })).filter((group) => group.items.length > 0), []);
+
+  const isActive = (item) => current === nectarletPath(item.slug) ||
+    (Boolean(item.slug) && current === NECTARLET_ALIASES[item.slug]);
+
+  const stripRef = useRef(null);
   useEffect(() => {
-    const nav = navRef.current;
+    const nav = stripRef.current;
     const active = nav?.querySelector('[aria-current="page"]');
     if (!nav || !active) return;
     const r = active.getBoundingClientRect(), nr = nav.getBoundingClientRect();
@@ -54,36 +67,38 @@ export function NectarletShell({ children }) {
     }
   }, [current]);
 
-  // getNavGroups already returns translated labels via copy(); rendering the
-  // label directly avoids looking up an already-translated string as a key.
-  const link = (item, role, onClick) => (
-    <Link key={item.id} to={item.to} role={role} onClick={onClick}
-      aria-current={current === item.to ? "page" : undefined}>
-      {item.label}
-    </Link>
-  );
+  const link = (item, role, onClick) => {
+    const Icon = ICONS[item.id] || Hexagon;
+    return <Link key={item.id} to={nectarletPath(item.slug)} role={role}
+      onClick={onClick} aria-current={isActive(item) ? "page" : undefined} title={copy(item.label)}>
+      <Icon size={18} strokeWidth={1.7} aria-hidden="true" />
+      <b>{copy(item.label)}</b>
+    </Link>;
+  };
 
   return (
     <div className="ns-shell" data-theme={dark ? "dark" : "light"} data-locale={resolvedLocale}>
       <a href="#app-main-content" className="ns-skip">{copy("a11y.skip_to_content")}</a>
-      <header className="nl ns-top">
+      <header className="nl ns-top" data-theme={dark ? "dark" : "light"}>
         <div className="nl-wrap nl-bar">
-          <Link to={isLocal ? "/nectarlet" : "/dashboard"} className="nl-brand" aria-label={copy("nectarlet.name")}>
+          <Link to="/nectarlet" className="nl-brand" aria-label={copy("nectarlet.name")}>
             <img src={mark} alt="" />
             <strong>{copy("nectarlet.nav")}</strong>
           </Link>
-          <nav ref={navRef} aria-label={copy("nectarlet.navigation")}>
-            {inline.map((item) => link(item))}
+          <nav ref={stripRef} className="ns-strip" aria-label={copy("nectarlet.navigation")}>
+            {groups.flatMap((group) => group.items).map((item) => link(item))}
           </nav>
           <div className="nl-actions">
-            <span className="nl-local"><i />{isLocal ? copy("nectarlet.local") : copy("nectarlet.name")}</span>
-            {more.length > 0 && <div className="ns-more">
+            <span className="nl-local"><i />{copy("nectarlet.local")}</span>
+            {extra.length > 0 && <div className="ns-more">
               <button type="button" aria-expanded={moreOpen} aria-label={copy("nav.nav_label")}
                 onClick={() => setMoreOpen((v) => !v)}>
                 <ChevronDown size={15} />
               </button>
               {moreOpen && <div className="ns-more-menu" role="menu">
-                {more.map((item) => link(item, "menuitem", () => setMoreOpen(false)))}
+                {extra.map((item) => <Link key={item.id} to={item.to} role="menuitem"
+                  aria-current={current === item.to ? "page" : undefined}
+                  onClick={() => setMoreOpen(false)}>{item.label}</Link>)}
               </div>}
             </div>}
             <button type="button" className="nl-icon" aria-label={copy("nectarlet.theme")}
@@ -93,9 +108,17 @@ export function NectarletShell({ children }) {
           </div>
         </div>
       </header>
-      <main className="ns-main" id="app-main-content" tabIndex={-1}>
-        {children}
-      </main>
+      <div className="ns-body">
+        <aside className="ns-side" aria-label={copy("nectarlet.navigation")}>
+          {groups.map((group) => <div className="ns-group" key={group.id}>
+            <span className="ns-group-label">{copy(group.label)}</span>
+            {group.items.map((item) => link(item))}
+          </div>)}
+        </aside>
+        <main className="ns-main" id="app-main-content" tabIndex={-1}>
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

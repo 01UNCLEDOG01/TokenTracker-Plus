@@ -11,6 +11,7 @@ import { ProviderIcon } from "../ui/dashboard/components/ProviderIcon.jsx";
 import { SESSION_SOURCE_LABELS } from "../lib/session-source-labels";
 import { matchesRequest, observationWindow, providersFrom, rangeOf, selectPeriod } from "./usage";
 import { Workbench } from "./Workbench";
+import { HomeQuick } from "./HomeQuick";
 import mark from "./mark.svg";
 
 export function SourceLogo({ source }) {
@@ -78,11 +79,14 @@ export default function NectarletPage({ onMainContentVisible }) {
   // The ledger reads the whole 30-day window, not just the selected period, so
   // the honey record does not shrink to seven cells when "this week" is chosen.
   const history = view.key === key ? view.data : null;
-  return <Workbench {...{ from, to, period, setPeriod, providers, currency, rate, formatTokens,
+  return <>
+    <Workbench {...{ from, to, period, setPeriod, providers, currency, rate, formatTokens,
     mark, sourceName, SourceLogo, reload, history }} theme={resolvedTheme}
     quotaLoading={limits.isLoading} quotaError={Boolean(limits.error)}
     data={selected} refreshing={view.request !== request}
     failed={view.key === key && view.failed && view.request === request && !selected}
-    refreshFailed={view.key === key && view.refreshFailed && view.request === request && Boolean(selected)}
-  />;
+      refreshFailed={view.key === key && view.refreshFailed && view.request === request && Boolean(selected)}
+    />
+    <HomeQuick />
+  </>;
 }

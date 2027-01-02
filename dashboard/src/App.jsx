@@ -154,6 +154,7 @@ const ResetPasswordPage = lazyPage(() =>
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
 const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
 const HoneyGuidePage = lazyPage(() => import("./nectarlet/HoneyGuide.tsx"));
+
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage.jsx").then((m) => ({ default: m.SettingsPage })),
@@ -176,6 +177,27 @@ const WidgetsPage = lazyPage(() =>
 const PetPage = lazyPage(() =>
   import("./pages/PetPage.jsx").then((m) => ({ default: m.PetPage })),
 );
+
+// Each Nectarlet page reuses the classic feature component under its own slug,
+// so /nectarlet/usage and /dashboard render the same real page body. Values are
+// the already-lazy components above: no extra chunk, no duplicated fetch.
+const NECTARLET_PAGES = {
+  usage: DashboardPage,
+  sessions: SessionsPage,
+  quota: LimitsPage,
+  rank: LeaderboardPage,
+  models: GlobalModelsPage,
+  badges: AchievementsPage,
+  guide: HoneyGuidePage,
+  ip: IpCheckPage,
+  skills: SkillsPage,
+  status: ServiceStatusPage,
+  pets: PetPage,
+  widgets: WidgetsPage,
+  cloud: CloudPage,
+  settings: SettingsPage,
+};
+
 
 export default function App() {
   // Subscribing to locale here makes App rerender on language switch, which
@@ -335,10 +357,15 @@ export default function App() {
   if (isLimitsPath || isSettingsPath || isSelfHostPath || isSkillsPath || isSessionsPath || isWidgetsPath || isPetPath || isIpCheckPath || isPerksPath || isServiceStatusPath || isCloudPath || isAchievementsPath) gate = "dashboard";
 
   let PageComponent = DashboardPage;
-  if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet") {
+  // Nectarlet's 15-page frame: every page keeps its own lazy chunk, so opening
+  // the hive never loads the other fourteen. Slugs come from the shared IA file.
+  const nectarletSlug = normalizedPath.startsWith("/nectarlet/")
+    ? normalizedPath.slice("/nectarlet/".length) : "";
+  const nectarletOnly = isLocalMode && !publicMode && !publicToken;
+  if (nectarletOnly && normalizedPath === "/nectarlet") {
     PageComponent = NectarletPage;
-  } else if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet/guide") {
-    PageComponent = HoneyGuidePage;
+  } else if (nectarletOnly && NECTARLET_PAGES[nectarletSlug]) {
+    PageComponent = NECTARLET_PAGES[nectarletSlug];
   } else if (profileUserId) {
     PageComponent = LeaderboardProfilePage;
   } else if (normalizedPath === "/leaderboard") {
@@ -389,7 +416,9 @@ export default function App() {
       isIpCheckPath ||
       isPerksPath ||
       isServiceStatusPath ||
-      isAchievementsPath);
+      isAchievementsPath ||
+      normalizedPath === "/nectarlet" ||
+      normalizedPath.startsWith("/nectarlet/"));
 
   // Public-host gating: when the dashboard is served from a host with no local
   // CLI :7680 to fall back to, dashboard / settings / etc. require a

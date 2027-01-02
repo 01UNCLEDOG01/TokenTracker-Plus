@@ -108,22 +108,7 @@ export function Workbench(props: Props) {
   ] as const;
 
   return <div className="nl" data-theme={dark ? "dark" : "light"}>
-    <header className="nl-top">
-      <div className="nl-wrap nl-bar">
-        <div className="nl-brand"><img src={mark} alt="" /><strong>{copy("nectarlet.name")}</strong></div>
-        {!demo ? <nav aria-label={copy("nectarlet.navigation")}>
-          {links.map(([href, Icon, text]) => <a key={href} href={href}><Icon size={16} />{text}</a>)}
-        </nav> : <span className="nl-tagline">{copy("nectarlet.tagline")}</span>}
-        <div className="nl-actions">
-          <span className="nl-local"><i />{demo ? copy("nectarlet.demo") : copy("nectarlet.local")}</span>
-          <button className="nl-icon" type="button" aria-label={copy("nectarlet.theme")} onClick={() => setDark(!dark)}>
-            {dark ? <Sun size={18} /> : <Moon size={18} />}
-          </button>
-          {!demo && <a href="/dashboard" className="nl-classic"><ArrowLeft size={15} />{copy("nectarlet.classic")}</a>}
-        </div>
-      </div>
-    </header>
-    <main className="nl-wrap nl-main">
+    <div className="nl-wrap nl-main">
       <div className="nl-heading nl-title">
         <div className="nl-page-title"><h1>{copy("nectarlet.harvest")}</h1>
           <span><CalendarDays size={14} />{from === to ? from : from + " — " + to.slice(5)}</span>
@@ -253,7 +238,7 @@ export function Workbench(props: Props) {
         <span>{copy("nectarlet.tagline")}</span>
         {!demo && !isNativeWindowsApp() && <a href="/widgets">{copy("nav.widgets")}<ArrowUpRight size={14} /></a>}
       </footer>
-    </main>
+    </div>
     {data && trace && <Trace {...{ data, fmt, sourceName, demo }} items={entries} source={trace.source}
       freeOnly={trace.free} close={close} classification={overrides.get(trace.source ?? "")}
       change={(value) => {

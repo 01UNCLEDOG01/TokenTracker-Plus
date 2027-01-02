@@ -2864,3 +2864,24 @@ nectarlet.hive.days,ui,NectarletPage,Hive,days,Days logged,,active
 nectarlet.hive.active,ui,NectarletPage,Hive,active,Active days,,active
 nectarlet.hive.peak,ui,NectarletPage,Hive,peak,Busiest day,,active
 nectarlet.hive.sum,ui,NectarletPage,Hive,sum,Period total,,active
+nectarlet.group.account,ui,NectarletPage,Shell,account,Account,,active
+nectarlet.group.hive,ui,NectarletPage,Shell,hive,My hive,,active
+nectarlet.group.life,ui,NectarletPage,Shell,life,Ecosystem,,active
+nectarlet.group.swarm,ui,NectarletPage,Shell,swarm,Community,,active
+nectarlet.group.tools,ui,NectarletPage,Shell,tools,Tools,,active
+nectarlet.page.badges,ui,NectarletPage,Shell,badges,Badges,,active
+nectarlet.page.cloud,ui,NectarletPage,Shell,cloud,Cloud hive,,active
+nectarlet.page.guide,ui,NectarletPage,Shell,guide,Honey guide,,active
+nectarlet.page.home,ui,NectarletPage,Shell,home,Hive,,active
+nectarlet.page.ip,ui,NectarletPage,Shell,ip,IP check,,active
+nectarlet.page.models,ui,NectarletPage,Shell,models,Global models,,active
+nectarlet.page.pets,ui,NectarletPage,Shell,pets,Garden,,active
+nectarlet.page.quota,ui,NectarletPage,Shell,quota,Sources,,active
+nectarlet.page.rank,ui,NectarletPage,Shell,rank,Swarm rank,,active
+nectarlet.page.sessions,ui,NectarletPage,Shell,sessions,Sessions,,active
+nectarlet.page.settings,ui,NectarletPage,Shell,settings,Settings,,active
+nectarlet.page.skills,ui,NectarletPage,Shell,skills,Workshop,,active
+nectarlet.page.status,ui,NectarletPage,Shell,status,Radar,,active
+nectarlet.page.usage,ui,NectarletPage,Shell,usage,Usage ledger,,active
+nectarlet.page.widgets,ui,NectarletPage,Shell,widgets,Widgets,,active
+nectarlet.homeQuick,ui,NectarletPage,Shell,homeQuick,Hive shortcuts,,active
