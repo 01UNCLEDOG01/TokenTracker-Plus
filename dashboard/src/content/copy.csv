@@ -308,6 +308,9 @@ leaderboard.me_label,dashboard,LeaderboardPage,LeaderboardPage,me_label,You,,act
 leaderboard.anon_label,dashboard,LeaderboardPage,LeaderboardPage,anon_label,Anonymous,,active
 leaderboard.error.unknown,dashboard,LeaderboardPage,LeaderboardPage,error_unknown,Unknown error,,active
 leaderboard.empty,dashboard,LeaderboardPage,LeaderboardPage,state_empty,No data,,active
+leaderboard.stalled.title,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_title,榜单暂时没有返回数据,,active
+leaderboard.stalled.body,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_body,可能是云端榜单请求较慢或尚未开启免费同步；可以重试，或开启同步后重新进入本页。,,active
+leaderboard.stalled.retry,dashboard,LeaderboardPage,LeaderboardPage,state_stalled_retry,重新加载,,active
 leaderboard.column.rank,dashboard,LeaderboardPage,LeaderboardPage,column_rank,Rank,,active
 leaderboard.column.user,dashboard,LeaderboardPage,LeaderboardPage,column_user,User,,active
 leaderboard.column.total,dashboard,LeaderboardPage,LeaderboardPage,column_total,Total,,active
@@ -512,7 +515,7 @@ settings.section.labs,ui,SettingsPage,LabsSection,sec_labs,Labs,,active
 settings.section.labs.description,ui,SettingsPage,LabsSection,sec_labs_description,Try experimental insights before they become standard features.,,active
 qpd.card.title,ui,DashboardView,QualityPerDollarCard,title,Development Cost Estimates,,active
 qpd.card.badge,ui,DashboardView,QualityPerDollarCard,badge,BETA,,active
-qpd.card.subtitle,ui,DashboardView,QualityPerDollarCard,subtitle,"Estimated from merged PRs and local commits attributed to AI sessions. Git attribution indicates a commit was made.",,active
+qpd.card.subtitle,ui,DashboardView,QualityPerDollarCard,subtitle,Estimated from merged PRs and local commits attributed to AI sessions. Git attribution indicates a commit was made.,,active
 qpd.card.updating,ui,DashboardView,QualityPerDollarCard,updating,Updating…,,active
 qpd.card.col_model,ui,DashboardView,QualityPerDollarCard,col_model,Model,,active
 qpd.card.col_cost,ui,DashboardView,QualityPerDollarCard,col_cost,Spend,,active
@@ -746,37 +749,38 @@ usage.overview.official_supplement_model,dashboard,DashboardPage,UsageOverview,o
 usage.overview.undated_history,ui,DashboardPage,UsageOverview,undated_history,Historical usage (date unconfirmed),,active
 usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_history_note,Included only in the all-time total; excluded from day, week, month and custom ranges.,,active
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
+usage.overview.unknown_split,ui,DashboardPage,UsageOverview,unknown_split,Type split unknown,,active
 usage.overview.cache_hit_rate_detail,ui,DashboardPage,UsageOverview,cache_hit_rate_detail,{{reused}} reused / {{input}} input,,active
 usage.overview.antigravity_notice_title,ui,DashboardPage,UsageOverview,antigravity_notice_title,Token details,,active
-usage.precision.notice.estimated,ui,DashboardPage,UsageOverview,precision_notice,"Total includes estimated usage",Shown under the hero token total when estimated_tokens > 0,active
-usage.precision.notice.mixed,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured and estimated usage",Hero total mixes exact/reported rows with estimated rows,active
-usage.precision.notice.partial_data,ui,DashboardPage,UsageOverview,precision_notice,"Part of this total has unknown precision",Some rows carry no precision information (legacy untagged),active
+usage.precision.notice.estimated,ui,DashboardPage,UsageOverview,precision_notice,Total includes estimated usage,Shown under the hero token total when estimated_tokens > 0,active
+usage.precision.notice.mixed,ui,DashboardPage,UsageOverview,precision_notice,Total mixes measured and estimated usage,Hero total mixes exact/reported rows with estimated rows,active
+usage.precision.notice.partial_data,ui,DashboardPage,UsageOverview,precision_notice,Part of this total has unknown precision,Some rows carry no precision information (legacy untagged),active
 usage.precision.notice.mixed_partial,ui,DashboardPage,UsageOverview,precision_notice,"Total mixes measured, estimated and unknown data",Three-way coverage gap,active
-usage.precision.notice.reported,ui,DashboardPage,UsageOverview,precision_notice,"Usage reported by the client",Provider-reported counters,active
-usage.precision.notice.cloud,ui,DashboardPage,UsageOverview,precision_notice,"Cloud aggregate — precision not verified",Account view payloads carry no precision metadata,active
-usage.precision.breakdown,ui,DashboardPage,UsageOverview,precision_breakdown,"exact {{exact}} · reported {{reported}} · estimated {{estimated}} · unknown {{unknown}}",Expandable breakdown under the hero total,active
-usage.precision.notice.unverified,ui,DashboardPage,UsageOverview,precision_notice,"Precision not verified for this total",Shown when the precision split is unavailable (older server, 5xx, timeout) or does not match the total on screen,active
-usage.precision.component,ui,DashboardPage,UsageOverview,precision_component,"{{component}} · {{precision}} · {{tokens}}",One line per component whose provenance differs from the row-level label,active
-usage.precision.component.input,ui,DashboardPage,UsageOverview,precision_component_input,"input",Component label: input tokens,active
-usage.precision.component.output,ui,DashboardPage,UsageOverview,precision_component_output,"output",Component label: output tokens,active
-usage.precision.component.cache_read,ui,DashboardPage,UsageOverview,precision_component_cache_read,"cache read",Component label: cached input tokens,active
-usage.precision.component.cache_write,ui,DashboardPage,UsageOverview,precision_component_cache_write,"cache write",Component label: cache creation tokens,active
-usage.precision.component.reasoning,ui,DashboardPage,UsageOverview,precision_component_reasoning,"reasoning",Component label: reasoning output tokens,active
-usage.precision.level.exact,ui,DashboardPage,UsageOverview,precision_level_exact,"exact",Precision level word: measured exactly,active
-usage.precision.level.reported,ui,DashboardPage,UsageOverview,precision_level_reported,"reported",Precision level word: reported by the client,active
-usage.precision.level.estimated,ui,DashboardPage,UsageOverview,precision_level_estimated,"estimated",Precision level word: estimated,active
-usage.precision.level.mixed,ui,DashboardPage,UsageOverview,precision_level_mixed,"mixed",Precision level word: mixes measured and estimated,active
-usage.precision.level.unknown,ui,DashboardPage,UsageOverview,precision_level_unknown,"unknown",Precision level word: provenance unknown,active
-usage.precision.level.unavailable,ui,DashboardPage,UsageOverview,precision_level_unavailable,"unavailable",Precision level word: no usable measurement,active
+usage.precision.notice.reported,ui,DashboardPage,UsageOverview,precision_notice,Usage reported by the client,Provider-reported counters,active
+usage.precision.notice.cloud,ui,DashboardPage,UsageOverview,precision_notice,Cloud aggregate — precision not verified,Account view payloads carry no precision metadata,active
+usage.precision.breakdown,ui,DashboardPage,UsageOverview,precision_breakdown,exact {{exact}} · reported {{reported}} · estimated {{estimated}} · unknown {{unknown}},Expandable breakdown under the hero total,active
+usage.precision.notice.unverified,ui,DashboardPage,UsageOverview,precision_notice,Precision not verified for this total,Shown when the precision split is unavailable (older server, 5xx, timeout) or does not match the total on screen,active
+usage.precision.component,ui,DashboardPage,UsageOverview,precision_component,{{component}} · {{precision}} · {{tokens}},One line per component whose provenance differs from the row-level label,active
+usage.precision.component.input,ui,DashboardPage,UsageOverview,precision_component_input,input,Component label: input tokens,active
+usage.precision.component.output,ui,DashboardPage,UsageOverview,precision_component_output,output,Component label: output tokens,active
+usage.precision.component.cache_read,ui,DashboardPage,UsageOverview,precision_component_cache_read,cache read,Component label: cached input tokens,active
+usage.precision.component.cache_write,ui,DashboardPage,UsageOverview,precision_component_cache_write,cache write,Component label: cache creation tokens,active
+usage.precision.component.reasoning,ui,DashboardPage,UsageOverview,precision_component_reasoning,reasoning,Component label: reasoning output tokens,active
+usage.precision.level.exact,ui,DashboardPage,UsageOverview,precision_level_exact,exact,Precision level word: measured exactly,active
+usage.precision.level.reported,ui,DashboardPage,UsageOverview,precision_level_reported,reported,Precision level word: reported by the client,active
+usage.precision.level.estimated,ui,DashboardPage,UsageOverview,precision_level_estimated,estimated,Precision level word: estimated,active
+usage.precision.level.mixed,ui,DashboardPage,UsageOverview,precision_level_mixed,mixed,Precision level word: mixes measured and estimated,active
+usage.precision.level.unknown,ui,DashboardPage,UsageOverview,precision_level_unknown,unknown,Precision level word: provenance unknown,active
+usage.precision.level.unavailable,ui,DashboardPage,UsageOverview,precision_level_unavailable,unavailable,Precision level word: no usable measurement,active
 usage.precision.level.reported_incomplete,ui,DashboardPage,UsageOverview,precision_level_reported_incomplete,"reported, incomplete",Precision level word: client-reported with a known gap,active
-usage.precision.axis.precision_partial,ui,DashboardPage,UsageOverview,precision_axis_precision_partial,"Precision: partly unverified",Coverage axis line: some counted tokens lack provenance,active
-usage.precision.axis.precision_unavailable,ui,DashboardPage,UsageOverview,precision_axis_precision_unavailable,"Precision: not verified",Coverage axis line: no verified tokens were counted,active
-usage.precision.axis.collection_unverified,ui,DashboardPage,UsageOverview,precision_axis_collection_unverified,"Collection coverage: not verified",Coverage axis line: the window's gaps cannot be verified from ledger presence,active
-usage.precision.axis.collection_partial,ui,DashboardPage,UsageOverview,precision_axis_collection_partial,"Collection coverage: incomplete",Coverage axis line: the window starts before anything was ever observed,active
-usage.precision.axis.collection_complete,ui,DashboardPage,UsageOverview,precision_axis_collection_complete,"Collection coverage: verified",Coverage axis line: a collector attested a gap-free window,active
-usage.precision.axis.dimensions_unverified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_unverified,"Input/output dimensions: not verified",Coverage axis line: per-dimension presence was not verified (queue rows zero-fill),active
-usage.precision.axis.dimensions_verified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_verified,"Input/output dimensions: verified",Coverage axis line: every token dimension was verified present,active
-sessions.badge.estimated_partial,ui,SessionsPage,SessionsPage,badge_estimated_partial,"Mixed precision tokens",Session row mixes estimated and measured turns,active
+usage.precision.axis.precision_partial,ui,DashboardPage,UsageOverview,precision_axis_precision_partial,Precision: partly unverified,Coverage axis line: some counted tokens lack provenance,active
+usage.precision.axis.precision_unavailable,ui,DashboardPage,UsageOverview,precision_axis_precision_unavailable,Precision: not verified,Coverage axis line: no verified tokens were counted,active
+usage.precision.axis.collection_unverified,ui,DashboardPage,UsageOverview,precision_axis_collection_unverified,Collection coverage: not verified,Coverage axis line: the window's gaps cannot be verified from ledger presence,active
+usage.precision.axis.collection_partial,ui,DashboardPage,UsageOverview,precision_axis_collection_partial,Collection coverage: incomplete,Coverage axis line: the window starts before anything was ever observed,active
+usage.precision.axis.collection_complete,ui,DashboardPage,UsageOverview,precision_axis_collection_complete,Collection coverage: verified,Coverage axis line: a collector attested a gap-free window,active
+usage.precision.axis.dimensions_unverified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_unverified,Input/output dimensions: not verified,Coverage axis line: per-dimension presence was not verified (queue rows zero-fill),active
+usage.precision.axis.dimensions_verified,ui,DashboardPage,UsageOverview,precision_axis_dimensions_verified,Input/output dimensions: verified,Coverage axis line: every token dimension was verified present,active
+sessions.badge.estimated_partial,ui,SessionsPage,SessionsPage,badge_estimated_partial,Mixed precision tokens,Session row mixes estimated and measured turns,active
 usage.overview.antigravity_notice_body,ui,DashboardPage,UsageOverview,antigravity_notice_body,Exact token usage and prompt-cache hits are parsed from Antigravity session metadata when available. Fallback transcripts without metadata are estimated from text length (~4 chars/token).,,active
 usage.overview.devin_notice_title,ui,DashboardPage,UsageOverview,devin_notice_title,Cost not estimated,,active
 usage.overview.devin_notice_body,ui,DashboardPage,UsageOverview,devin_notice_body,"Devin reports real local token counts, but swe-2, swe-2-high and compactor have no pricing data in this build, so they are excluded from dollar estimates. A $0 figure does not mean the usage was free.",,active
@@ -1289,7 +1293,7 @@ dashboard.auth_gate.title,dashboard,DashboardPage,DashboardView,auth_gate_title,
 dashboard.auth_gate.subtitle,dashboard,DashboardPage,DashboardView,auth_gate_subtitle,"Sign in to sync and view your API usage, cost, and token consumption trends in the cloud.",,active
 dashboard.expired_gate.title,dashboard,DashboardPage,DashboardView,expired_gate_title,Session Expired,,active
 dashboard.expired_gate.subtitle,dashboard,DashboardPage,DashboardView,expired_gate_subtitle,Your session has expired. Please sign in again to continue viewing your cloud dashboard.,,active
-shared.app_name,shared,*,*,app_name,TokenTracker Plus,,active
+shared.app_name,shared,*,*,app_name,拾蜜 Nectarlet,,active
 dashboard.auth_gate.hero_title,dashboard,DashboardPage,DashboardView,hero_title,Track every AI agent token seamlessly,,active
 dashboard.auth_gate.desc,dashboard,DashboardPage,DashboardView,desc,"Securely sync token quotas, concurrent costs, and latency across Claude Code, Cursor, and Gemini CLI in a beautifully unified real-time dashboard.",,active
 dashboard.expired_gate.hero_title,dashboard,DashboardPage,DashboardView,expired_hero_title,Your cloud session has expired,,active
@@ -1411,6 +1415,7 @@ nav.pet,shared,*,Sidebar,nav_pet,Pet,,active
 pet.page.eyebrow,dashboard,PetPage,PetPage,eyebrow,Desktop companion,,active
 pet.page.title,dashboard,PetPage,PetPage,title,Pet,,active
 pet.page.subtitle,dashboard,PetPage,PetPage,subtitle,Choose a companion and preview how it reacts to your real AI activity.,,active
+pet.garden.open,dashboard,PetPage,PetPage,garden_open,Pet garden · Growth,,active
 pet.preview.states,dashboard,PetPage,PetPage,preview_states,Preview pet states,,active
 pet.controls.title,dashboard,PetPage,PetPage,controls_title,Desktop controls,,active
 pet.controls.show,dashboard,PetPage,PetPage,show,Show desktop pet,,active
@@ -1684,7 +1689,7 @@ sessions.badge.partial_usage,ui,SessionsPage,SessionsPage,badge_partial_usage,Pa
 sessions.badge.partial_cost,ui,SessionsPage,SessionsPage,badge_partial_cost,Partial cost,Tokens are fully observed but at least one model in the session has no public rate.,active
 sessions.badge.estimated,ui,SessionsPage,SessionsPage,badge_estimated,Estimated tokens,,active
 sessions.estimate.prefix,ui,SessionsPage,SessionsPage,estimate_prefix,≈,,active
-sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,"Lower bound - some usage lacks reliable measurement or a public rate; its uncertain cost is not counted here.",Tooltip on the greater-or-equal cost marker.,active
+sessions.cost.partial_title,ui,SessionsPage,SessionsPage,cost_partial_title,Lower bound - some usage lacks reliable measurement or a public rate; its uncertain cost is not counted here.,Tooltip on the greater-or-equal cost marker.,active
 sessions.grok.runtime_breakdown,ui,SessionsPage,SessionsPage,grok_runtime_breakdown,Model calls {{calls}} · API {{seconds}}s · Tools {{tools}} · Errors {{errors}},,active
 sessions.grok.context_breakdown,ui,SessionsPage,SessionsPage,grok_context_breakdown,Context {{used}} / {{window}} ({{percent}}%),,active
 sessions.badge.subagent,ui,SessionsPage,SessionRow,badge_subagent,Subagent,,active
@@ -1907,7 +1912,6 @@ quota.reset_in,ui,QuotaWidget,QuotaWidget,reset_in,Resets in {{time}},,active
 quota.close,ui,QuotaWidget,QuotaWidget,close,Close widget,,active
 quota.close_hint,ui,QuotaWidget,QuotaWidget,close_hint,Close widget; reopen from the tray menu,,active
 provider.display.workbuddy_ai,shared,*,*,name,WorkBuddy AI,,active
-
 trend.monitor.pin_hint,dashboard,DashboardPage,TrendMonitor,hint,Click a bar to pin and scroll details,,active
 cloud.nav,cloud,*,Cloud,text,Cloud,,active
 cloud.action.manage_membership,cloud,*,Cloud,text,Manage membership,,active
@@ -2241,7 +2245,6 @@ limits.zcode.other_region.title,dashboard,LimitsPage,UsageLimitsPanel,label,{{re
 limits.zcode.region.zai,dashboard,LimitsPage,UsageLimitsPanel,label,Z.ai,,active
 limits.zcode.region.bigmodel,dashboard,LimitsPage,UsageLimitsPanel,label,BigModel,,active
 limits.zcode.other_region.snapshot,dashboard,LimitsPage,UsageLimitsPanel,detail,Snapshot taken {{time}},,active
-
 usage.overview.trae_estimate_line,ui,DashboardPage,UsageOverview,trae_estimate_line,"Estimated cost: {{estimated}} (folded from a {{median}}% cache hit rate — this model's measured history when available, otherwise the 90% community norm; {{high}} if billed fully uncached).",,active
 usage.overview.trae_estimate_basis,ui,DashboardPage,UsageOverview,trae_estimate_basis,"Basis: uses this tool's own measured history for the same model when available, otherwise the 90% community norm; actual billed cache cost is up to TRAE.",,active
 usage.overview.trae_row_estimate_marker,ui,DashboardPage,UsageOverview,trae_row_estimate_marker,(est.),,active
@@ -2273,7 +2276,6 @@ perks.claim.daily_claimed,ui,PerksPage,PerksPage,claim_daily_claimed,Claimed tod
 perks.claim.monthly_mark,ui,PerksPage,PerksPage,claim_monthly_mark,Not claimed this month · Mark as claimed,,active
 perks.claim.monthly_claimed,ui,PerksPage,PerksPage,claim_monthly_claimed,Claimed this month ({{date}}),,active
 perks.claim.adjust_date,ui,PerksPage,PerksPage,claim_adjust_date,Backfill actual claim date,,active
-
 sessions.page.cached,ui,SessionsPage,SessionsPage,cached,Cached snapshot from {{date}}. Refresh to check for newer sessions.,,active
 limits.provider.opendesign,ui,LimitsPage,UsageLimitsPanel,provider_opendesign,OpenDesign,,active
 limits.label.opendesign_5h,ui,LimitsPage,UsageLimitsPanel,opendesign_5h,5h,,active
@@ -2360,7 +2362,6 @@ pet.controls.monitor_mac,dashboard,PetPage,PetPage,monitor_mac,Dynamic Island,,a
 pet.controls.hover_limits,dashboard,PetPage,PetPage,hover_limits,Show limits on hover,,active
 perks.desc.expand,dashboard,PerksPage,PerkCard,desc_expand,展开全文,,active
 perks.desc.collapse,dashboard,PerksPage,PerkCard,desc_collapse,收起,,active
-
 settings.labs.ipcheck.label,ui,SettingsPage,LabsSection,ipcheck_label,Show Claude IP Check,,active
 settings.labs.ipcheck.hint,ui,SettingsPage,LabsSection,ipcheck_hint,Pin the Claude IP Check entry to the sidebar (hidden by default; the page stays reachable via its direct link),,active
 settings.labs.ipcheck.aria,ui,SettingsPage,LabsSection,ipcheck_aria,Toggle the Claude IP Check sidebar entry,,active
@@ -2484,12 +2485,12 @@ official_account.source.timezone,dashboard,DashboardPage,OfficialAccountActivity
 official_account.source.timezone_unknown,dashboard,DashboardPage,OfficialAccountActivityCard,source_timezone_unknown,unknown,,active
 official_account.source.identity,dashboard,DashboardPage,OfficialAccountActivityCard,source_identity,Identity stability: unverified; automatic cross-device merging is blocked.,,active
 official_account.source.isolation,dashboard,DashboardPage,OfficialAccountActivityCard,source_isolation,"This card uses an isolated ledger. It does not split hourly, model, device, project, or session data and is excluded from home totals, rankings, achievements, and cost statistics.",,active
-official_account.fusion.title,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_title,"Unified trustworthy total (read-only preview)",,active
-official_account.fusion.status.exact,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_exact,"Exact fusion",,active
-official_account.fusion.status.bounded,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_bounded,"Bounded range fusion",,active
-official_account.fusion.status.independent,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_independent,"Shown separately for now",,active
-official_account.fusion.exact_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_exact_value,"Deduplicated trustworthy total: {{tokens}}",,active
-official_account.fusion.range_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_range_value,"Deduplicated trustworthy range: {{lower}} – {{upper}}",,active
+official_account.fusion.title,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_title,Unified trustworthy total (read-only preview),,active
+official_account.fusion.status.exact,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_exact,Exact fusion,,active
+official_account.fusion.status.bounded,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_bounded,Bounded range fusion,,active
+official_account.fusion.status.independent,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_independent,Shown separately for now,,active
+official_account.fusion.exact_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_exact_value,Deduplicated trustworthy total: {{tokens}},,active
+official_account.fusion.range_value,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_range_value,Deduplicated trustworthy range: {{lower}} – {{upper}},,active
 official_account.fusion.range_hint,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_range_hint,"The lower bound keeps usage confirmed not to overlap; the upper bound also counts local Codex usage whose ownership is unconfirmed. The gap is the unverified portion; no model, device, or session attribution is invented.",,active
 official_account.fusion.official_included,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_official_included,"The official lifetime total feeds the deduplicated supplement, which is included in home totals and every statistics page.",,active
 official_account.fusion.independent_hint,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_independent_hint,"Workspace identity is not fully verified, so only the deduplicated supplement is included; the official ledger stays traceable and is never merged into local rows.",,active
@@ -2532,13 +2533,13 @@ official_account.error.account_context_changed,dashboard,DashboardPage,OfficialA
 official_account.error.disabled,dashboard,DashboardPage,OfficialAccountActivityCard,error_disabled,Official account activity is not enabled,,active
 official_account.error.unknown,dashboard,DashboardPage,OfficialAccountActivityCard,error_unknown,Unknown error,,active
 usage.overview.quwork_notice_title,ui,DashboardPage,UsageOverview,quwork_notice_title,QuWork billing is not exposed,,active
-usage.overview.quwork_notice_body,ui,DashboardPage,UsageOverview,quwork_notice_body,"QuWork token counts are measured from its local session logs. Dollar figures are API list-price estimates from model rates and are not QuWork credit charges; the real credit balance and credit spend stay unknown (no official usage API or export was verified).",,active
-official_account.fusion.status.hold,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_hold,"Fusion blocked (not combined)",,active
+usage.overview.quwork_notice_body,ui,DashboardPage,UsageOverview,quwork_notice_body,QuWork token counts are measured from its local session logs. Dollar figures are API list-price estimates from model rates and are not QuWork credit charges; the real credit balance and credit spend stay unknown (no official usage API or export was verified).,,active
+official_account.fusion.status.hold,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_status_hold,Fusion blocked (not combined),,active
 official_account.fusion.hold_hint,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_hold_hint,"The official and local ledgers failed a consistency, partition, or boundary safety check, so no combined range is shown. Both ledgers remain visible separately to avoid double counting or misattribution.",,active
 official_account.fusion.reason.coverage,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_coverage,"The official history window coverage is not guaranteed; local candidates may fall outside the official total, so no exact value is reported.",,active
 official_account.fusion.reason.missing_days,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_missing_days,"Official daily buckets are missing inside the window, so full day coverage cannot be confirmed and no exact value is reported.",,active
-official_account.fusion.reason.stale,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_stale,"The official snapshot is stale and may be revised; no exact value is reported.",,active
-official_account.fusion.reason.inconsistent,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_inconsistent,"Mismatched first-party bound usage or conflicting workspace partitions triggered the fusion safety block.",,active
+official_account.fusion.reason.stale,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_stale,The official snapshot is stale and may be revised; no exact value is reported.,,active
+official_account.fusion.reason.inconsistent,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_inconsistent,Mismatched first-party bound usage or conflicting workspace partitions triggered the fusion safety block.,,active
 official_account.fusion.reason.official_data_invalid,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_official_data_invalid,"The official ledger lacks required identity, window, or coverage metadata, or its lifetime total does not match its daily buckets, so fusion is not allowed.",,active
 official_account.fusion.reason.identity_unverified,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_identity_unverified,"Official account identity stability is unverified, or a workspace identity merge block exists, so the local and official billing subject cannot be confirmed as the same.",,active
 official_account.fusion.reason.local_ledger_unavailable,dashboard,DashboardPage,OfficialAccountActivityCard,fusion_reason_local_ledger_unavailable,"The local ledger is unavailable, so overlap with the official ledger cannot be checked and no fused total is reported.",,active
@@ -2582,7 +2583,7 @@ official_account.codex.official_window,dashboard,DashboardPage,CodexOfficialAcco
 official_account.codex.fusion_exact_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_exact_label,Fusion result · exact,,active
 official_account.codex.fusion_bounded_label,dashboard,DashboardPage,CodexOfficialAccountPanel,fusion_bounded_label,Fusion result · trusted range,,active
 official_account.codex.range_axis,dashboard,DashboardPage,CodexOfficialAccountPanel,range_axis,trusted lower bound → possible upper bound,,active
-official_account.codex.independent_title,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_title,"Separate ledgers; fusion conditions not met yet",,active
+official_account.codex.independent_title,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_title,Separate ledgers; fusion conditions not met yet,,active
 official_account.codex.independent_body,dashboard,DashboardPage,CodexOfficialAccountPanel,independent_body,Official usage is not counted into the local total.,,active
 official_account.codex.exact_note,dashboard,DashboardPage,CodexOfficialAccountPanel,exact_note,Fusion criteria met; the exact total is shown.,,active
 official_account.codex.interval_confirmed,dashboard,DashboardPage,CodexOfficialAccountPanel,interval_confirmed,Confirmed,,active
@@ -2615,39 +2616,39 @@ official_account.codex.supplement_hint,dashboard,DashboardPage,CodexOfficialAcco
 official_account.codex.supplement_range_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_hint,"This range: {{days}} day(s), est. {{cost}}",,active
 official_account.codex.supplement_range_label,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_range_label,Official supplement (this range),,active
 official_account.codex.supplement_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_unavailable,Unavailable,,active
-official_account.settlement.title,dashboard,DashboardPage,CodexOfficialAccountPanel,title,"Settlement model",,active
-official_account.settlement.configure,dashboard,DashboardPage,CodexOfficialAccountPanel,configure,"Configure",,active
-official_account.settlement.source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,source_sample,"ratios from same-model local sample",,active
+official_account.settlement.title,dashboard,DashboardPage,CodexOfficialAccountPanel,title,Settlement model,,active
+official_account.settlement.configure,dashboard,DashboardPage,CodexOfficialAccountPanel,configure,Configure,,active
+official_account.settlement.source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,source_sample,ratios from same-model local sample,,active
 official_account.settlement.source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,source_workspace,"ratios from this workspace's own local Codex mix — a local Codex sample, not the real cache behaviour of Dot, ChatGPT or the official supplement",,active
-official_account.settlement.tier_current,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_current,"Service tier {{multiplier}} · {{source}}",,active
-official_account.settlement.tier_source.rule,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_rule,"from the rule you set",,active
-official_account.settlement.tier_source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_workspace,"inferred from this workspace's local Codex rows (observed above standard)",,active
-official_account.settlement.tier_source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_sample,"inferred from the same-model local sample",,active
+official_account.settlement.tier_current,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_current,Service tier {{multiplier}} · {{source}},,active
+official_account.settlement.tier_source.rule,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_rule,from the rule you set,,active
+official_account.settlement.tier_source.workspace,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_workspace,inferred from this workspace's local Codex rows (observed above standard),,active
+official_account.settlement.tier_source.sample,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_sample,inferred from the same-model local sample,,active
 official_account.settlement.tier_source.standard,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_source_standard,"standard rate, no above-standard evidence",,active
-official_account.settlement.preview,dashboard,DashboardPage,CodexOfficialAccountPanel,preview,"Preview {{rate}}/1M · about {{amount}} for this range (recalculated after saving)",,active
-official_account.settlement.preview_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,preview_unavailable,"Save the rule to recalculate this range's amount.",,active
-official_account.settlement.source.manual,dashboard,DashboardPage,CodexOfficialAccountPanel,source_manual,"ratios set manually",,active
-official_account.settlement.error.mismatch,dashboard,DashboardPage,CodexOfficialAccountPanel,error_mismatch,"This workspace changed; reopen the panel and retry.",,active
-official_account.settlement.error.invalid,dashboard,DashboardPage,CodexOfficialAccountPanel,error_invalid,"Rule not saved: check the model and dates.",,active
+official_account.settlement.preview,dashboard,DashboardPage,CodexOfficialAccountPanel,preview,Preview {{rate}}/1M · about {{amount}} for this range (recalculated after saving),,active
+official_account.settlement.preview_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,preview_unavailable,Save the rule to recalculate this range's amount.,,active
+official_account.settlement.source.manual,dashboard,DashboardPage,CodexOfficialAccountPanel,source_manual,ratios set manually,,active
+official_account.settlement.error.mismatch,dashboard,DashboardPage,CodexOfficialAccountPanel,error_mismatch,This workspace changed; reopen the panel and retry.,,active
+official_account.settlement.error.invalid,dashboard,DashboardPage,CodexOfficialAccountPanel,error_invalid,Rule not saved: check the model and dates.,,active
 official_account.settlement.hint,dashboard,DashboardPage,CodexOfficialAccountPanel,hint,"Changes only the estimated value of the official supplement; tokens, the raw ledger and dedupe stay untouched.",,active
-official_account.settlement.mode_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_auto,"Automatic estimate",,active
-official_account.settlement.mode_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_rules,"Specify model",,active
-official_account.settlement.model_label,dashboard,DashboardPage,CodexOfficialAccountPanel,model_label,"Model",,active
-official_account.settlement.from_label,dashboard,DashboardPage,CodexOfficialAccountPanel,from_label,"Effective from",,active
-official_account.settlement.cache_label,dashboard,DashboardPage,CodexOfficialAccountPanel,cache_label,"Cache hit %",,active
-official_account.settlement.output_label,dashboard,DashboardPage,CodexOfficialAccountPanel,output_label,"Output share %",,active
-official_account.settlement.tier_label,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_label,"Service tier",,active
-official_account.settlement.tier_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_auto,"Auto (local samples)",,active
-official_account.settlement.tier_standard,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_standard,"Standard",,active
-official_account.settlement.tier_priority,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_priority,"Priority",,active
-official_account.settlement.save,dashboard,DashboardPage,CodexOfficialAccountPanel,save,"Save rule",,active
-official_account.settlement.reset,dashboard,DashboardPage,CodexOfficialAccountPanel,reset,"Back to automatic",,active
-official_account.settlement.delete_rule,dashboard,DashboardPage,CodexOfficialAccountPanel,delete_rule,"Delete",,active
-official_account.settlement.no_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,no_rules,"No history rules yet",,active
-official_account.settlement.current_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,current_auto,"Automatic estimate · {{rate}} per 1M tokens",,active
-official_account.settlement.current_model,dashboard,DashboardPage,CodexOfficialAccountPanel,current_model,"{{model}} · cache {{cache}}% · output {{output}}% · {{rate}}/1M",,active
-official_account.settlement.unpriced,dashboard,DashboardPage,CodexOfficialAccountPanel,unpriced,"Some days have no trustworthy price ({{days}}); their amount is left unestimated.",,active
-official_account.settlement.ratios_note,dashboard,DashboardPage,CodexOfficialAccountPanel,ratios_note,"Ratios from local same-model samples when available",,active
+official_account.settlement.mode_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_auto,Automatic estimate,,active
+official_account.settlement.mode_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,mode_rules,Specify model,,active
+official_account.settlement.model_label,dashboard,DashboardPage,CodexOfficialAccountPanel,model_label,Model,,active
+official_account.settlement.from_label,dashboard,DashboardPage,CodexOfficialAccountPanel,from_label,Effective from,,active
+official_account.settlement.cache_label,dashboard,DashboardPage,CodexOfficialAccountPanel,cache_label,Cache hit %,,active
+official_account.settlement.output_label,dashboard,DashboardPage,CodexOfficialAccountPanel,output_label,Output share %,,active
+official_account.settlement.tier_label,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_label,Service tier,,active
+official_account.settlement.tier_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_auto,Auto (local samples),,active
+official_account.settlement.tier_standard,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_standard,Standard,,active
+official_account.settlement.tier_priority,dashboard,DashboardPage,CodexOfficialAccountPanel,tier_priority,Priority,,active
+official_account.settlement.save,dashboard,DashboardPage,CodexOfficialAccountPanel,save,Save rule,,active
+official_account.settlement.reset,dashboard,DashboardPage,CodexOfficialAccountPanel,reset,Back to automatic,,active
+official_account.settlement.delete_rule,dashboard,DashboardPage,CodexOfficialAccountPanel,delete_rule,Delete,,active
+official_account.settlement.no_rules,dashboard,DashboardPage,CodexOfficialAccountPanel,no_rules,No history rules yet,,active
+official_account.settlement.current_auto,dashboard,DashboardPage,CodexOfficialAccountPanel,current_auto,Automatic estimate · {{rate}} per 1M tokens,,active
+official_account.settlement.current_model,dashboard,DashboardPage,CodexOfficialAccountPanel,current_model,{{model}} · cache {{cache}}% · output {{output}}% · {{rate}}/1M,,active
+official_account.settlement.unpriced,dashboard,DashboardPage,CodexOfficialAccountPanel,unpriced,Some days have no trustworthy price ({{days}}); their amount is left unestimated.,,active
+official_account.settlement.ratios_note,dashboard,DashboardPage,CodexOfficialAccountPanel,ratios_note,Ratios from local same-model samples when available,,active
 official_account.codex.official_raw,dashboard,DashboardPage,CodexOfficialAccountPanel,official_raw,Official ledger {{total}},,active
 official_account.codex.details_hint,dashboard,DashboardPage,CodexOfficialAccountPanel,details_hint,"Expand for the raw official total, sources and coverage",,active
 official_account.codex.supplement_title,dashboard,DashboardPage,CodexOfficialAccountPanel,supplement_title,Official supplement,,active
@@ -2691,9 +2692,8 @@ official_account.codex.supplement_reason.official_missing_days_metadata_missing,
 official_account.codex.supplement_reason.official_revision_pending_confirmation,dashboard,DashboardPage,CodexOfficialAccountPanel,official_revision_pending_confirmation,an official revision is awaiting confirmation,,active
 official_account.codex.supplement_reason.local_ledger_unavailable,dashboard,DashboardPage,CodexOfficialAccountPanel,local_ledger_unavailable,"the local ledger is unavailable, so overlap cannot be excluded",,active
 official_account.codex.supplement_reason.unknown,dashboard,DashboardPage,CodexOfficialAccountPanel,unknown,unknown reason ({{code}}),,active
-details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,"Includes the official OpenAI supplement for this day (estimate)",,active
-details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,"†",Superscript mark appended to a daily total that includes the official OpenAI supplement,,active
-
+details.official_supplement_mark,dashboard,DashboardPage,DailyTable,official_supplement_mark,Includes the official OpenAI supplement for this day (estimate),,active
+details.official_supplement_dagger,dashboard,DashboardPage,DailyTable,official_supplement_dagger,†,Superscript mark appended to a daily total that includes the official OpenAI supplement,,active
 gateway_observations.title,dashboard,DashboardPage,GatewayObservationCard,title,Gateway observations (not in totals),,active
 gateway_observations.refresh,dashboard,DashboardPage,GatewayObservationCard,refresh,Refresh,,active
 gateway_observations.explanation,dashboard,DashboardPage,GatewayObservationCard,explanation,"Local gateway measurements may overlap client usage or each other. New unverified observations are shown separately and never included in token totals, costs or rankings. Previously booked usage is retained; historical totals may still contain overlap.",,active
@@ -2712,3 +2712,251 @@ gateway_observations.claude_output_only,dashboard,DashboardPage,GatewayObservati
 gateway_observations.claude_unattributed_output,dashboard,DashboardPage,GatewayObservationCard,claude_unattributed_output,Claude reported {{tokens}} output tokens without a reliable request identity. They are observations only and excluded from totals.,,active
 gateway_observations.legacy_repair_deferred,dashboard,DashboardPage,GatewayObservationCard,legacy_repair_deferred,Historical Claude repair is deferred: older gateway credits cannot be separated reliably. Previous totals have not been rewritten.,,active
 gateway_observations.legacy_sessions_unverified,dashboard,DashboardPage,GatewayObservationCard,legacy_sessions_unverified,Older session gateway input cannot be verified against the original ledger. Native usage is preserved; ambiguous historical input is not added to session totals.,,active
+nectarlet.nav,ui,NectarletPage,Workbench,nav,Nectarlet,,active
+nectarlet.title,ui,NectarletPage,Workbench,title,Nectarlet · AI usage and quotas,,active
+nectarlet.name,ui,NectarletPage,Workbench,name,Nectarlet,,active
+nectarlet.tagline,ui,NectarletPage,Workbench,tagline,What you spent. What you gathered.,,active
+nectarlet.navigation,ui,NectarletPage,Workbench,navigation,Workspace,,active
+nectarlet.demo,ui,NectarletPage,Workbench,demo,Sample data,,active
+nectarlet.local,ui,NectarletPage,Workbench,local,This device,,active
+nectarlet.theme,ui,NectarletPage,Workbench,theme,Toggle page theme,,active
+nectarlet.classic,ui,NectarletPage,Workbench,classic,Classic view,,active
+nectarlet.harvest,ui,NectarletPage,Workbench,harvest,My hive,,active
+nectarlet.period,ui,NectarletPage,Workbench,period,Usage period,,active
+nectarlet.today,ui,NectarletPage,Workbench,today,Today,,active
+nectarlet.yesterday,ui,NectarletPage,Workbench,yesterday,Yesterday,,active
+nectarlet.week,ui,NectarletPage,Workbench,week,7 days,,active
+nectarlet.month,ui,NectarletPage,Workbench,month,This month,,active
+nectarlet.thirty,ui,NectarletPage,Workbench,thirty,30 days,,active
+nectarlet.refresh,ui,NectarletPage,Workbench,refresh,Refresh local usage,,active
+nectarlet.loading,ui,NectarletPage,Workbench,loading,Reading local usage…,,active
+nectarlet.error,ui,NectarletPage,Workbench,error,Usage unavailable. Check the local service.,,active
+nectarlet.retry,ui,NectarletPage,Workbench,retry,Retry,,active
+nectarlet.refresh_failed,ui,NectarletPage,Workbench,refresh_failed,Refresh failed — showing the last successful data.,,active
+nectarlet.reference,ui,NectarletPage,Workbench,reference,Compute value estimate,,active
+nectarlet.freeValue,ui,NectarletPage,Workbench,freeValue,From free usage,,active
+nectarlet.partial,ui,NectarletPage,Workbench,partial,Partial estimate,,active
+nectarlet.reported,ui,NectarletPage,Workbench,reported,Provider-reported cost,,active
+nectarlet.trace,ui,NectarletPage,Workbench,trace,Trace numbers,,active
+nectarlet.context,ui,NectarletPage,Workbench,context,Personal usage on this device. Estimates and reported costs are separate from payments.,,active
+nectarlet.extra,ui,NectarletPage,Workbench,extra,Includes {{tokens}} official tokens by UTC day,,active
+nectarlet.clear,ui,NectarletPage,Workbench,clear,Clear {{count}} temporary labels,,active
+nectarlet.sources,ui,NectarletPage,Workbench,sources,Sources & remaining quotas,,active
+nectarlet.withQuota,ui,NectarletPage,Workbench,withQuota,With quota,,active
+nectarlet.search,ui,NectarletPage,Workbench,search,Source or model,,active
+nectarlet.quotaLoading,ui,NectarletPage,Workbench,quotaLoading,Fetching quotas…,,active
+nectarlet.quotaError,ui,NectarletPage,Workbench,quotaError,Quota temporarily unavailable,,active
+nectarlet.noQuota,ui,NectarletPage,Workbench,noQuota,No quota data,,active
+nectarlet.noMatch,ui,NectarletPage,Workbench,noMatch,No matching sources,,active
+nectarlet.noData,ui,NectarletPage,Workbench,noData,No local usage in this period.,,active
+nectarlet.left,ui,NectarletPage,Workbench,left,Left,,active
+nectarlet.hoursLeft,ui,NectarletPage,Workbench,hoursLeft,{{n}}h left,,active
+nectarlet.daysLeft,ui,NectarletPage,Workbench,daysLeft,{{n}}d left,,active
+nectarlet.reset,ui,NectarletPage,Workbench,reset,Resets {{time}},,active
+nectarlet.stale,ui,NectarletPage,Workbench,stale,Refresh due,,active
+nectarlet.free,ui,NectarletPage,Workbench,free,Free,,active
+nectarlet.subscription,ui,NectarletPage,Workbench,subscription,Subscription,,active
+nectarlet.api,ui,NectarletPage,Workbench,api,Metered API,,active
+nectarlet.self,ui,NectarletPage,Workbench,self,Self-hosted,,active
+nectarlet.unknown,ui,NectarletPage,Workbench,unknown,Unassigned,,active
+nectarlet.mixed,ui,NectarletPage,Workbench,mixed,Mixed sources,,active
+nectarlet.manual,ui,NectarletPage,Workbench,manual,Temporary,,active
+nectarlet.more,ui,NectarletPage,Workbench,more,Show more,,active
+nectarlet.hourly,ui,NectarletPage,Workbench,hourly,Local tokens by hour,,active
+nectarlet.daily,ui,NectarletPage,Workbench,daily,Daily tokens,,active
+nectarlet.peak,ui,NectarletPage,Workbench,peak,Peak {{value}},,active
+nectarlet.inspect,ui,NectarletPage,Workbench,inspect,Inspect the token trend,,active
+nectarlet.modelPrice,ui,NectarletPage,Workbench,modelPrice,Model rate estimate,,active
+nectarlet.comparable,ui,NectarletPage,Workbench,comparable,Equivalent at public model rates,,active
+nectarlet.official,ui,NectarletPage,Workbench,official,Official supplement,,active
+nectarlet.unpriced,ui,NectarletPage,Workbench,unpriced,No usable reference rate,,active
+nectarlet.utc,ui,NectarletPage,Workbench,utc,Official supplements use UTC days and have no model or hour. Only local rows appear in hourly charts.,,active
+nectarlet.total,ui,NectarletPage,Workbench,total,Total tokens,,active
+nectarlet.billable,ui,NectarletPage,Workbench,billable,Billable tokens,,active
+nectarlet.input,ui,NectarletPage,Workbench,input,Input,,active
+nectarlet.output,ui,NectarletPage,Workbench,output,Output,,active
+nectarlet.cache,ui,NectarletPage,Workbench,cache,Cache read,,active
+nectarlet.write,ui,NectarletPage,Workbench,write,Cache write,,active
+nectarlet.reasoning,ui,NectarletPage,Workbench,reasoning,Reasoning,,active
+nectarlet.buckets,ui,NectarletPage,Workbench,buckets,Source buckets,,active
+nectarlet.reportedCny,ui,NectarletPage,Workbench,reportedCny,Provider amount in CNY,,active
+nectarlet.credits,ui,NectarletPage,Workbench,credits,Provider credits,,active
+nectarlet.close,ui,NectarletPage,Workbench,close,Close details,,active
+nectarlet.entries,ui,NectarletPage,Workbench,entries,{{count}} entries,,active
+nectarlet.classify,ui,NectarletPage,Workbench,classify,Confirm funding source,,active
+nectarlet.ephemeral,ui,NectarletPage,Workbench,ephemeral,Saved as your explicit confirmation for this source and applied to every period; choose Unknown to clear it. Reference value, provider-reported spend and free value stay separate; official supplements stay separate.,,active
+nectarlet.explain,ui,NectarletPage,Workbench,explain,Estimate uses available model prices. The free share uses priced rows only. Provider amounts are separate. Reasoning may already be included in output.,,active
+nectarlet.unpricedTokens,ui,NectarletPage,Workbench,unpricedTokens,Partial coverage · {{count}} tokens have no estimate.,,active
+nectarlet.costIncomplete,ui,NectarletPage,Trace,costIncomplete,Provider-reported cost is incomplete for some records.,,active
+nectarlet.excluded,ui,NectarletPage,Workbench,excluded,Account-wide sources excluded · {{sources}},,active
+nectarlet.findEntry,ui,NectarletPage,Workbench,findEntry,"Search dates, sources or models",,active
+nectarlet.noEvidence,ui,NectarletPage,Workbench,noEvidence,No matching entries yet.,,active
+nectarlet.visitSessions,ui,NectarletPage,Workbench,visitSessions,Open sessions for this period,,active
+nectarlet.tokens,ui,NectarletPage,Workbench,tokens,Tokens,,active
+nectarlet.freeHelp,ui,NectarletPage,Workbench,freeHelp,No free usage has been identified. Open a source card to temporarily label unassigned rows. A zero rate alone does not establish free usage.,,active
+nectarlet.honey.title,ui,NectarletPage,HoneyGuide,honey_title,Honey guide,,active
+nectarlet.honey.todayOpen,ui,NectarletPage,HoneyGuide,honey_today_open,Open today,,active
+nectarlet.honey.totalDone,ui,NectarletPage,HoneyGuide,honey_total_done,Registered total,,active
+nectarlet.honey.lead,ui,NectarletPage,HoneyGuide,honey_lead,Recurring credit from every vendor in one list. Nectarlet records what you claim; it never signs in for you.,,active
+nectarlet.honey.daily,ui,NectarletPage,HoneyGuide,honey_daily,Daily,,active
+nectarlet.honey.monthly,ui,NectarletPage,HoneyGuide,honey_monthly,Monthly,,active
+nectarlet.honey.once,ui,NectarletPage,HoneyGuide,honey_once,One-off,,active
+nectarlet.honey.stepDaily,ui,NectarletPage,HoneyGuide,honey_step_daily,Sign in on the platform every day,,active
+nectarlet.honey.stepMonthly,ui,NectarletPage,HoneyGuide,honey_step_monthly,Claim the monthly allowance after the 1st,,active
+nectarlet.honey.stepOnce,ui,NectarletPage,HoneyGuide,honey_step_once,Claim the new-user allowance once,,active
+nectarlet.honey.open,ui,NectarletPage,HoneyGuide,honey_open,{{count}} to claim,,active
+nectarlet.honey.openCount,ui,NectarletPage,HoneyGuide,honey_open_count,{{count}} items,,active
+nectarlet.honey.doneCount,ui,NectarletPage,HoneyGuide,honey_done_count,{{count}} items,,active
+nectarlet.honey.eyebrow,ui,NectarletPage,HoneyGuide,honey_eyebrow,Welfare,,active
+nectarlet.honey.accounts,ui,NectarletPage,HoneyGuide,honey_accounts,{{count}} accounts,,active
+nectarlet.honey.claim,ui,NectarletPage,QuickClaim,honey_claim,Claim all,,active
+nectarlet.honey.collapse,ui,NectarletPage,QuickClaim,honey_collapse,Collapse,,active
+nectarlet.honey.claimHint,ui,NectarletPage,QuickClaim,honey_claim_hint,"Claim on each platform first, then register the batch here. Nectarlet does not sign in or claim for you.",,active
+nectarlet.honey.visit,ui,NectarletPage,QuickClaim,honey_visit,Open site,,active
+nectarlet.honey.attest,ui,NectarletPage,QuickClaim,honey_attest,I have claimed these on the platforms,,active
+nectarlet.honey.register,ui,NectarletPage,QuickClaim,honey_register,Register {{count}} claims,,active
+nectarlet.honey.scrollHint,ui,NectarletPage,HoneyGuide,honey_scroll_hint,"Scroll the list to see all {{count}} claims",,active
+nectarlet.honey.registered,ui,NectarletPage,QuickClaim,honey_registered,"{{claimed}} registered, {{already}} already registered",,active
+nectarlet.honey.receipt,ui,NectarletPage,QuickClaim,honey_receipt,Receipts,,active
+nectarlet.honey.nothing,ui,NectarletPage,QuickClaim,honey_nothing,Nothing left to claim in this cycle.,,active
+nectarlet.honey.history,ui,NectarletPage,HoneyGuide,honey_history,Claim history,,active
+nectarlet.honey.historyEmpty,ui,NectarletPage,HoneyGuide,honey_history_empty,No claims registered yet.,,active
+nectarlet.honey.historyCount,ui,NectarletPage,HoneyGuide,honey_history_count,{{count}} times,,active
+nectarlet.honey.accountTitle,ui,NectarletPage,HoneyGuide,honey_account_title,My accounts,,active
+nectarlet.honey.accountHint,ui,NectarletPage,HoneyGuide,honey_account_hint,"Platform and a name you choose. No password, token or phone number is stored.",,active
+nectarlet.honey.accountAdd,ui,NectarletPage,HoneyGuide,honey_account_add,Add account,,active
+nectarlet.honey.accountPlatform,ui,NectarletPage,HoneyGuide,honey_account_platform,Platform,,active
+nectarlet.honey.accountLabel,ui,NectarletPage,HoneyGuide,honey_account_label,Account name,,active
+nectarlet.honey.accountPlaceholder,ui,NectarletPage,HoneyGuide,honey_account_placeholder,For example: main account,,active
+nectarlet.honey.accountSave,ui,NectarletPage,HoneyGuide,honey_account_save,Save,,active
+nectarlet.honey.accountRename,ui,NectarletPage,HoneyGuide,honey_account_rename,Rename,,active
+nectarlet.honey.accountRemove,ui,NectarletPage,HoneyGuide,honey_account_remove,Remove,,active
+nectarlet.honey.accountEmpty,ui,NectarletPage,HoneyGuide,honey_account_empty,No accounts yet. Receipts fall back to the unnamed account.,,active
+nectarlet.honey.accountNone,ui,NectarletPage,HoneyGuide,honey_account_none,Unnamed account,,active
+nectarlet.honey.accountLimit,ui,NectarletPage,HoneyGuide,honey_account_limit,Up to {{count}} accounts per platform.,,active
+nectarlet.honey.accountProblem,ui,NectarletPage,HoneyGuide,honey_account_problem,Check the platform and the name ({{max}} characters max).,,active
+nectarlet.honey.list,ui,NectarletPage,HoneyGuide,honey_list,Benefit list,,active
+nectarlet.honey.listNote,ui,NectarletPage,HoneyGuide,honey_list_note,"Checked {{date}}, figures follow each vendor page",,active
+nectarlet.honey.lastClaimed,ui,NectarletPage,HoneyGuide,honey_last_claimed,Last claimed {{date}},,active
+nectarlet.honey.neverClaimed,ui,NectarletPage,HoneyGuide,honey_never_claimed,Not registered this cycle,,active
+nectarlet.honey.quick,ui,NectarletPage,QuickClaim,honey_quick,Daily benefits,,active
+nectarlet.honey.quickLead,ui,NectarletPage,QuickClaim,honey_quick_lead,{{count}} claimable today,,active
+nectarlet.honey.splitAuto,ui,NectarletPage,QuickClaim,honey_split_auto,"Auto-claim",,active
+nectarlet.honey.splitManual,ui,NectarletPage,QuickClaim,honey_split_manual,"Claim on the platform",,active
+nectarlet.honey.splitDone,ui,NectarletPage,QuickClaim,honey_split_done,"Registered today",,active
+nectarlet.honey.splitAutoNote,ui,NectarletPage,QuickClaim,honey_split_auto_note,"No platform exposes a claim interface yet",,active
+nectarlet.rail.collapse,ui,NectarletShell,Shell,rail_collapse,"Collapse sidebar",rail toggle to icon-only,active
+nectarlet.rail.expand,ui,NectarletShell,Shell,rail_expand,"Expand sidebar",rail toggle back to labels,active
+nectarlet.footer.line,ui,NectarletShell,Shell,footer_line,"Nectarlet 拾蜜 — made for everyone working with AI.",zh footer for the Nectarlet frame,active
+nectarlet.honey.quickNote,ui,NectarletPage,QuickClaim,honey_quick_note,Register here after claiming on the platform; Nectarlet never signs in.,,active
+nectarlet.honey.quickGuide,ui,NectarletPage,QuickClaim,honey_quick_guide,Open the honey guide,,active
+nectarlet.honey.statusClaimed,ui,NectarletPage,QuickClaim,honey_status_claimed,Registered,,active
+nectarlet.honey.statusAlready,ui,NectarletPage,QuickClaim,honey_status_already,Already registered this cycle,,active
+nectarlet.trend,ui,NectarletPage,Workbench,trend,Trend,,active
+nectarlet.hive.title,ui,NectarletPage,Hive,title,Today's comb,,active
+nectarlet.hive.total,ui,NectarletPage,Hive,total,Day,,active
+nectarlet.hive.empty,ui,NectarletPage,Hive,empty,Nothing recorded for this day yet.,,active
+nectarlet.hive.hint,ui,NectarletPage,Hive,hint,{{count}} sources in this comb · {{day}}. Cell height is the share of the largest source here.,,active
+nectarlet.hive.unpriced,ui,NectarletPage,Hive,unpriced,unpriced,,active
+nectarlet.hive.ledger,ui,NectarletPage,Hive,ledger,Hive ledger,,active
+nectarlet.hive.metric,ui,NectarletPage,Hive,metric,Ledger metric,,active
+nectarlet.hive.metricTokens,ui,NectarletPage,Hive,metricTokens,Tokens,,active
+nectarlet.hive.metricValue,ui,NectarletPage,Hive,metricValue,Value,,active
+nectarlet.hive.legend.ok,ui,NectarletPage,Hive,ok,priced usage,,active
+nectarlet.hive.legend.unpriced,ui,NectarletPage,Hive,unpriced,unpriced tokens,,active
+nectarlet.hive.legend.partial,ui,NectarletPage,Hive,partial,partly estimated,,active
+nectarlet.hive.legend.none,ui,NectarletPage,Hive,none,no record,,active
+nectarlet.hive.state.ok,ui,NectarletPage,Hive,ok,priced,,active
+nectarlet.hive.state.partial,ui,NectarletPage,Hive,partial,partly estimated,,active
+nectarlet.hive.state.unpriced,ui,NectarletPage,Hive,unpriced,unpriced,,active
+nectarlet.hive.state.zero,ui,NectarletPage,Hive,zero,zero tokens,,active
+nectarlet.hive.state.unobserved,ui,NectarletPage,Hive,unobserved,no record,,active
+nectarlet.hive.days,ui,NectarletPage,Hive,days,Days logged,,active
+nectarlet.hive.active,ui,NectarletPage,Hive,active,Active days,,active
+nectarlet.hive.peak,ui,NectarletPage,Hive,peak,Busiest day,,active
+nectarlet.hive.sum,ui,NectarletPage,Hive,sum,Period total,,active
+nectarlet.group.account,ui,NectarletPage,Shell,account,Account,,active
+nectarlet.group.hive,ui,NectarletPage,Shell,hive,My hive,,active
+nectarlet.group.life,ui,NectarletPage,Shell,life,Ecosystem,,active
+nectarlet.group.swarm,ui,NectarletPage,Shell,swarm,Community,,active
+nectarlet.group.tools,ui,NectarletPage,Shell,tools,Tools,,active
+nectarlet.page.badges,ui,NectarletPage,Shell,badges,Badges,,active
+nectarlet.page.cloud,ui,NectarletPage,Shell,cloud,Cloud hive,,active
+nectarlet.page.guide,ui,NectarletPage,Shell,guide,Honey guide,,active
+nectarlet.page.home,ui,NectarletPage,Shell,home,Hive,,active
+nectarlet.page.ip,ui,NectarletPage,Shell,ip,IP check,,active
+nectarlet.page.models,ui,NectarletPage,Shell,models,Global models,,active
+nectarlet.page.pets,ui,NectarletPage,Shell,pets,Garden,,active
+nectarlet.page.quota,ui,NectarletPage,Shell,quota,Sources,,active
+nectarlet.page.rank,ui,NectarletPage,Shell,rank,Swarm rank,,active
+nectarlet.page.sessions,ui,NectarletPage,Shell,sessions,Sessions,,active
+nectarlet.page.settings,ui,NectarletPage,Shell,settings,Settings,,active
+nectarlet.page.skills,ui,NectarletPage,Shell,skills,Workshop,,active
+nectarlet.page.status,ui,NectarletPage,Shell,status,Radar,,active
+nectarlet.page.usage,ui,NectarletPage,Shell,usage,Usage ledger,,active
+nectarlet.page.widgets,ui,NectarletPage,Shell,widgets,Widgets,,active
+nectarlet.homeQuick,ui,NectarletPage,Shell,homeQuick,Hive shortcuts,,active
+nectarlet.harvest.eyebrow,ui,NectarletPage,Workbench,harvestEyebrow,YOUR DAILY HARVEST,,active
+nectarlet.vault.eyebrow,ui,NectarletPage,Workbench,vaultEyebrow,THE HONEY VAULT,,active
+nectarlet.vault.note,ui,NectarletPage,Workbench,vaultNote,Reference value is not an amount actually paid.,,active
+nectarlet.daily.value,ui,NectarletPage,Workbench,dailyValue,Today's reference value,,active
+nectarlet.daily.activeCount,ui,NectarletPage,Workbench,dailyActiveCount,{{count}} active sources,,active
+nectarlet.dailyNectar,ui,NectarletPage,Workbench,dailyNectar,Today's nectar,,active
+nectarlet.usage.eyebrow,ui,NectarletPage,NativeUsage,eyebrow,NECTARLET / USAGE,,active
+nectarlet.usage.title,ui,NectarletPage,NativeUsage,title,Usage ledger,,active
+nectarlet.usage.lead,ui,NectarletPage,NativeUsage,lead,Usage analysis history and model breakdown,,active
+nectarlet.usage.fullAnalysis,ui,NectarletPage,NativeUsage,fullAnalysis,Detailed analytics,,active
+nectarlet.usage.analytics,ui,NectarletPage,NativeUsage,analytics,ANALYTICS / STATS,,active
+nectarlet.usage.overview,ui,NectarletPage,NativeUsage,overview,Usage overview,,active
+nectarlet.usage.totalTokens,ui,NectarletPage,NativeUsage,totalTokens,Total tokens,,active
+nectarlet.usage.activeDays,ui,NectarletPage,NativeUsage,activeDays,Active days,,active
+nectarlet.usage.sourceCount,ui,NectarletPage,NativeUsage,sourceCount,Sources,,active
+nectarlet.usage.distribution,ui,NectarletPage,NativeUsage,distribution,Token share by source,,active
+nectarlet.usage.daily,ui,NectarletPage,NativeUsage,daily,Daily,,active
+nectarlet.usage.model,ui,NectarletPage,NativeUsage,model,Model,,active
+nectarlet.usage.source,ui,NectarletPage,NativeUsage,source,Source,,active
+nectarlet.usage.tableTitle,ui,NectarletPage,NativeUsage,tableTitle,Detailed records,,active
+nectarlet.usage.gatewayTitle,ui,NectarletPage,NativeUsage,gatewayTitle,Gateway observations · excluded from totals,,active
+nectarlet.usage.gatewayNote,ui,NectarletPage,NativeUsage,gatewayNote,Gateway readings with unverified attribution are listed separately and never added to tokens reference value or leaderboards.,,active
+nectarlet.usage.excluded,ui,NectarletPage,NativeUsage,excluded,Excluded account-level sources: {{list}},,active
+nectarlet.usage.gatewayDetail,ui,NectarletPage,NativeUsage,gatewayDetail,Daily detail model device and project views stay in detailed analytics.,,active
+nectarlet.quota.eyebrow,ui,NectarletPage,NativeQuota,eyebrow,NECTARLET / QUOTA,,active
+nectarlet.quota.title,ui,NectarletPage,NativeQuota,title,Nectar sources,,active
+nectarlet.quota.lead,ui,NectarletPage,NativeQuota,lead,Compute sources and quota management,,active
+nectarlet.quota.sourcesEyebrow,ui,NectarletPage,NativeQuota,sourcesEyebrow,YOUR COMPUTE SOURCES,,active
+nectarlet.quota.sourcesTitle,ui,NectarletPage,NativeQuota,sourcesTitle,Sources & quotas,,active
+nectarlet.quota.search,ui,NectarletPage,NativeQuota,search,Search software or plan,,active
+nectarlet.quota.sort,ui,NectarletPage,NativeQuota,sort,Sort,,active
+nectarlet.quota.sortDefault,ui,NectarletPage,NativeQuota,sortDefault,Default,,active
+nectarlet.quota.sortQuota,ui,NectarletPage,NativeQuota,sortQuota,Lowest remaining first,,active
+nectarlet.quota.sortName,ui,NectarletPage,NativeQuota,sortName,Software name,,active
+nectarlet.quota.count,ui,NectarletPage,NativeQuota,count,{{count}} sources,,active
+nectarlet.quota.notice,ui,NectarletPage,NativeQuota,notice,Quota reference value and reported cost are shown separately.,,active
+nectarlet.guide.eyebrow,ui,NectarletPage,HoneyGuide,eyebrow,NECTARLET / GUIDE,,active
+nectarlet.honey.offers,ui,NectarletPage,HoneyGuide,offers,Discover offers,,active
+nectarlet.honey.offersEyebrow,ui,NectarletPage,HoneyGuide,offersEyebrow,OFFERS,,active
+nectarlet.honey.filterAll,ui,NectarletPage,HoneyGuide,filterAll,All,,active
+nectarlet.honey.offersEmpty,ui,NectarletPage,HoneyGuide,offersEmpty,No offers in this cycle yet.,,active
+nectarlet.honey.showAll,ui,NectarletPage,HoneyGuide,showAll,Show all {{count}} offers,,active
+nectarlet.honey.showLess,ui,NectarletPage,HoneyGuide,showLess,Show fewer offers,,active
+nectarlet.badges.eyebrow,ui,NectarletPage,NativeBadges,eyebrow,NECTARLET / BADGES,,active
+nectarlet.badges.title,ui,NectarletPage,NativeBadges,title,Hive badges,,active
+nectarlet.badges.lead,ui,NectarletPage,NativeBadges,lead,Achievements and growth collection,,active
+nectarlet.badges.wall,ui,NectarletPage,NativeBadges,wall,Badge wall,,active
+nectarlet.badges.earned,ui,NectarletPage,NativeBadges,earned,{{earned}} / {{total}} unlocked,,active
+nectarlet.badges.fullWall,ui,NectarletPage,NativeBadges,fullWall,Full badge wall,,active
+nectarlet.badges.more,ui,NectarletPage,NativeBadges,more,Show more badges,,active
+nectarlet.badges.less,ui,NectarletPage,NativeBadges,less,Show fewer badges,,active
+nectarlet.sessions.eyebrow,ui,NectarletPage,NativeSessions,eyebrow,NECTARLET / SESSIONS,,active
+nectarlet.sessions.title,ui,NectarletPage,NativeSessions,title,Harvest trail,,active
+nectarlet.sessions.lead,ui,NectarletPage,NativeSessions,lead,Session records,,active
+nectarlet.sessions.archive,ui,NectarletPage,NativeSessions,archive,Session archive,,active
+nectarlet.sessions.full,ui,NectarletPage,NativeSessions,full,Full session browser,,active
+nectarlet.sessions.today,ui,NectarletPage,NativeSessions,today,Sessions today,,active
+nectarlet.sessions.all,ui,NectarletPage,NativeSessions,all,All devices,,active
+nectarlet.sessions.activeSources,ui,NectarletPage,NativeSessions,activeSources,Active sources,,active
+nectarlet.sessions.bySource,ui,NectarletPage,NativeSessions,bySource,By software,,active
+nectarlet.sessions.search,ui,NectarletPage,NativeSessions,search,Search software, project or session,,active
+nectarlet.sessions.colSession,ui,NectarletPage,NativeSessions,colSession,Project / session,,active
+nectarlet.sessions.colTime,ui,NectarletPage,NativeSessions,colTime,Time,,active
+nectarlet.sessions.empty,ui,NectarletPage,NativeSessions,empty,No sessions in this window yet.,,active

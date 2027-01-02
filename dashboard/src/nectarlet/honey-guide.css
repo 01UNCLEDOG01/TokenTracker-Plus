@@ -1,0 +1,103 @@
+/* 寻蜜指南 — Nectarlet welfare guide.
+   同一套蜜蜡色系：浅色是蜜纸，深色是夜巢；所有文字走 var(--h-*) 以便主题切换。 */
+.nl-honey {
+  --h-ink:#2d2415; --h-note:#726344; --h-line:#e8dcbf; --h-paper:#fff9e9; --h-paper2:#fff3cb;
+  --h-amber:#ad721c; --h-good:#097348; --h-soft:rgba(255,191,50,.14);
+  display:grid; gap:20px; padding:26px clamp(14px,3vw,34px) 42px; color:var(--h-ink);
+}
+[data-theme="dark"] .nl-honey, .dark .nl-honey {
+  --h-ink:#fff1cf; --h-note:#d6c8ab; --h-line:#594828; --h-paper:#312c22; --h-paper2:#39301d;
+  --h-amber:#ffca56; --h-good:#93e6ae; --h-soft:rgba(255,202,86,.14);
+}
+.nl-honey h1 { margin:4px 0 0; font-size:clamp(23px,2.6vw,30px); letter-spacing:-.03em; }
+.nl-honey h2 { margin:0; font-size:16px; display:flex; align-items:center; gap:7px; letter-spacing:-.02em; }
+.nl-honey h3 { margin:0; font-size:13px; letter-spacing:-.01em; }
+.nl-honey p { margin:0; font-size:13px; line-height:1.72; color:var(--h-note); }
+.nl-honey-eyebrow { display:inline-flex; align-items:center; gap:6px; font-size:11px; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--h-amber); font-weight:700; }
+
+.nl-honey-head { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:18px; align-items:end; }
+.nl-honey-stats { margin:0; display:grid; gap:10px; grid-template-columns:1fr 1fr; }
+.nl-honey-stats div { background:var(--h-paper); border:1px solid var(--h-line); border-radius:14px; padding:12px 14px; }
+.nl-honey-stats dt { font-size:11px; color:var(--h-note); }
+.nl-honey-stats dd { margin:3px 0 0; font-size:15px; font-weight:680; letter-spacing:-.02em; }
+
+.nl-honey-claim { background:linear-gradient(121deg,var(--h-paper),var(--h-paper2));
+  border:1px solid var(--h-line); border-radius:20px; padding:20px 22px; display:grid; gap:14px; }
+.nl-honey-tabs { display:flex; gap:6px; background:var(--h-soft); padding:4px; border-radius:11px; width:max-content; }
+.nl-honey-tabs button { border:0; background:none; cursor:pointer; color:var(--h-note); font:inherit;
+  font-size:13px; padding:7px 13px; border-radius:8px; display:inline-flex; align-items:center; gap:7px; }
+.nl-honey-tabs button[aria-selected="true"] { background:var(--h-paper); color:var(--h-ink); font-weight:640;
+  box-shadow:0 1px 5px rgba(0,0,0,.06); }
+.nl-honey-tabs small { font-size:11px; font-weight:600; opacity:.75; }
+.nl-honey-claimBody { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.nl-honey-claimBody .nl-honey-hint { flex:1 1 320px; }
+
+.nl-honey-primary { display:inline-flex; align-items:center; gap:8px; border:0; cursor:pointer; font:inherit;
+  font-size:13.5px; font-weight:640; min-height:40px; padding:9px 18px; border-radius:11px;
+  background:#242219; color:#fff9e7; transition:background .15s; }
+.nl-honey-primary svg { color:var(--h-amber); }
+.nl-honey-primary:hover:enabled { background:#45381d; }
+.nl-honey-primary:disabled { opacity:.55; cursor:not-allowed; }
+[data-theme="dark"] .nl-honey-primary, .dark .nl-honey-primary { background:#ffca56; color:#201e18; }
+[data-theme="dark"] .nl-honey-primary svg, .dark .nl-honey-primary svg { color:inherit; }
+
+.nl-honey-sheet, .nl-honey-list, .nl-honey-attest, .nl-honey-none, .nl-honey-receipt, .nl-honey-hint,
+.nl-honey-count { /* 共用机制样式见 welfare.css */ }
+
+.nl-honey-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr); gap:18px; }
+.nl-honey-book, .nl-honey-history, .nl-honey-list2 { background:var(--h-paper); border:1px solid var(--h-line);
+  border-radius:18px; padding:18px 20px; display:grid; gap:10px; }
+.nl-honey-book ul, .nl-honey-history ol, .nl-honey-list2 ul { list-style:none; margin:0; padding:0; }
+.nl-honey-badge { font-size:11px; font-weight:600; color:var(--h-amber); border:1px solid var(--h-line);
+  border-radius:7px; padding:1px 7px; }
+.nl-honey-book ul li, .nl-honey-history ol li { display:flex; align-items:center; gap:12px; justify-content:space-between;
+  padding:8px 0; border-bottom:1px dashed var(--h-line); font-size:13px; }
+.nl-honey-book ul li:last-child, .nl-honey-history ol li:last-child { border-bottom:0; }
+.nl-honey-book ul li b { font-weight:640; }
+.nl-honey-book ul li i, .nl-honey-history ol li i { display:block; font-style:normal; font-size:11px; color:var(--h-note); }
+.nl-honey-history ol li em { font-style:normal; font-size:11.5px; color:var(--h-note); }
+.nl-honey-rowActions { display:inline-flex; gap:8px; flex-wrap:wrap; }
+.nl-honey-rowActions button { border:1px solid var(--h-line); background:none; cursor:pointer; font:inherit;
+  font-size:11.5px; color:var(--h-note); border-radius:8px; padding:5px 9px; display:inline-flex;
+  align-items:center; gap:4px; }
+.nl-honey-rowActions button:hover { color:var(--h-ink); border-color:var(--h-amber); }
+.nl-honey-book input, .nl-honey-book select { font:inherit; font-size:12.5px; color:var(--h-ink);
+  background:var(--h-paper2); border:1px solid var(--h-line); border-radius:8px; padding:7px 9px; min-width:0; }
+.nl-honey-form { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr) max-content; gap:10px;
+  align-items:end; border-top:1px solid var(--h-line); padding-top:12px; }
+.nl-honey-form label { display:grid; gap:5px; font-size:11px; color:var(--h-note); }
+.nl-honey-problem { font-size:12px; color:#b23b3b; }
+[data-theme="dark"] .nl-honey-problem, .dark .nl-honey-problem { color:#ff9a9a; }
+
+.nl-honey-list2 ul { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; }
+.nl-honey-list2 ul li { border:1px solid var(--h-line); border-radius:13px; padding:12px 13px; display:grid;
+  gap:6px; background:var(--h-paper2); }
+.nl-honey-itemHead { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+.nl-honey-itemHead b { font-size:13.5px; letter-spacing:-.01em; }
+.nl-honey-itemHead i { font-style:normal; font-size:10.5px; border:1px solid var(--h-line); border-radius:6px;
+  padding:1px 5px; margin-left:4px; color:var(--h-amber); }
+.nl-honey-list2 p { font-size:12px; line-height:1.6; display:-webkit-box; -webkit-line-clamp:3;
+  -webkit-box-orient:vertical; overflow:hidden; }
+.nl-honey-list2 small { font-size:11px; color:var(--h-note); }
+.nl-honey-list2 a { font-size:12px; color:var(--h-amber); text-decoration:none; display:inline-flex;
+  align-items:center; gap:2px; }
+.nl-honey-list2 a:hover { text-decoration:underline; text-underline-offset:3px; }
+
+@media (max-width:1024px) {
+  .nl-honey-head, .nl-honey-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:640px) {
+  .nl-honey { padding:18px 14px 34px; gap:16px; }
+  .nl-honey-claim { padding:16px; }
+  .nl-honey-tabs { width:100%; overflow:auto; }
+  .nl-honey-list li { grid-template-columns:minmax(0,1fr) max-content; }
+  .nl-honey-list li em { display:none; }
+  .nl-honey-form { grid-template-columns:minmax(0,1fr); }
+  .nl-honey-primary { width:100%; justify-content:center; }
+}
+
+/* 2027-01 prototype alignment: guide heading eyebrow + claim title */
+.nl-honey-claimTitle { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 17px; font-weight: 680; letter-spacing: -.02em; }
+.nl-honey-claimTitle svg { color: var(--h-amber); }
+.nl-honey-head .nl-honey-eyebrow { letter-spacing: .12em; }

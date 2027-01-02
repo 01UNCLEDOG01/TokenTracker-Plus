@@ -122,6 +122,31 @@ test("growth with rewritten interior rows discards stale cached buckets", async 
   assert.ok(snapshot.some(row => row.key === "old"));
 });
 
+test("large logs validate interior corrections, provisional tails and chained appends across restart", async (t) => {
+  let parses = 0;
+  const parseRow = (row) => { parses++; return { key: row.key, row }; };
+  const x = await fixture(t, parseRow);
+  const padding = line("padding", "x".repeat(4096)).repeat(135);
+  const makeLog = (n) => padding + line("middle", n) + padding;
+  assert.ok(Buffer.byteLength(makeLog(10)) > 1024 * 1024);
+  await fs.writeFile(x.file, makeLog(10));
+  const before = await x.read(x.file);
+  await fs.writeFile(x.file, makeLog(25) + line("tail", 1).trimEnd());
+  const middle = (rows) => rows.find((r) => r.key === "middle").value;
+  assert.equal(middle(await x.read(x.file)), 25);
+  assert.equal(middle(before), 10);
+  const restarted = createAsyncQueueReader({ parseRow, label: "snapshot" });
+  assert.equal(middle(await restarted(x.file)), 25);
+  const parsed = parses;
+  await fs.appendFile(x.file, "\n" + line("after", 1));
+  await restarted(x.file);
+  await fs.appendFile(x.file, line("after", 2));
+  const final = await restarted(x.file);
+  assert.equal(middle(final), 25);
+  assert.equal(final.find((r) => r.key === "after").value, 2);
+  assert.equal(parses - parsed, 3, "only the provisional tail and the new rows require parsing");
+});
+
 test("partial tails, UTF-8 chunk boundaries and malformed lines preserve completed rows", async (t) => {
   const x = await fixture(t);
   const unicode = "中🙂".repeat(20_000);

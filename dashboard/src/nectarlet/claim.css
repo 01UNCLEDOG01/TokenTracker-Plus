@@ -1,0 +1,50 @@
+.nl-claim {
+  --nl-amber:#ffbf32; --nl-border:#e8dcbf; --nl-ink:#2d2415; --nl-note:#726344;
+  position:relative; isolation:isolate; display:flex; flex-direction:column; gap:15px; justify-content:center;
+  background:linear-gradient(121deg,#fff9e9,#fff3cb); border:1px solid var(--nl-border);
+  border-radius:23px; padding:26px; color:var(--nl-ink); overflow:hidden; text-align:left;
+}
+.nl-claim::before {
+  content:"";position:absolute;z-index:-1;pointer-events:none;right:-54px;top:-52px;width:174px;height:140px;
+  transform:rotate(-31deg);opacity:.46;
+  background:repeating-radial-gradient(ellipse at top,transparent 0 6px,#d89d2366 6.8px 7.4px,transparent 8px 12px);
+}
+.nl-claim.nl-claim-inline {display:grid;grid-template-columns:1fr max-content;align-items:center;margin:0 0 24px;padding:20px 24px;border-radius:17px;gap:12px}
+.nl-claim-inline .nl-claim-response,.nl-claim-inline .nl-receipt {grid-column:1/-1}
+.nl-claim .nl-claim-label {display:flex;align-items:center;gap:9px}
+.nl-claim h2 {margin:0;font-size:18px;font-weight:680;letter-spacing:-.025em;line-height:1.5;color:inherit}
+.nl-claim .nl-claim-label span {font-size:11px;padding:2px 7px;border-radius:6px;border:1px solid var(--nl-border);font-weight:550}
+.nl-claim p {color:var(--nl-note);font-size:13px;line-height:1.72;margin:8px 0 0}
+.nl-claim .nl-claim-button {cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:#242219;color:#fff9e7;border-radius:12px;min-height:43px;padding:9px 21px;font-size:14px;font-weight:620;transition:background .15s}
+.nl-claim .nl-claim-button svg {color:var(--nl-amber)}
+.nl-claim .nl-claim-button:hover:enabled {background:#45381d}
+.nl-claim .nl-claim-button:disabled {cursor:default;opacity:.72}
+.nl-claim .nl-claim-response:empty {display:none}
+.nl-claim .nl-claim-response p {margin:0;font-weight:570}
+.nl-claim .nl-claim-link {font-size:12px;display:flex;align-items:center;justify-content:center;gap:3px;color:var(--nl-note);text-decoration:none}
+.nl-claim a.nl-claim-link:hover {text-decoration:underline;text-underline-offset:3px}
+.nl-receipt {font-size:12px;line-height:1.6;border-top:1px solid var(--nl-border);padding-top:10px}
+.nl-receipt summary {cursor:pointer;font-weight:600}
+.nl-receipt ol {padding:0;margin:7px 0;max-height:155px;overflow:auto;list-style:none;scrollbar-width:thin}
+.nl-receipt li {padding:4px 2px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.nl-receipt li > span {min-width:0;overflow-wrap:anywhere}
+.nl-receipt li > span i {font-style:normal;display:inline;font-size:11px;color:var(--nl-note);margin-left:5px}
+.nl-receipt strong {text-align:right;font-weight:570;white-space:nowrap}
+.nl-claim .nl-claim-close {margin-left:auto;display:inline-flex;padding:6px;color:inherit;cursor:pointer;background:none;border:1px solid var(--nl-border);border-radius:50%}
+.nl-receipt li i {font-style:normal;display:inline-block;min-width:22px;font-size:11px;color:var(--nl-note)}
+.nl .nl-claim[data-receipt=true] {display:flex;align-items:stretch;padding:16px 22px;gap:6px}
+.nl-claim[data-receipt=true] .nl-receipt {padding-top:6px}
+.nl-claim[data-receipt=true] .nl-receipt ol {max-height:118px;margin:3px 0;scrollbar-width:thin}
+.nl-claim[data-receipt=true] .nl-receipt li {line-height:19px;padding:2px 0}
+@media (max-width:885px) {.nl-claim[data-receipt=true] .nl-receipt ol {max-height:230px}}
+.nl-claim[data-receipt=true] .nl-claim-link {font-size:11px}
+.nl-receipt strong[data-result=claimed] {color:#097348}
+.nl-receipt small {font-size:11px;color:var(--nl-note)}
+.dark .nl-claim-inline,.nl[data-theme=dark] .nl-claim {--nl-border:#594828;--nl-ink:#fff1cf;--nl-note:#d6c8ab;background:linear-gradient(122deg,#312c22,#39301d)}
+.dark .nl-claim-inline .nl-claim-button,.nl[data-theme=dark] .nl-claim-button {background:#ffca56;color:#201e18}
+.dark .nl-claim-inline .nl-claim-button svg,.nl[data-theme=dark] .nl-claim-button svg {color:inherit}
+.dark .nl-claim-inline .nl-claim-button:hover:enabled,.nl[data-theme=dark] .nl-claim-button:hover:enabled {background:#ffda88}
+.dark .nl-claim-inline strong[data-result=claimed],.nl[data-theme=dark] .nl-claim strong[data-result=claimed] {color:#93e6ae}
+@keyframes nl-spin {to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:no-preference) {.nl-spinning {animation:nl-spin 1.25s linear infinite}}
+@media (max-width:640px) {.nl-claim.nl-claim-inline {display:flex;align-items:stretch;padding:18px}.nl-claim {padding:20px}}

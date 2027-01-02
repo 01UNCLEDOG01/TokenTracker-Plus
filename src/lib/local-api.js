@@ -114,6 +114,11 @@ function withOptionalStatisticsContract(url, payload, includeContract) {
 }
 const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
 const { handleSessionInsights } = require("./local-api/sessions");
+const { createCheckinHandler, defaultRegistry: checkinRegistry } = require("./nectarlet/checkin");
+const { createWelfareHandler } = require("./nectarlet/welfare/http");
+const { createFundingHandler } = require("./nectarlet/funding-http");
+const { readConfirmations } = require("./nectarlet/funding-store");
+const { handleOverview } = require("./nectarlet/route");
 const { handleSkillQuery } = require("./local-api/skills");
 const { sendPetCatalog, sendPetPreferences } = require("./local-api/pets");
 const { handleGithubStars, sendQueueRevision, sendTelemetryPreference } = require("./local-api/diagnostics");
@@ -1348,12 +1353,12 @@ function accumulateSpeedTiers(speedTiers, row) {
   }
 }
 
-async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
+async function scopedQueueRows(queuePath, url, { includeJoycode = true, strict = false } = {}) {
   const scope = getRequestedUsageScope(url);
   // Memoized per (queue-file signature, scope, includeJoycode) — the READ
   // itself lives inside the memo, so a fan-out pays one queue validation
   // instead of one per endpoint. See the signature-memo note above.
-  return scopedRowsReadMemo(queueFileSignature(queuePath), `${scope}|${includeJoycode}`, async () => {
+  const readScoped = async () => {
     // P0 OpenAI double-count (2026-12-21): `source='openai'` rows in the queue
     // are the cloud upload projection of the official-account supplement, not
     // usage collected on this device. Every local endpoint already adds the
@@ -1362,13 +1367,15 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
     // Windows heatmap: 59.7亿 with two identical OpenAI 26.8亿 entries).
     // Drop them here so the ledger overlay is the ONE local path; the rows
     // stay in queue.jsonl untouched for the uploader to drain to the cloud.
-    const allRows = (await readQueueData(queuePath)).filter((row) => !isOfficialSupplementRow(row));
+    const allRows = (await readQueueData(queuePath, { strict })).filter((row) => !isOfficialSupplementRow(row));
     // Qoder CN stopped storing token counts locally in 2026-07; its estimated
     // per-day rows (see qoder-cn-estimate.js) are merged here so every usage
     // endpoint — summary, daily, hourly, heatmap, model breakdown — counts the
     // same spend. Estimated rows only fill the shortfall against local rows,
-    // so no day is ever double-counted.
-    const estimatedRows = qoderCnEstimatedRows(allRows);
+    // so no day is ever double-counted. Like JoyCode, the estimate sidecars
+    // live in the real home directory, so an isolated data dir must not merge
+    // them into its fixture rows.
+    const estimatedRows = includeJoycode ? qoderCnEstimatedRows(allRows) : [];
     // Qoder international charges in credits and writes no token counts, so its
     // usage would otherwise never appear at all. The rows carry money only.
     const intlCreditRows = qoderIntlCreditRows(allRows, {
@@ -1418,7 +1425,9 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true } = {}) {
       rows: filterRowsByUsageScope(mergedRows, scope),
       excludedSources: listExcludedSources(mergedRows, scope),
     };
-  });
+  };
+  if (strict) return readScoped();
+  return scopedRowsReadMemo(queueFileSignature(queuePath), `${scope}|${includeJoycode}`, readScoped);
 }
 
 // A source counts toward terminal_purist only when the tokens were burned in a
@@ -3132,6 +3141,9 @@ function createLocalApiHandler({
   trackerDataDir: isolatedTrackerDataDir = null,
   syncContext = null,
   officialAccountService = null,
+  dailyCheckin = null,
+  welfare = null,
+  funding = null,
   achievementsCacheTtlMs = 15000,
   achievementsRebuildGraceMs = 4000,
   achievementsRebuildMinIntervalMs = 60_000,
@@ -3141,8 +3153,22 @@ function createLocalApiHandler({
   // The queue location is fixed by local startup, not by HTTP parameters.
   const achievementsDiskPath = derivedCachePath(path.dirname(qp), "achievements-cache.json");
   // Isolated tests and custom queue paths must not pick up the real JoyCode
-  // workspace (that turned a 120-token fixture into 681,980 tokens).
+  // workspace / Qoder CN estimate sidecars (that turned a 120-token fixture
+  // into 681,980 tokens, and later 36M Qoder CN tokens once the host cache warmed).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
+  // Welfare claims run on Nectarlet's own adapters; an isolated data dir has no
+  // accounts, so the surface stays disabled instead of reaching for anything on
+  // the host.
+  const handleDailyCheckin = dailyCheckin
+    || createCheckinHandler({ disabled: Boolean(isolatedTrackerDataDir || qp !== defaultQueuePath) });
+  // Unified welfare service: the isolated data dir hosts its own account book
+  // and event ledger, so tests and isolated profiles never touch host state.
+  const welfareTrackerDir = isolatedTrackerDataDir || path.dirname(qp);
+  const handleWelfare = welfare || createWelfareHandler({
+    trackerDir: welfareTrackerDir,
+    registry: checkinRegistry,
+  });
+  const handleFunding = funding || createFundingHandler({ trackerDir: welfareTrackerDir });
   const scopedRowsForUrl = (url) => scopedQueueRows(qp, url, { includeJoycode: includeJoycodeRows });
 
   // TT-OAI-V4 W02: the official-only supplement is the ONLY derived amount the
@@ -5748,6 +5774,54 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       const summary = aggregateWrapped(wrappedRows, year ? { year } : {});
       json(res, { scope, excluded_sources: excludedSources, trae_estimate_applied: true, ...(wrappedSupplementMeta ? { official_supplement: wrappedSupplementMeta } : {}), ...summary });
       return true;
+    }
+
+    if (p === "/functions/tokentracker-perks-checkin") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleDailyCheckin(req, res, url);
+    }
+
+    if (p === "/functions/tokentracker-welfare") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleWelfare(req, res, url);
+    }
+
+    if (p === "/functions/tokentracker-funding") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleFunding(req, res, url);
+    }
+
+    if (p === "/functions/tokentracker-nectarlet") {
+      return handleOverview({
+        req, res, url, json, hasAllowedLoopbackOrigin, getTimeZoneContext, rowDayKey,
+        rowHour: (row, context) => resolveZonedEntry(row.hour_start, context)?.parts.hour ?? null,
+        signature: () => queueFileSignature(qp),
+        readRows: (query) => scopedQueueRows(qp, query, { includeJoycode: includeJoycodeRows, strict: true }),
+        revision: getPricingRevision,
+        priceInfo: getModelPricingInfo,
+        reportsCost: hasAuthoritativeRowCost,
+        priceRow: (row) => foldTraeRowCost(row, computeRowCost(row)),
+        displayModel: (source, model) => source === "qoder" || source === "qoder-cn"
+          ? qoderIntlDisplayModel(model) : model,
+        readSupplement: ({ scope, rows, timeZoneContext, from, to }) => {
+          const supplementScope = officialSupplementScopeFor(scope);
+          const supplements = supplementDaysInRange(supplementScope, from, to);
+          const plan = supplements.size ? officialSupplementCostPlan({ supplementScope, rows, timeZoneContext }) : null;
+          return { supplements, supplementCosts: supplementCostByDay(plan) };
+        },
+        readConfirmations: () => {
+          try { return readConfirmations({ trackerDir: welfareTrackerDir }); } catch { return null; }
+        },
+      });
     }
 
     // --- account (cross-device) view proxy for the native popover ---

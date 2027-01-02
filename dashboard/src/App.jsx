@@ -13,7 +13,7 @@ import { isMockEnabled } from "./lib/mock-mode";
 import { isScreenshotModeEnabled } from "./lib/screenshot-mode";
 import { useCloudUsageSync } from "./hooks/use-cloud-usage-sync";
 import { useAchievementWatcher } from "./hooks/use-achievements.js";
-import { AppLayout } from "./ui/components/Sidebar.jsx";
+import { NectarletShell } from "./nectarlet/Shell.jsx";
 import { LegalLinks } from "./ui/components/LegalLinks.jsx";
 import { ToastProvider } from "./ui/components/Toast.jsx";
 import {
@@ -152,6 +152,13 @@ const ResetPasswordPage = lazyPage(() =>
   import("./pages/ResetPasswordPage.jsx").then((m) => ({ default: m.ResetPasswordPage })),
 );
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
+const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
+const HoneyGuidePage = lazyPage(() => import("./nectarlet/HoneyGuide.tsx"));
+const NativeUsagePage = lazyPage(() => import("./nectarlet/NativeUsage.jsx"));
+const NativeQuotaPage = lazyPage(() => import("./nectarlet/NativeQuota.jsx"));
+const NativeBadgesPage = lazyPage(() => import("./nectarlet/NativeBadges.jsx"));
+const NativeSessionsPage = lazyPage(() => import("./nectarlet/NativeSessions.jsx"));
+
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage.jsx").then((m) => ({ default: m.SettingsPage })),
@@ -174,6 +181,27 @@ const WidgetsPage = lazyPage(() =>
 const PetPage = lazyPage(() =>
   import("./pages/PetPage.jsx").then((m) => ({ default: m.PetPage })),
 );
+
+// Native Nectarlet pages live under their slug; the remaining slugs reuse the
+// classic feature component so every destination keeps its real data and
+// controls without a second implementation.
+const NECTARLET_PAGES = {
+  usage: NativeUsagePage,
+  sessions: NativeSessionsPage,
+  quota: NativeQuotaPage,
+  rank: LeaderboardPage,
+  models: GlobalModelsPage,
+  badges: NativeBadgesPage,
+  guide: HoneyGuidePage,
+  ip: IpCheckPage,
+  skills: SkillsPage,
+  status: ServiceStatusPage,
+  pets: PetPage,
+  widgets: WidgetsPage,
+  cloud: CloudPage,
+  settings: SettingsPage,
+};
+
 
 export default function App() {
   // Subscribing to locale here makes App rerender on language switch, which
@@ -333,7 +361,16 @@ export default function App() {
   if (isLimitsPath || isSettingsPath || isSelfHostPath || isSkillsPath || isSessionsPath || isWidgetsPath || isPetPath || isIpCheckPath || isPerksPath || isServiceStatusPath || isCloudPath || isAchievementsPath) gate = "dashboard";
 
   let PageComponent = DashboardPage;
-  if (profileUserId) {
+  // Nectarlet's 15-page frame: every page keeps its own lazy chunk, so opening
+  // the hive never loads the other fourteen. Slugs come from the shared IA file.
+  const nectarletSlug = normalizedPath.startsWith("/nectarlet/")
+    ? normalizedPath.slice("/nectarlet/".length) : "";
+  const nectarletOnly = isLocalMode && !publicMode && !publicToken;
+  if (nectarletOnly && normalizedPath === "/nectarlet") {
+    PageComponent = NectarletPage;
+  } else if (nectarletOnly && NECTARLET_PAGES[nectarletSlug]) {
+    PageComponent = NECTARLET_PAGES[nectarletSlug];
+  } else if (profileUserId) {
     PageComponent = LeaderboardProfilePage;
   } else if (normalizedPath === "/leaderboard") {
     PageComponent = LeaderboardPage;
@@ -383,7 +420,9 @@ export default function App() {
       isIpCheckPath ||
       isPerksPath ||
       isServiceStatusPath ||
-      isAchievementsPath);
+      isAchievementsPath ||
+      normalizedPath === "/nectarlet" ||
+      normalizedPath.startsWith("/nectarlet/"));
 
   // Public-host gating: when the dashboard is served from a host with no local
   // CLI :7680 to fall back to, dashboard / settings / etc. require a
@@ -460,10 +499,10 @@ export default function App() {
     </>);
     if (showSidebar) {
       content = (
-        <AppLayout>
+        <NectarletShell>
           <Suspense key={normalizedPath} fallback={<RouteSkeleton />}>{pageNode}</Suspense>
           {!isLocalMode && <footer className="px-4 py-6"><LegalLinks /></footer>}
-        </AppLayout>
+        </NectarletShell>
       );
     } else {
       content = pageNode;
@@ -483,8 +522,10 @@ export default function App() {
               {showSidebar ? <CommandPalette /> : null}
               <LoginModal />
               <SteamAchievementContainer />
-              <Analytics />
-              <SpeedInsights />
+              {/* Vercel analytics scripts only exist on the hosted deployment;
+                  mounting them on a local dashboard issues requests that 404. */}
+              {!isLocalMode && <Analytics />}
+              {!isLocalMode && <SpeedInsights />}
             </Suspense>
           </LoginModalProvider>
         </ToastProvider>

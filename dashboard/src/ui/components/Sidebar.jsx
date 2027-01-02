@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useLocation } from "react-router-dom";
 import {
   Award,
+  Compass,
+  Flower2,
   BarChart3,
   Gauge,
   Trophy,
@@ -23,6 +25,7 @@ import {
   Cloud,
 } from "lucide-react";
 import { copy } from "../../lib/copy";
+import { localWorkbenchHost } from "../../nectarlet/welfare/host";
 import { cn } from "../../lib/cn";
 import { useTheme } from "../../hooks/useTheme.js";
 import { useLocale } from "../../hooks/useLocale.js";
@@ -39,7 +42,7 @@ import { markStartupStage } from "../../lib/startup-performance.js";
 
 const STORAGE_KEY = "tt.sidebarCollapsed";
 
-export function getNavGroups({ localOnly = false, ipCheckVisible = false } = {}) {
+export function getNavGroups({ localOnly = false, ipCheckVisible = false, workbench = false } = {}) {
   // copy() must be called at render time so locale switches apply.
   // Validator regex picks up these literal calls.
   const groups = [
@@ -48,6 +51,10 @@ export function getNavGroups({ localOnly = false, ipCheckVisible = false } = {})
       label: copy("nav.group.general"),
       items: [
         { id: "usage", to: "/dashboard", icon: BarChart3, label: copy("nav.usage") },
+        ...(workbench ? [
+          { id: "nectarlet", to: "/nectarlet", icon: Flower2, label: copy("nectarlet.nav") },
+          { id: "honey", to: "/nectarlet/guide", icon: Compass, label: copy("nectarlet.honey.title") },
+        ] : []),
         { id: "sessions", to: "/sessions", icon: History, label: copy("nav.sessions") },
         { id: "limits", to: "/limits", icon: Gauge, label: copy("nav.limits") },
         { id: "leaderboard", to: "/leaderboard", icon: Trophy, label: copy("nav.leaderboard") },
@@ -356,7 +363,7 @@ function SidebarBody({
   const { resolvedLocale } = useLocale();
   const localOnly = isLocalOnlyDeployment();
   const { enabled: ipCheckVisible } = useIpCheckNavPref();
-  const navGroups = useMemo(() => getNavGroups({ localOnly, ipCheckVisible }), [resolvedLocale, localOnly, ipCheckVisible]);
+  const navGroups = useMemo(() => getNavGroups({ localOnly, ipCheckVisible, workbench: localWorkbenchHost() }), [resolvedLocale, localOnly, ipCheckVisible]);
 
   return (
     <>

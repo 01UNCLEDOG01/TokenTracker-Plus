@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-19T12:30:23.866Z",
+  "generatedAt": "2027-01-02T12:43:26.186Z",
   "root": "dashboard/src",
   "rules": {
     "colors": "hex/rgb(a) literals",
     "rawText": "JSX text nodes containing letters or digits"
   },
   "totals": {
-    "colors": 511,
-    "rawText": 175
+    "colors": 524,
+    "rawText": 284
   },
   "files": {
     "dashboard/src/components/LeaderboardSummaryCard.test.jsx": {
@@ -39,9 +39,8 @@
     },
     "dashboard/src/components/leaderboard/LeaderboardProfileModal.jsx": {
       "colors": 6,
-      "rawText": 3,
+      "rawText": 2,
       "rawTextTokens": [
-        "0 && n",
         "1 && (",
         "= 1)) && ("
       ]
@@ -85,6 +84,195 @@
       "rawText": 0,
       "rawTextTokens": []
     },
+    "dashboard/src/nectarlet/Hive.tsx": {
+      "colors": 0,
+      "rawText": 4,
+      "rawTextTokens": [
+        "Math.abs(p.y) + 1)); const availW = stage.w || 640; const availH = stage.h || 340; // A narrow column (the vault's side comb on phones) needs a smaller floor, // otherwise the cluster cannot fit and cells would overlap the panel edge. const floor = availW",
+        "b.tokens)); const totalTokens = Math.max(1, total.tokens); return",
+        "dayTotals(entries), [entries]); const rings = buckets.length",
+        "metric === \"tokens\" ? fmt.tokens(n) : fmt.money(n); return"
+      ]
+    },
+    "dashboard/src/nectarlet/HoneyGuide.tsx": {
+      "colors": 0,
+      "rawText": 9,
+      "rawTextTokens": [
+        "(\"daily\"); const [openSheet, setOpenSheet] = useState(false); const [attested, setAttested] = useState(false); const [receipts, setReceipts] = useState",
+        "(null); const [offerCycle, setOfferCycle] = useState",
+        "0 &&",
+        "6 &&",
+        "9 &&",
+        "claimDateOf(row, claims, today)).filter(Boolean).sort().pop(); return",
+        "guideItemsOf(), []); const [claims, setClaims] = useState",
+        "item.platform === platform)?.name || platform; return",
+        "readAccounts(owner)); const [cycle, setCycle] = useState"
+      ]
+    },
+    "dashboard/src/nectarlet/NativeBadges.jsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "12 &&"
+      ]
+    },
+    "dashboard/src/nectarlet/NativeQuota.jsx": {
+      "colors": 0,
+      "rawText": 2,
+      "rawTextTokens": [
+        "0 &&",
+        ": shown.length === 0 ?"
+      ]
+    },
+    "dashboard/src/nectarlet/NativeSessions.jsx": {
+      "colors": 0,
+      "rawText": 2,
+      "rawTextTokens": [
+        ": state.status === \"error\" ?",
+        "String(v).toLowerCase().includes(filter))), [sessions, filter]); const visible = rows.slice(0, limit); return"
+      ]
+    },
+    "dashboard/src/nectarlet/NativeUsage.jsx": {
+      "colors": 0,
+      "rawText": 3,
+      "rawTextTokens": [
+        "0 &&",
+        ": overview.failed ?"
+      ]
+    },
+    "dashboard/src/nectarlet/QuickClaim.tsx": {
+      "colors": 0,
+      "rawText": 4,
+      "rawTextTokens": [
+        "0 &&",
+        "6 &&",
+        ": null; return",
+        "row.cycle === \"daily\"), [rows]); const [ledger, setLedger] = useState"
+      ]
+    },
+    "dashboard/src/nectarlet/Shell.jsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "0 &&"
+      ]
+    },
+    "dashboard/src/nectarlet/Trace.tsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "0 &&"
+      ]
+    },
+    "dashboard/src/nectarlet/Workbench.tsx": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "0 ?"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignDrawers.tsx": {
+      "colors": 7,
+      "rawText": 40,
+      "rawTextTokens": [
+        "0 ?",
+        "0) &&",
+        "0) as [string, number][]; return",
+        "0); return",
+        "12月30日 · 本机时区",
+        "Token",
+        "Token 构成",
+        "a + b, 0) || 1; const colors = [\"#f9b926\", \"#8880d7\", \"#39a58d\", \"#5497ce\", \"#939599\"]; return",
+        "s.id === sessionId); if (!e) return",
+        "s.source === m.id); const t = totalsOf(items); return",
+        "仅本机",
+        "会话",
+        "依据",
+        "分项相加",
+        "剩余 / 已用",
+        "参考价值",
+        "参考价值合计",
+        "只显示用量、模型和时间等统计字段。这里不保存对话内容。",
+        "完成",
+        "已计价合计",
+        "持续时间",
+        "按模型查看",
+        "推理（已含在输出）",
+        "数据范围",
+        "最后更新",
+        "查看会话",
+        "查看来源 ↗",
+        "模型",
+        "统计时间",
+        "缺少可用的模型价格，未计入参考价值。",
+        "计价明细",
+        "记录设备",
+        "该会话不在当前筛选范围内，请返回会话列表。",
+        "请求",
+        "返回",
+        "连接与账户",
+        "追溯到来源"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignHome.tsx": {
+      "colors": 6,
+      "rawText": 29,
+      "rawTextTokens": [
+        "4 项可尝试",
+        "Token 用量",
+        "s.id === id); return",
+        "一键领取",
+        "今天",
+        "今日收获",
+        "价值",
+        "会话",
+        "免费算力",
+        "全部会话 ›",
+        "关注的来源",
+        "凭据实付",
+        "剩余 / 已用",
+        "成长 1.10B Token",
+        "成长手记",
+        "我的成就 ›",
+        "抱蜜蜂 · 繁花",
+        "拾蜜自有账本",
+        "最近会话",
+        "未定价",
+        "本月",
+        "查看 ›",
+        "查看全部福利 →",
+        "查看计价依据 ↗",
+        "用量",
+        "算力参考价值",
+        "缓存读取",
+        "近 7 天",
+        "🎁 每日福利"
+      ]
+    },
+    "dashboard/src/nectarlet/design/DesignShell.tsx": {
+      "colors": 0,
+      "rawText": 12,
+      "rawTextTokens": [
+        "); return",
+        "Ctrl K",
+        "Nectarlet",
+        "抱蜜蜂",
+        "拾",
+        "拾蜜",
+        "收获与陪伴",
+        "本机 ⌄",
+        "模拟数据",
+        "繁花 · 1.10B",
+        "🔍 搜索"
+      ]
+    },
+    "dashboard/src/nectarlet/usage.ts": {
+      "colors": 0,
+      "rawText": 1,
+      "rawTextTokens": [
+        "= from && e.day"
+      ]
+    },
     "dashboard/src/pages/DashboardPage.jsx": {
       "colors": 1,
       "rawText": 0,
@@ -126,7 +314,7 @@
       "rawText": 2,
       "rawTextTokens": [
         ") : realSignedIn ? (",
-        "TokenTracker Plus"
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/pages/SessionsPage.jsx": {
@@ -519,7 +707,7 @@
       "rawTextTokens": [
         ") : ( // 未登录：Sign In 展示为主行动实色按钮，点击唤起 Modal",
         ") : signedIn ? ( // 已登录：Open Dashboard 升级为主行动实色按钮",
-        "TokenTracker Plus"
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/ui/marketing/components/BorderGlow.jsx": {
@@ -586,8 +774,8 @@
       "rawText": 4,
       "rawTextTokens": [
         "!v||v",
-        "TokenTracker Plus",
-        "github.com/01UNCLEDOG01/TokenTracker-Plus"
+        "github.com/01UNCLEDOG01/TokenTracker-Plus",
+        "拾蜜 Nectarlet"
       ]
     },
     "dashboard/src/ui/share/variants/BroadsheetCard.jsx": {
@@ -595,7 +783,7 @@
       "rawText": 3,
       "rawTextTokens": [
         "0; return (",
-        "The TokenTracker Plus",
+        "The Nectarlet",
         "→ TokenTracker-Plus"
       ]
     }

@@ -96,6 +96,54 @@ test("session-persistence: verification readback mismatch aborts commit and clea
   assert.deepEqual(await fs.readdir(dir), ["state.json"]);
 });
 
+test("session-persistence: a transient rename lock (EPERM/EBUSY) is retried instead of failing the commit", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tt-sp-rename-busy-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "state.json");
+  const baseHash = await writeAtomic(file, "stable-v1");
+
+  const originalRename = fs.rename;
+  let attempts = 0;
+  t.after(() => { fs.rename = originalRename; });
+  fs.rename = async function busyRename(...args) {
+    attempts += 1;
+    if (attempts <= 2) {
+      const err = new Error("EPERM: operation not permitted, rename");
+      err.code = "EPERM";
+      throw err;
+    }
+    return originalRename.apply(this, args);
+  };
+
+  const hash = await writeAtomic(file, "candidate-v2", baseHash);
+  assert.equal(hash, digest("candidate-v2"));
+  assert.equal(attempts, 3, "two lock failures then the real rename");
+  assert.equal(await fs.readFile(file, "utf8"), "candidate-v2");
+  assert.deepEqual(await fs.readdir(dir), ["state.json"], "no orphan .tmp after a retried commit");
+});
+
+test("session-persistence: a persistent rename lock still fails cleanly and keeps the original", async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tt-sp-rename-busy-always-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "state.json");
+  await writeAtomic(file, "stable-v1");
+
+  const originalRename = fs.rename;
+  let attempts = 0;
+  t.after(() => { fs.rename = originalRename; });
+  fs.rename = async () => {
+    attempts += 1;
+    const err = new Error("EBUSY: resource busy or locked");
+    err.code = "EBUSY";
+    throw err;
+  };
+
+  await assert.rejects(writeAtomic(file, "candidate-v2"), /resource busy or locked/);
+  assert.equal(attempts, 4, "one attempt plus three bounded retries");
+  assert.equal(await fs.readFile(file, "utf8"), "stable-v1");
+  assert.deepEqual(await fs.readdir(dir), ["state.json"]);
+});
+
 test("session-persistence: seeded property sequence preserves invariants across corruption and CAS races", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "tt-sp-prop-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

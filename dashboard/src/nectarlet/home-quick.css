@@ -1,0 +1,26 @@
+/* 蜂巢快捷入口 — one row per IA group, same honey paper as the comb cards. */
+.nl-quick {
+  --q-ink:#2d2415; --q-note:#726344; --q-line:#e8dcbf; --q-paper:#fff9e9; --q-paper2:#fff3cb;
+  margin-top:22px; padding:20px 22px; border:1px solid var(--q-line); border-radius:20px;
+  background:linear-gradient(121deg,var(--q-paper),var(--q-paper2)); color:var(--q-ink);
+}
+[data-theme="dark"] .nl-quick, .dark .nl-quick {
+  --q-ink:#fff1cf; --q-note:#d6c8ab; --q-line:#594828; --q-paper:#312c22; --q-paper2:#39301d;
+}
+.nl-quick h2 { margin:0 0 14px; font-size:16px; letter-spacing:-.02em; }
+.nl-quick-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:16px; }
+.nl-quick-group>span { font-size:11px; font-weight:640; color:var(--q-note); letter-spacing:.03em; }
+.nl-quick-group ul { list-style:none; margin:7px 0 0; padding:0; display:grid; gap:3px; }
+.nl-quick-group a {
+  display:flex; align-items:center; gap:9px; padding:8px 10px; border-radius:10px;
+  font-size:13px; color:var(--q-ink); text-decoration:none;
+  border:1px solid transparent; transition:background .15s,border-color .15s;
+}
+.nl-quick-group a svg { color:#ad721c; flex:0 0 auto; }
+[data-theme="dark"] .nl-quick-group a svg, .dark .nl-quick-group a svg { color:#ffca56; }
+.nl-quick-group a b { font-weight:560; }
+.nl-quick-group a:hover { background:var(--q-paper); border-color:var(--q-line); }
+@media (max-width:640px) {
+  .nl-quick { padding:16px; }
+  .nl-quick-grid { grid-template-columns:1fr 1fr; gap:12px; }
+}

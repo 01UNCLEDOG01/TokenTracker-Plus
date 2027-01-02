@@ -9,6 +9,7 @@ const {
   readSqliteJsonRows,
   readSqliteJsonRowsAsync,
   resetSqliteReaderWarningsForTests,
+  resetSqliteBackendMemoForTests,
   detectSqliteBackend,
 } = require("../src/lib/sqlite-reader");
 
@@ -51,6 +52,39 @@ test("readSqliteJsonRowsAsync hides the sqlite3 console window on Windows", asyn
   });
 
   assert.deepEqual(rows, [{ n: 3 }]);
+});
+
+test("readSqliteJsonRows spawns a missing sqlite3 CLI at most once per runner", () => {
+  // 冷启动重建会话 sidecar 会做上千次 SQLite 读取；本机没有 sqlite3 CLI 时，
+  // 每次读取都同步 spawn 一个不存在的程序，实测单次重建里 24.8s 全耗在这上面。
+  // 后端记忆化后同一个执行器只应尝试一次，其余直接走 node:sqlite，行语义不变。
+  resetSqliteBackendMemoForTests();
+  const dbPath = tempDbPath();
+  let spawns = 0;
+  const options = {
+    execFileSync() {
+      spawns += 1;
+      const err = new Error("spawn sqlite3 ENOENT");
+      err.code = "ENOENT";
+      throw err;
+    },
+    requireFn() {
+      return {
+        DatabaseSync: class {
+          prepare() { return { all: () => [{ n: 7 }] }; }
+          close() {}
+        },
+      };
+    },
+  };
+  try {
+    assert.deepEqual(readSqliteJsonRows(dbPath, "SELECT 7 AS n", options), [{ n: 7 }]);
+    assert.deepEqual(readSqliteJsonRows(dbPath, "SELECT 7 AS n", options), [{ n: 7 }]);
+    assert.deepEqual(readSqliteJsonRows(dbPath, "SELECT 7 AS n", options), [{ n: 7 }]);
+    assert.equal(spawns, 1);
+  } finally {
+    resetSqliteBackendMemoForTests();
+  }
 });
 
 test("readSqliteJsonRows falls back to node:sqlite when sqlite3 CLI fails", () => {

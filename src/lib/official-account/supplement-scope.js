@@ -400,7 +400,9 @@ function officialSupplementRowsForWrapped(scope) {
       source: 'codex',
       model: 'OpenAI',
       hour_start: `${day}T00:00:00.000Z`,
-      input_tokens: tokens,
+      // Same contract as the upload row: the official ledger states a daily
+      // total only, so no split is invented (not even "all input").
+      input_tokens: 0,
       cached_input_tokens: 0,
       cache_creation_input_tokens: 0,
       output_tokens: 0,
@@ -409,6 +411,7 @@ function officialSupplementRowsForWrapped(scope) {
       billable_total_tokens: tokens,
       total_cost_usd: cost,
       conversation_count: 0,
+      token_split_unknown: true,
       official_supplement: true,
     });
   }

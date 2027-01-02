@@ -10,6 +10,7 @@ import { LocalOnlyNotice } from "../components/LocalOnlyNotice.jsx";
 import { copy } from "../lib/copy";
 import { cn } from "../lib/cn";
 import { getSessions } from "../lib/sessions-api";
+import { readSessionPreview, rememberSessionPreview } from "../lib/session-preview";
 import { formatDuration, formatWhen } from "../lib/session-format";
 import { sessionPrecisionBadgeKey } from "../lib/precision-display";
 import { formatCompactNumber, formatUsdCurrency } from "../lib/format";
@@ -24,7 +25,6 @@ import { SessionPerformance } from "../ui/dashboard/components/SessionPerformanc
 import "./sessions-layout.css";
 
 const IS_LOCAL_HOST = isLocalDashboardHost();
-const SESSIONS_CACHE_KEY = "tokentracker:sessions_cache:v2";
 
 // Stable empty array so the memos below don't recompute on every render while
 // there is no data yet.
@@ -427,24 +427,9 @@ function ThreadModelUsage({ sessions, selectedModel, onSelect }) {
 export function SessionsPage() {
   const { formatTokens } = useTokenFormat();
   const [initialFilters] = useState(() => parseSessionFilters(window.location.search));
-  const [data, setData] = useState(() => {
-    try {
-      if (typeof window !== "undefined") {
-        const cached = sessionStorage.getItem(SESSIONS_CACHE_KEY);
-        if (cached) return JSON.parse(cached);
-      }
-    } catch (_) { /* storage may be blocked or full; keep in-memory data */ }
-    return null;
-  });
+  const [data, setData] = useState(readSessionPreview);
   const [error, setError] = useState(null);
-  const [isLoading, setIsLoading] = useState(() => {
-    try {
-      if (typeof window !== "undefined") {
-        return !sessionStorage.getItem(SESSIONS_CACHE_KEY);
-      }
-    } catch (_) { /* storage may be blocked or full; keep in-memory data */ }
-    return true;
-  });
+  const [isLoading, setIsLoading] = useState(!data);
   const [refreshing, setRefreshing] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(initialFilters.source);
   const [modelFilter, setModelFilter] = useState(() => sessionModelKey(initialFilters.model) || "all");
@@ -491,11 +476,7 @@ export function SessionsPage() {
       if (requestId === requestIdRef.current) {
         setData(result);
         hasLoadedRef.current = true;
-        try {
-          if (typeof window !== "undefined") {
-            sessionStorage.setItem(SESSIONS_CACHE_KEY, JSON.stringify(result));
-          }
-        } catch (_) { /* storage may be blocked or full; keep in-memory data */ }
+        rememberSessionPreview(result);
       }
     } catch (err) {
       if (requestId === requestIdRef.current) setError(err?.message || String(err));

@@ -653,6 +653,8 @@ export function LeaderboardPage({
   sessionSoftExpired,
 }) {
   const location = useLocation();
+  // Inside the Nectarlet frame the footer speaks for 拾蜜, not the old brand.
+  const nectarletFooter = (location.pathname || "").startsWith("/nectarlet");
   const navigate = useNavigate();
   const { openLoginModal } = useLoginModal();
   const { signedIn: cloudSignedIn, loading: authLoading, user: cloudUser, displayName: cloudDisplayName, getAccessToken } = useInsforgeAuth();
@@ -732,6 +734,9 @@ export function LeaderboardPage({
     }
   }, []);
   const [listReloadToken, setListReloadToken] = useState(0);
+  // After a few seconds a pending list stops being "loading" and becomes a
+  // question the page can answer: no sync yet, offline, or a slow request.
+  const [slowList, setSlowList] = useState(false);
 
   const [cloudSyncOn, setCloudSyncOn] = useState(() => getCloudSyncEnabled());
   const [syncing, setSyncing] = useState(false);
@@ -1046,9 +1051,48 @@ export function LeaderboardPage({
 
   const { canPrev, canNext } = getPaginationFlags({ page: currentPage, totalPages });
 
+  useEffect(() => {
+    if (!currentListState.loading || (Array.isArray(displayEntries) && displayEntries.length !== 0)) {
+      setSlowList(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setSlowList(true), 6000);
+    return () => clearTimeout(timer);
+  }, [currentListState.loading, displayEntries, listReloadToken, period, currentPage]);
+
   const hasEntries = Array.isArray(displayEntries) && displayEntries.length !== 0;
   let listBody = null;
-  if (currentListState.loading && !hasEntries) {
+  if (currentListState.loading && !hasEntries && slowList) {
+    // A pending request must explain itself instead of shimmering forever.
+    listBody = (
+      <div className="px-6 py-12 text-center" data-testid="leaderboard-stalled">
+        <p className="text-sm font-medium text-oai-gray-700 dark:text-oai-gray-200">
+          {copy("leaderboard.stalled.title")}
+        </p>
+        <p className="mx-auto mt-2 max-w-md text-sm text-oai-gray-500 dark:text-oai-gray-400">
+          {copy("leaderboard.stalled.body")}
+        </p>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            onClick={() => setListReloadToken((value) => value + 1)}
+            disabled={syncing}
+            className="px-3 py-1.5 text-sm font-medium text-oai-gray-600 dark:text-oai-gray-300 border border-oai-gray-300 dark:border-oai-gray-700 rounded-md hover:text-oai-black dark:hover:text-white hover:border-oai-gray-400 dark:hover:border-oai-gray-600 transition-colors disabled:opacity-50"
+          >
+            {copy("leaderboard.stalled.retry")}
+          </button>
+          {!cloudSyncOn && (
+            <button
+              onClick={handleEnableSync}
+              disabled={syncing}
+              className="px-3 py-1.5 text-sm font-medium text-oai-gray-600 dark:text-oai-gray-300 border border-oai-gray-300 dark:border-oai-gray-700 rounded-md hover:text-oai-black dark:hover:text-white hover:border-oai-gray-400 dark:hover:border-oai-gray-600 transition-colors disabled:opacity-50"
+            >
+              {syncing ? copy("leaderboard.sync_button.busy") : copy("leaderboard.sync_button.idle")}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  } else if (currentListState.loading && !hasEntries) {
     listBody = <LeaderboardSkeleton rows={pageSize} />;
   } else if (currentListState.authRequired && !hasEntries) {
     listBody = (
@@ -1567,7 +1611,7 @@ export function LeaderboardPage({
 
       <footer className="border-t border-oai-gray-200 dark:border-oai-gray-900 py-8 transition-colors duration-200">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 text-sm text-oai-gray-400 dark:text-oai-gray-500">
-          <p>{copy("landing.v2.footer.line")}</p>
+          <p>{copy(nectarletFooter ? "nectarlet.footer.line" : "landing.v2.footer.line")}</p>
           <a
             href="https://github.com/01UNCLEDOG01/TokenTracker-plus"
             className="text-oai-gray-400 dark:text-oai-gray-500 hover:text-oai-black dark:hover:text-white transition-colors"

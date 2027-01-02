@@ -267,7 +267,13 @@ function buildOpenAiSupplementRow(day, tokens, costUsd, meta = null) {
     source: SOURCE,
     model: MODEL,
     hour_start: `${day}T00:00:00.000Z`,
-    input_tokens: total,
+    // The official ledger reports one daily token total and no type split.
+    // Putting that total under input_tokens used to make every account view
+    // read "all ordinary input, cache/output/reasoning = 0" — a measured zero
+    // and an input-only mix that the evidence never stated. The row therefore
+    // carries the total only and marks the split as unknown
+    // (token_split_unknown); aggregators must not price it as plain input.
+    input_tokens: 0,
     cached_input_tokens: 0,
     cache_creation_input_tokens: 0,
     output_tokens: 0,
@@ -276,6 +282,7 @@ function buildOpenAiSupplementRow(day, tokens, costUsd, meta = null) {
     billable_total_tokens: total,
     total_cost_usd: Number.isFinite(cost) && cost > 0 ? round6(cost) : 0,
     conversation_count: 0,
+    token_split_unknown: true,
     ...officialMetaFields(meta, { state: 'active' }),
   };
 }
@@ -333,6 +340,33 @@ function buildOpenAiOperandRow(day, meta) {
   };
 }
 
+/**
+ * Round a day's blended estimate to a stable unit so tiny drift in the local
+ * Codex sample cannot re-open the row on every sync.
+ *
+ * The digest that decides "already emitted" includes the rate and the cost.
+ * Both were computed from a live local blend (`codex cost / codex tokens`),
+ * which moves in the 4th–6th decimal every time a Codex row lands — so every
+ * active day looked "changed" and was appended again on each sync (measured:
+ * 82 identical 2026-12-24 rows, 1,232 rows / 1.125T raw tokens in queue.jsonl
+ * against 47 real days). Rounding the rate to $0.001/M keeps the estimate
+ * faithful (the drift seen was < $0.0001/M) while making the digest stable;
+ * a real revision of the rate (≥ half a cent per million) still re-emits.
+ */
+function stablePricing(entry, tokens) {
+  const rawRate = entry && entry.rate_per_million_usd != null ? Number(entry.rate_per_million_usd) : null;
+  const rate = rawRate != null && Number.isFinite(rawRate) && rawRate > 0
+    ? Math.round(rawRate * 1000) / 1000
+    : null;
+  if (!entry || entry.usd == null) return { cost: 0, rate };
+  // A settlement-rule day prices each component from its own price card; its
+  // cost is already deterministic given that day's rule and is left untouched.
+  if (entry.method === 'settlement_model' || rate == null) {
+    return { cost: entry.usd, rate };
+  }
+  return { cost: round6((Number(tokens) || 0) * rate / 1e6), rate };
+}
+
 /** Rows for every supplement day that carries tokens (+ zero-token operand rows). */
 function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
   if (!supplementScope || !(supplementScope.days instanceof Map)) return [];
@@ -340,15 +374,14 @@ function buildOpenAiSupplementRows({ supplementScope, costPlan } = {}) {
   const out = [];
   for (const [day, tokens] of supplementScope.days) {
     const entry = byDay.get(day);
-    const cost = entry && entry.usd != null ? entry.usd : 0;
-    const rate = entry && entry.rate_per_million_usd != null ? entry.rate_per_million_usd : null;
+    const { cost, rate } = stablePricing(entry, tokens);
     const row = buildOpenAiSupplementRow(day, tokens, cost, supplementMetaForDay(supplementScope, day, rate));
     if (row) out.push(row);
   }
   for (const day of new Set([...(supplementScope.officialDays || new Map()).keys(), ...(supplementScope.overlapDays || new Map()).keys()])) {
     if ((supplementScope.days.get(day) || 0n) > 0n) continue;
     const entry = byDay.get(day);
-    const rate = entry && entry.rate_per_million_usd != null ? entry.rate_per_million_usd : null;
+    const { rate } = stablePricing(entry, 0);
     const row = buildOpenAiOperandRow(day, supplementMetaForDay(supplementScope, day, rate));
     if (row) out.push(row);
   }

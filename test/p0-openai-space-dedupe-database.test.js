@@ -122,7 +122,8 @@ async function ingest(tokenHash, rows) {
 
 async function openAiState(userId, day = "2026-12-18") {
   const res = await db.query(
-    `SELECT device_id, total_tokens::bigint AS total_tokens, total_cost_usd::numeric AS total_cost_usd,
+    `SELECT device_id, total_tokens::bigint AS total_tokens, input_tokens::bigint AS input_tokens,
+            total_cost_usd::numeric AS total_cost_usd,
             official_space_hash, official_day_tokens::bigint AS official_day_tokens,
             official_overlap_tokens::bigint AS official_overlap_tokens,
             official_record_state, official_rate_usd_per_million, hour_start, model
@@ -157,6 +158,25 @@ test("two devices on the SAME space: official counted once, both overlaps deduct
   assert.equal(Number(byDevice(rows, b.deviceId).total_tokens), 0);
   assert.equal(byDevice(rows, b.deviceId).official_space_hash, SPACE_A);
   assert.equal(Number(byDevice(rows, b.deviceId).official_overlap_tokens), 100, "zeroed row keeps its operand");
+});
+
+test("P0 2027-01-02: the official supplement's total is never stored as input_tokens", async () => {
+  const userId = await makeAccount();
+  const a = await issueDevice(userId);
+  // Both active and operand rows carry total_tokens only; the synthetic input
+  // simulates an up-level client that still sent the old all-input shape.
+  await ingest(a.tokenHash, [openAiRow({ tokens: 800, cost: 8, space: SPACE_A, official: 1000, overlap: 200 })]);
+  const rows = await openAiState(userId);
+  assert.equal(sumTokens(rows), 800);
+  for (const row of rows) {
+    assert.equal(Number(row.input_tokens), 0, "unknown split must not be reported as ordinary input");
+    assert.equal(Number(row.total_tokens), 800, "the real total survives");
+  }
+  // A full-overlap day (supplement 0) also stores no input tokens.
+  await ingest(a.tokenHash, [openAiRow({ day: "2026-12-19", tokens: 0, cost: 0, space: SPACE_A, official: 500, overlap: 500 })]);
+  const operand = await openAiState(userId, "2026-12-19");
+  assert.equal(operand.length, 1);
+  assert.equal(Number(operand[0].input_tokens), 0);
 });
 
 test("third device keeps official − Σ all overlaps and still exactly one owner", async () => {

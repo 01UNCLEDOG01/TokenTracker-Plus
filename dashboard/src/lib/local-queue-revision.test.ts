@@ -7,6 +7,27 @@ function fakeResponse(revision: string) {
 }
 
 describe("startLocalQueueRevisionWatch", () => {
+  it("allows hidden views to pause reads without losing the last revision", async () => {
+    let revision = "day1", visible = true;
+    const fetchImpl = vi.fn(async () => fakeResponse(revision));
+    const onChange = vi.fn();
+    const watch = startLocalQueueRevisionWatch({
+      onChange, shouldPoll: () => visible, authHeaders: async () => ({}),
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      setIntervalImpl: vi.fn(() => 1 as unknown as ReturnType<typeof setInterval>),
+      clearIntervalImpl: vi.fn(),
+    });
+    await watch.poll();
+    visible = false;
+    revision = "day2";
+    await watch.poll();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    visible = true;
+    await watch.poll();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    watch.stop();
+  });
+
   it("fires only when the queue fingerprint changes", async () => {
     let revision = "1:1:";
     const onChange = vi.fn();

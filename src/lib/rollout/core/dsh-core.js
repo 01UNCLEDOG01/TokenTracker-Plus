@@ -557,6 +557,164 @@ async function readDshSessionSnapshot(
       unchanged: false,
       text,
       stable: true,
+      incremental: false,
+      // Seed the frame-aligned cursor from the already-read compressed bytes:
+      // the next sync can decode only newly appended frames.
+      frameOffset: data.length,
+      frameDigest: dshContentDigest(data),
+    };
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+// Frame-aligned incremental reader for append-only Harness .zstd logs.
+//
+// Harness writes each record batch as an independent zstd frame that ends at a
+// JSONL newline boundary (verified on the live corpus: 4415/4415, 5364/5364,
+// 4873/4873 frames newline-aligned). When the cursor holds the compressed
+// frame boundary (`dshFrameOffset`) and the digest of compressed bytes through
+// that boundary (`dshFrameDigest`), we only read the prefix to prove no earlier
+// frame was rewritten, decode the tail frames, and hand the caller the tail
+// plaintext with the cursor's session context. Any mismatch returns null so
+// the caller falls back to the full, conservative snapshot reader.
+async function readDshSessionIncremental(
+  filePath,
+  previous,
+  { maxOutputBytes = DSH_SESSION_TEXT_MAX_BYTES, testHooks = null } = {},
+) {
+  const offset = previous?.dshFrameOffset;
+  const prefixDigest = previous?.dshFrameDigest;
+  if (
+    !filePath.endsWith(".zstd") ||
+    !Number.isSafeInteger(offset) || offset < 0 ||
+    typeof prefixDigest !== "string" || !/^[a-f0-9]{64}$/.test(prefixDigest)
+  ) return null;
+
+  const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0
+    ? maxOutputBytes
+    : DSH_SESSION_TEXT_MAX_BYTES;
+  const unstable = (initialMetadata) => ({
+    ...initialMetadata,
+    unchanged: false,
+    text: null,
+    stable: false,
+    unstable: true,
+  });
+  const readRange = async (handle, start, length) => {
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(buffer, read, length - read, start + read);
+      if (!bytesRead) return null;
+      read += bytesRead;
+    }
+    return buffer;
+  };
+
+  let handle = await openDshSnapshotHandle(filePath);
+  if (!handle) return null;
+  try {
+    const initialStat = await handle.stat().catch(() => null);
+    if (!initialStat || !initialStat.isFile()) return null;
+    const initialMetadata = dshSessionMetadata(initialStat);
+    const initialFullMetadata = dshSnapshotMetadata(initialStat);
+    if (initialFullMetadata.size > DSH_SESSION_LOG_MAX_BYTES) {
+      throw new Error(`DeepSeek Harness session log exceeds ${DSH_SESSION_LOG_MAX_BYTES} bytes`);
+    }
+    if (initialFullMetadata.size < offset) return null; // truncation -> full rebuild
+    if (Number.isFinite(previous?.inode) && initialMetadata.inode !== previous.inode) return null;
+
+    const prefix = offset > 0 ? await readRange(handle, 0, offset) : Buffer.alloc(0);
+    if (!prefix) return null;
+    const tailLength = initialFullMetadata.size - offset;
+    const tail = tailLength > 0 ? await readRange(handle, offset, tailLength) : Buffer.alloc(0);
+    if (!tail) return null;
+    const afterReadStat = await handle.stat().catch(() => null);
+    if (
+      !afterReadStat ||
+      !afterReadStat.isFile() ||
+      !sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(afterReadStat))
+    ) {
+      return unstable(initialMetadata);
+    }
+    await handle.close().catch(() => {});
+    handle = null;
+    await testHooks?.afterFirstRead?.({ filePath, phase: "after-first-read" });
+
+    // History rewrite guard: the compressed prefix through the cursor offset
+    // must be byte-identical to what produced the credited contributions.
+    if (dshContentDigest(prefix) !== prefixDigest) return null;
+    if (tail.length === 0) {
+      return { ...initialMetadata, unchanged: true, text: null, stable: true,
+        incremental: true, frameOffset: offset, frameDigest: prefixDigest };
+    }
+
+    let inspected;
+    try {
+      inspected = inspectDshZstdFrames(tail, outputLimit);
+    } catch {
+      // A torn/corrupt tail is handled by the full snapshot reader so the
+      // existing deferral rules decide whether to retry or reject a rewrite.
+      return null;
+    }
+    // Every frame must end on a newline boundary; otherwise a mid-line split
+    // would change JSON parsing semantics compared with a full decode.
+    const parts = [];
+    let prefixPlain = 0;
+    try {
+      for (const frame of inspected.frameRanges) {
+        const frameText = await decodeDshZstd(tail.subarray(frame.start, frame.end), {
+          maxOutputBytes: Math.max(0, outputLimit - prefixPlain),
+        });
+        if (frameText.length === 0 || frameText[frameText.length - 1] !== 0x0a) return null;
+        prefixPlain += frameText.length;
+        parts.push(frameText);
+      }
+    } catch {
+      return null;
+    }
+    const text = Buffer.concat(parts, prefixPlain).toString("utf8");
+    await testHooks?.afterDecode?.({ filePath, phase: "after-decode" });
+
+    // Content consistency proof after decode: re-open by path, require the
+    // same full metadata, the same compressed prefix and identical tail bytes.
+    let verified = false;
+    const verifyHandle = await openDshSnapshotHandle(filePath);
+    if (verifyHandle) {
+      try {
+        const verifyBefore = await verifyHandle.stat().catch(() => null);
+        if (
+          verifyBefore &&
+          verifyBefore.isFile() &&
+          sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyBefore))
+        ) {
+          const verifyPrefix = offset > 0 ? await readRange(verifyHandle, 0, offset) : Buffer.alloc(0);
+          const verifyTail = tailLength > 0 ? await readRange(verifyHandle, offset, tailLength) : Buffer.alloc(0);
+          const verifyAfter = await verifyHandle.stat().catch(() => null);
+          verified = Boolean(
+            verifyPrefix && verifyTail &&
+            verifyAfter &&
+            verifyAfter.isFile() &&
+            sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyAfter)) &&
+            dshContentDigest(verifyPrefix) === prefixDigest &&
+            dshContentDigest(verifyTail) === dshContentDigest(tail),
+          );
+        }
+      } finally {
+        await verifyHandle.close().catch(() => {});
+      }
+    }
+    if (!verified) return unstable(dshSessionMetadata(afterReadStat));
+    const fullCompressed = Buffer.concat([prefix, tail], initialFullMetadata.size);
+    return {
+      ...dshSessionMetadata(afterReadStat),
+      unchanged: false,
+      text,
+      stable: true,
+      incremental: true,
+      frameOffset: initialFullMetadata.size,
+      frameDigest: dshContentDigest(fullCompressed),
     };
   } finally {
     if (handle) await handle.close().catch(() => {});
@@ -725,6 +883,278 @@ function isCompleteDshJsonLine(raw) {
 // seq is at or below the watermark. Returns the deltas (each carrying the
 // sequence, model and epoch-ms timestamp), the highest complete seq seen, the
 // session id, and whether every non-empty JSONL line was complete.
+// One traversal per line, still never materializing message content.
+//
+// The previous reader validated each line with a hand-written char scanner and
+// then ran findDshJsonProperty four to six more times per record, so a single
+// record was walked end to end that many times. This scanner walks the line
+// once, records the raw slice of only the paths the extractor needs, and skips
+// every other value structurally without decoding it — assistant content is
+// therefore never handed to JSON.parse (a tested privacy invariant) and never
+// copied into memory.
+const DSH_SCAN_PATHS = new Map([
+  ["type", { field: "type" }],
+  ["id", { field: "id" }],
+  ["cwd", { field: "cwd" }],
+  ["seq", { field: "seq" }],
+  ["time", { field: "time" }],
+  ["timestamp", { field: "timestamp" }],
+  ["usage", { field: "usage" }],
+  ["data", { field: "data", present: true }],
+  ["data.id", { field: "dataId" }],
+  ["data.sessionId", { field: "dataSessionId" }],
+  ["data.cwd", { field: "dataCwd" }],
+  ["data.model", { field: "dataModel" }],
+  ["data.time", { field: "dataTime" }],
+  ["data.timestamp", { field: "dataTimestamp" }],
+  ["data.usage", { field: "dataUsage" }],
+  ["data.header.config.model", { field: "headerModel" }],
+  ["data.message.source.model", { field: "messageSourceModel" }],
+  ["data.message.source.replayState.response.responseModel", { field: "responseModel" }],
+]);
+
+const DSH_SCAN_MAX_DEPTH = 256;
+
+// A record whose type/seq sit deeper than this in the top-level object is not a
+// harness record we can decide cheaply; fall back to the full structural scan.
+const DSH_HEAD_SCAN_LIMIT = 4096;
+
+// Event types that carry session context (session id, launch cwd, header model)
+// which later usage deltas depend on. They must never be watermark-skipped.
+const DSH_CONTEXT_EVENT_TYPES = new Set(["session", "session/start", "request/header"]);
+
+function dshScanJsonLine(raw, options = {}) {
+  const headOnly = options.headOnly === true;
+  const text = String(raw || "");
+  const len = text.length;
+  let i = 0;
+  const fields = Object.create(null);
+
+  const fail = () => {
+    throw new DshScanFailure();
+  };
+  const isSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13;
+  const skipWhitespace = () => {
+    while (i < len && isSpace(text.charCodeAt(i))) i += 1;
+  };
+  const isDigit = (code) => code >= 48 && code <= 57;
+  const scanString = () => {
+    if (text.charCodeAt(i) !== 34) fail();
+    i += 1;
+    while (i < len) {
+      const code = text.charCodeAt(i);
+      if (code === 34) {
+        i += 1;
+        return;
+      }
+      if (code < 0x20) fail();
+      if (code === 92) {
+        i += 1;
+        if (i >= len) fail();
+        const escaped = text.charCodeAt(i);
+        if (escaped === 117) {
+          if (i + 4 >= len) fail();
+          for (let k = 1; k <= 4; k += 1) {
+            const hex = text.charCodeAt(i + k);
+            const ok = isDigit(hex)
+              || (hex >= 97 && hex <= 102)
+              || (hex >= 65 && hex <= 70);
+            if (!ok) fail();
+          }
+          i += 5;
+        } else if (
+          escaped === 34 || escaped === 92 || escaped === 47 || escaped === 98
+          || escaped === 102 || escaped === 110 || escaped === 114 || escaped === 116
+        ) {
+          i += 1;
+        } else {
+          fail();
+        }
+        continue;
+      }
+      i += 1;
+    }
+    fail();
+  };
+  const scanNumber = () => {
+    const start = i;
+    if (text.charCodeAt(i) === 45) i += 1;
+    if (text.charCodeAt(i) === 48) i += 1;
+    else if (text.charCodeAt(i) >= 49 && text.charCodeAt(i) <= 57) {
+      i += 1;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+    } else {
+      fail();
+    }
+    if (text.charCodeAt(i) === 46) {
+      i += 1;
+      const fractionStart = i;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+      if (i === fractionStart) fail();
+    }
+    const exponent = text.charCodeAt(i);
+    if (exponent === 101 || exponent === 69) {
+      i += 1;
+      const sign = text.charCodeAt(i);
+      if (sign === 43 || sign === 45) i += 1;
+      const exponentStart = i;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+      if (i === exponentStart) fail();
+    }
+    if (i === start) fail();
+  };
+  const scanKey = () => {
+    const start = i;
+    scanString();
+    const slice = text.slice(start + 1, i - 1);
+    if (slice.indexOf("\\") < 0) return slice;
+    try {
+      const decoded = JSON.parse(text.slice(start, i));
+      return typeof decoded === "string" ? decoded : null;
+    } catch {
+      fail();
+    }
+    return null;
+  };
+  const record = (path, valueStart) => {
+    const rule = DSH_SCAN_PATHS.get(path);
+    if (!rule) return;
+    if (rule.present) {
+      fields[rule.field] = true;
+      return;
+    }
+    fields[rule.field] = text.slice(valueStart, i);
+  };
+  const scanValue = (path, depth) => {
+    if (depth > DSH_SCAN_MAX_DEPTH) fail();
+    skipWhitespace();
+    const start = i;
+    const code = text.charCodeAt(i);
+    if (code === 34) {
+      scanString();
+      record(path, start);
+      return;
+    }
+    if (code === 123) {
+      scanObject(path, depth + 1);
+      record(path, start);
+      return;
+    }
+    if (code === 91) {
+      i += 1;
+      skipWhitespace();
+      if (text.charCodeAt(i) === 93) {
+        i += 1;
+        return;
+      }
+      while (i < len) {
+        scanValue(`${path}[]`, depth + 1);
+        skipWhitespace();
+        if (text.charCodeAt(i) === 93) {
+          i += 1;
+          return;
+        }
+        if (text.charCodeAt(i) !== 44) fail();
+        i += 1;
+        skipWhitespace();
+      }
+      fail();
+    }
+    if (text.startsWith("true", i)) {
+      i += 4;
+      record(path, start);
+      return;
+    }
+    if (text.startsWith("false", i)) {
+      i += 5;
+      record(path, start);
+      return;
+    }
+    if (text.startsWith("null", i)) {
+      i += 4;
+      record(path, start);
+      return;
+    }
+    scanNumber();
+    record(path, start);
+  };
+  const scanObject = (path, depth) => {
+    i += 1;
+    skipWhitespace();
+    if (text.charCodeAt(i) === 125) {
+      i += 1;
+      return;
+    }
+    while (i < len) {
+      skipWhitespace();
+      const key = scanKey();
+      if (typeof key !== "string") fail();
+      skipWhitespace();
+      if (text.charCodeAt(i) !== 58) fail();
+      i += 1;
+      skipWhitespace();
+      scanValue(path ? `${path}.${key}` : key, depth + 1);
+      skipWhitespace();
+      if (headOnly && depth === 0) {
+        // Watermark probe: the top-level head already carries everything needed
+        // to decide whether this record can be skipped (type + seq). Stop
+        // before walking the message body instead of scanning it to the end.
+        if (fields.type !== undefined && fields.seq !== undefined) {
+          fields.partial = true;
+          throw new DshHeadComplete();
+        }
+        if (i > DSH_HEAD_SCAN_LIMIT) fail();
+      }
+      if (text.charCodeAt(i) === 125) {
+        i += 1;
+        return;
+      }
+      if (text.charCodeAt(i) !== 44) fail();
+      i += 1;
+    }
+    fail();
+  };
+
+  skipWhitespace();
+  if (text.charCodeAt(i) !== 123) return null;
+  // Cheap trailing-brace proof: walk backwards over whitespace instead of
+  // copying the line with trimEnd() (content lines reach ~1 MB).
+  let tail = len - 1;
+  while (tail >= 0 && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9
+    || text.charCodeAt(tail) === 10 || text.charCodeAt(tail) === 13)) {
+    tail -= 1;
+  }
+  if (tail < 0 || text.charCodeAt(tail) !== 125) return null;
+  try {
+    scanObject("", 0);
+  } catch (error) {
+    // Head-only probe: the record head is complete, the rest of the line was
+    // deliberately not walked. Callers must treat it as a partial read.
+    if (error instanceof DshHeadComplete) return fields;
+    if (error instanceof DshScanFailure) return null;
+    throw error;
+  }
+  skipWhitespace();
+  if (i !== len) return null;
+  return fields;
+}
+
+class DshScanFailure extends Error {
+  constructor() {
+    super("dsh scan failure");
+    this.name = "DshScanFailure";
+  }
+}
+
+// Signals "the head is complete, stop walking this line" out of the structural
+// scanner. Not an error: it is the normal exit for a watermark probe.
+class DshHeadComplete extends Error {
+  constructor() {
+    super("dsh head complete");
+    this.name = "DshHeadComplete";
+  }
+}
+
 function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
   const mapUsage = typeof options.mapUsage === "function" ? options.mapUsage : dshUsageToTotals;
   const normalizeModel = typeof options.normalizeModel === "function"
@@ -732,54 +1162,72 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     : normalizeDshModelName;
   const deltas = [];
   const watermark = Number.isFinite(lastSeq) ? lastSeq : -1;
-  let maxSeq = watermark;
-  let sessionId = null;
-  let headerModel = null;
-  let headerRawModel = null;
-  let cwd = null;
+  const context = options.context && typeof options.context === "object" ? options.context : {};
+  let maxSeq = Number.isFinite(context.maxSeq) ? Math.max(watermark, context.maxSeq) : watermark;
+  let sessionId = typeof context.sessionId === "string" ? context.sessionId : null;
+  let headerModel = typeof context.headerModel === "string" ? context.headerModel : null;
+  let headerRawModel = typeof context.headerRawModel === "string" ? context.headerRawModel : null;
+  let cwd = typeof context.cwd === "string" ? context.cwd : null;
   let complete = true;
 
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line || !line.trim()) continue;
-    if (!isCompleteDshJsonLine(line)) {
+    if (!line) continue;
+    if (line.charCodeAt(0) <= 32 && !/\S/.test(line)) continue;
+    if (watermark >= 0) {
+      // Watermark probe: every re-sync re-reads historical session logs, but
+      // almost every record is already accounted for. Read only the record head
+      // (type + seq) and skip the body, instead of structurally walking the
+      // whole line just to discard its usage afterwards.
+      const head = dshScanJsonLine(line, { headOnly: true });
+      if (head && head.partial) {
+        const headType = parseDshJsonString(head.type);
+        const headSeq = parseDshJsonNumber(head.seq);
+        if (
+          headType &&
+          !DSH_CONTEXT_EVENT_TYPES.has(headType) &&
+          Number.isFinite(headSeq) &&
+          headSeq >= 0 &&
+          headSeq <= watermark
+        ) {
+          if (headSeq > maxSeq) maxSeq = headSeq;
+          continue;
+        }
+      }
+    }
+    const scanned = dshScanJsonLine(line);
+    if (scanned === null) {
       complete = false;
       // A later event cannot make this gap safe to acknowledge. Stop at the
       // complete prefix so a repaired record is retried before seq advances.
       break;
     }
-    const eventType = parseDshJsonString(findDshJsonProperty(line, "type"));
+    const eventType = parseDshJsonString(scanned.type);
     if (!eventType) continue;
 
     if (eventType === "session" || eventType === "session/start") {
       const id =
-        parseDshJsonString(findDshJsonProperty(line, "id")) ||
-        parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "id")) ||
-        parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "sessionId"));
+        parseDshJsonString(scanned.id) ||
+        parseDshJsonString(scanned.dataId) ||
+        parseDshJsonString(scanned.dataSessionId);
       if (id) sessionId = id;
       // The session record stamps the launch cwd; project attribution needs
       // it even when the seq watermark suppresses every usage delta.
       if (!cwd) {
-        cwd =
-          parseDshJsonString(findDshJsonProperty(line, "cwd")) ||
-          parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "cwd")) ||
-          null;
+        cwd = parseDshJsonString(scanned.cwd) || parseDshJsonString(scanned.dataCwd) || null;
       }
       continue;
     }
 
-    const seq = parseDshJsonNumber(findDshJsonProperty(line, "seq"));
+    const seq = parseDshJsonNumber(scanned.seq);
     const seqKnown = Number.isFinite(seq) && seq >= 0;
     if (seqKnown && seq > maxSeq) maxSeq = seq;
 
-    const data = findDshJsonProperty(line, "data");
-    if (!data) continue;
+    if (!scanned.data) continue;
 
     if (eventType === "request/header") {
-      const header = findDshJsonProperty(data, "header");
-      const config = findDshJsonProperty(header, "config");
-      const model = parseDshJsonString(findDshJsonProperty(config, "model"));
+      const model = parseDshJsonString(scanned.headerModel);
       const normalized = normalizeModel(model);
       if (normalized) {
         headerModel = normalized;
@@ -791,32 +1239,22 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     if (eventType !== "assistant/message" && eventType !== "message/assistant") continue;
     if (seqKnown && seq <= watermark) continue;
 
-    const message = findDshJsonProperty(data, "message");
-    const source = message ? findDshJsonProperty(message, "source") : null;
     const rawModel =
-      (source && parseDshJsonString(findDshJsonProperty(source, "model"))) ||
-      parseDshJsonString(findDshJsonProperty(data, "model")) ||
+      parseDshJsonString(scanned.messageSourceModel) ||
+      parseDshJsonString(scanned.dataModel) ||
       null;
     const model = normalizeModel(rawModel) || headerModel;
-    const replayState = source ? findDshJsonProperty(source, "replayState") : null;
-    const replayResponse = replayState
-      ? findDshJsonProperty(replayState, "response")
-      : null;
-    const responseModel = replayResponse
-      ? parseDshJsonString(findDshJsonProperty(replayResponse, "responseModel"))
-      : null;
+    const responseModel = parseDshJsonString(scanned.responseModel);
     const totals = mapUsage(
-      parseDshUsageSlice(
-        findDshJsonProperty(data, "usage") || findDshJsonProperty(line, "usage"),
-      ),
+      parseDshUsageSlice(scanned.dataUsage || scanned.usage),
     );
     if (!model || !totals) continue;
 
     const timeMs =
-      parseDshJsonNumber(findDshJsonProperty(line, "time")) ||
-      parseDshJsonNumber(findDshJsonProperty(line, "timestamp")) ||
-      parseDshJsonNumber(findDshJsonProperty(data, "time")) ||
-      parseDshJsonNumber(findDshJsonProperty(data, "timestamp"));
+      parseDshJsonNumber(scanned.time) ||
+      parseDshJsonNumber(scanned.timestamp) ||
+      parseDshJsonNumber(scanned.dataTime) ||
+      parseDshJsonNumber(scanned.dataTimestamp);
     if (!Number.isFinite(timeMs) || timeMs <= 0) continue;
 
     deltas.push({
@@ -829,7 +1267,7 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     });
   }
 
-  return { deltas, maxSeq, sessionId, cwd, complete };
+  return { deltas, maxSeq, sessionId, cwd, complete, headerModel, headerRawModel };
 }
 
 // Incremental parser entrypoint. Mirrors the other passive JSONL readers:
@@ -1010,6 +1448,8 @@ function createDshAdapter({
       let fullParsed = null;
       let fileReset = false;
       let sessionChanged = false;
+      let incrementalFrameOffset = null;
+      let incrementalFrameDigest = null;
       // One-time project attribution backfill: files counted before the project
       // pass existed carry no scan marker, so a full re-read is forced once to
       // recover the launch cwd and attribute their whole stored contribution.
@@ -1017,10 +1457,28 @@ function createDshAdapter({
         projectEnabled && (!prev || prev.projectScanned !== true);
 
       try {
-        snapshot = await readDshSessionSnapshot(filePath, {
-          previous: needsLedgerBackfill || needsProjectBackfill ? null : prev,
-          testHooks: snapshotTestHooks,
-        });
+        const canIncremental = Boolean(
+          prev &&
+          !needsLedgerBackfill &&
+          !needsProjectBackfill &&
+          Number.isSafeInteger(prev.dshFrameOffset) &&
+          typeof prev.dshFrameDigest === "string",
+        );
+        if (canIncremental) {
+          snapshot = await readDshSessionIncremental(filePath, prev, {
+            testHooks: snapshotTestHooks,
+          });
+          if (snapshot) {
+            incrementalFrameOffset = snapshot.frameOffset;
+            incrementalFrameDigest = snapshot.frameDigest;
+          }
+        }
+        if (!snapshot) {
+          snapshot = await readDshSessionSnapshot(filePath, {
+            previous: needsLedgerBackfill || needsProjectBackfill ? null : prev,
+            testHooks: snapshotTestHooks,
+          });
+        }
         if (!snapshot) {
           // A resolver-selected replacement can disappear between discovery and
           // open. Preserve the old path so a later retry cannot re-add its full
@@ -1051,7 +1509,7 @@ function createDshAdapter({
         const storedTextDigest = typeof prev?.textDigest === "string" ? prev.textDigest : null;
         const storedTextLength = Number.isSafeInteger(prev?.textLength) ? prev.textLength : null;
         let textPrefixChanged = false;
-        if (prev && storedTextDigest && storedTextLength !== null && typeof snapshot.text === "string") {
+        if (!snapshot.incremental && prev && storedTextDigest && storedTextLength !== null && typeof snapshot.text === "string") {
           const textBuffer = Buffer.from(snapshot.text, "utf8");
           textPrefixChanged = Boolean(
             textBuffer.length < storedTextLength ||
@@ -1073,18 +1531,48 @@ function createDshAdapter({
           ),
         );
         const lastSeq = fileReset || !Number.isFinite(prev?.lastSeq) ? -1 : prev.lastSeq;
-        parsed = extractUsage(snapshot.text, lastSeq);
+        parsed = extractUsage(snapshot.text, lastSeq, snapshot.incremental
+          ? {
+              context: {
+                headerModel: prev?.headerModel,
+                headerRawModel: prev?.headerRawModel,
+                sessionId: prev?.sessionId,
+                cwd: prev?.cwd,
+              },
+            }
+          : {});
         sessionChanged = Boolean(
           prev &&
           parsed.sessionId &&
           parsed.sessionId !== previousSessionId,
         );
-        if (sessionChanged) parsed = extractUsage(snapshot.text, -1);
-        if (!prev || needsLedgerBackfill || needsProjectBackfill || sessionChanged || fileReset) {
-          fullParsed = extractUsage(snapshot.text, -1);
-          if (!prev || sessionChanged || fileReset) parsed = fullParsed;
+        if (snapshot.incremental && sessionChanged) {
+          // The tail belongs to another session: discard incremental mode and
+          // fall back to a full read so replacement/reconciliation rules stay
+          // byte-identical to the conservative path.
+          snapshot = await readDshSessionSnapshot(filePath, { previous: null });
+          if (!snapshot) {
+            deferStaleMigrationPaths(filePath, "replacement-missing");
+            reportProgress(idx, recordsProcessed, eventsAggregated, total);
+            continue;
+          }
+          incrementalFrameOffset = null;
+          incrementalFrameDigest = null;
+          fileReset = false;
+          parsed = extractUsage(snapshot.text, -1);
+          fullParsed = parsed;
+        } else {
+          if (sessionChanged) parsed = extractUsage(snapshot.text, -1);
+          if (!prev || needsLedgerBackfill || needsProjectBackfill || sessionChanged || fileReset) {
+            fullParsed = extractUsage(snapshot.text, -1);
+            if (!prev || sessionChanged || fileReset) parsed = fullParsed;
+          }
         }
-        if (!parsed.complete) snapshot.mtimeMs = -1;
+        if (!parsed.complete) {
+          snapshot.mtimeMs = -1;
+          incrementalFrameOffset = null;
+          incrementalFrameDigest = null;
+        }
       } catch (error) {
         if (process.env.TOKENTRACKER_DEBUG) {
           process.stderr.write(`[${logPrefix}] skipped ${filePath}: ${error?.message || error}\n`);
@@ -1344,7 +1832,19 @@ function createDshAdapter({
         sessionId,
         ...(sessionKey && sessionKey !== sessionId ? { sessionKey } : {}),
         lastSeq: parsed.maxSeq,
-        ...(captureModelRoutes && parsed.complete && typeof snapshot.text === "string"
+        // Frame-aligned cursor: compressed byte offset at a frame/newline
+        // boundary plus the SHA-256 of compressed bytes through that offset.
+        // Seeded by full reads, advanced by incremental reads, invalidated on
+        // incomplete tails or history rewrites.
+        ...(snapshot.frameDigest && parsed.complete
+          ? {
+              dshFrameOffset: snapshot.frameOffset,
+              dshFrameDigest: snapshot.frameDigest,
+            }
+          : {}),
+        ...(parsed.headerModel ? { headerModel: parsed.headerModel } : {}),
+        ...(parsed.headerRawModel ? { headerRawModel: parsed.headerRawModel } : {}),
+        ...(!snapshot.incremental && captureModelRoutes && parsed.complete && typeof snapshot.text === "string"
           ? {
               textDigest: dshContentDigest(snapshot.text),
               textLength: Buffer.byteLength(snapshot.text, "utf8"),
@@ -1461,6 +1961,7 @@ module.exports = {
   parseDshVersion,
   collectDshSessionFilesUnderRoots,
   readDshSessionText,
+  readDshSessionIncremental,
   normalizeDshModelName,
   dshUsageToTotals,
   extractDshSessionUsage,

@@ -1014,9 +1014,15 @@ const MODEL_ROW_GRID =
  */
 function ModelTokenSplits({ tokens }) {
   const { formatTokens, formatTokensTooltip } = useTokenFormat();
+  const unknown = Math.max(0, Number(tokens?.unknown) || 0);
+  const splitUnknown = unknown > 0 || Boolean(tokens?.tokenSplitUnknown);
+  let defs = MODEL_SPLIT_DEFS;
+  if (splitUnknown) {
+    defs = MODEL_SPLIT_DEFS.filter((def) => (Number(tokens?.[def.key]) || 0) > 0);
+  }
   return (
     <div className="mb-1.5 flex flex-wrap gap-x-4 gap-y-1">
-      {MODEL_SPLIT_DEFS.map((def) => {
+      {defs.map((def) => {
         const value = Math.max(0, Number(tokens?.[def.key]) || 0);
         return (
           <span key={def.key} className="inline-flex items-baseline gap-1 text-[11px] tabular-nums">
@@ -1030,6 +1036,17 @@ function ModelTokenSplits({ tokens }) {
           </span>
         );
       })}
+      {splitUnknown && (
+        <span className="inline-flex items-baseline gap-1 text-[11px] tabular-nums">
+          <span className="text-oai-gray-400 dark:text-oai-gray-500">{copy("usage.overview.unknown_split")}</span>
+          <span
+            title={formatTokensTooltip(unknown)}
+            className="text-oai-gray-600 dark:text-oai-gray-300"
+          >
+            {formatTokens(unknown)}
+          </span>
+        </span>
+      )}
     </div>
   );
 }

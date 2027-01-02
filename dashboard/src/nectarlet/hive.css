@@ -1,0 +1,183 @@
+/* 蜂巢数据语言 —— the comb is the chart.
+   Geometry comes from hex.ts; this file only decides material, tone and type.
+   A cell is a clip-path hexagon so source logos, labels and focus rings keep
+   working like every other control on the page. */
+
+/* Tone variables live on the page shell: the ledger is a sibling section,
+   not a descendant of .hv, and it needs the same palette and hex mask. */
+.nl {
+  /* Palette C: one honey family for the comb, from pale nectar to dark honey.
+     Analytical charts keep their own cooler multicolour scale. */
+  --hv-free: linear-gradient(180deg, #fbe8ab 0%, #efc463 46%, #cf9226 100%);
+  --hv-sub: linear-gradient(180deg, #f9dcb4 0%, #e6b166 46%, #bf7f24 100%);
+  --hv-api: linear-gradient(180deg, #f6cfa2 0%, #dd9c54 46%, #ac6a1c 100%);
+  --hv-self: linear-gradient(180deg, #f2dfa4 0%, #cfa845 46%, #8d6c17 100%);
+  /* Unclassified usage still reads as honey: the comb is the honey language.
+     Funding evidence lives in the legend and the trace panel, not in a grey cell. */
+  --hv-unknown: linear-gradient(180deg, #fbeac0 0%, #efc774 46%, #c8933a 100%);
+  --hex: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  position: relative;
+}
+.nl[data-theme="dark"] {
+  --hv-free: linear-gradient(180deg, #8a6415 0%, #c48f24 46%, #f0c766 100%);
+  --hv-sub: linear-gradient(180deg, #7a5512 0%, #b37a22 46%, #e0b667 100%);
+  --hv-api: linear-gradient(180deg, #6d4710 0%, #a8631d 46%, #d69a55 100%);
+  --hv-self: linear-gradient(180deg, #5f4a11 0%, #96721b 46%, #cbaa55 100%);
+  --hv-unknown: linear-gradient(180deg, #7d5c15 0%, #b98a26 46%, #e3bb69 100%);
+}
+
+.hv { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.hv-stage-box { flex: 1 1 auto; min-height: 280px; display: grid; place-items: center; }
+.hv-stage { position: relative; margin: 0 auto; max-width: 100%; }
+.hv-stage-origin { position: absolute; width: 1px; height: 1px; }
+
+.hv-cell {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: var(--nl-line);
+  clip-path: var(--hex);
+  overflow: hidden;
+  color: var(--nl-ink);
+  transition: transform var(--nl-base), background-color var(--nl-base);
+}
+.hv-cell::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  clip-path: var(--hex);
+  background: var(--nl-surface);
+}
+.hv-cell:hover { transform: scale(1.035); z-index: 3; }
+.hv-cell:focus-visible { outline: none; }
+.hv-cell:focus-visible::before { background: var(--nl-surface-2); box-shadow: inset 0 0 0 2px var(--nl-honey-deep); }
+
+.hv-honey { position: absolute; inset: auto 0 0 0; z-index: 1; background: var(--hv-unknown); transition: height var(--nl-base); }
+.hv-cell[data-tone="free"] .hv-honey { background: var(--hv-free); }
+.hv-cell[data-tone="subscription"] .hv-honey { background: var(--hv-sub); }
+.hv-cell[data-tone="api"] .hv-honey { background: var(--hv-api); }
+.hv-cell[data-tone="self"] .hv-honey { background: var(--hv-self); }
+.hv-cell[data-state="unpriced"] .hv-honey { opacity: .55; }
+.hv-cell[data-state="partial"] .hv-honey { opacity: .75; }
+.hv-cell[data-state="zero"] .hv-honey,
+.hv-cell[data-state="unobserved"] .hv-honey { height: 0 !important; }
+
+.hv-body {
+  position: relative; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; height: 100%; padding: 8px 8px; text-align: center; overflow: hidden;
+}
+.hv-logo { display: block; width: clamp(16px, 24%, 30px); aspect-ratio: 1; margin-bottom: 3px; }
+.hv-logo img, .hv-logo svg { width: 100%; height: 100%; object-fit: contain; border-radius: 6px; }
+.hv-label {
+  font-size: clamp(9.5px, 9%, 13px); line-height: 1.15; color: var(--nl-ink-2); letter-spacing: .01em;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hv-value { font-size: clamp(11px, 13%, 20px); font-weight: 640; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.hv-sub { font-size: clamp(9px, 8.5%, 12px); color: var(--nl-ink-2); }
+.hv-share {
+  display: block; height: 2px; margin-top: 4px; border-radius: 2px;
+  background: color-mix(in srgb, var(--nl-honey-deep) 55%, transparent);
+  opacity: .55;
+}
+.hv-cell[data-centre="1"] { z-index: 2; }
+.hv-cell[data-centre="1"] .hv-label { font-size: clamp(9.5px, 9%, 12px); letter-spacing: .1em; color: var(--nl-ink-2); }
+.hv-cell[data-centre="1"] .hv-value { font-size: clamp(18px, 22%, 40px); font-weight: 660; letter-spacing: -0.045em; }
+.hv-cell[data-centre="1"] .hv-sub { font-size: 11px; }
+
+.hv-empty {
+  position: absolute; transform: translate(-50%, -50%); margin: 0; width: 168px;
+  text-align: center; font-size: 12px; color: var(--nl-ink-3);
+  border: 1px dashed var(--nl-line); border-radius: var(--nl-radius-md); padding: 10px 12px;
+  background: color-mix(in srgb, var(--nl-surface) 82%, transparent);
+}
+.hv-hint { margin: 0 auto; max-width: 520px; text-align: center; font-size: 11.5px; color: var(--nl-ink-3); }
+
+/* ---------- ledger ---------- */
+.hv-ledger {
+  margin-top: 34px; border: 1px solid var(--nl-line); border-radius: var(--nl-radius-lg);
+  background: var(--nl-surface); padding: 20px 22px 18px;
+}
+.hv-ledger-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hv-ledger h2 { margin: 0; display: flex; align-items: baseline; gap: 10px; font-size: 18px; letter-spacing: -0.03em; font-weight: 660; }
+.hv-ledger h2 span { font-size: 11.5px; font-weight: 540; color: var(--nl-ink-3); letter-spacing: 0; }
+.hv-legend { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin: 8px 0 0; font-size: 11px; color: var(--nl-ink-3); }
+.hv-legend i { width: 10px; height: 10px; clip-path: var(--hex); background: var(--hv-free); display: inline-block; }
+.hv-legend i[data-state="unpriced"] { background: var(--hv-unknown); opacity: .55; }
+.hv-legend i[data-state="partial"] { background: var(--hv-unknown); opacity: .8; }
+.hv-legend i[data-state="unobserved"] { background: transparent; border: 1px dashed var(--nl-line-strong); }
+
+.hv-metric { display: inline-flex; padding: 3px; gap: 2px; border-radius: var(--nl-radius-sm); background: var(--nl-surface-2); }
+.hv-metric button {
+  border: 0; background: none; padding: 6px 12px; border-radius: 8px; font-size: 12px;
+  color: var(--nl-ink-2); font-weight: 560;
+}
+.hv-metric button[aria-pressed="true"] { background: var(--nl-surface); color: var(--nl-ink); box-shadow: var(--nl-shadow-1); }
+
+.hv-weeks {
+  margin: 16px 0 2px; display: grid; grid-auto-flow: column; gap: 4px;
+  overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin;
+}
+.hv-week { display: flex; flex-direction: column; gap: 0; }
+.hv-day {
+  position: relative; padding: 0; border: 0; background: var(--nl-surface-2);
+  clip-path: var(--hex); transition: transform var(--nl-fast);
+}
+.hv-day::before {
+  content: ""; position: absolute; inset: 1.5px; clip-path: var(--hex);
+  background: var(--nl-surface); opacity: .55; pointer-events: none;
+}
+.hv-day[data-level="0"]::before, .hv-day[data-state="unobserved"]::before { background: transparent; }
+.hv-day[data-level="1"] { background: color-mix(in srgb, var(--nl-honey) 22%, var(--nl-surface-2)); }
+.hv-day[data-level="2"] { background: color-mix(in srgb, var(--nl-honey) 42%, var(--nl-surface-2)); }
+.hv-day[data-level="3"] { background: color-mix(in srgb, var(--nl-honey) 66%, var(--nl-surface-2)); }
+.hv-day[data-level="4"] { background: var(--nl-honey); }
+.hv-day[data-state="unobserved"] { background: transparent; box-shadow: inset 0 0 0 1px var(--nl-line); }
+.hv-day[data-state="zero"] { background: transparent; box-shadow: inset 0 0 0 1px var(--nl-line-strong); }
+.hv-day[data-state="unpriced"]::after,
+.hv-day[data-state="partial"]::after {
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 3px, var(--nl-ink-3) 3px 4px);
+  opacity: .35;
+}
+.hv-day:hover { transform: scale(1.12); }
+.hv-day:focus-visible { outline: 2px solid var(--nl-honey-deep); outline-offset: 2px; }
+.hv-day[data-picked] { outline: 2px solid var(--nl-ink); outline-offset: 1px; }
+
+.hv-detail {
+  display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
+  margin-top: 10px; padding: 10px 12px; border-radius: var(--nl-radius-sm);
+  background: var(--nl-surface-2); font-size: 12px; color: var(--nl-ink-2);
+}
+.hv-detail strong { color: var(--nl-ink); font-size: 13px; }
+.hv-detail-source { display: inline-flex; align-items: center; gap: 5px; }
+.hv-detail-source i { width: 8px; height: 8px; border-radius: 50%; background: var(--nl-honey); }
+.hv-detail-source[data-tone="subscription"] i { background: #9d86d8; }
+.hv-detail-source[data-tone="api"] i { background: #c3703f; }
+.hv-detail-source[data-tone="self"] i { background: #4f9a80; }
+.hv-detail-source[data-tone="unknown"] i { background: var(--nl-ink-3); }
+
+@media (max-width: 690px) {
+  .hv-ledger { padding: 16px 14px 14px; border-radius: var(--nl-radius-md); }
+  .hv-ledger-head { flex-direction: column; }
+  .hv-weeks { gap: 1px; }
+  .hv-hint { font-size: 11px; }
+}
+
+/* ---------- ledger body & period facts ---------- */
+.hv-ledger-body { display: flex; align-items: center; justify-content: flex-start; gap: 52px; flex-wrap: wrap; }
+.hv-sum { display: grid; grid-template-columns: repeat(2, minmax(112px, 1fr)); gap: 14px 26px; margin: 0; }
+.hv-sum div { display: grid; gap: 3px; }
+.hv-sum dt { font-size: 11px; letter-spacing: .06em; color: var(--nl-ink-3); }
+.hv-sum dd { margin: 0; display: flex; align-items: baseline; gap: 6px; font-size: 17px; font-weight: 620; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.hv-sum dd em { font-style: normal; font-size: 11px; font-weight: 500; letter-spacing: 0; color: var(--nl-ink-3); }
+
+/* Cell text sits on honey in both themes, so it keeps a dark ink regardless of
+   the page theme; a soft highlight keeps it legible over the unfilled part. */
+.hv-cell .hv-body { color: #3a2a10; }
+.hv-cell .hv-label, .hv-cell .hv-sub { color: #5b4520; }
+.hv-cell .hv-value { color: #33240c; }
+.hv-cell .hv-body { text-shadow: 0 1px 0 rgba(255, 255, 255, .45); }
+.nl[data-theme="dark"] .hv-cell .hv-label,
+.nl[data-theme="dark"] .hv-cell .hv-sub { color: #5b4520; }
+.nl[data-theme="dark"] .hv-cell .hv-value { color: #33240c; }

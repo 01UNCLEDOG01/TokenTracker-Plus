@@ -59,6 +59,42 @@ test("resolvePricingModel only redirects anonymized teleagent rows", async (t) =
   assert.equal(resolvePricingModel({ model: "routed-model", source: "teleagent", home: bare }), "routed-model");
 });
 
+test("repeated override reads inside the revalidation window skip the disk", async (t) => {
+  // Regression: repriceSessionRecord calls resolvePricingModel once per usage
+  // bucket, so the override path resolution (existsSync chain) and statSync ran
+  // thousands of times per build — ~3.1 s of syscalls in a cold-rebuild profile.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "routed-pricing-memo-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const dir = path.join(home, ".tokentracker", "tracker");
+  fs.mkdirSync(dir, { recursive: true });
+  const target = path.join(dir, FILENAME);
+  fs.writeFileSync(target, JSON.stringify({ "routed-model": "qwen4-max" }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const realStatSync = fs.statSync;
+  let stats = 0;
+  fs.statSync = function patchedStatSync(...args) {
+    stats += 1;
+    return realStatSync.apply(this, args);
+  };
+  t.after(() => { fs.statSync = realStatSync; });
+
+  assert.equal(readRoutedModelOverride({ home }), "qwen4-max");
+  const baseline = stats;
+  for (let i = 0; i < 25; i += 1) {
+    assert.equal(readRoutedModelOverride({ home }), "qwen4-max");
+  }
+  assert.equal(stats, baseline, "reads inside the window must not touch the disk");
+
+  const realNow = Date.now;
+  Date.now = () => realNow.call(Date) + 5_000;
+  t.after(() => { Date.now = realNow; });
+  fs.writeFileSync(target, JSON.stringify({ "routed-model": "edited-model" }));
+  assert.equal(readRoutedModelOverride({ home }), "edited-model",
+    "a hand-edited override is picked up once the window expires");
+  assert.ok(stats > baseline, "expiry revalidates with a stat");
+});
+
 test("reprice prices a routed-model row with the override, not the row's own label", async (t) => {
   // Regression: computeRowCost received { model: pricingModel, ...row } — the row's
   // own `model` field (the anonymized label) spread AFTER the override and

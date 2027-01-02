@@ -1139,6 +1139,10 @@ interface Totals {
   date_unknown?: boolean;
   date_unknown_tokens?: number;
   token_split_unknown?: boolean;
+  // Tokens whose type split was never reported (today: the OpenAI official
+  // supplement, which arrives as a daily total only). Kept apart from
+  // input/cache/output so a missing split is never shown or priced as zeros.
+  unknown_tokens?: number;
 }
 
 interface GroupedRow {
@@ -1800,10 +1804,17 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     credits: 0,
     cost_cny: 0,
     conversation_count: 0,
+    unknown_tokens: 0,
   });
 
   const bySource = new Map<string, SourceAgg>();
   const deps = { computeRowCost, getRowPricing };
+  // `filtered` keeps one row per pricing-day segment. The reported-cost map
+  // merges every day of a (source, model, tier) into one entry, so a cost-only
+  // source (OpenAI official supplement) must be credited ONCE per dimKey —
+  // crediting it per segment doubled the supplement value whenever the range
+  // crossed a pricing boundary (2026-12-03..2027-01-02: $40,756 -> $81,512).
+  const creditedCostOnly = new Set<string>();
   const mainKeys = new Set(filtered.map((row) => componentKey("", row.source, row.model, row.pricing_tier)));
   assertComponentsCovered(mainKeys, components, false);
   assertReportedComponentsCovered(mainKeys, reported, false);
@@ -1816,6 +1827,14 @@ async function handleAccountRequest(req: Request): Promise<Response> {
       bySource.set(src, sa);
     }
     const tt = Number(row.total_tokens) || 0;
+    // Known split = the components the collector actually reported. Anything
+    // left over is usage whose type split is unknown (OpenAI supplement rows
+    // carry total_tokens only), never a zero and never ordinary input.
+    const rowKnownSplit = (Number(row.input_tokens) || 0)
+      + (Number(row.output_tokens) || 0)
+      + (Number(row.cached_input_tokens) || 0)
+      + (Number(row.cache_creation_input_tokens) || 0);
+    const rowUnknown = Math.max(0, tt - rowKnownSplit);
     sa.totals.total_tokens += tt;
     sa.totals.billable_total_tokens += tt;
     sa.totals.input_tokens += Number(row.input_tokens) || 0;
@@ -1827,6 +1846,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     sa.totals.credits += Number(row.credits) || 0;
     sa.totals.cost_cny += Number(row.cost_cny) || 0;
     sa.totals.conversation_count += Number(row.conversations) || 0;
+    sa.totals.unknown_tokens = (sa.totals.unknown_tokens || 0) + rowUnknown;
 
     let ma = sa.models.get(mdl);
     if (!ma) {
@@ -1844,13 +1864,22 @@ async function handleAccountRequest(req: Request): Promise<Response> {
     ma.totals.credits += Number(row.credits) || 0;
     ma.totals.cost_cny += Number(row.cost_cny) || 0;
     ma.totals.conversation_count += Number(row.conversations) || 0;
+    ma.totals.unknown_tokens = (ma.totals.unknown_tokens || 0) + rowUnknown;
     const sourceLower = String(row.source || "").toLowerCase();
     const dimKey = componentKey("", row.source, row.model, row.pricing_tier);
-    ma.totalCostUsd += sourceLower === "trae" || sourceLower === "trae-cn"
-      ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false })
-      : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
-        ? reportedOrEstimated(row, dimKey, reported, deps)
-        : String(sourceLower || "").toLowerCase() === "openai" ? reportedCostOrZero(row, dimKey, reported, deps) : computeRowCost(row);
+    if (sourceLower === "openai") {
+      if (rowUnknown > 0) ma.totals.token_split_unknown = true;
+      if (!creditedCostOnly.has(dimKey)) {
+        creditedCostOnly.add(dimKey);
+        ma.totalCostUsd += reportedCostOrZero(row, dimKey, reported, deps);
+      }
+    } else {
+      ma.totalCostUsd += sourceLower === "trae" || sourceLower === "trae-cn"
+        ? componentCostForRow({ bucket: "", ...row }, evidence, components, deps, { useBucket: false })
+        : AUTHORITATIVE_COST_SOURCES.has(sourceLower)
+          ? reportedOrEstimated(row, dimKey, reported, deps)
+          : computeRowCost(row);
+    }
   }
 
   const qualityKey = (source: unknown, model: unknown) =>
@@ -1948,8 +1977,15 @@ async function handleAccountRequest(req: Request): Promise<Response> {
   const sources = Array.from(bySource.values()).map((s) => {
     const models = Array.from(s.models.values())
       .map((m) => {
-        const pricing = getUsageModelPricing(m.model, s.source, badgePricingDay);
-        if (pricing.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
+        const sourceLower = String(s.source || "").toLowerCase();
+        // OpenAI official supplement: total tokens only, value is the client's
+        // blended estimate carried in total_cost_usd — not a list-price fold
+        // and not "unpriced". Keep it labelled as an estimate end to end.
+        const isSupplement = sourceLower === "openai";
+        const pricing = isSupplement
+          ? { status: "estimated", source: "official_supplement_blend", input: 0, output: 0, cache_read: 0, cache_write: 0 }
+          : getUsageModelPricing(m.model, s.source, badgePricingDay);
+        if (!isSupplement && pricing.status === "unpriced" && Number(m.totals.total_tokens) > 0) {
           m.totals.cost_is_partial = true;
           s.totals.cost_is_partial = true;
         }
@@ -1958,7 +1994,6 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           + (Number(m.totals.cache_creation_input_tokens) || 0);
         const observedVol = Number(m.totals.cache_observed_input_tokens) || 0;
         const cachedVol = Number(m.totals.cached_input_tokens) || 0;
-        const sourceLower = String(s.source || "").toLowerCase();
         const isTraeFamily = sourceLower === "trae" || sourceLower === "trae-cn";
         const observedHitRate = isTraeFamily ? observedHitOf(sourceLower, m.model) : null;
         const hasCachePricing = Number(pricing?.input) > 0
@@ -1967,7 +2002,9 @@ async function handleAccountRequest(req: Request): Promise<Response> {
         const isAuthoritative = SOURCES_WITH_AUTHORITATIVE_COST.has(sourceLower)
           || (sourceLower === "cursor" && /^grok-bot-/i.test(String(m.model || "")));
         let cacheStatus = "measured";
-        if (cachedVol > 0) {
+        if (isSupplement) {
+          cacheStatus = "unknown";
+        } else if (cachedVol > 0) {
           cacheStatus = "measured";
         } else if (observedVol > 0) {
           cacheStatus = "measured_zero";
@@ -1977,7 +2014,11 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           cacheStatus = "measured_zero";
         }
         let costBasis = isAuthoritative ? "reported" : "equivalent_list";
-        if (!isAuthoritative && pricing.status === "unpriced") {
+        if (isSupplement) {
+          // Estimated blended value for total-only official tokens; never
+          // "unpriced" (a value is carried) and never an input-rate fold.
+          costBasis = "estimated_supplement";
+        } else if (!isAuthoritative && pricing.status === "unpriced") {
           costBasis = "unpriced";
         } else if (!isAuthoritative && cacheStatus === "estimated") {
           costBasis = "equivalent_folded";
@@ -1993,7 +2034,7 @@ async function handleAccountRequest(req: Request): Promise<Response> {
           model_id: m.model_id,
           ...(m.date_unknown ? { date_unknown: true } : {}),
           pricing,
-          cost_source: isAuthoritative ? "provider_reported" : "model_pricing",
+          cost_source: isSupplement ? "estimated" : (isAuthoritative ? "provider_reported" : "model_pricing"),
           cache_observed_hit_rate: observedHitRate,
           cache_status: cacheStatus,
           cost_basis: costBasis,

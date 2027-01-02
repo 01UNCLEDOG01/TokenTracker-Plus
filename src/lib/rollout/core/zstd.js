@@ -1,5 +1,10 @@
 "use strict";
 
+// Hoisted on purpose: decodeDshZstdFrame / decodeZedThreadBlob run once per
+// frame and per blob, and calling require("node:zlib") from inside them cost
+// 119k module-resolutions (~0.76 s of pure require overhead) on one warm pass.
+const zlib = require("node:zlib");
+
 const DEFAULT_ZSTD_TEXT_MAX_BYTES = 128 * 1024 * 1024;
 
 // Inspect concatenated Zstandard frames without decompressing them. Harness
@@ -146,7 +151,6 @@ async function decodeDshZstdFrame(
   frameBytes,
   { maxOutputBytes = null, maxContentBytes = null, declaredContentBytes = null, totalLimit = maxOutputBytes } = {},
 ) {
-  const zlib = require("node:zlib");
   const hasLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0;
   const reportedLimit = Number.isSafeInteger(totalLimit) && totalLimit >= 0 ? totalLimit : maxOutputBytes;
   if (hasLimit && declaredContentBytes != null && declaredContentBytes > maxOutputBytes) {
@@ -230,7 +234,6 @@ async function decodeZedThreadBlob({ dataType, data }) {
     return data.toString("utf8");
   }
   if (type === "zstd") {
-    const zlib = require("node:zlib");
     const out =
       typeof zlib.zstdDecompressSync === "function"
         ? zlib.zstdDecompressSync(data)

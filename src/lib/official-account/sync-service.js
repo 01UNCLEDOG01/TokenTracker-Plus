@@ -211,15 +211,8 @@ class OfficialAccountSyncService {
       ? options.localFusionRowsProvider
       : null;
     this._fusionCache = null;
-    // TT-OAI-V4 W02: derived supplement view (official-only usage). Cached
-    // briefly so a page load does not re-derive it per endpoint; the value is
-    // a pure function of (official snapshot, local ledger), so a cache hit and
-    // a recomputation are indistinguishable — repeated syncs can never inflate
-    // the home total.
+    // Last computed view, shared within one dashboard response.
     this._supplementView = null;
-    this.supplementTtlMs = Number.isFinite(options.supplementTtlMs) && options.supplementTtlMs >= 0
-      ? options.supplementTtlMs
-      : 60 * 1000;
   }
 
   _loadPreferences() {
@@ -814,16 +807,11 @@ class OfficialAccountSyncService {
 
   /**
    * Read-only supplement view consumed by the home-total endpoint.
-   * Cached for `supplementTtlMs`; `force` recomputes from live files.
+   * The local rows provider has no generation token. A clock or the
+   * official revision alone cannot prove that the local ledger is unchanged.
    */
-  getSupplementView({ force = false } = {}) {
-    const nowMs = this.now();
-    const cached = this._supplementView;
-    if (!force && cached && Number.isFinite(nowMs)
-      && nowMs - cached.computed_at_ms >= 0
-      && nowMs - cached.computed_at_ms < this.supplementTtlMs) {
-      return cached.supplement;
-    }
+  getSupplementView() {
+    this._supplementView = null;
     try {
       this.getDashboardPayload();
     } catch (_) {

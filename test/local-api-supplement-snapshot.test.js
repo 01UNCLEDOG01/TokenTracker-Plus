@@ -20,6 +20,24 @@ const {
   syntheticUsage,
 } = require("./helpers/official-account-fixtures");
 
+test("a local correction inside a TTL cannot reuse an old supplement with either clock representation", () => {
+  for (const asDate of [false, true]) {
+    let local = 40, now = Date.parse("2026-12-01T00:00:00Z");
+    const service = {
+      now: () => asDate ? new Date(now) : now,
+      supplementTtlMs: 60_000,
+      getDashboardPayload() {
+        this._supplementView = { computed_at_ms: now, supplement: { tokens: Math.max(0, 100 - local) } };
+      },
+    };
+    const total = () => local + OfficialAccountSyncService.prototype.getSupplementView.call(service).tokens;
+    assert.equal(total(), 100);
+    local = 70;
+    now += 11000;
+    assert.equal(total(), 100);
+  }
+});
+
 function discoveryFixture() {
   return {
     platform: process.platform,

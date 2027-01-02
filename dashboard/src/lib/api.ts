@@ -352,6 +352,12 @@ function buildTimeZoneParams({ timeZone, tzOffsetMinutes }: AnyRecord = {}) {
   return params;
 }
 
+export function getNectarletOverview({ from, to, timeZone, tzOffsetMinutes }: AnyRecord) {
+  return fetchLocalJson("tokentracker-nectarlet", {
+    from, to, scope: "personal", ...buildTimeZoneParams({ timeZone, tzOffsetMinutes }),
+  });
+}
+
 function buildFilterParams({ source, model, device }: AnyRecord = {}) {
   const params: AnyRecord = {};
   const normalizedSource = typeof source === "string" ? source.trim().toLowerCase() : "";

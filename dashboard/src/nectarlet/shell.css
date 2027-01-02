@@ -1,0 +1,169 @@
+@import "./workbench.css";
+
+/* Shared Nectarlet shell for classic pages. Reuses the .nl top-bar styling
+   and design tokens without applying .nl's global element resets to page
+   content (which would strip borders/padding from buttons and inputs). */
+.ns-shell {
+  --ns-ground: #f5f2e9;
+  --ns-frame: #e5ddcd;
+  --ns-ink: #30291e;
+  --ns-quiet: #817765;
+  --ns-accent: #ad721c;
+  --ns-surface: #fffdf7;
+  /* Honey-paper bridge for the legacy dashboard surfaces (settings, skills,
+     widgets, …): remap their neutral scale so classic pages sit in the same
+     warm material as the native Nectarlet pages. Semantic greens/ambers stay
+     untouched — they still mean ok / warning. */
+  --oai-gray-50: #faf7ef;
+  --oai-gray-100: #f3eee2;
+  --oai-gray-200: #e7dfcf;
+  --oai-gray-300: #d6cbb6;
+  --oai-gray-400: #b0a48e;
+  --oai-gray-500: #857a68;
+  --oai-gray-600: #665c4c;
+  --oai-gray-700: #463e32;
+  --oai-gray-800: #2c261d;
+  --oai-gray-900: #1f1a13;
+  --oai-gray-950: #14110c;
+  min-height: 100vh;
+  background: var(--ns-ground);
+  color: var(--ns-ink);
+  text-align: left;
+}
+.ns-shell[data-theme="dark"] {
+  --ns-ground: #171814;
+  --ns-frame: #3c3e32;
+  --ns-ink: #f5edda;
+  --ns-quiet: #b3ab97;
+  --ns-accent: #eab65b;
+  --ns-surface: #24241e;
+  --oai-gray-50: #1b1c17;
+  --oai-gray-100: #24241e;
+  --oai-gray-200: #34342b;
+  --oai-gray-300: #4c4c3f;
+  --oai-gray-400: #7a7666;
+  --oai-gray-500: #9c9684;
+  --oai-gray-600: #bab3a0;
+  --oai-gray-700: #d5cdb8;
+  --oai-gray-800: #e9e1cd;
+  --oai-gray-900: #f5edda;
+  --oai-gray-950: #fbf5e6;
+  background: var(--ns-ground);
+  color: var(--ns-ink);
+}
+.ns-skip {
+  position: absolute; left: 16px; top: 16px; z-index: 50;
+  transform: translateY(-200%); padding: 8px 14px; border-radius: 10px;
+  background: var(--ns-surface); color: var(--ns-ink);
+  border: 1px solid var(--ns-frame); font-size: 13px; text-decoration: none;
+}
+.ns-skip:focus { transform: none; }
+.ns-top {
+  position: sticky; top: 0; z-index: 30;
+  min-height: 0;
+  background: color-mix(in srgb, var(--ns-surface) 82%, var(--ns-ground));
+  border-bottom: 1px solid var(--ns-frame);
+}
+/* The header reuses .nl for its tokens, but .nl is a page root: it sets
+   min-height:100vh and paints the ground. Inside the frame it is only a bar. */
+.ns-shell .ns-top.nl {
+  min-height: 0;
+  background: color-mix(in srgb, var(--ns-surface) 82%, var(--ns-ground));
+}
+.ns-shell .ns-top .nl-wrap.nl-bar { width: 100%; margin: 0; padding: 0 clamp(18px, 2.6vw, 40px); }
+.ns-top .nl-brand { gap: 9px; }
+.ns-top .nl-brand img { width: 34px; height: 34px; filter: none; }
+.ns-top .nl-brand strong { font-size: 19px; font-weight: 750; letter-spacing: -.04em; color: var(--ns-ink); }
+/* 15-page frame: grouped rail on desktop, wrapped strip on phones. */
+.ns-body { display: flex; align-items: flex-start; gap: 0; }
+.ns-side {
+  flex: 0 0 212px; position: sticky; top: 78px; align-self: flex-start;
+  height: calc(100vh - 78px); overflow: auto; scrollbar-width: thin;
+  padding: 16px 12px 26px; display: flex; flex-direction: column; gap: 14px;
+  background: var(--ns-surface); border-right: 1px solid var(--ns-frame);
+}
+.ns-group { display: flex; flex-direction: column; gap: 2px; }
+.ns-group-label {
+  font-size: 11px; letter-spacing: .04em; color: var(--ns-quiet);
+  padding: 4px 11px 6px; font-weight: 600;
+}
+.ns-side a, .ns-strip a {
+  display: flex; align-items: center; gap: 10px; text-decoration: none;
+  color: var(--ns-quiet); border-radius: 9px; padding: 8px 11px;
+  font-size: 13px; font-weight: 550; transition: background .15s, color .15s;
+}
+.ns-side a svg, .ns-strip a svg { flex: 0 0 auto; }
+.ns-side a b { font-weight: inherit; }
+.ns-side a:hover, .ns-strip a:hover { background: var(--ns-ground); color: var(--ns-ink); }
+.ns-side a[aria-current="page"], .ns-strip a[aria-current="page"] {
+  background: color-mix(in srgb, var(--ns-accent) 12%, transparent);
+  color: var(--ns-accent); font-weight: 660;
+}
+/* Beat .nl nav's flex rule (0,2,1) so the strip stays hidden on desktop. */
+.ns-shell .ns-top .ns-strip { display: none; }
+/* The hive page keeps its own honeycomb skin but not its own page frame:
+   inside the shell it must not repaint the ground or add a second header. */
+.ns-main .nl { min-height: 0; background: transparent; }
+.ns-main .nl .nl-wrap { width: 100%; margin: 0; }
+.ns-main .nl .nl-main { padding: 0; }
+.ns-top nav { gap: 6px; }
+.ns-top .nl-local { color: var(--ns-quiet); }
+.ns-top .nl-local i { background: #419972; box-shadow: 0 0 0 3px #55ae7f19; }
+.ns-top .nl-icon { color: var(--ns-ink); }
+.ns-rail-toggle {
+  margin-top: auto; display: flex; align-items: center; gap: 8px;
+  padding: 7px 11px; border: 1px solid var(--ns-frame); border-radius: 9px;
+  background: var(--ns-surface); color: var(--ns-quiet); cursor: pointer;
+  font-size: 12px; font-weight: 560;
+}
+.ns-rail-toggle:hover { background: var(--ns-ground); color: var(--ns-ink); }
+.ns-rail-toggle b { font-weight: inherit; }
+/* Collapsed rail keeps icons only; labels move into the tooltip and the
+   accessible name is carried by the toggle button itself. */
+.ns-shell[data-rail="collapsed"] .ns-side { flex: 0 0 64px; padding: 16px 8px 20px; gap: 10px; }
+.ns-shell[data-rail="collapsed"] .ns-group-label { display: none; }
+.ns-shell[data-rail="collapsed"] .ns-side a { justify-content: center; padding: 9px 0; }
+.ns-shell[data-rail="collapsed"] .ns-side a b,
+.ns-shell[data-rail="collapsed"] .ns-rail-toggle b { display: none; }
+.ns-shell[data-rail="collapsed"] .ns-rail-toggle { justify-content: center; padding: 7px 0; }
+.ns-more { position: relative; }
+.ns-more>button {
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border: 1px solid var(--ns-frame); border-radius: 50%;
+  background: var(--ns-surface); color: var(--ns-ink); cursor: pointer;
+}
+.ns-more>button:hover { background: var(--ns-ground); }
+.ns-more-menu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  min-width: 176px; padding: 6px; border-radius: 14px;
+  background: var(--ns-surface); border: 1px solid var(--ns-frame);
+  box-shadow: 0 10px 30px #3026121a; display: flex; flex-direction: column;
+}
+.ns-more-menu a {
+  padding: 8px 11px; border-radius: 9px; font-size: 13px; font-weight: 540;
+  color: var(--ns-ink); text-decoration: none;
+}
+.ns-more-menu a:hover, .ns-more-menu a[aria-current="page"] { background: var(--ns-ground); color: var(--ns-accent); }
+.ns-main {
+  flex: 1 1 auto; min-width: 0; width: 100%; margin: 0;
+  padding: 30px clamp(18px, 2.6vw, 40px) 48px; min-height: calc(100vh - 78px);
+}
+.ns-main>*:first-child { margin-top: 0; }
+
+/* ≤900px: the rail folds away and the same 15 destinations become one
+   horizontally scrollable strip under the brand row, in the same group order. */
+@media (max-width: 900px) {
+  .ns-side { display: none; }
+  .ns-shell .ns-top .ns-strip {
+    display: flex; order: 3; width: 100%; flex-wrap: nowrap; gap: 3px;
+    overflow-x: auto; overflow-y: hidden; padding: 2px 0 4px; scrollbar-width: thin;
+  }
+  .ns-strip a { flex: 0 0 auto; white-space: nowrap; font-size: 12px; padding: 7px 10px; }
+  .ns-strip a b { font-weight: 560; }
+  .ns-top .nl-wrap.nl-bar { flex-wrap: wrap; gap: 10px 14px; padding: 10px 0; }
+  .ns-main { min-height: auto; padding: 22px 16px 40px; }
+}
+@media (max-width: 525px) {
+  .ns-top .nl-local { display: none; }
+  .ns-main { padding: 18px 12px 36px; }
+}

@@ -1,0 +1,81 @@
+/* 拾蜜福利机制 — 首页每日福利卡（QuickClaim）与寻蜜指南（HoneyGuide）共用。
+   两个入口是同一套机制的两个面：摊开清单 → 勾选确认 → 批量登记 → 逐条回执。
+   这里只放共用的清单/回执/确认样式，页面各自的排版留在 claim.css 与 honey-guide.css。 */
+.nl-claim, .nl-honey {
+  --h-ink:#2d2415; --h-note:#726344; --h-line:#e8dcbf; --h-paper:#fff9e9; --h-paper2:#fff3cb;
+  --h-amber:#ad721c; --h-good:#097348; --h-soft:rgba(255,191,50,.14);
+}
+[data-theme="dark"] .nl-claim, .dark .nl-claim,
+[data-theme="dark"] .nl-honey, .dark .nl-honey {
+  --h-ink:#fff1cf; --h-note:#d6c8ab; --h-line:#594828; --h-paper:#312c22; --h-paper2:#39301d;
+  --h-amber:#ffca56; --h-good:#93e6ae; --h-soft:rgba(255,202,86,.14);
+}
+
+.nl-honey-hint { color:var(--h-note); font-size:12.5px; line-height:1.66; margin:0; }
+.nl-honey-count { font-size:12px; font-weight:620; color:var(--h-amber); white-space:nowrap; }
+.nl-honey-sheet { display:grid; gap:12px; border-top:1px solid var(--h-line); padding-top:13px; min-width:0; }
+.nl-honey-list, .nl-honey-receipt ol { list-style:none; margin:0; padding:0; }
+.nl-honey-list { max-height:min(48vh,360px); overflow:auto; overscroll-behavior:contain;
+  scrollbar-width:thin; padding-right:2px;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent); }
+.nl-honey-list li { display:grid; grid-template-columns:minmax(0,1fr) max-content max-content; gap:10px;
+  align-items:center; padding:7px 2px; border-bottom:1px dashed var(--h-line); font-size:13px; }
+.nl-honey-list li:last-child { border-bottom:0; }
+.nl-honey-list li > span { min-width:0; }
+.nl-honey-list li b { font-weight:640; overflow-wrap:anywhere; }
+.nl-honey-list li i { display:block; font-style:normal; font-size:11px; color:var(--h-note); margin-top:2px; }
+.nl-honey-list li em { font-style:normal; font-size:11.5px; color:var(--h-note); }
+.nl-honey-list li a { font-size:12px; color:var(--h-amber); text-decoration:none; display:inline-flex;
+  align-items:center; gap:2px; white-space:nowrap; }
+.nl-honey-list li a:hover { text-decoration:underline; text-underline-offset:3px; }
+.nl-honey-list li > svg { color:var(--h-good); }
+.nl-honey-list li[data-claimed="true"] { opacity:.6; }
+.nl-honey-attest { display:flex; gap:9px; align-items:flex-start; font-size:12.5px; color:var(--h-note); }
+.nl-honey-attest input { margin-top:2px; accent-color:var(--h-amber); }
+.nl-honey-none { font-size:12.5px; color:var(--h-note); background:var(--h-soft); border-radius:10px;
+  padding:10px 12px; margin:0; }
+.nl-honey-scroll { font-size:11.5px; color:var(--h-note); margin:-4px 0 0; text-align:right; }
+.nl-honey-receipt { border-top:1px solid var(--h-line); padding-top:12px; display:grid; gap:6px; min-width:0; }
+.nl-honey-receipt ol { max-height:min(40vh,240px); overflow:auto; scrollbar-width:thin;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent); }
+.nl-honey-receipt ol li { display:flex; justify-content:space-between; gap:12px; font-size:12.5px; padding:4px 0; }
+.nl-honey-receipt ol li i { display:inline; font-style:normal; font-size:11px; color:var(--h-note); margin-left:5px; }
+.nl-honey-receipt strong { font-weight:620; text-align:right; white-space:nowrap; }
+.nl-honey-receipt strong[data-result="claimed"] { color:var(--h-good); }
+.nl-receipt .nl-honey-receipt { border-top:0; padding-top:0; }
+
+/* 首页卡：按钮留在右上，摊开清单与回执各占满整行 */
+.nl-claim .nl-honey-actions { display:grid; gap:8px; align-content:center; }
+
+/* 能力分层：可自动 / 需手动 / 今日已登记。三档并排，数量来自能力而不是清单规模。 */
+.nl-honey-split {
+  margin:10px 0 0; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px;
+  font-size:11.5px; color:#6b5b3c;
+}
+.nl-honey-split>span {
+  display:inline-flex; align-items:baseline; gap:5px; padding:3px 8px; border-radius:8px;
+  background:color-mix(in srgb,var(--nl-amber,#ffbf32) 14%,#fffdf6);
+  border:1px solid color-mix(in srgb,var(--nl-amber,#ffbf32) 26%,#efe4c9);
+  white-space:nowrap;
+}
+.nl-honey-split>span[data-kind="done"] { background:#fffdf6; border-color:#efe4c9; }
+.nl-honey-split b { font-size:13.5px; font-weight:660; letter-spacing:-.02em; font-variant-numeric:tabular-nums; color:#2d2415; }
+.nl-honey-split em { flex-basis:100%; font-style:normal; font-size:10.5px; line-height:1.45; color:#8b7a58; }
+.nl[data-theme="dark"] .nl-honey-split { color:#cbb88f; }
+.nl[data-theme="dark"] .nl-honey-split>span { background:#2b2519; border-color:#4a3d22; }
+.nl[data-theme="dark"] .nl-honey-split>span[data-kind="done"] { background:#241f16; }
+.nl[data-theme="dark"] .nl-honey-split b { color:#ffe6b6; }
+.nl[data-theme="dark"] .nl-honey-split em { color:#a8977a; }
+.nl-claim-inline .nl-honey-sheet, .nl-claim-inline .nl-honey-receipt { grid-column:1/-1; }
+.nl-claim .nl-honey-list { max-height:min(44vh,320px); }
+/* 卡片窄时标题不参与压缩：徽标换行，标题保持一行 */
+.nl-claim-inline .nl-claim-label { flex-wrap:wrap; row-gap:5px; }
+.nl-claim-inline .nl-claim-label h2 { white-space:nowrap; }
+.nl-claim-inline .nl-claim-label span { white-space:nowrap; }
+
+@media (max-width:640px) {
+  .nl-honey-list li { grid-template-columns:minmax(0,1fr) max-content; }
+  .nl-honey-list li em { display:none; }
+}
