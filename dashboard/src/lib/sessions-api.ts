@@ -2,6 +2,7 @@
 // session id and local project path so the dashboard can offer one-click
 // resume; it is never served from the cloud account view.
 import { copy } from "./copy";
+import { decodeSessionResponse } from "./session-preview";
 
 const SLUG = "tokentracker-sessions";
 
@@ -189,7 +190,7 @@ export async function getSessions(options: FetchOptions = {}): Promise<SessionsR
     headers: { Accept: "application/json" },
     cache: "no-store",
   });
-  const payload = await response.json().catch(() => null);
+  const payload = await decodeSessionResponse(response);
   if (!response.ok) {
     // A 404 here means the local server predates this endpoint — i.e. a desktop
     // app whose bundled EmbeddedServer is older than the dashboard it hosts.

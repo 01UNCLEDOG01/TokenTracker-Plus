@@ -33,7 +33,7 @@ export function AchievementShareModal({ isOpen, onClose, badges = [], userTitle 
   }).slice(0, 6);
 
   const handleCopyText = async () => {
-    const text = `【TokenTracker Plus 开发者成就战报】
+    const text = `【拾蜜 Nectarlet 开发者成就战报】
 ━━━━━━━━━━━━━━━━━━━━
 开发者：${userName}
 加冕称号：${userTitle}

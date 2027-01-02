@@ -124,6 +124,19 @@ module.exports = {
         ],
       },
       colors: {
+        // Nectarlet visual language: remap legacy emerald UI utilities
+        // (progress bars, active states, heatmap) to honey gold, and green to
+        // the calm Nectarlet green, so classic pages match the workbench.
+        emerald: {
+          50: "#fff9e9", 100: "#fff0c4", 200: "#ffe09a", 300: "#ffcf66",
+          400: "#ffbf34", 500: "#e8a317", 600: "#c97a0c", 700: "#a75b00",
+          800: "#804400", 900: "#5c3000", 950: "#3a1e00",
+        },
+        green: {
+          50: "#eaf4ee", 100: "#cfe8d8", 200: "#a3d2b6", 300: "#70b690",
+          400: "#459a70", 500: "#267455", 600: "#1e5e45", 700: "#194b37",
+          800: "#153c2c", 900: "#102e22", 950: "#0a1e16",
+        },
         oai: {
           black: "#0a0a0a",
           white: "#fafafa",

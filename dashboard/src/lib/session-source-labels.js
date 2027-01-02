@@ -2,7 +2,7 @@
 // 同名；SessionsPage 的筛选项挂 copy()，这里只放静态品牌名，供限额页用量
 // 缺口横幅等非筛选器场景复用）。未知源回退原始 id——新源接入没登记标签时
 // 横幅仍可读，不会渲染成空白。
-const SESSION_SOURCE_LABELS = {
+export const SESSION_SOURCE_LABELS = {
   claude: "Claude Code",
   codex: "Codex",
   opencode: "OpenCode",

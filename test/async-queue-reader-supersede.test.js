@@ -70,6 +70,22 @@ test("the reader keeps the reported row across reloads, appends and a newline-le
   assert.equal(await sum(), 1200, "the provisional tail obeys the same rule");
 });
 
+test("a withdrawal survives a following ordinary zero at every append boundary", async (t) => {
+  const values = [row("antigravity", 10), { ...row("antigravity", 0), usage_retracted: true },
+    row("antigravity", 0), row("antigravity", 25)];
+  const expected = [10, 0, 0, 25];
+  for (let mask = 0; mask < 8; mask++) {
+    const file = tempQueue(t);
+    const read = createAsyncQueueReader({ parseRow, resolve: resolveQueueRow, label: "test-order" });
+    for (let i = 0; i < values.length; i++) {
+      fs.appendFileSync(file, JSON.stringify(values[i]) + "\n");
+      if (i === values.length - 1 || (mask & (1 << i))) {
+        assert.equal((await read(file))[0].total_tokens, expected[i], "partition " + mask + " at " + i);
+      }
+    }
+  }
+});
+
 test("without a resolve hook the reader keeps the plain last-write-wins log", async (t) => {
   const file = tempQueue(t);
   const read = createAsyncQueueReader({ parseRow, label: "test-default" });

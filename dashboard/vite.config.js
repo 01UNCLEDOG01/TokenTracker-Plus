@@ -377,11 +377,14 @@ const ROUTE_SEO_PAGES = [
 ];
 
 function routeSeoPagesPlugin() {
+  let distDir;
   return {
     name: "tokentracker-route-seo-pages",
     apply: "build",
+    configResolved(config) {
+      distDir = path.resolve(config.root, config.build.outDir);
+    },
     closeBundle() {
-      const distDir = path.resolve(ROOT_DIR, "dist");
       const indexPath = path.join(distDir, "index.html");
       let base;
       try {
@@ -409,7 +412,7 @@ function routeSeoPagesPlugin() {
           html = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, () => ldMarkup);
         }
         fs.writeFileSync(path.join(distDir, route.file), html, "utf8");
-        console.log(`[tokentracker] route SEO page emitted: dist/${route.file}`);
+        console.log(`[tokentracker] route SEO page emitted: ${route.file}`);
       }
     },
   };
@@ -1324,6 +1327,10 @@ export default defineConfig(({ mode }) => {
   if (process.env.TOKENTRACKER_BUILD_PET === "1") {
     rollupInput.pet = path.resolve(ROOT_DIR, "pet.html");
     rollupInput.quota = path.resolve(ROOT_DIR, "quota.html");
+  }
+  // Test-only design comparison harness; excluded from normal builds.
+  if (process.env.TOKENTRACKER_DESIGN_TEST === "1") {
+    rollupInput.designTest = path.resolve(ROOT_DIR, "design-test.html");
   }
 
   return {

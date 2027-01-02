@@ -13,7 +13,7 @@ import { isMockEnabled } from "./lib/mock-mode";
 import { isScreenshotModeEnabled } from "./lib/screenshot-mode";
 import { useCloudUsageSync } from "./hooks/use-cloud-usage-sync";
 import { useAchievementWatcher } from "./hooks/use-achievements.js";
-import { AppLayout } from "./ui/components/Sidebar.jsx";
+import { NectarletShell } from "./nectarlet/Shell.jsx";
 import { LegalLinks } from "./ui/components/LegalLinks.jsx";
 import { ToastProvider } from "./ui/components/Toast.jsx";
 import {
@@ -152,6 +152,7 @@ const ResetPasswordPage = lazyPage(() =>
   import("./pages/ResetPasswordPage.jsx").then((m) => ({ default: m.ResetPasswordPage })),
 );
 const DevicePage = lazyPage(() => import("./pages/DevicePage.jsx"));
+const NectarletPage = lazyPage(() => import("./nectarlet/NectarletPage.jsx"));
 const WrappedPage = lazyPage(() => import("./pages/WrappedPage.jsx"));
 const SettingsPage = lazyPage(() =>
   import("./pages/SettingsPage.jsx").then((m) => ({ default: m.SettingsPage })),
@@ -333,7 +334,9 @@ export default function App() {
   if (isLimitsPath || isSettingsPath || isSelfHostPath || isSkillsPath || isSessionsPath || isWidgetsPath || isPetPath || isIpCheckPath || isPerksPath || isServiceStatusPath || isCloudPath || isAchievementsPath) gate = "dashboard";
 
   let PageComponent = DashboardPage;
-  if (profileUserId) {
+  if (isLocalMode && !publicMode && !publicToken && normalizedPath === "/nectarlet") {
+    PageComponent = NectarletPage;
+  } else if (profileUserId) {
     PageComponent = LeaderboardProfilePage;
   } else if (normalizedPath === "/leaderboard") {
     PageComponent = LeaderboardPage;
@@ -460,10 +463,10 @@ export default function App() {
     </>);
     if (showSidebar) {
       content = (
-        <AppLayout>
+        <NectarletShell>
           <Suspense key={normalizedPath} fallback={<RouteSkeleton />}>{pageNode}</Suspense>
           {!isLocalMode && <footer className="px-4 py-6"><LegalLinks /></footer>}
-        </AppLayout>
+        </NectarletShell>
       );
     } else {
       content = pageNode;

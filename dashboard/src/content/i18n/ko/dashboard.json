@@ -356,7 +356,7 @@
   "dashboard.auth_gate.subtitle": "로그인하여 클라우드에서 API 사용량, 비용 및 토큰 소비 트렌드를 동기화하고 확인하세요.",
   "dashboard.expired_gate.title": "세션 만료됨",
   "dashboard.expired_gate.subtitle": "세션이 만료되었습니다. 클라우드 대시보드를 계속 보려면 다시 로그인하세요.",
-  "shared.app_name": "TokenTracker Plus",
+  "shared.app_name": "拾蜜 Nectarlet",
   "dashboard.auth_gate.hero_title": "AI 에이전트의 모든 토큰 소비",
   "dashboard.auth_gate.desc": "Claude Code, Cursor, Gemini CLI 등 모든 주류 에이전트의 토큰 쿼터, 동시 실행 비용 및 대기 시간 통계를 퍼블릭 클라우드에서 안전하게 동기화하여 전례 없는 종합 시각화 분석을 제공합니다.",
   "dashboard.expired_gate.hero_title": "클라우드 세션 만료됨",
@@ -370,6 +370,8 @@
   "pet.page.eyebrow": "데스크톱 동반자",
   "pet.page.title": "펫",
   "pet.page.subtitle": "동반자를 선택하고 실제 AI 활동에 어떻게 반응하는지 미리 보세요.",
+  "pet.garden.open": "펫 정원 · 성장",
+
   "pet.preview.states": "펫 상태 미리보기",
   "pet.controls.title": "데스크톱 제어",
   "pet.controls.show": "데스크톱 펫 표시",

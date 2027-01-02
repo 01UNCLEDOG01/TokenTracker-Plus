@@ -1,0 +1,103 @@
+@import "./workbench.css";
+
+/* Shared Nectarlet shell for classic pages. Reuses the .nl top-bar styling
+   and design tokens without applying .nl's global element resets to page
+   content (which would strip borders/padding from buttons and inputs). */
+.ns-shell {
+  --ns-ground: #f7f6f2;
+  --ns-frame: #e5e4de;
+  --ns-ink: #222320;
+  --ns-quiet: #74766e;
+  --ns-accent: #a75b00;
+  --ns-surface: #fff;
+  min-height: 100vh;
+  background: var(--ns-ground);
+  color: var(--ns-ink);
+  text-align: left;
+}
+.ns-shell[data-theme="dark"] {
+  --ns-ground: #141515;
+  --ns-frame: #343635;
+  --ns-ink: #f3f1e9;
+  --ns-quiet: #a5a69c;
+  --ns-accent: #ffc25a;
+  --ns-surface: #1e1f1f;
+  background: var(--ns-ground);
+  color: var(--ns-ink);
+}
+.ns-skip {
+  position: absolute; left: 16px; top: 16px; z-index: 50;
+  transform: translateY(-200%); padding: 8px 14px; border-radius: 10px;
+  background: var(--ns-surface); color: var(--ns-ink);
+  border: 1px solid var(--ns-frame); font-size: 13px; text-decoration: none;
+}
+.ns-skip:focus { transform: none; }
+.ns-top {
+  position: sticky; top: 0; z-index: 30;
+  min-height: 0;
+  background: color-mix(in srgb, var(--ns-surface) 82%, var(--ns-ground));
+  border-bottom: 1px solid var(--ns-frame);
+}
+.ns-top .nl-brand { gap: 9px; }
+.ns-top .nl-brand img { width: 34px; height: 34px; filter: none; }
+.ns-top .nl-brand strong { font-size: 19px; font-weight: 750; letter-spacing: -.04em; color: var(--ns-ink); }
+.ns-top nav { gap: 6px; }
+.ns-top nav a {
+  gap: 0; padding: 7px 11px; border-radius: 10px; font-size: 13px; font-weight: 560;
+  color: var(--ns-quiet); transition: background .15s, color .15s;
+}
+.ns-top nav a:hover { background: var(--ns-ground); color: var(--ns-ink); }
+.ns-top nav a[aria-current="page"] {
+  background: var(--ns-ground); color: var(--ns-accent); font-weight: 660;
+  box-shadow: inset 0 0 0 1px var(--ns-frame);
+}
+.ns-top .nl-local { color: var(--ns-quiet); }
+.ns-top .nl-local i { background: #419972; box-shadow: 0 0 0 3px #55ae7f19; }
+.ns-top .nl-icon { color: var(--ns-ink); }
+.ns-more { position: relative; }
+.ns-more>button {
+  width: 36px; height: 36px; display: grid; place-items: center;
+  border: 1px solid var(--ns-frame); border-radius: 50%;
+  background: var(--ns-surface); color: var(--ns-ink); cursor: pointer;
+}
+.ns-more>button:hover { background: var(--ns-ground); }
+.ns-more-menu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40;
+  min-width: 176px; padding: 6px; border-radius: 14px;
+  background: var(--ns-surface); border: 1px solid var(--ns-frame);
+  box-shadow: 0 10px 30px #3026121a; display: flex; flex-direction: column;
+}
+.ns-more-menu a {
+  padding: 8px 11px; border-radius: 9px; font-size: 13px; font-weight: 540;
+  color: var(--ns-ink); text-decoration: none;
+}
+.ns-more-menu a:hover, .ns-more-menu a[aria-current="page"] { background: var(--ns-ground); color: var(--ns-accent); }
+.ns-main {
+  width: min(calc(100% - 104px), 1216px); margin: 0 auto;
+  padding: 34px 0 48px; min-height: calc(100vh - 77px);
+}
+.ns-main>*:first-child { margin-top: 0; }
+@media (max-width: 1040px) { .ns-main { width: calc(100% - 64px); } }
+@media (max-width: 885px) {
+  .ns-top .nl-wrap.nl-bar { flex-wrap: wrap; gap: 10px 14px; padding: 12px 0; }
+  .ns-top nav { order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-bottom: 2px; }
+  .ns-top nav a { white-space: nowrap; }
+  .ns-main { width: calc(100% - 44px); padding-top: 24px; }
+}
+@media (max-width: 525px) {
+  .ns-top .nl-local { display: none; }
+  .ns-main { width: calc(100% - 34px); }
+}
+/* Override workbench.css's 5-column .nl nav grid on small screens: the shared
+   shell carries the full feature set (~7+ entries), so wrap to a horizontally
+   scrollable single row with no clipping or overlap in either language. */
+@media (max-width: 885px) {
+  .ns-shell .ns-top nav {
+    display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    width: 100%; gap: 4px; padding: 2px 0 4px; scrollbar-width: thin;
+  }
+  .ns-shell .ns-top nav a {
+    flex: 0 0 auto; white-space: nowrap; text-align: left;
+    font-size: 12px; line-height: 1.4; padding: 7px 10px;
+  }
+}

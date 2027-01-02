@@ -93,7 +93,7 @@ export function BroadsheetCard({ data }) {
               background: VERMILLION,
             }}
           />
-          The TokenTracker Plus
+          The Nectarlet
         </div>
         <div
           style={{

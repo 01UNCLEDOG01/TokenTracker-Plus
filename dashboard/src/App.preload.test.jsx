@@ -103,8 +103,8 @@ vi.mock("@vercel/speed-insights/react", () => ({
   SpeedInsights: () => null,
 }));
 
-vi.mock("./ui/components/Sidebar.jsx", () => ({
-  AppLayout: ({ children }) => (
+vi.mock("./nectarlet/Shell.jsx", () => ({
+  NectarletShell: ({ children }) => (
     <div>
       <a href="/limits" onClick={(event) => event.preventDefault()}>
         {TEXT.limitsNav}

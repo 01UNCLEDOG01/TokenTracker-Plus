@@ -528,11 +528,20 @@ export function PetPage() {
       <main className="flex-1 pb-14 pt-8 sm:pt-10">
         <div className="mx-auto max-w-5xl px-4 sm:px-6">
           <FadeIn y={12}>
-            <header className="mb-8">
-              <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{copy("pet.page.title")}</h1>
-              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-oai-gray-500 dark:text-oai-gray-400">
-                {copy("pet.page.subtitle")}
-              </p>
+            <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{copy("pet.page.title")}</h1>
+                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-oai-gray-500 dark:text-oai-gray-400">
+                  {copy("pet.page.subtitle")}
+                </p>
+              </div>
+              <a
+                href="/pets-garden.html"
+                className="inline-flex items-center gap-2 rounded-xl border border-oai-brand-300 bg-oai-brand-50 px-4 py-2.5 text-sm font-semibold text-oai-brand-700 no-underline transition-colors hover:bg-oai-brand-100 dark:border-oai-brand-700/40 dark:bg-oai-brand-900/20 dark:text-oai-brand-400 dark:hover:bg-oai-brand-900/30"
+              >
+                <span aria-hidden>🐝</span>
+                {copy("pet.garden.open")}
+              </a>
             </header>
           </FadeIn>
 
