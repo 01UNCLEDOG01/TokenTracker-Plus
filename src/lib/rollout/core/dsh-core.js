@@ -725,6 +725,240 @@ function isCompleteDshJsonLine(raw) {
 // seq is at or below the watermark. Returns the deltas (each carrying the
 // sequence, model and epoch-ms timestamp), the highest complete seq seen, the
 // session id, and whether every non-empty JSONL line was complete.
+// One traversal per line, still never materializing message content.
+//
+// The previous reader validated each line with a hand-written char scanner and
+// then ran findDshJsonProperty four to six more times per record, so a single
+// record was walked end to end that many times. This scanner walks the line
+// once, records the raw slice of only the paths the extractor needs, and skips
+// every other value structurally without decoding it — assistant content is
+// therefore never handed to JSON.parse (a tested privacy invariant) and never
+// copied into memory.
+const DSH_SCAN_PATHS = new Map([
+  ["type", { field: "type" }],
+  ["id", { field: "id" }],
+  ["cwd", { field: "cwd" }],
+  ["seq", { field: "seq" }],
+  ["time", { field: "time" }],
+  ["timestamp", { field: "timestamp" }],
+  ["usage", { field: "usage" }],
+  ["data", { field: "data", present: true }],
+  ["data.id", { field: "dataId" }],
+  ["data.sessionId", { field: "dataSessionId" }],
+  ["data.cwd", { field: "dataCwd" }],
+  ["data.model", { field: "dataModel" }],
+  ["data.time", { field: "dataTime" }],
+  ["data.timestamp", { field: "dataTimestamp" }],
+  ["data.usage", { field: "dataUsage" }],
+  ["data.header.config.model", { field: "headerModel" }],
+  ["data.message.source.model", { field: "messageSourceModel" }],
+  ["data.message.source.replayState.response.responseModel", { field: "responseModel" }],
+]);
+
+const DSH_SCAN_MAX_DEPTH = 256;
+
+function dshScanJsonLine(raw) {
+  const text = String(raw || "");
+  const len = text.length;
+  let i = 0;
+  const fields = Object.create(null);
+
+  const fail = () => {
+    throw new DshScanFailure();
+  };
+  const isSpace = (code) => code === 32 || code === 9 || code === 10 || code === 13;
+  const skipWhitespace = () => {
+    while (i < len && isSpace(text.charCodeAt(i))) i += 1;
+  };
+  const isDigit = (code) => code >= 48 && code <= 57;
+  const scanString = () => {
+    if (text.charCodeAt(i) !== 34) fail();
+    i += 1;
+    while (i < len) {
+      const code = text.charCodeAt(i);
+      if (code === 34) {
+        i += 1;
+        return;
+      }
+      if (code < 0x20) fail();
+      if (code === 92) {
+        i += 1;
+        if (i >= len) fail();
+        const escaped = text.charCodeAt(i);
+        if (escaped === 117) {
+          if (i + 4 >= len) fail();
+          for (let k = 1; k <= 4; k += 1) {
+            const hex = text.charCodeAt(i + k);
+            const ok = isDigit(hex)
+              || (hex >= 97 && hex <= 102)
+              || (hex >= 65 && hex <= 70);
+            if (!ok) fail();
+          }
+          i += 5;
+        } else if (
+          escaped === 34 || escaped === 92 || escaped === 47 || escaped === 98
+          || escaped === 102 || escaped === 110 || escaped === 114 || escaped === 116
+        ) {
+          i += 1;
+        } else {
+          fail();
+        }
+        continue;
+      }
+      i += 1;
+    }
+    fail();
+  };
+  const scanNumber = () => {
+    const start = i;
+    if (text.charCodeAt(i) === 45) i += 1;
+    if (text.charCodeAt(i) === 48) i += 1;
+    else if (text.charCodeAt(i) >= 49 && text.charCodeAt(i) <= 57) {
+      i += 1;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+    } else {
+      fail();
+    }
+    if (text.charCodeAt(i) === 46) {
+      i += 1;
+      const fractionStart = i;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+      if (i === fractionStart) fail();
+    }
+    const exponent = text.charCodeAt(i);
+    if (exponent === 101 || exponent === 69) {
+      i += 1;
+      const sign = text.charCodeAt(i);
+      if (sign === 43 || sign === 45) i += 1;
+      const exponentStart = i;
+      while (i < len && isDigit(text.charCodeAt(i))) i += 1;
+      if (i === exponentStart) fail();
+    }
+    if (i === start) fail();
+  };
+  const scanKey = () => {
+    const start = i;
+    scanString();
+    const slice = text.slice(start + 1, i - 1);
+    if (slice.indexOf("\\") < 0) return slice;
+    try {
+      const decoded = JSON.parse(text.slice(start, i));
+      return typeof decoded === "string" ? decoded : null;
+    } catch {
+      fail();
+    }
+    return null;
+  };
+  const record = (path, valueStart) => {
+    const rule = DSH_SCAN_PATHS.get(path);
+    if (!rule) return;
+    if (rule.present) {
+      fields[rule.field] = true;
+      return;
+    }
+    fields[rule.field] = text.slice(valueStart, i);
+  };
+  const scanValue = (path, depth) => {
+    if (depth > DSH_SCAN_MAX_DEPTH) fail();
+    skipWhitespace();
+    const start = i;
+    const code = text.charCodeAt(i);
+    if (code === 34) {
+      scanString();
+      record(path, start);
+      return;
+    }
+    if (code === 123) {
+      scanObject(path, depth + 1);
+      record(path, start);
+      return;
+    }
+    if (code === 91) {
+      i += 1;
+      skipWhitespace();
+      if (text.charCodeAt(i) === 93) {
+        i += 1;
+        return;
+      }
+      while (i < len) {
+        scanValue(`${path}[]`, depth + 1);
+        skipWhitespace();
+        if (text.charCodeAt(i) === 93) {
+          i += 1;
+          return;
+        }
+        if (text.charCodeAt(i) !== 44) fail();
+        i += 1;
+        skipWhitespace();
+      }
+      fail();
+    }
+    if (text.startsWith("true", i)) {
+      i += 4;
+      record(path, start);
+      return;
+    }
+    if (text.startsWith("false", i)) {
+      i += 5;
+      record(path, start);
+      return;
+    }
+    if (text.startsWith("null", i)) {
+      i += 4;
+      record(path, start);
+      return;
+    }
+    scanNumber();
+    record(path, start);
+  };
+  const scanObject = (path, depth) => {
+    i += 1;
+    skipWhitespace();
+    if (text.charCodeAt(i) === 125) {
+      i += 1;
+      return;
+    }
+    while (i < len) {
+      skipWhitespace();
+      const key = scanKey();
+      if (typeof key !== "string") fail();
+      skipWhitespace();
+      if (text.charCodeAt(i) !== 58) fail();
+      i += 1;
+      skipWhitespace();
+      scanValue(path ? `${path}.${key}` : key, depth + 1);
+      skipWhitespace();
+      if (text.charCodeAt(i) === 125) {
+        i += 1;
+        return;
+      }
+      if (text.charCodeAt(i) !== 44) fail();
+      i += 1;
+    }
+    fail();
+  };
+
+  skipWhitespace();
+  if (text.charCodeAt(i) !== 123) return null;
+  if (text.trimEnd().charCodeAt(text.trimEnd().length - 1) !== 125) return null;
+  try {
+    scanObject("", 0);
+  } catch (error) {
+    if (error instanceof DshScanFailure) return null;
+    throw error;
+  }
+  skipWhitespace();
+  if (i !== len) return null;
+  return fields;
+}
+
+class DshScanFailure extends Error {
+  constructor() {
+    super("dsh scan failure");
+    this.name = "DshScanFailure";
+  }
+}
+
 function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
   const mapUsage = typeof options.mapUsage === "function" ? options.mapUsage : dshUsageToTotals;
   const normalizeModel = typeof options.normalizeModel === "function"
@@ -743,43 +977,38 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line || !line.trim()) continue;
-    if (!isCompleteDshJsonLine(line)) {
+    const scanned = dshScanJsonLine(line);
+    if (scanned === null) {
       complete = false;
       // A later event cannot make this gap safe to acknowledge. Stop at the
       // complete prefix so a repaired record is retried before seq advances.
       break;
     }
-    const eventType = parseDshJsonString(findDshJsonProperty(line, "type"));
+    const eventType = parseDshJsonString(scanned.type);
     if (!eventType) continue;
 
     if (eventType === "session" || eventType === "session/start") {
       const id =
-        parseDshJsonString(findDshJsonProperty(line, "id")) ||
-        parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "id")) ||
-        parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "sessionId"));
+        parseDshJsonString(scanned.id) ||
+        parseDshJsonString(scanned.dataId) ||
+        parseDshJsonString(scanned.dataSessionId);
       if (id) sessionId = id;
       // The session record stamps the launch cwd; project attribution needs
       // it even when the seq watermark suppresses every usage delta.
       if (!cwd) {
-        cwd =
-          parseDshJsonString(findDshJsonProperty(line, "cwd")) ||
-          parseDshJsonString(findDshJsonProperty(findDshJsonProperty(line, "data"), "cwd")) ||
-          null;
+        cwd = parseDshJsonString(scanned.cwd) || parseDshJsonString(scanned.dataCwd) || null;
       }
       continue;
     }
 
-    const seq = parseDshJsonNumber(findDshJsonProperty(line, "seq"));
+    const seq = parseDshJsonNumber(scanned.seq);
     const seqKnown = Number.isFinite(seq) && seq >= 0;
     if (seqKnown && seq > maxSeq) maxSeq = seq;
 
-    const data = findDshJsonProperty(line, "data");
-    if (!data) continue;
+    if (!scanned.data) continue;
 
     if (eventType === "request/header") {
-      const header = findDshJsonProperty(data, "header");
-      const config = findDshJsonProperty(header, "config");
-      const model = parseDshJsonString(findDshJsonProperty(config, "model"));
+      const model = parseDshJsonString(scanned.headerModel);
       const normalized = normalizeModel(model);
       if (normalized) {
         headerModel = normalized;
@@ -791,32 +1020,22 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     if (eventType !== "assistant/message" && eventType !== "message/assistant") continue;
     if (seqKnown && seq <= watermark) continue;
 
-    const message = findDshJsonProperty(data, "message");
-    const source = message ? findDshJsonProperty(message, "source") : null;
     const rawModel =
-      (source && parseDshJsonString(findDshJsonProperty(source, "model"))) ||
-      parseDshJsonString(findDshJsonProperty(data, "model")) ||
+      parseDshJsonString(scanned.messageSourceModel) ||
+      parseDshJsonString(scanned.dataModel) ||
       null;
     const model = normalizeModel(rawModel) || headerModel;
-    const replayState = source ? findDshJsonProperty(source, "replayState") : null;
-    const replayResponse = replayState
-      ? findDshJsonProperty(replayState, "response")
-      : null;
-    const responseModel = replayResponse
-      ? parseDshJsonString(findDshJsonProperty(replayResponse, "responseModel"))
-      : null;
+    const responseModel = parseDshJsonString(scanned.responseModel);
     const totals = mapUsage(
-      parseDshUsageSlice(
-        findDshJsonProperty(data, "usage") || findDshJsonProperty(line, "usage"),
-      ),
+      parseDshUsageSlice(scanned.dataUsage || scanned.usage),
     );
     if (!model || !totals) continue;
 
     const timeMs =
-      parseDshJsonNumber(findDshJsonProperty(line, "time")) ||
-      parseDshJsonNumber(findDshJsonProperty(line, "timestamp")) ||
-      parseDshJsonNumber(findDshJsonProperty(data, "time")) ||
-      parseDshJsonNumber(findDshJsonProperty(data, "timestamp"));
+      parseDshJsonNumber(scanned.time) ||
+      parseDshJsonNumber(scanned.timestamp) ||
+      parseDshJsonNumber(scanned.dataTime) ||
+      parseDshJsonNumber(scanned.dataTimestamp);
     if (!Number.isFinite(timeMs) || timeMs <= 0) continue;
 
     deltas.push({
