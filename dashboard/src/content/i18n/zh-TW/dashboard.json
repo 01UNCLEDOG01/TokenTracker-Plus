@@ -66,6 +66,7 @@
   "usage.overview.all_tools_card_aria": "全部工具：{{tokens}} Token，{{cost}}，{{count}} 個模型。顯示合併後的模型排行",
   "usage.overview.antigravity_notice_title": "Token 詳情",
   "usage.overview.cache_hit_rate_label": "快取命中率",
+  "usage.overview.unknown_split": "分類未知",
   "usage.overview.cache_hit_rate_detail": "{{reused}} 重用 / {{input}} 輸入",
   "usage.overview.antigravity_notice_body": "本機存在工作階段元資料時，將直接從 Antigravity 讀取精確的 Token 用量與 Prompt 快取命中；缺少元資料的工作階段則依字元長度（約 4 字元/Token）估算。",
   "usage.overview.devin_notice_title": "費用未估算",

@@ -293,6 +293,10 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // day-folded leaderboard windows, from the day-dimensioned rollup plus the
     // canonical tail. Read-only; no schema change.
     {id:"62-leaderboard-dated-pricing-usage",sql:read("migrations/20261231120000_leaderboard-dated-pricing-usage-since.sql")},
+    // P0 2027-01-02: the OpenAI official supplement is a daily total with an
+    // unknown type split. The space-day keeper row must not store that total as
+    // input_tokens (which made account views show "all ordinary input, cache 0").
+    {id:"63-openai-supplement-unknown-split",sql:read("migrations/20270102120000_openai-supplement-unknown-split.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

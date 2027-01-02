@@ -66,6 +66,7 @@
   "usage.overview.all_tools_card_aria": "全部工具：{{tokens}} Token，{{cost}}，{{count}} 个模型。显示合并后的模型排行",
   "usage.overview.antigravity_notice_title": "Token 详情",
   "usage.overview.cache_hit_rate_label": "缓存命中率",
+  "usage.overview.unknown_split": "分类未知",
   "usage.overview.cache_hit_rate_detail": "{{reused}} 复用 / {{input}} 输入",
   "usage.overview.antigravity_notice_body": "本地存在会话元数据时，将直接从 Antigravity 读取精确的 Token 用量与 Prompt 缓存命中；缺少元数据的会话则按字符长度（约 4 字符/Token）估算。",
   "usage.overview.devin_notice_title": "费用未估算",

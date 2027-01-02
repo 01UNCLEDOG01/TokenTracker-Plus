@@ -749,6 +749,7 @@ usage.overview.official_supplement_model,dashboard,DashboardPage,UsageOverview,o
 usage.overview.undated_history,ui,DashboardPage,UsageOverview,undated_history,Historical usage (date unconfirmed),,active
 usage.overview.undated_history_note,ui,DashboardPage,UsageOverview,undated_history_note,Included only in the all-time total; excluded from day, week, month and custom ranges.,,active
 usage.overview.cache_hit_rate_label,ui,DashboardPage,UsageOverview,cache_hit_rate_label,Cache hit rate,,active
+usage.overview.unknown_split,ui,DashboardPage,UsageOverview,unknown_split,Type split unknown,,active
 usage.overview.cache_hit_rate_detail,ui,DashboardPage,UsageOverview,cache_hit_rate_detail,{{reused}} reused / {{input}} input,,active
 usage.overview.antigravity_notice_title,ui,DashboardPage,UsageOverview,antigravity_notice_title,Token details,,active
 usage.precision.notice.estimated,ui,DashboardPage,UsageOverview,precision_notice,Total includes estimated usage,Shown under the hero token total when estimated_tokens > 0,active

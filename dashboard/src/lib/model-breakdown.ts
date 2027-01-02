@@ -340,12 +340,17 @@ export function buildFleetData(modelBreakdown: any, { copyFn }: AnyRecord = {}) 
           // the All-models and per-provider model lists. The API already
           // returns them; previously they were dropped here.
           const rawTotals = model?.totals || {};
+          const unknownTokens = Math.max(0, toFiniteNumber(rawTotals?.unknown_tokens) ?? 0);
+          const tokenSplitUnknown = Boolean(rawTotals?.token_split_unknown) || unknownTokens > 0;
           const tokens = {
             input: Math.max(0, toFiniteNumber(rawTotals?.input_tokens) ?? 0),
             output: Math.max(0, toFiniteNumber(rawTotals?.output_tokens) ?? 0),
             cached: Math.max(0, toFiniteNumber(rawTotals?.cached_input_tokens) ?? 0),
             cacheCreate: Math.max(0, toFiniteNumber(rawTotals?.cache_creation_input_tokens) ?? 0),
             reasoning: Math.max(0, toFiniteNumber(rawTotals?.reasoning_output_tokens) ?? 0),
+            // Tokens whose type split was never reported (OpenAI official
+            // supplement). Never coerce them into input or measured zeros.
+            ...(tokenSplitUnknown ? { unknown: unknownTokens, tokenSplitUnknown: true } : {}),
             // True measured-coverage signal (TRAE CN request ledger only):
             // input-side volume from rows actually carrying the client's
             // exact_* fields. undefined when the ledger didn't report it —
@@ -926,6 +931,13 @@ export function buildAllModels(fleetData: any) {
     const splits = model?.tokens || {};
     for (const splitKey of MODEL_TOKEN_SPLIT_KEYS) {
       current.tokens[splitKey] += Math.max(0, Number(splits[splitKey]) || 0);
+    }
+    // Unknown-split tokens (OpenAI official supplement) aggregate alongside
+    // known categories instead of being folded into input.
+    const unknownSplit = Math.max(0, Number(splits.unknown) || 0);
+    if (unknownSplit > 0 || splits.tokenSplitUnknown) {
+      current.tokens.unknown = (Number(current.tokens.unknown) || 0) + unknownSplit;
+      current.tokens.tokenSplitUnknown = true;
     }
     const cost = toFiniteNumber(model?.cost);
     if (model?.costPartial) current.costPartial = true;
