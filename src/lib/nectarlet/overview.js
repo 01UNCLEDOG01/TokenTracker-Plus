@@ -1,6 +1,7 @@
 "use strict";
 
 const { setImmediate: yieldToRequests } = require("node:timers/promises");
+const { fundingFromEvidence } = require("./funding");
 
 // The workbench receives the smallest useful breakdown, never a queue row.
 // All views (including drill-down) reduce the same day/source/model entries.
@@ -31,10 +32,30 @@ function add(a, b) {
 
 // Labels are evidence, not a conclusion inferred from a zero price. In
 // particular a provider's recorded cost is not a payment receipt.
+//
+// Every funding answer goes through the evidence contract in ./funding: only
+// signals that state something the owner could point at are admitted, and the
+// absence of evidence (or two clashing claims) stays `unknown`. The real
+// producers wired here today are:
+//   * pricing configuration: local inference (`local_inference`) and the
+//     subscription-covered providers (`subscription`) — both explicit config;
+//   * a row's own `is_free` marker;
+//   * declared row evidence `funding_evidence: [kind, ...]` for collectors that
+//     can substantiate free grants or metered billing from provider data.
+// Software names and public price rates are never fed in as evidence.
+function fundingEvidenceFor(row, info) {
+  const evidence = [];
+  if (info.source === "local_inference") evidence.push({ kind: "local_runtime" });
+  else if (info.source === "subscription") evidence.push({ kind: "subscription_coverage" });
+  if (row.is_free === true) evidence.push({ kind: "free_grant" });
+  if (Array.isArray(row.funding_evidence)) {
+    for (const kind of row.funding_evidence) evidence.push({ kind });
+  }
+  return evidence;
+}
+
 function fundingFor(row, info) {
-  if (info.source === "local_inference") return "self";
-  if (info.source === "subscription") return "subscription";
-  return row.is_free === true ? "free" : "unknown";
+  return fundingFromEvidence(fundingEvidenceFor(row, info)).funding;
 }
 
 async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceRow, reportsCost, displayModel }) {

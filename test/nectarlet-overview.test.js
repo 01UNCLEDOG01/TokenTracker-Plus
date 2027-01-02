@@ -42,6 +42,22 @@ test("zero, missing price, subscription, local inference and actual free usage a
   assert.equal(entries.filter((e) => e.funding === "free").reduce((n, e) => n + e.tokens, 0), 120);
 });
 
+test("five-class funding follows declared evidence and keeps conflicts unknown", async () => {
+  const entries = await projectUsage({ ...options, rows: [
+    { ...row, source: "metered", funding_evidence: ["metered_billing"] },
+    { ...row, source: "named", funding_evidence: ["codex"] },
+    { ...row, source: "clash", funding_evidence: ["metered_billing", "subscription_coverage"] },
+    { ...row, source: "sub", is_free: true },
+    { ...row, source: "local", funding_evidence: ["free_grant"] },
+  ] });
+  const fundingOf = (source) => entries.find((e) => e.source === source)?.funding;
+  assert.equal(fundingOf("metered"), "api", "an explicit metered_billing claim is attributed");
+  assert.equal(fundingOf("named"), "unknown", "a software name is not funding evidence");
+  assert.equal(fundingOf("clash"), "unknown", "conflicting evidence is not resolved by picking a winner");
+  assert.equal(fundingOf("sub"), "unknown", "subscription pricing plus a free marker disagrees");
+  assert.equal(fundingOf("local"), "unknown", "local inference plus a free marker disagrees");
+});
+
 test("range and official supplements do not invent a model, price, hour or local session", () => {
   assert.ok(validRange(day, "2026-12-31"));
   for (const bounds of [["2026-02-29", day], [day, "2027-01-01"], [day, "2026-11-30"], [day, null]]) {
