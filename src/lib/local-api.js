@@ -3148,9 +3148,11 @@ function createLocalApiHandler({
   // Isolated tests and custom queue paths must not pick up the real JoyCode
   // workspace (that turned a 120-token fixture into 681,980 tokens).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
-  const handleDailyCheckin = dailyCheckin || createCheckinHandler(
-    isolatedTrackerDataDir || qp !== defaultQueuePath ? { find: () => null } : undefined,
-  );
+  // Welfare claims run on Nectarlet's own adapters; an isolated data dir has no
+  // accounts, so the surface stays disabled instead of reaching for anything on
+  // the host.
+  const handleDailyCheckin = dailyCheckin
+    || createCheckinHandler({ disabled: Boolean(isolatedTrackerDataDir || qp !== defaultQueuePath) });
   const scopedRowsForUrl = (url) => scopedQueueRows(qp, url, { includeJoycode: includeJoycodeRows });
 
   // TT-OAI-V4 W02: the official-only supplement is the ONLY derived amount the

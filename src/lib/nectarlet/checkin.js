@@ -1,8 +1,22 @@
 "use strict";
 
+// HTTP surface for the welfare claim run. The route keeps its existing contract
+// (GET reports availability, POST runs one explicit batch); what changed is who
+// does the work: Nectarlet's own claim runner, never an external executable.
+
 const { isLoopbackHostname } = require("../loopback-host");
 const { hasAllowedLoopbackOrigin, json } = require("../local-api/helpers");
-const { findMagpie, collectMagpie } = require("./magpie");
+const { activeAccounts } = require("./welfare/accounts");
+const { createAdapterRegistry, createClaimRunner } = require("./welfare/claims");
+
+// No adapters are registered by default: a platform becomes claimable only once
+// its supported interface is implemented. Until then every configured account
+// reports `unsupported` rather than a fabricated success.
+const defaultRegistry = createAdapterRegistry();
+
+function defaultRunner() {
+  return createClaimRunner({ registry: defaultRegistry, listAccounts: () => activeAccounts() });
+}
 
 function allowed(headers, write) {
   if (!hasAllowedLoopbackOrigin(headers) || !headers.host) return false;
@@ -16,11 +30,10 @@ function allowed(headers, write) {
   }
 }
 
-// One explicit user action per batch. No timers, persisted credentials,
-// background catch-up or automatic replays after an ambiguous response.
-function createCheckinHandler({ find = findMagpie, collect = collectMagpie, now = Date.now } = {}) {
-  let active = false;
-  let availableAt = 0;
+// `runner` may be injected by tests or by a caller that already holds one; a
+// null runner means the surface is disabled (isolated data dir).
+function createCheckinHandler({ runner, disabled = false } = {}) {
+  const resolveRunner = () => (runner === undefined ? defaultRunner() : runner);
   return async (req, res, url) => {
     const send = (data, status) => { json(res, data, status); return true; };
     if (req.method !== "GET" && req.method !== "POST") return send({ error: "method" }, 405);
@@ -28,22 +41,18 @@ function createCheckinHandler({ find = findMagpie, collect = collectMagpie, now 
     if (url.search || req.headers["transfer-encoding"] || Number(req.headers["content-length"] || 0) !== 0) {
       return send({ error: "unexpected_input" }, 400);
     }
-    const file = find();
-    const wait = Math.max(0, Math.ceil((availableAt - now()) / 1000));
-    if (req.method === "GET") return send({ available: Boolean(file), active, wait });
-    if (!file) return send({ error: "unavailable" }, 409);
-    if (active || wait) return send({ error: "busy", wait }, 409);
-    active = true;
-    try {
-      const results = await collect(file);
-      return send({ results, wait: 60 });
-    } catch {
-      return send({ error: "unconfirmed", wait: 60 }, 502);
-    } finally {
-      availableAt = now() + 60_000;
-      active = false;
+    const active = disabled ? null : resolveRunner();
+    if (req.method === "GET") {
+      if (!active) return send({ available: false, active: false, wait: 0 });
+      const { available, active: running, wait } = active.state();
+      return send({ available, active: running, wait });
     }
+    if (!active) return send({ error: "unavailable" }, 409);
+    const outcome = await active.runExclusive();
+    if (outcome.unavailable) return send({ error: "unavailable" }, 409);
+    if (outcome.busy) return send({ error: "busy", wait: outcome.wait }, 409);
+    return send({ results: outcome.results, wait: 60 });
   };
 }
 
-module.exports = { createCheckinHandler };
+module.exports = { createCheckinHandler, defaultRegistry };
