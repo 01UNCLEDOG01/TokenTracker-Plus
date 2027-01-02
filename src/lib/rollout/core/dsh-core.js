@@ -557,6 +557,164 @@ async function readDshSessionSnapshot(
       unchanged: false,
       text,
       stable: true,
+      incremental: false,
+      // Seed the frame-aligned cursor from the already-read compressed bytes:
+      // the next sync can decode only newly appended frames.
+      frameOffset: data.length,
+      frameDigest: dshContentDigest(data),
+    };
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+// Frame-aligned incremental reader for append-only Harness .zstd logs.
+//
+// Harness writes each record batch as an independent zstd frame that ends at a
+// JSONL newline boundary (verified on the live corpus: 4415/4415, 5364/5364,
+// 4873/4873 frames newline-aligned). When the cursor holds the compressed
+// frame boundary (`dshFrameOffset`) and the digest of compressed bytes through
+// that boundary (`dshFrameDigest`), we only read the prefix to prove no earlier
+// frame was rewritten, decode the tail frames, and hand the caller the tail
+// plaintext with the cursor's session context. Any mismatch returns null so
+// the caller falls back to the full, conservative snapshot reader.
+async function readDshSessionIncremental(
+  filePath,
+  previous,
+  { maxOutputBytes = DSH_SESSION_TEXT_MAX_BYTES, testHooks = null } = {},
+) {
+  const offset = previous?.dshFrameOffset;
+  const prefixDigest = previous?.dshFrameDigest;
+  if (
+    !filePath.endsWith(".zstd") ||
+    !Number.isSafeInteger(offset) || offset < 0 ||
+    typeof prefixDigest !== "string" || !/^[a-f0-9]{64}$/.test(prefixDigest)
+  ) return null;
+
+  const outputLimit = Number.isSafeInteger(maxOutputBytes) && maxOutputBytes >= 0
+    ? maxOutputBytes
+    : DSH_SESSION_TEXT_MAX_BYTES;
+  const unstable = (initialMetadata) => ({
+    ...initialMetadata,
+    unchanged: false,
+    text: null,
+    stable: false,
+    unstable: true,
+  });
+  const readRange = async (handle, start, length) => {
+    const buffer = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(buffer, read, length - read, start + read);
+      if (!bytesRead) return null;
+      read += bytesRead;
+    }
+    return buffer;
+  };
+
+  let handle = await openDshSnapshotHandle(filePath);
+  if (!handle) return null;
+  try {
+    const initialStat = await handle.stat().catch(() => null);
+    if (!initialStat || !initialStat.isFile()) return null;
+    const initialMetadata = dshSessionMetadata(initialStat);
+    const initialFullMetadata = dshSnapshotMetadata(initialStat);
+    if (initialFullMetadata.size > DSH_SESSION_LOG_MAX_BYTES) {
+      throw new Error(`DeepSeek Harness session log exceeds ${DSH_SESSION_LOG_MAX_BYTES} bytes`);
+    }
+    if (initialFullMetadata.size < offset) return null; // truncation -> full rebuild
+    if (Number.isFinite(previous?.inode) && initialMetadata.inode !== previous.inode) return null;
+
+    const prefix = offset > 0 ? await readRange(handle, 0, offset) : Buffer.alloc(0);
+    if (!prefix) return null;
+    const tailLength = initialFullMetadata.size - offset;
+    const tail = tailLength > 0 ? await readRange(handle, offset, tailLength) : Buffer.alloc(0);
+    if (!tail) return null;
+    const afterReadStat = await handle.stat().catch(() => null);
+    if (
+      !afterReadStat ||
+      !afterReadStat.isFile() ||
+      !sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(afterReadStat))
+    ) {
+      return unstable(initialMetadata);
+    }
+    await handle.close().catch(() => {});
+    handle = null;
+    await testHooks?.afterFirstRead?.({ filePath, phase: "after-first-read" });
+
+    // History rewrite guard: the compressed prefix through the cursor offset
+    // must be byte-identical to what produced the credited contributions.
+    if (dshContentDigest(prefix) !== prefixDigest) return null;
+    if (tail.length === 0) {
+      return { ...initialMetadata, unchanged: true, text: null, stable: true,
+        incremental: true, frameOffset: offset, frameDigest: prefixDigest };
+    }
+
+    let inspected;
+    try {
+      inspected = inspectDshZstdFrames(tail, outputLimit);
+    } catch {
+      // A torn/corrupt tail is handled by the full snapshot reader so the
+      // existing deferral rules decide whether to retry or reject a rewrite.
+      return null;
+    }
+    // Every frame must end on a newline boundary; otherwise a mid-line split
+    // would change JSON parsing semantics compared with a full decode.
+    const parts = [];
+    let prefixPlain = 0;
+    try {
+      for (const frame of inspected.frameRanges) {
+        const frameText = await decodeDshZstd(tail.subarray(frame.start, frame.end), {
+          maxOutputBytes: Math.max(0, outputLimit - prefixPlain),
+        });
+        if (frameText.length === 0 || frameText[frameText.length - 1] !== 0x0a) return null;
+        prefixPlain += frameText.length;
+        parts.push(frameText);
+      }
+    } catch {
+      return null;
+    }
+    const text = Buffer.concat(parts, prefixPlain).toString("utf8");
+    await testHooks?.afterDecode?.({ filePath, phase: "after-decode" });
+
+    // Content consistency proof after decode: re-open by path, require the
+    // same full metadata, the same compressed prefix and identical tail bytes.
+    let verified = false;
+    const verifyHandle = await openDshSnapshotHandle(filePath);
+    if (verifyHandle) {
+      try {
+        const verifyBefore = await verifyHandle.stat().catch(() => null);
+        if (
+          verifyBefore &&
+          verifyBefore.isFile() &&
+          sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyBefore))
+        ) {
+          const verifyPrefix = offset > 0 ? await readRange(verifyHandle, 0, offset) : Buffer.alloc(0);
+          const verifyTail = tailLength > 0 ? await readRange(verifyHandle, offset, tailLength) : Buffer.alloc(0);
+          const verifyAfter = await verifyHandle.stat().catch(() => null);
+          verified = Boolean(
+            verifyPrefix && verifyTail &&
+            verifyAfter &&
+            verifyAfter.isFile() &&
+            sameDshSnapshotMetadata(initialFullMetadata, dshSnapshotMetadata(verifyAfter)) &&
+            dshContentDigest(verifyPrefix) === prefixDigest &&
+            dshContentDigest(verifyTail) === dshContentDigest(tail),
+          );
+        }
+      } finally {
+        await verifyHandle.close().catch(() => {});
+      }
+    }
+    if (!verified) return unstable(dshSessionMetadata(afterReadStat));
+    const fullCompressed = Buffer.concat([prefix, tail], initialFullMetadata.size);
+    return {
+      ...dshSessionMetadata(afterReadStat),
+      unchanged: false,
+      text,
+      stable: true,
+      incremental: true,
+      frameOffset: initialFullMetadata.size,
+      frameDigest: dshContentDigest(fullCompressed),
     };
   } finally {
     if (handle) await handle.close().catch(() => {});
@@ -1004,11 +1162,12 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     : normalizeDshModelName;
   const deltas = [];
   const watermark = Number.isFinite(lastSeq) ? lastSeq : -1;
-  let maxSeq = watermark;
-  let sessionId = null;
-  let headerModel = null;
-  let headerRawModel = null;
-  let cwd = null;
+  const context = options.context && typeof options.context === "object" ? options.context : {};
+  let maxSeq = Number.isFinite(context.maxSeq) ? Math.max(watermark, context.maxSeq) : watermark;
+  let sessionId = typeof context.sessionId === "string" ? context.sessionId : null;
+  let headerModel = typeof context.headerModel === "string" ? context.headerModel : null;
+  let headerRawModel = typeof context.headerRawModel === "string" ? context.headerRawModel : null;
+  let cwd = typeof context.cwd === "string" ? context.cwd : null;
   let complete = true;
 
   const lines = String(text || "").split("\n");
@@ -1108,7 +1267,7 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
     });
   }
 
-  return { deltas, maxSeq, sessionId, cwd, complete };
+  return { deltas, maxSeq, sessionId, cwd, complete, headerModel, headerRawModel };
 }
 
 // Incremental parser entrypoint. Mirrors the other passive JSONL readers:
@@ -1289,6 +1448,8 @@ function createDshAdapter({
       let fullParsed = null;
       let fileReset = false;
       let sessionChanged = false;
+      let incrementalFrameOffset = null;
+      let incrementalFrameDigest = null;
       // One-time project attribution backfill: files counted before the project
       // pass existed carry no scan marker, so a full re-read is forced once to
       // recover the launch cwd and attribute their whole stored contribution.
@@ -1296,10 +1457,28 @@ function createDshAdapter({
         projectEnabled && (!prev || prev.projectScanned !== true);
 
       try {
-        snapshot = await readDshSessionSnapshot(filePath, {
-          previous: needsLedgerBackfill || needsProjectBackfill ? null : prev,
-          testHooks: snapshotTestHooks,
-        });
+        const canIncremental = Boolean(
+          prev &&
+          !needsLedgerBackfill &&
+          !needsProjectBackfill &&
+          Number.isSafeInteger(prev.dshFrameOffset) &&
+          typeof prev.dshFrameDigest === "string",
+        );
+        if (canIncremental) {
+          snapshot = await readDshSessionIncremental(filePath, prev, {
+            testHooks: snapshotTestHooks,
+          });
+          if (snapshot) {
+            incrementalFrameOffset = snapshot.frameOffset;
+            incrementalFrameDigest = snapshot.frameDigest;
+          }
+        }
+        if (!snapshot) {
+          snapshot = await readDshSessionSnapshot(filePath, {
+            previous: needsLedgerBackfill || needsProjectBackfill ? null : prev,
+            testHooks: snapshotTestHooks,
+          });
+        }
         if (!snapshot) {
           // A resolver-selected replacement can disappear between discovery and
           // open. Preserve the old path so a later retry cannot re-add its full
@@ -1330,7 +1509,7 @@ function createDshAdapter({
         const storedTextDigest = typeof prev?.textDigest === "string" ? prev.textDigest : null;
         const storedTextLength = Number.isSafeInteger(prev?.textLength) ? prev.textLength : null;
         let textPrefixChanged = false;
-        if (prev && storedTextDigest && storedTextLength !== null && typeof snapshot.text === "string") {
+        if (!snapshot.incremental && prev && storedTextDigest && storedTextLength !== null && typeof snapshot.text === "string") {
           const textBuffer = Buffer.from(snapshot.text, "utf8");
           textPrefixChanged = Boolean(
             textBuffer.length < storedTextLength ||
@@ -1352,18 +1531,48 @@ function createDshAdapter({
           ),
         );
         const lastSeq = fileReset || !Number.isFinite(prev?.lastSeq) ? -1 : prev.lastSeq;
-        parsed = extractUsage(snapshot.text, lastSeq);
+        parsed = extractUsage(snapshot.text, lastSeq, snapshot.incremental
+          ? {
+              context: {
+                headerModel: prev?.headerModel,
+                headerRawModel: prev?.headerRawModel,
+                sessionId: prev?.sessionId,
+                cwd: prev?.cwd,
+              },
+            }
+          : {});
         sessionChanged = Boolean(
           prev &&
           parsed.sessionId &&
           parsed.sessionId !== previousSessionId,
         );
-        if (sessionChanged) parsed = extractUsage(snapshot.text, -1);
-        if (!prev || needsLedgerBackfill || needsProjectBackfill || sessionChanged || fileReset) {
-          fullParsed = extractUsage(snapshot.text, -1);
-          if (!prev || sessionChanged || fileReset) parsed = fullParsed;
+        if (snapshot.incremental && sessionChanged) {
+          // The tail belongs to another session: discard incremental mode and
+          // fall back to a full read so replacement/reconciliation rules stay
+          // byte-identical to the conservative path.
+          snapshot = await readDshSessionSnapshot(filePath, { previous: null });
+          if (!snapshot) {
+            deferStaleMigrationPaths(filePath, "replacement-missing");
+            reportProgress(idx, recordsProcessed, eventsAggregated, total);
+            continue;
+          }
+          incrementalFrameOffset = null;
+          incrementalFrameDigest = null;
+          fileReset = false;
+          parsed = extractUsage(snapshot.text, -1);
+          fullParsed = parsed;
+        } else {
+          if (sessionChanged) parsed = extractUsage(snapshot.text, -1);
+          if (!prev || needsLedgerBackfill || needsProjectBackfill || sessionChanged || fileReset) {
+            fullParsed = extractUsage(snapshot.text, -1);
+            if (!prev || sessionChanged || fileReset) parsed = fullParsed;
+          }
         }
-        if (!parsed.complete) snapshot.mtimeMs = -1;
+        if (!parsed.complete) {
+          snapshot.mtimeMs = -1;
+          incrementalFrameOffset = null;
+          incrementalFrameDigest = null;
+        }
       } catch (error) {
         if (process.env.TOKENTRACKER_DEBUG) {
           process.stderr.write(`[${logPrefix}] skipped ${filePath}: ${error?.message || error}\n`);
@@ -1623,7 +1832,19 @@ function createDshAdapter({
         sessionId,
         ...(sessionKey && sessionKey !== sessionId ? { sessionKey } : {}),
         lastSeq: parsed.maxSeq,
-        ...(captureModelRoutes && parsed.complete && typeof snapshot.text === "string"
+        // Frame-aligned cursor: compressed byte offset at a frame/newline
+        // boundary plus the SHA-256 of compressed bytes through that offset.
+        // Seeded by full reads, advanced by incremental reads, invalidated on
+        // incomplete tails or history rewrites.
+        ...(snapshot.frameDigest && parsed.complete
+          ? {
+              dshFrameOffset: snapshot.frameOffset,
+              dshFrameDigest: snapshot.frameDigest,
+            }
+          : {}),
+        ...(parsed.headerModel ? { headerModel: parsed.headerModel } : {}),
+        ...(parsed.headerRawModel ? { headerRawModel: parsed.headerRawModel } : {}),
+        ...(!snapshot.incremental && captureModelRoutes && parsed.complete && typeof snapshot.text === "string"
           ? {
               textDigest: dshContentDigest(snapshot.text),
               textLength: Buffer.byteLength(snapshot.text, "utf8"),
@@ -1740,6 +1961,7 @@ module.exports = {
   parseDshVersion,
   collectDshSessionFilesUnderRoots,
   readDshSessionText,
+  readDshSessionIncremental,
   normalizeDshModelName,
   dshUsageToTotals,
   extractDshSessionUsage,
