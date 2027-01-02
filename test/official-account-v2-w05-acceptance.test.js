@@ -12,6 +12,9 @@ const fs = require('fs');
 const path = require('path');
 const { computeFusion, computeFusionSet, FUSION_STATUS, LOCAL_COMPONENTS } = require('../src/lib/official-account/fusion');
 const { makeResolvedProof } = require('./helpers/non-overlap-proof-fixtures');
+
+// Proof fixtures expire at 2027-01-01; pin fusion evaluation inside validity.
+const FIXED_NOW = '2026-12-15T12:00:00.000Z';
 const { aggregateQueueRowsToFusionRows, buildOfficialFusionInput, computeFusionPreview, createLocalLedgerFusionRowsProvider } = require('../src/lib/official-account/fusion-input');
 const { buildFusionDataContract, FUSION_CONTRACT_SCHEMA_VERSION } = require('../src/lib/official-account/data-contract');
 const {
@@ -100,7 +103,7 @@ test('W05 matrix: proven independent local usage is exact only when every non-of
     { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_ACCOUNT, tokens: '50000', non_overlap_proof: makeResolvedProof({ official, proof_type: 'distinct_team_workspace', local_account_alias: 'bbbbbbbbbbbb', local_workspace_identity: 'ws-other-team', provider_alias: 'openai' }) },
     { date: '2026-01-02', component: LOCAL_COMPONENTS.OTHER_TOOLS, tokens: '300' }
   ];
-  const bounded = computeFusion({ official, localRows: rows });
+  const bounded = computeFusion({ official, localRows: rows, now: FIXED_NOW });
   assert.equal(bounded.status, FUSION_STATUS.BOUNDED);
   assert.equal(bounded.exact_total_tokens, null);
   assert.equal(bounded.lower_bound_tokens, '151000');
@@ -111,7 +114,8 @@ test('W05 matrix: proven independent local usage is exact only when every non-of
   const otherToolsProof = makeResolvedProof({ official, proof_type: 'independent_other_tool_billing', provider_alias: 'cursor' });
   const r = computeFusion({
     official,
-    localRows: rows.map((row, i) => (i === 2 ? { ...row, source: 'cursor', non_overlap_proof: otherToolsProof } : row))
+    localRows: rows.map((row, i) => (i === 2 ? { ...row, source: 'cursor', non_overlap_proof: otherToolsProof } : row)),
+    now: FIXED_NOW
   });
   assert.equal(r.status, FUSION_STATUS.EXACT);
   assert.equal(r.exact_total_tokens, '151300');

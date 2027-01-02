@@ -175,15 +175,15 @@ test("matcher: GPT-5.6 codex tiers resolve to their real curated rates (not the 
   // LiteLLM has no gpt-5.6 yet; simulate that so curated must win.
   const litellm = { "gpt-5": { input: 1.25, output: 10, cache_read: 0.125 } };
   const cases = [
-    ["gpt-5.6-sol", 4, 20, "curated:exact"],
+    ["gpt-5.6-sol", 5, 30, "curated:exact"],
     ["gpt-5.6-terra", 2, 12, "curated:exact"],
     ["gpt-5.6-luna", 0.2, 1.2, "curated:exact"],
     // reasoning-effort variants codex appends must still land on the right tier
-    ["gpt-5.6-sol-high", 4, 20, null],
-    ["gpt-5.6-solhigh", 4, 20, "curated:fuzzy"],
+    ["gpt-5.6-sol-high", 5, 30, null],
+    ["gpt-5.6-solhigh", 5, 30, "curated:fuzzy"],
     ["gpt-5.6-terrahigh", 2, 12, "curated:fuzzy"],
     // The public bare alias resolves to Sol, never the older gpt-5 entry.
-    ["gpt-5.6", 4, 20, "curated:fuzzy"],
+    ["gpt-5.6", 5, 30, "curated:fuzzy"],
   ];
   for (const [model, input, output, source] of cases) {
     const r = matcher.lookupPricing(model, { curated, litellm, source: "codex" });
@@ -600,7 +600,9 @@ test("matcher: Zed normalization only applies to the zed source", () => {
 });
 
 test("index: Antigravity gemini-4-argon backend variants inherit the published Argon rate (#1075)", () => {
-  const expected = { input: 2, output: 10, cache_read: 0.1 };
+  // Re-read 2026-12-30: Google marks gemini-4-argon deprecated and routes it
+  // to gemini-4-carbon, so the variants carry Carbon's Standard card.
+  const expected = { input: 4, output: 20, cache_read: 0.2 };
   // Backend telemetry suffixes (-b, -trial) and the dotted spelling are the
   // same Gemini 4 Argon public list rate already curated on the base id —
   // the fuzzy rules must resolve them instead of leaving them unpriced.
@@ -619,7 +621,7 @@ test("index: Antigravity gemini-4-argon backend variants inherit the published A
 });
 
 test("index: Antigravity orchestrator (argon) resolves to gemini-4-argon rate", () => {
-  const expected = { input: 2, output: 10, cache_read: 0.1 };
+  const expected = { input: 4, output: 20, cache_read: 0.2 };
   for (const model of ["antigravity-orchestrator", "antigravity-orchestrator-argon", "Orchestrator (Argon)"]) {
     const info = pricing.getModelPricingInfo(model, { source: "antigravity" });
     assert.equal(info.status, "priced", `${model} should be priced`);
@@ -634,8 +636,8 @@ test("pricing: Gemini 4 Carbon/Hydrogen + Muse Wonder SKUs price with effort suf
   // own -extra-high/-max for muse-wonder) must ride the curated substring
   // rules instead of falling to the gemini-3 catch-all or staying unpriced.
   const cases = [
-    ["gemini-4-carbon", 2, 10, 0.1],
-    ["gemini-4-carbon-high", 2, 10, 0.1],
+    ["gemini-4-carbon", 4, 20, 0.2],
+    ["gemini-4-carbon-high", 4, 20, 0.2],
     ["gemini-4-hydrogen", 1.5, 7.5, 0.075],
     ["gemini-4-hydrogen-low", 1.5, 7.5, 0.075],
     ["muse-wonder-1.0", 4, 20, 0.2],
@@ -1145,7 +1147,7 @@ test("index: qwen4-max, Gemini 4 Neon, and Mythos 5/5.1 price at official rates 
   }
 });
 
-test("index: hy4-flash-free bills at the Hy4 preview card — free ≠ 0 (站主裁定 2026-11-20)", async (t) => {
+test("index: hy4-flash ids bill at the Hy4.1 flash card — free ≠ 0 (站主裁定 2026-11-20)", async (t) => {
   pricing.resetPricingForTests();
   const cachePath = tmpCachePath(t);
   await pricing.ensurePricingLoaded({
@@ -1154,12 +1156,28 @@ test("index: hy4-flash-free bills at the Hy4 preview card — free ≠ 0 (站主
   });
   // WorkBuddy-CN emits the -free suffixed id during the limited-free window.
   // The owner ruling: there is no free-at-zero — usage is recorded at the
-  // model's actual value (the hy4-preview TokenHub card), so the pin is an
-  // explicit curated entry, not an accidental fuzzy inheritance.
-  const rates = { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 };
-  for (const id of ["hy4-flash-free", "hy4-flash", "hy4-preview-agent"]) {
+  // model's actual value. Re-read 2026-12-30, TokenHub prices Hy4.1 flash
+  // separately from Hy4 (0.5 / 2 / 0.02 RMB per MTok = 0.0694 / 0.2778 /
+  // 0.0028 USD at the repo's 7.2 basis), so the flash ids carry that card and
+  // must not inherit the Hy4 preview rate (~12x higher).
+  const flashRates = { input: 0.0694, output: 0.2778, cache_read: 0.0028, cache_write: 0.0694 };
+  for (const id of ["hy4-flash-free", "hy4-flash", "hy4.1-flash-free"]) {
     const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
-    for (const [k, v] of Object.entries(rates)) assert.equal(got[k], v, `${id}.${k}`);
+    for (const [k, v] of Object.entries(flashRates)) assert.equal(got[k], v, `${id}.${k}`);
+  }
+  // The preview SKU and isolated hy4-agent stay on their own 6/18/0.3 RMB list card.
+  const hy4PreviewRates = { input: 0.833, output: 2.5, cache_read: 0.042, cache_write: 0.833 };
+  for (const id of ["hy4-preview-agent", "hy4-preview", "hy4-agent"]) {
+    const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
+    for (const [k, v] of Object.entries(hy4PreviewRates)) assert.equal(got[k], v, `${id}.${k}`);
+  }
+  // Official Hy4 (not preview) runs at 50% of list through 2027-03-31 Beijing:
+  // 3/9/0.15 RMB -> 0.4167/1.25/0.0208 USD on the 7.2 basis. hy4-agent is
+  // isolated pending official id/alias evidence.
+  const hy4DiscountedRates = { input: 0.4167, output: 1.25, cache_read: 0.0208, cache_write: 0.4167 };
+  for (const id of ["hy4", "hy4-free"]) {
+    const got = pricing.getModelPricing(id, { source: "workbuddy-cn" });
+    for (const [k, v] of Object.entries(hy4DiscountedRates)) assert.equal(got[k], v, `${id}.${k}`);
   }
 });
 
@@ -1777,9 +1795,10 @@ test("index: computeRowCost applies GPT-5.6 Sol long-context pricing to only the
     long_context_output_tokens: 20_000,
     long_context_reasoning_output_tokens: 5_000,
   };
-  // Standard: .4 + .08 + .05 + .4 = .93. Long-context premium:
-  // .4 + .08 + .05 + .2 = .73. Reasoning is already inside Codex output.
-  assert.ok(Math.abs(pricing.computeRowCost(row) - 1.66) < 1e-12);
+  // gpt-5.6-sol card is now 5 / 30 / 0.5 / 6.25 (official list, 2026-12-30).
+  // Standard: .5 + .1 + .0625 + .6 = 1.2625. Long-context premium:
+  // .5 + .1 + .0625 + .3 = .9625. Reasoning is already inside Codex output.
+  assert.ok(Math.abs(pricing.computeRowCost(row) - 2.225) < 1e-12);
   assert.ok(Math.abs(pricing.computeRowCost({
     ...row,
     long_context_input_tokens: 0,
@@ -1787,7 +1806,7 @@ test("index: computeRowCost applies GPT-5.6 Sol long-context pricing to only the
     long_context_cache_creation_input_tokens: 0,
     long_context_output_tokens: 0,
     long_context_reasoning_output_tokens: 0,
-  }) - 0.93) < 1e-12);
+  }) - 1.2625) < 1e-12);
 });
 
 test("index: computeRowCost on non-Codex source DOES bill reasoning tokens", async (t) => {

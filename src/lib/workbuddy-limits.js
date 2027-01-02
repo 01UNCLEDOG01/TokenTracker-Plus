@@ -146,22 +146,33 @@ function firstString(row, keys) {
   return "";
 }
 
-function normalizeResetAt(value) {
+// The billing service returns numeric epoch times (milliseconds) and
+// zone-less date strings. Zone-less billing strings are China Standard Time
+// (+08:00), never the host's local timezone — otherwise a user outside China
+// sees expiry boundaries shifted by their UTC offset. (Tencent Buddy provider
+// contract documented by upstream; timestamp normalization only — Status
+// filtering remains isolated pending a verified WorkBuddy response.)
+function parseBillingTimeMs(value) {
   if (value === null || value === undefined || value === "") return null;
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    const ms = value > 10_000_000_000 ? value : value * 1000;
-    const date = new Date(ms);
-    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    return value > 10_000_000_000 ? value : value * 1000;
   }
   const text = String(value).trim();
   if (!text) return null;
-  // "2026-10-31 23:59:59" is the cycle boundary the app shows. Without a
-  // zone, Date parses the T form as local time, matching the desktop app.
-  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)
-    ? text.replace(" ", "T")
-    : text;
+  if (/^\d{10,16}$/.test(text)) {
+    const numeric = Number(text);
+    if (!Number.isFinite(numeric) || numeric <= 0) return null;
+    return numeric > 10_000_000_000 ? numeric : numeric * 1000;
+  }
+  const zoneLess = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/.exec(text);
+  const normalized = zoneLess ? `${zoneLess[1]}T${zoneLess[2]}+08:00` : text;
   const parsed = Date.parse(normalized);
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeResetAt(value) {
+  const ms = parseBillingTimeMs(value);
+  return ms === null ? null : new Date(ms).toISOString();
 }
 
 function clampPercent(value) {
@@ -169,6 +180,15 @@ function clampPercent(value) {
   if (value <= 0) return 0;
   if (value >= 100) return 100;
   return value;
+}
+
+function firstRawValue(row, keys) {
+  for (const key of keys) {
+    const value = row?.[key];
+    if (value === null || value === undefined || value === "") continue;
+    return value;
+  }
+  return null;
 }
 
 function normalizePackageRow(row) {
@@ -188,14 +208,17 @@ function normalizePackageRow(row) {
     "left",
   ]);
   const used = firstCount(row, ["CycleUsedCapacity", "cycleUsed", "used"]);
+  const cycleEndRaw = firstRawValue(row, ["CycleEndTime", "cycleEnd", "cycle_end", "DeductionEndTime", "expireAt"]);
+  const cycleEndMs = parseBillingTimeMs(cycleEndRaw);
   return {
     code,
     name: firstString(row, ["PackageName", "packageName", "name"]),
     total,
     remain,
     used,
-    cycleEnd: firstString(row, ["CycleEndTime", "cycleEnd", "cycle_end"])
-      || firstString(row, ["DeductionEndTime", "expireAt"]),
+    cycleEnd: cycleEndMs !== null
+      ? new Date(cycleEndMs).toISOString()
+      : (typeof cycleEndRaw === "string" ? cycleEndRaw.trim() : ""),
   };
 }
 

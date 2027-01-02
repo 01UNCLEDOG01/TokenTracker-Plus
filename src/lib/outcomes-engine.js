@@ -225,17 +225,29 @@ function computeQualityPerDollar(queueRows, outcomes, { from = "", to = "" } = {
   const by_model = combine(modelCost, modelOut);
   const by_tool = combine(toolCost, toolOut);
 
+  // Totals use the same joined scope as the per-model table: when outcomes
+  // exist, only models that have at least one outcome record in the window
+  // contribute spend/tokens. Otherwise outcome-less models would dilute
+  // quality-per-dollar and inflate effective tokens by multiplying their
+  // tokens by the outcome acceptance rate. Per-model rows still keep their
+  // full model spend (the join is at model + window granularity, not per
+  // session). With no outcomes at all, keep the cost-only degradation totals.
   let totalCost = 0;
   let totalTokens = 0;
-  for (const v of modelCost.values()) {
-    totalCost += v.cost_usd;
-    totalTokens += v.total_tokens;
-  }
   let totalAccepted = 0;
   let totalOutcomes = 0;
-  for (const v of modelOut.values()) {
-    totalAccepted += v.accepted;
-    totalOutcomes += v.outcomes;
+  for (const row of by_model) {
+    if (row.outcomes <= 0) continue;
+    totalCost += row.cost_usd;
+    totalTokens += row.total_tokens;
+    totalAccepted += row.accepted;
+    totalOutcomes += row.outcomes;
+  }
+  if (totalOutcomes === 0) {
+    for (const v of modelCost.values()) {
+      totalCost += v.cost_usd;
+      totalTokens += v.total_tokens;
+    }
   }
   const totals = combineRow(
     "__all__",

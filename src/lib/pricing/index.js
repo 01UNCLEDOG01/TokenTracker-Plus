@@ -198,23 +198,31 @@ const pricingInfoCache = { revision: -1, entries: new Map() };
 
 // Preserve matcher provenance: a known zero rate is free, a missing model is
 // unpriced. Both return zero dollars, but they mean different things in the UI.
+// Display rule for dated prices: a badge with no explicit day shows the step in
+// force today (the current list price); a historical record passes its own day
+// (`opts.day`) so the detail shows the rate the record was billed at — both go
+// through the same curated dated_pricing schedule as pricing itself.
 function getModelPricingInfo(model, opts = {}) {
   const source = typeof opts === "string" ? opts : opts.source;
   const sourceKey = typeof source === "string" ? source.toLowerCase() : null;
+  const explicitDay = opts && typeof opts === "object" ? (opts.day ?? opts.pricing_day) : null;
+  const displayDay = typeof explicitDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(explicitDay)
+    ? explicitDay
+    : localDayKey(Date.now());
   if (pricingInfoCache.revision !== state.revision) {
     pricingInfoCache.revision = state.revision;
     pricingInfoCache.entries.clear();
   }
-  const cacheKey = `${sourceKey || ""}\0${model || ""}`;
+  const cacheKey = `${sourceKey || ""}\0${model || ""}\0${displayDay}`;
   let info = pricingInfoCache.entries.get(cacheKey);
   if (!info) {
-    info = computeModelPricingInfo(model, opts, sourceKey);
+    info = computeModelPricingInfo(model, opts, sourceKey, displayDay);
     pricingInfoCache.entries.set(cacheKey, info);
   }
   return { ...info };
 }
 
-function computeModelPricingInfo(model, opts, sourceKey) {
+function computeModelPricingInfo(model, opts, sourceKey, displayDay) {
   if (LOCAL_INFERENCE_SOURCES.has(sourceKey) || PI_SUBSCRIPTION_SOURCES.has(sourceKey)) {
     return { status: "free", source: LOCAL_INFERENCE_SOURCES.has(sourceKey) ? "local_inference" : "subscription", ...ZERO_PRICING };
   }
@@ -239,9 +247,10 @@ function computeModelPricingInfo(model, opts, sourceKey) {
       result = { hit: true, source: "curated:qoder-intl-reference", value: reference };
     }
   }
-  const rates = result.hit && result.source === "curated:qoder-intl-reference"
+  const baseRates = result.hit && result.source === "curated:qoder-intl-reference"
     ? result.value
     : getModelPricing(model, opts);
+  const rates = applyDatedPricing(baseRates, { day: displayDay });
   return {
     status: !result.hit ? "unpriced" : [rates.input, rates.output, rates.cache_read, rates.cache_write]
       .some((value) => Number(value) > 0) ? "priced" : "free",
@@ -304,8 +313,70 @@ function isDeepSeekOffPeak(row) {
   return !((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10));
 }
 
+// ── Date-effective list prices ──────────────────────────────────────────────
+// A curated entry may carry `dated_pricing`: steps whose `effective_from`
+// calendar date changes the listed rate (Gemini 3.8 Flash doubles on
+// 2027-01-01 — https://ai.google.dev/gemini-api/docs/pricing). Keeping the
+// schedule on the curated entry means the same matcher resolves it as every
+// other price, it wins over LiteLLM (a stale LiteLLM table cannot hold the old
+// number), and both the local ledger and the cloud copies read one schedule.
+// The step is chosen from the record's OWN local calendar day — the same day
+// the UI buckets rows by — never the render date, so re-querying a December
+// row in January keeps December's rate. Google publishes only the dates
+// ("through December 31, 2026" / "starting January 1, 2027") without a
+// timezone; the product rule is the record's local day, matching the day
+// bucket the dashboards and the cloud day wires already use.
+function localDayKey(ms) {
+  const date = new Date(ms);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+// The usage day of a row in the host's local calendar (the same calendar the
+// row's day bucket uses). Unlike rowTimeMs there is no "now" fallback: a row
+// with no usable timestamp keeps the base (pre-change) price instead of being
+// repriced by the day it happens to be re-read.
+function datedRowDay(row) {
+  for (const key of ROW_TIME_KEYS) {
+    const value = row?.[key];
+    if (value == null || value === "") continue;
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const ms = typeof value === "number"
+      ? (value < 1e12 ? value * 1000 : value)
+      : Date.parse(value);
+    if (Number.isFinite(ms)) return localDayKey(ms);
+  }
+  return "";
+}
+
+function applyDatedPricing(pricing, row) {
+  const steps = pricing && Array.isArray(pricing.dated_pricing) ? pricing.dated_pricing : null;
+  if (!steps || !steps.length) return pricing;
+  const day = datedRowDay(row);
+  if (!day) return pricing;
+  let step = null;
+  for (const candidate of steps) {
+    const from = String(candidate?.effective_from || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || day < from) continue;
+    if (!step || from >= String(step.effective_from)) step = candidate;
+  }
+  if (!step) return pricing;
+  const out = {
+    ...pricing,
+    input: Number(step.input),
+    output: Number(step.output),
+    cache_read: Number(step.cache_read),
+    cache_write: Number(step.cache_write ?? 0),
+  };
+  if (step.cache_storage_per_mtok_hour != null) {
+    out.cache_storage_per_mtok_hour = Number(step.cache_storage_per_mtok_hour);
+  }
+  return out;
+}
+
 function getRowPricing(row) {
-  const pricing = getModelPricing(row?.model, { source: row?.source });
+  const pricing = applyDatedPricing(getModelPricing(row?.model, { source: row?.source }), row);
   // Every Qoder international row is credits-derived: the edition records no
   // token counts, so the figures on its rows are money divided by the
   // reference model's blended rate. Price them at that rate whatever router
@@ -402,13 +473,26 @@ function computeRowCost(row) {
     model.includes("gpt-6-sol") || model.includes("gpt-6.1-sol") ||
     model.includes("gpt-6.2-astra") || model.includes("gpt-6.2-sol") ||
     model.includes("gpt-6.3-astra") || model.includes("gpt-6-3-astra");
+  // GPT-5.5 / 5.4 stay out of the long-tier list even though their Standard
+  // table has a >272K row: the Fast table prints "-" for those long columns, so
+  // a Fast request carries no long rate, and the cloud endpoints implement no
+  // long tier at all. Adding them locally would charge the long x fast
+  // intersection twice and diverge from the account totals. Revisit only
+  // together with a cloud-side long tier.
+  // Only Codex collection writes priority_*/ultrafast_* subset columns
+  // (Cursor/Trae/Claude do not), so the premium applies only to a Codex row —
+  // mirroring the cloud endpoints' `src === "codex"` guard. The multiplier
+  // itself still comes from the model's price card; other tiers/models keep
+  // Standard, and a non-Codex row carrying stale subset columns is never
+  // upcharged.
+  const isCodexSource = String(row?.source || "").toLowerCase() === "codex";
   // Only models whose curated entry carries an explicit Fast/priority rate get
   // the tier premium. The other OpenAI tiers have no published priority price,
   // and inventing one is worse than reporting Standard.
-  const priorityMultiplier = Number(pricing.priority_multiplier);
+  const priorityMultiplier = isCodexSource ? Number(pricing.priority_multiplier) : NaN;
   const hasPriorityRates = Number.isFinite(priorityMultiplier) && priorityMultiplier > 1;
-  const ultrafastMultiplierEarly = Number(pricing.ultrafast_multiplier);
-  const ultrafastRegularMultiplier = Number(pricing.ultrafast_regular_multiplier);
+  const ultrafastMultiplierEarly = isCodexSource ? Number(pricing.ultrafast_multiplier) : NaN;
+  const ultrafastRegularMultiplier = isCodexSource ? Number(pricing.ultrafast_regular_multiplier) : NaN;
   const ultrafastPromotionEndsAt = Date.parse(pricing.ultrafast_promotion_ends_at || "");
   // A dated promotion can lower the Ultrafast multiplier temporarily (GPT-6.2
   // is 3x through 2027-03-01, then 6x). Pick the rate in force at request time,
@@ -574,6 +658,7 @@ module.exports = {
   getModelPricing,
   getModelPricingInfo,
   getRowPricing,
+  datedRowDay,
   computeRowCost,
   computeRowSpeedTierSplit,
   hasAuthoritativeRowCost,

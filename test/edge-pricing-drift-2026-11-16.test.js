@@ -39,16 +39,26 @@ const CURATED_RATES = {
   "minimax-m3.1-flash": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "minimax-m3.1-flash-preview": { input: 0.15, output: 0.6, cache_read: 0.015, cache_write: 0.15 },
   "agnes-3.0-flash": { input: 0.05, output: 0.15, cache_read: 0.005, cache_write: 0 },
-  "antigravity-orchestrator": { input: 2, output: 10, cache_read: 0.1, cache_write: 0 },
+  // Argon is deprecated and routes to Gemini 4 Carbon (Google model page, 2026-12-30).
+  "antigravity-orchestrator": { input: 4, output: 20, cache_read: 0.2, cache_write: 0 },
   // Official Xiaomi MiMo V2.6 Pro overseas USD rate (re-verified 2026-12-26; replaces stale 0.8x LiteLLM rate).
   "mimo-v2.6-pro": { input: 0.435, output: 0.87, cache_read: 0.0036, cache_write: 0 },
+  // Gemini 3.8 Flash is now pinned by curated-overrides.json (dated_pricing
+  // doubles on 2027-01-01), so these rates no longer depend on LiteLLM's
+  // live table. The -n/-tiered router aliases normalize only for the
+  // Antigravity source that actually records them.
+  "gemini-3.8-flash": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
+  "gemini-3.8-flash-n": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
+  "gemini-3.8-flash-tiered": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
+};
+const CURATED_SOURCES = {
+  "gemini-3.8-flash": "antigravity",
+  "gemini-3.8-flash-n": "antigravity",
+  "gemini-3.8-flash-tiered": "antigravity",
 };
 // LiteLLM-resolved: only verifiable when the fetcher actually loaded live/disk
 // data (the seed snapshot predates these SKUs).
 const LITELLM_RATES = {
-  "gemini-3.8-flash": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
-  "gemini-3.8-flash-n": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
-  "gemini-3.8-flash-tiered": { input: 0.75, output: 3.75, cache_read: 0.075, cache_write: 0 },
   "gpt-6.1-terra": { input: 1, output: 5, cache_read: 0.05, cache_write: 1.25 },
   "agnes-2.5-flash": { input: 0.03, output: 0.15, cache_read: 0, cache_write: 0 },
 };
@@ -80,8 +90,11 @@ test("the local chain resolves the drifted models at the recorded rates", async 
   const state = pricing.__getStateForTests();
   const litellmLive = typeof state?.source === "string" &&
     (state.source.startsWith("disk-cache") || state.source === "upstream");
+  // Pin the pre-change day: getModelPricingInfo() without a day shows the rate
+  // in force today (gemini-3.8-flash doubles on 2027-01-01); the recorded rates
+  // in this fixture are the baseline list prices before any dated step.
   for (const [model, rates] of Object.entries(CURATED_RATES)) {
-    const resolved = pricing.getModelPricingInfo(model, { source: undefined });
+    const resolved = pricing.getModelPricingInfo(model, { source: CURATED_SOURCES[model], day: "2026-12-31" });
     for (const [key, value] of Object.entries(rates)) {
       assert.equal(resolved[key], value, `${model}: ${key} (local chain moved — re-check the curated source and re-sync the edge copies)`);
     }
@@ -95,7 +108,7 @@ test("the local chain resolves the drifted models at the recorded rates", async 
     return;
   }
   for (const [model, rates] of Object.entries(LITELLM_RATES)) {
-    const resolved = pricing.getModelPricingInfo(model, { source: undefined });
+    const resolved = pricing.getModelPricingInfo(model, { source: undefined, day: "2026-12-31" });
     for (const [key, value] of Object.entries(rates)) {
       assert.equal(resolved[key], value, `${model}: ${key} (local chain moved — re-check the LiteLLM source and re-sync the edge copies)`);
     }
@@ -119,9 +132,9 @@ test("a cache-heavy row bills identically on the local chain and the edge copies
     const edgePricing = loadEdgePricing(name);
     // Every pinned model resolves at the recorded rates on this copy.
     for (const [model, rates] of Object.entries({ ...CURATED_RATES, ...LITELLM_RATES })) {
-      const source = model.startsWith("minimax-m3.1") || model === "agnes-2.5-flash"
+      const source = CURATED_SOURCES[model] || (model.startsWith("minimax-m3.1") || model === "agnes-2.5-flash"
         ? "minimax-code"
-        : model === "mimo-v2.6-pro" ? "workbuddy" : undefined;
+        : model === "mimo-v2.6-pro" ? "workbuddy" : undefined);
       const edge = edgePricing(model, source || "");
       for (const [key, value] of Object.entries(rates)) {
         assert.equal(edge[key], value, `${name}: ${model} ${key} — the edge copy drifted from the local chain`);

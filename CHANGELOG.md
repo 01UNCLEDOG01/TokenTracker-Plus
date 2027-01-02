@@ -6,6 +6,30 @@
 - 版本号遵循 SemVer：MINOR（x.y.0）为功能版本，PATCH（x.y.z）为修复版本。标注「热更批次」的版本未单独发布安装包，其内容随后续安装包进入安装器。
 - 本项目与上游 [xiufengsun/TokenTracker](https://github.com/xiufengsun/TokenTracker)（MIT）的演进历史自 2026-10-29 起完全独立，上游吸收的功能一律显式移植并单独记账。
 
+## [1.65.4] - 2027-01-02
+
+- **Official pricing corrections for new SKUs**: Hy4 (50% launch rate through 2027-03-31 Beijing, restoring the list rate on 2027-04-01), Gemini 3.6/3.7 Flash (rates double on 2027-01-01; 3.7 is deprecated and routes to 3.8), LongCat 2.5, Grok 5 Beta (separate short and long-context tiers), and Arka 1.3 Max/1.2 Max/short id now resolve from published vendor rates instead of falling back to another model's card or $0.
+- **Date-effective prices are chosen by each record's own usage day**, so records before an effective date keep the older rate while newer records use the new one, and an unpriced new SKU no longer inherits a neighbour's rate.
+- **Kimi Code quota windows**: read the new `usages` response (weekly, 5-hour and monthly windows with used ratio and reset time), keep the legacy payload working, and never invent a window the plan does not have.
+- **Codex user-fork replay**: identify user-created Codex forks by their thread origin so the first replayed turn and cross-batch cursor states are counted once, without dropping real usage when identity is uncertain.
+- **Pi side-chain usage and Codex archive diagnostics**: count Pi side-chain model calls with their own provider and model, and report unreadable or oversized Codex compression archives (size limit, decode error, invalid UTF-8, read error) instead of silently skipping them.
+- **Outcome totals use only models with outcomes**: the outcomes denominators no longer mix in models that have no outcome record, while cost-only totals stay available when no model has one.
+
+## [1.65.3] - 2027-01-01
+
+- **Official model pricing corrections**: reconcile curated and cloud price tables with the latest published rates across affected SKUs and close router-alias gaps that left some rows unpriced or mispriced.
+- **Codex Priority pricing consistency**: carry Priority token subsets through local collection, upload, ingest and account rollups, and apply Priority/UltraFast premiums only to Codex-sourced usage using each model's own price-card multiplier.
+- **Gemini 3.8 Flash usage-day pricing**: select Gemini 3.8 Flash rates by the record's own usage day on both local and cloud pricing, so records before 2027-01-01 keep the old rate and newer records use the new rate.
+- **Leaderboard straddling-period pricing**: split weekly and cumulative leaderboard windows at price effective-date boundaries before pricing, avoiding double-counted or missed tokens in rankings.
+- **Windows tray watchdog**: add an independent Windows watchdog utility that restarts a stopped tray process so usage collection can recover after crashes or sleep.
+- **Cross-platform test stability**: remove real-clock and upstream-price dependencies from year-boundary and pricing-drift tests, and make the Windows Cline parser append-failure test deterministic.
+
+## [1.65.2] - 2026-12-30
+
+- **Codex Priority (Fast) billing reaches the cloud (#112)**: the CLI records the Priority token subset (input, cached, cache write, output, reasoning) per hour, persists it in the queue, and uploads it behind a length-conditional wire trailer; ingest and the seven account endpoints price that subset at the Codex Priority multiplier, so the cloud account view matches the local ledger. `sync --backfill-priority-cost` re-sends already-uploaded history once.
+- **gpt-6.1-terra and gpt-6-luna Priority rows are priced at the published 2x**: both model pages state Fast mode costs 2x Standard, but neither carried a multiplier, so their recorded Priority subsets were billed at Standard locally and in the cloud while the private-account settlement path already assumed 2x. Standard, pure-Priority and mixed rows now agree across the local ledger, the account endpoints and settlement.
+- **Decorated gpt-6-luna ids no longer fall to $0**: the local fuzzy table and the cloud matcher only recognised the bare id, so `gpt-6-luna-high`, `-fast`, `-priority` or an `openai/` prefix priced as unpriced. They now resolve to the same card as the bare id, matching how terra and sol already behaved.
+
 ## [1.65.1] - 2026-12-29
 
 - Improve local usage attribution and reconciliation: unverified gateway observations are shown separately and never added to verified totals; preserve native session usage and existing history.

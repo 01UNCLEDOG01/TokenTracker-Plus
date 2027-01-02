@@ -286,6 +286,13 @@ CREATE TRIGGER self_host_sessions_delete_cache AFTER DELETE ON public.tokentrack
     // TT-OAI-HOTFIX-V1 (v1.63.4): proof-carrying retirement & anti-resurrection
     // guard for legacy blank-hash OpenAI official-supplement rows.
     {id:"60-openai-supplement-legacy-upgrade",sql:read("migrations/20261222170000_self-host-openai-supplement-legacy-upgrade.sql")},
+    // Preserve Codex Priority token subsets through ingest and every account
+    // rollup. Additive trailing wire slots keep legacy readers at Standard.
+    {id:"61-codex-priority-cloud-cost",sql:read("migrations/20261228120000_codex-priority-cloud-cost.sql")},
+    // Dated list prices (Gemini 3.8 Flash, 2027-01-01): post-boundary usage for
+    // day-folded leaderboard windows, from the day-dimensioned rollup plus the
+    // canonical tail. Read-only; no schema change.
+    {id:"62-leaderboard-dated-pricing-usage",sql:read("migrations/20261231120000_leaderboard-dated-pricing-usage-since.sql")},
     // The privilege statements live in 20261205120100_*.sql for hosted
     // deployments. They are intentionally NOT a self-host install step: the
     // embedded installer resolves a REVOKE against a function created in the

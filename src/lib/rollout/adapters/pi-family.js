@@ -218,6 +218,84 @@ function readPiMessageEntry(entry) {
   };
 }
 
+// Model calls pi makes outside an assistant message: compaction, branch
+// summaries and `usage` entries (cache warming, extensions). Only `usage`
+// entries name their own model; the others inherit the session's current
+// route. `kind: "subagent"` is excluded because pi-subagents repeats a
+// child's tokens in the parent while the child transcript is already counted.
+function readPiSideUsage(entry) {
+  let side = null;
+  if (entry?.type === "compaction" || entry?.type === "branch_summary") {
+    side = { usage: entry.usage };
+  } else if (entry?.type === "usage" && entry.kind !== "subagent") {
+    side = { provider: entry.provider, model: entry.model, usage: entry.usage };
+  }
+  return side?.usage && typeof side.usage === "object" ? side : null;
+}
+
+// The model and provider a pi session is on after this entry, or null when the
+// entry does not say. Usage that names no model is attributed to it.
+function piRouteFromEntry(entry) {
+  const at = entry?.type === "model_change"
+    ? { provider: entry.provider, model: entry.modelId || entry.model }
+    : entry?.type === "message" && entry.message?.role === "assistant" ? entry.message : null;
+  return typeof at?.model === "string" && at.model.trim()
+    ? { provider: at.provider, model: at.model }
+    : null;
+}
+
+// Resume mid-file: find the last model route in the already-consumed prefix so
+// a compaction/usage entry at the start of the tail is still attributed to the
+// model the session was actually on.
+async function readPiRouteBefore(filePath, endOffset) {
+  if (!(endOffset > 0)) return null;
+  let route = null;
+  const stream = fssync.createReadStream(filePath, { encoding: "utf8", start: 0, end: endOffset - 1 });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line || !line.trim()) continue;
+      let entry;
+      try { entry = JSON.parse(line); } catch { continue; }
+      route = piRouteFromEntry(entry) || route;
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  return route;
+}
+
+function parsePiRawLine(line) {
+  if (!line || !line.trim()) return null;
+  try { return JSON.parse(line); } catch { return null; }
+}
+
+async function readPiEntryWithSideUsage(entry, state, filePath, prefixEnd, readEntry) {
+  if (!entry) return null;
+  const route = piRouteFromEntry(entry);
+  if (route) state.route = route;
+  const side = readPiSideUsage(entry);
+  if (!side) return readEntry(entry);
+  const sideModel = typeof side.model === "string" && side.model.trim() ? side.model : "";
+  if (!sideModel && state.route === undefined) {
+    state.route = await readPiRouteBefore(filePath, prefixEnd);
+  }
+  const provider = side.provider || state.route?.provider;
+  const model = sideModel || state.route?.model;
+  return {
+    id: typeof entry.id === "string" && entry.id ? entry.id : null,
+    message: {
+      role: "assistant",
+      ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
+      usage: side.usage,
+    },
+    timestamp: entry.timestamp,
+    side: true,
+  };
+}
+
 // Prime Agent RLM adds standalone usage records ({ type: "usage", provider,
 // model, usage, ... }) beside pi's message lines. child_usage_attributed
 // metadata is never counted: each child transcript carries its own usage
@@ -455,6 +533,7 @@ function createPiFamilyAdapter({
     resolveDefaultModel,
     sourceForProvider,
     readEntry = readPiMessageEntry,
+    sideUsage = false,
     advisorBackfillVersion = null,
   } = {}) {
     await ensureDir(path.dirname(queuePath));
@@ -577,7 +656,7 @@ function createPiFamilyAdapter({
         output_tokens: output,
         reasoning_output_tokens: reasoningTokens,
         total_tokens: totalTokens,
-        conversation_count: 1,
+        conversation_count: record.side ? 0 : 1,
       };
 
       const bucket = getHourlyBucket(hourlyState, source, model, bucketStart);
@@ -699,8 +778,17 @@ function createPiFamilyAdapter({
       });
       const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
 
-      for await (const line of rl) {
-        applyRecord(parseLine(line), fileIdx);
+      if (sideUsage) {
+        const routeState = { route: startOffset === 0 ? null : undefined };
+        for await (const line of rl) {
+          const entry = parsePiRawLine(line);
+          if (!entry) continue;
+          applyRecord(await readPiEntryWithSideUsage(entry, routeState, filePath, startOffset, readEntry), fileIdx);
+        }
+      } else {
+        for await (const line of rl) {
+          applyRecord(parseLine(line), fileIdx);
+        }
       }
 
       let postStat = tailStat;
@@ -765,11 +853,14 @@ function createPiFamilyAdapter({
             streamedBytes += Buffer.byteLength(chunk, "utf8");
           });
           const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+          const projectRouteState = { route: startOffset === 0 ? null : undefined };
           for await (const line of rl) {
             if (!line || !line.trim()) continue;
             let entry;
             try { entry = JSON.parse(line); } catch { continue; }
-            const record = readEntry(entry);
+            const record = sideUsage
+              ? await readPiEntryWithSideUsage(entry, projectRouteState, filePath, startOffset, readEntry)
+              : readEntry(entry);
             const msg = record ? record.message : null;
             const usage = msg?.role === "assistant" ? msg.usage : null;
             if (!usage || typeof usage !== "object") continue;
@@ -819,7 +910,7 @@ function createPiFamilyAdapter({
               output_tokens: output,
               reasoning_output_tokens: reasoningTokens,
               total_tokens: totalTokens,
-              conversation_count: 1,
+              conversation_count: record.side ? 0 : 1,
             };
             const projectBucket = getProjectBucket(
               projectState,
@@ -884,6 +975,7 @@ function createPiFamilyAdapter({
       resolveSessionFiles: resolvePiSessionFiles,
       resolveDefaultModel: resolvePiDefaultModel,
       sourceForProvider: piSourceForProvider,
+      sideUsage: true,
     });
   }
 
@@ -933,6 +1025,8 @@ function createPiFamilyAdapter({
 }
 
 module.exports = {
+  readPiSideUsage,
+  piRouteFromEntry,
   resolvePiHome,
   resolvePiAgentDir,
   resolvePiSessionFiles,
