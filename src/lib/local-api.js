@@ -3136,6 +3136,7 @@ function createLocalApiHandler({
   trackerDataDir: isolatedTrackerDataDir = null,
   syncContext = null,
   officialAccountService = null,
+  dailyCheckin = null,
   achievementsCacheTtlMs = 15000,
   achievementsRebuildGraceMs = 4000,
   achievementsRebuildMinIntervalMs = 60_000,

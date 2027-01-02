@@ -30,8 +30,12 @@ function walk(dir, out = []) {
 test("福利链路没有外部 CLI 依赖", () => {
   assert.equal(fs.existsSync(path.join(ROOT, "src", "lib", "nectarlet", "magpie.js")), false,
     "第三方 CLI 适配层必须移除，而不是留着备用");
-  assert.equal(fs.existsSync(path.join(ROOT, "src", "lib", "nectarlet", "checkin.js")), false,
-    "签到处理器不应再由外部进程驱动");
+  // 两侧各有一套自有实现：Windows 侧引擎在 src/lib/nectarlet，Mac 侧体验在 dashboard。
+  // 只要它们不再启动任何外部进程，就不构成对第三方 CLI 的运行时依赖。
+  const engine = fs.readFileSync(path.join(ROOT, "src", "lib", "nectarlet", "checkin.js"), "utf8");
+  assert.match(engine, /welfare\/claims/, "签到处理器必须跑在拾蜜自己的领取引擎上");
+  assert.doesNotMatch(engine, /child_process|spawnSync|execFile|magpie\.exe/i,
+    "签到处理器不得再启动外部可执行文件");
 
   const offenders = [];
   for (const file of WELFARE_ROOTS.flatMap((dir) => walk(dir))) {
@@ -43,11 +47,11 @@ test("福利链路没有外部 CLI 依赖", () => {
   assert.deepEqual(offenders, [], "福利代码不得查找、调用或探测第三方 CLI");
 });
 
-test("本地服务不再暴露福利领取路由", () => {
+test("福利领取路由只挂拾蜜自己的引擎", () => {
   const api = fs.readFileSync(path.join(ROOT, "src", "lib", "local-api.js"), "utf8");
-  assert.doesNotMatch(api, /perks-checkin/);
-  assert.doesNotMatch(api, /nectarlet\/checkin/);
-  assert.doesNotMatch(api, /createCheckinHandler/);
+  assert.match(api, /require\("\.\/nectarlet\/checkin"\)/,
+    "路由必须由自家签到处理器接管");
+  assert.doesNotMatch(api, /magpie/i, "本地服务不得再引用第三方 CLI");
 });
 
 test("领取机制落在拾蜜自己的账本与目录上", () => {
