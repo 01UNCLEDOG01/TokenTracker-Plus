@@ -757,7 +757,16 @@ const DSH_SCAN_PATHS = new Map([
 
 const DSH_SCAN_MAX_DEPTH = 256;
 
-function dshScanJsonLine(raw) {
+// A record whose type/seq sit deeper than this in the top-level object is not a
+// harness record we can decide cheaply; fall back to the full structural scan.
+const DSH_HEAD_SCAN_LIMIT = 4096;
+
+// Event types that carry session context (session id, launch cwd, header model)
+// which later usage deltas depend on. They must never be watermark-skipped.
+const DSH_CONTEXT_EVENT_TYPES = new Set(["session", "session/start", "request/header"]);
+
+function dshScanJsonLine(raw, options = {}) {
+  const headOnly = options.headOnly === true;
   const text = String(raw || "");
   const len = text.length;
   let i = 0;
@@ -928,6 +937,16 @@ function dshScanJsonLine(raw) {
       skipWhitespace();
       scanValue(path ? `${path}.${key}` : key, depth + 1);
       skipWhitespace();
+      if (headOnly && depth === 0) {
+        // Watermark probe: the top-level head already carries everything needed
+        // to decide whether this record can be skipped (type + seq). Stop
+        // before walking the message body instead of scanning it to the end.
+        if (fields.type !== undefined && fields.seq !== undefined) {
+          fields.partial = true;
+          throw new DshHeadComplete();
+        }
+        if (i > DSH_HEAD_SCAN_LIMIT) fail();
+      }
       if (text.charCodeAt(i) === 125) {
         i += 1;
         return;
@@ -940,10 +959,20 @@ function dshScanJsonLine(raw) {
 
   skipWhitespace();
   if (text.charCodeAt(i) !== 123) return null;
-  if (text.trimEnd().charCodeAt(text.trimEnd().length - 1) !== 125) return null;
+  // Cheap trailing-brace proof: walk backwards over whitespace instead of
+  // copying the line with trimEnd() (content lines reach ~1 MB).
+  let tail = len - 1;
+  while (tail >= 0 && (text.charCodeAt(tail) === 32 || text.charCodeAt(tail) === 9
+    || text.charCodeAt(tail) === 10 || text.charCodeAt(tail) === 13)) {
+    tail -= 1;
+  }
+  if (tail < 0 || text.charCodeAt(tail) !== 125) return null;
   try {
     scanObject("", 0);
   } catch (error) {
+    // Head-only probe: the record head is complete, the rest of the line was
+    // deliberately not walked. Callers must treat it as a partial read.
+    if (error instanceof DshHeadComplete) return fields;
     if (error instanceof DshScanFailure) return null;
     throw error;
   }
@@ -956,6 +985,15 @@ class DshScanFailure extends Error {
   constructor() {
     super("dsh scan failure");
     this.name = "DshScanFailure";
+  }
+}
+
+// Signals "the head is complete, stop walking this line" out of the structural
+// scanner. Not an error: it is the normal exit for a watermark probe.
+class DshHeadComplete extends Error {
+  constructor() {
+    super("dsh head complete");
+    this.name = "DshHeadComplete";
   }
 }
 
@@ -976,7 +1014,29 @@ function extractDshSessionUsage(text, lastSeq = -1, options = {}) {
   const lines = String(text || "").split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (!line || !line.trim()) continue;
+    if (!line) continue;
+    if (line.charCodeAt(0) <= 32 && !/\S/.test(line)) continue;
+    if (watermark >= 0) {
+      // Watermark probe: every re-sync re-reads historical session logs, but
+      // almost every record is already accounted for. Read only the record head
+      // (type + seq) and skip the body, instead of structurally walking the
+      // whole line just to discard its usage afterwards.
+      const head = dshScanJsonLine(line, { headOnly: true });
+      if (head && head.partial) {
+        const headType = parseDshJsonString(head.type);
+        const headSeq = parseDshJsonNumber(head.seq);
+        if (
+          headType &&
+          !DSH_CONTEXT_EVENT_TYPES.has(headType) &&
+          Number.isFinite(headSeq) &&
+          headSeq >= 0 &&
+          headSeq <= watermark
+        ) {
+          if (headSeq > maxSeq) maxSeq = headSeq;
+          continue;
+        }
+      }
+    }
     const scanned = dshScanJsonLine(line);
     if (scanned === null) {
       complete = false;
