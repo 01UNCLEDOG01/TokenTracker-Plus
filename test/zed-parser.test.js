@@ -96,10 +96,38 @@ test("decodeZedThreadBlob falls back when native zstd is unavailable", async () 
   const z = await zstdCompress(Buffer.from('{"fallback":true}'));
   const original = zlib.zstdDecompressSync;
   zlib.zstdDecompressSync = undefined;
+
+  // The fallback decoder is the @mongodb-js/zstd addon. It is only reachable on
+  // a runtime without zlib.zstdDecompressSync (Node < 22.15), so on a host
+  // without the MSVC toolchain the addon is legitimately unbuilt and requiring
+  // it throws. Use the real addon when it loads, otherwise stub the module so
+  // the test still proves the fallback branch runs and its bytes are returned
+  // instead of silently skipping the assertion.
+  const nativeSpecifier = "@mongodb-js/zstd";
+  let nativeAvailable = false;
+  try {
+    await require(nativeSpecifier);
+    nativeAvailable = true;
+  } catch {
+    nativeAvailable = false;
+  }
+  const modulePath = require.resolve(nativeSpecifier);
+  const previousEntry = require.cache[modulePath];
+  if (!nativeAvailable) {
+    require.cache[modulePath] = {
+      id: modulePath,
+      filename: modulePath,
+      loaded: true,
+      exports: { decompress: async () => Buffer.from('{"fallback":true}') },
+    };
+  }
   try {
     assert.equal(await decodeZedThreadBlob({ dataType: "zstd", data: z }), '{"fallback":true}');
   } finally {
     zlib.zstdDecompressSync = original;
+    if (nativeAvailable) return;
+    if (previousEntry) require.cache[modulePath] = previousEntry;
+    else delete require.cache[modulePath];
   }
 });
 
