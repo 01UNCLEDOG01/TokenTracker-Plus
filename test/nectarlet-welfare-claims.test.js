@@ -50,7 +50,7 @@ test("welfare claims: an unregistered platform is unsupported, never a fake clai
   });
   assert.equal(runner.state().available, false, "no adapter means the surface reports unavailable");
   const { results } = await runner.run();
-  assert.deepEqual(results, [{ source: "workbuddy", status: "unsupported", credit: null }]);
+  assert.deepEqual(results, [{ source: "workbuddy", accountId: "acc0001", status: "unsupported", credit: null }]);
   assert.equal(history.entries.length, 0, "an unsupported platform is not recorded as an attempt");
 });
 
@@ -70,7 +70,7 @@ test("welfare claims: only real adapter grants become credit, and history record
   });
   assert.deepEqual(runner.state().available, true);
   const { results } = await runner.runExclusive();
-  assert.deepEqual(results, [{ source: "workbuddy", status: "claimed", credit: 30 }]);
+  assert.deepEqual(results, [{ source: "workbuddy", accountId: "acc0001", status: "claimed", credit: 30 }]);
   assert.deepEqual(calls, ["acc0001"]);
   assert.equal(history.entries.length, 1);
   assert.equal(history.entries[0].status, "claimed");
@@ -91,7 +91,7 @@ test("welfare claims: adapter failure is a failure, never a receipt and never a 
     now: () => 1_000,
   });
   const { results } = await runner.runExclusive();
-  assert.deepEqual(results, [{ source: "workbuddy", status: "failed", credit: null }]);
+  assert.deepEqual(results, [{ source: "workbuddy", accountId: "acc0001", status: "failed", credit: null }]);
   assert.doesNotMatch(JSON.stringify(results), /secret/);
   assert.doesNotMatch(JSON.stringify(history.entries), /secret/);
 });
@@ -110,7 +110,7 @@ test("welfare claims: an adapter cannot smuggle credit through a non-grant statu
     now: () => 1_000,
   });
   const { results } = await runner.runExclusive();
-  assert.deepEqual(results, [{ source: "workbuddy", status: "already", credit: null }]);
+  assert.deepEqual(results, [{ source: "workbuddy", accountId: "acc0001", status: "already", credit: null }]);
 });
 
 test("welfare claims: per-account cooldown survives a restart through the history file", async (t) => {
@@ -127,9 +127,9 @@ test("welfare claims: per-account cooldown survives a restart through the histor
     now: () => clock,
     cooldownMs: 6 * 60 * 60 * 1000,
   });
-  assert.deepEqual((await runner.run()).results, [{ source: "workbuddy", status: "cooldown", credit: null }]);
+  assert.deepEqual((await runner.run()).results, [{ source: "workbuddy", accountId: "acc0001", status: "cooldown", credit: null }]);
   clock = 900 + 6 * 60 * 60 * 1000 + 1;
-  assert.deepEqual((await runner.run()).results, [{ source: "workbuddy", status: "claimed", credit: 10 }]);
+  assert.deepEqual((await runner.run()).results, [{ source: "workbuddy", accountId: "acc0001", status: "claimed", credit: 10 }]);
 });
 
 test("welfare claims: one batch at a time, cool-off after an uncertain batch", async (t) => {
@@ -151,7 +151,7 @@ test("welfare claims: one batch at a time, cool-off after an uncertain batch", a
   assert.equal(runner.state().active, true);
   assert.deepEqual(await runner.runExclusive(), { busy: true, wait: 0 });
   release();
-  assert.deepEqual(await first, { results: [{ source: "workbuddy", status: "already", credit: null }] });
+  assert.deepEqual(await first, { results: [{ source: "workbuddy", accountId: "acc0001", status: "already", credit: null }] });
   assert.deepEqual(await runner.runExclusive(), { busy: true, wait: 60 });
   clock += 60_000;
   assert.equal((await runner.runExclusive()).results.length, 1);

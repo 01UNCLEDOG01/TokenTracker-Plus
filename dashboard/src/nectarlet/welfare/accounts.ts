@@ -5,8 +5,16 @@
 // belongs to. It deliberately has no credential field: no password, token,
 // cookie, phone number or e-mail ever reaches this store, and the normaliser
 // drops any field that is not one of the four below.
+//
+// The browser copy is a synchronous cache of the authoritative local welfare
+// service (`/functions/tokentracker-welfare`); writes mirror their diff to the
+// service through the bridge.
 
 import { platformsOf } from "./catalog";
+import { ACCOUNTS_KEY } from "./keys";
+import { notifyAccountChanges, startWelfareBridge } from "./bridge";
+
+export { ACCOUNTS_KEY };
 
 export type WelfareAccount = {
   id: string;
@@ -15,13 +23,12 @@ export type WelfareAccount = {
   addedAt: string;
 };
 
-export const ACCOUNTS_KEY = "nectarlet.welfare.accounts.v1";
 export const LABEL_MAX = 40;
 export const MAX_ACCOUNTS = 40;
 export const MAX_PER_PLATFORM = 5;
 
 const FIELDS = ["id", "platform", "label", "addedAt"] as const;
-const ID_PATTERN = /^acc_[a-z0-9]{4,16}$/;
+const ID_PATTERN = /^(?:acc_[a-z0-9]{4,16}|[a-z0-9]{6,64})$/;
 
 export function accountsStorageKey(owner: string | null = null): string {
   return owner ? `${ACCOUNTS_KEY}::${owner}` : ACCOUNTS_KEY;
@@ -40,8 +47,8 @@ export function normalizeAccounts(value: unknown, platforms: string[] = platform
   for (const raw of value) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
-    const id = typeof row.id === "string" ? row.id : "";
-    const platform = typeof row.platform === "string" ? row.platform : "";
+    const id = typeof row.id === "string" ? row.id.trim().toLowerCase() : "";
+    const platform = typeof row.platform === "string" ? row.platform.trim().toLowerCase() : "";
     const label = typeof row.label === "string" ? row.label.trim() : "";
     if (!ID_PATTERN.test(id) || seen.has(id) || !known.has(platform) || !label || label.length > LABEL_MAX) continue;
     const addedAt = typeof row.addedAt === "string" && Number.isFinite(Date.parse(row.addedAt))
@@ -53,7 +60,7 @@ export function normalizeAccounts(value: unknown, platforms: string[] = platform
   return out;
 }
 
-export function readAccounts(owner: string | null = null, platforms: string[] = platformsOf()): WelfareAccount[] {
+function readRawAccounts(owner: string | null, platforms: string[]): WelfareAccount[] {
   try {
     const raw = typeof window !== "undefined" ? window.localStorage.getItem(accountsStorageKey(owner)) : null;
     return raw == null ? [] : normalizeAccounts(JSON.parse(raw), platforms);
@@ -62,14 +69,20 @@ export function readAccounts(owner: string | null = null, platforms: string[] = 
   }
 }
 
+export function readAccounts(owner: string | null = null, platforms: string[] = platformsOf()): WelfareAccount[] {
+  return readRawAccounts(owner, platforms);
+}
+
 export function writeAccounts(owner: string | null, list: WelfareAccount[],
   platforms: string[] = platformsOf()): WelfareAccount[] {
+  const before = readRawAccounts(owner, platforms);
   const safe = normalizeAccounts(list, platforms);
   try {
     if (typeof window !== "undefined") {
       window.localStorage.setItem(accountsStorageKey(owner), JSON.stringify(safe));
     }
   } catch { /* a full or blocked store must not break the page */ }
+  notifyAccountChanges(before, safe, owner);
   return safe;
 }
 
@@ -87,7 +100,7 @@ function nextId(taken: Set<string>, seed: number): string {
 export function addAccount(list: WelfareAccount[], input: { platform: string; label: string },
   platforms: string[] = platformsOf(), now: number = Date.now()):
   { list: WelfareAccount[]; error?: AccountProblem } {
-  const platform = String(input.platform || "");
+  const platform = String(input.platform || "").trim().toLowerCase();
   const label = String(input.label || "").trim();
   if (!platforms.includes(platform)) return { list, error: "platform" };
   if (!label || label.length > LABEL_MAX) return { list, error: "label" };
@@ -117,6 +130,13 @@ export function accountLabel(list: WelfareAccount[], platform: string): string |
   return list.find((account) => account.platform === platform)?.label ?? null;
 }
 
+/** Account that owns a platform's receipt (first match, same rule as accountLabel). */
+export function accountFor(list: WelfareAccount[], platform: string): WelfareAccount | null {
+  return list.find((account) => account.platform === platform) ?? null;
+}
+
 export function declaredFields(): readonly string[] {
   return FIELDS;
 }
+
+startWelfareBridge();

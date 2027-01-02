@@ -66,7 +66,7 @@ export function Trace({ data, items, fmt, sourceName, source, freeOnly, close, d
     return { id, present: values.length !== 0, ...measure(values) };
   });
   const totals = measure(entries);
-  const assignable = source && data.items.some((e) => e.source === source && e.basis !== "official" && e.funding === "unknown");
+  const assignable = Boolean(source) && data.items.some((e) => e.source === source && e.basis !== "official");
   useEffect(() => {
     const node = ref.current!;
     node.showModal();

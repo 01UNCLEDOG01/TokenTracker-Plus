@@ -7,6 +7,9 @@ export type Entry = {
   source: string;
   model: string | null;
   funding: Funding;
+  /** Evidence kinds behind the attribution (e.g. owner confirmation, machine evidence). */
+  fundingBasis?: string[];
+  fundingOrigin?: "user_confirmed" | "evidence" | "none";
   basis: "official" | "model" | "comparable" | "unpriced";
   partial: boolean;
   tokens: number;

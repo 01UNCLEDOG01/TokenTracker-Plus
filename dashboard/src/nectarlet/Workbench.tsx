@@ -8,6 +8,7 @@ import { QuickClaim } from "./QuickClaim";
 import { DailyHive, HiveLedger, bucketBySource, type LedgerMetric } from "./Hive";
 import { Trend } from "./Trend";
 import { Trace, fundingNames } from "./Trace";
+import { confirmFunding } from "./funding-confirm";
 import { assign, formatterOf, groupSources, measure, type Formatter, type Funding, type Period, type Provider,
   type Quota, type Snapshot, type Sources } from "./usage";
 import "./workbench.css";
@@ -93,6 +94,15 @@ export function Workbench(props: Props) {
       .some((v) => v.toLowerCase().includes(filter))));
   const loading = !data && !failed;
   const inspect = (source: string | null = null, free = false) => setTrace({ source, free });
+  // Default classification shown in the drawer: uniform funding of the
+  // non-official rows for this source (including a persisted owner confirmation).
+  const traceFunding = useMemo(() => {
+    if (!trace?.source) return undefined;
+    const rows = (data?.items ?? []).filter((e) => e.source === trace.source && e.basis !== "official");
+    if (!rows.length) return undefined;
+    const first = rows[0].funding;
+    return rows.every((e) => e.funding === first) ? first : undefined;
+  }, [data, trace]);
   const setRange = (value: Period) => {
     if (period !== value) {
       setLabels({ range: "", values: new Map() });
@@ -260,13 +270,18 @@ export function Workbench(props: Props) {
       </footer>
     </div>
     {data && trace && <Trace {...{ data, fmt, sourceName, demo }} items={entries} source={trace.source}
-      freeOnly={trace.free} close={close} classification={overrides.get(trace.source ?? "")}
+      freeOnly={trace.free} close={close}
+      classification={overrides.get(trace.source ?? "") ?? traceFunding}
       change={(value) => {
         if (!trace.source) return;
+        const source = trace.source;
         const values = new Map(overrides);
-        if (value === "unknown") values.delete(trace.source);
-        else values.set(trace.source, value);
+        if (value === "unknown") values.delete(source);
+        else values.set(source, value);
         setLabels({ range, values });
+        // Persist the owner's confirmation; the server applies it to every
+        // future overview, so leaving the page no longer clears the label.
+        void confirmFunding(source, value).then((saved) => { if (saved) reload(); });
       }} />}
   </div>;
 }

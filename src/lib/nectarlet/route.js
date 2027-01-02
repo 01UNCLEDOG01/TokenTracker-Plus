@@ -5,6 +5,7 @@ const { validRange, projectUsage, makeOverview } = require("./overview");
 async function handleOverview({
   req, res, url, json, hasAllowedLoopbackOrigin, getTimeZoneContext, rowDayKey, rowHour,
   signature, readRows, revision, priceInfo, reportsCost, priceRow, displayModel, readSupplement,
+  readConfirmations = null,
 }) {
   const send = (payload, status) => {
     json(res, payload, status);
@@ -25,6 +26,13 @@ async function handleOverview({
   }
   params.set("scope", "personal");
   const timeZoneContext = getTimeZoneContext(query);
+  // Owner-confirmed funding is read per request so a confirmation applies to
+  // the next overview immediately; a failed read degrades to no confirmations.
+  let confirmations = null;
+  try {
+    const read = typeof readConfirmations === "function" ? readConfirmations : () => readConfirmations;
+    confirmations = read() || null;
+  } catch { confirmations = null; }
   // A sync or a price refresh can finish while the projection yields.
   // Retry once, then let the user retry without displaying a mixed result.
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -35,7 +43,7 @@ async function handleOverview({
       const entries = await projectUsage({
         rows, from, to, dayFor: (row) => rowDayKey(row, timeZoneContext),
         hourFor: (row) => rowHour(row, timeZoneContext),
-        priceInfo, reportsCost, priceRow, displayModel,
+        priceInfo, reportsCost, priceRow, displayModel, confirmations,
       });
       const extra = readSupplement({ rows, scope, timeZoneContext, from, to });
       if (priceRevision !== revision() || before !== signature()) continue;

@@ -13,16 +13,24 @@ const { resolveTrackerPathsSync } = require("../../tracker-paths");
 
 const FILENAME = "welfare-accounts.json";
 const VERSION = 1;
-const MAX_ACCOUNTS = 32;
+const MAX_ACCOUNTS = 40;
+const MAX_PER_PLATFORM = 5;
 
 // Platform ids are data, not code: an id only becomes claimable once an adapter
 // is registered for it. Keeping the pattern strict stops a name from being used
-// as a path, a flag or a shell token anywhere downstream.
-const PLATFORM_PATTERN = /^[a-z0-9][a-z0-9-]{1,31}$/;
-const ID_PATTERN = /^[a-z0-9]{6,64}$/;
+// as a path, a flag or a shell token anywhere downstream. Real catalogue ids
+// include underscores (e.g. ace_music, today_cn), so those are allowed too.
+const PLATFORM_PATTERN = /^[a-z0-9][a-z0-9_-]{1,31}$/;
+// Backend-generated ids are 16 hex chars; the browser historically issued
+// acc_xxxx ids, which must survive migration unchanged.
+const ID_PATTERN = /^(?:acc_[a-z0-9]{4,16}|[a-z0-9]{6,64})$/;
 
-function accountsPath({ home } = {}) {
-  return path.join(resolveTrackerPathsSync({ home }).trackerDir, FILENAME);
+function accountsPath({ home, trackerDir, file } = {}) {
+  if (typeof file === "string" && file) return file;
+  const dir = typeof trackerDir === "string" && trackerDir
+    ? trackerDir
+    : resolveTrackerPathsSync({ home }).trackerDir;
+  return path.join(dir, FILENAME);
 }
 
 function normalizeAccount(raw) {
@@ -41,8 +49,8 @@ function normalizeAccount(raw) {
   };
 }
 
-function loadAccounts({ home, file } = {}) {
-  const target = file || accountsPath({ home });
+function loadAccounts(opts = {}) {
+  const target = accountsPath(opts);
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(target, "utf8"));
@@ -63,8 +71,8 @@ function loadAccounts({ home, file } = {}) {
   return { version: VERSION, accounts };
 }
 
-function saveAccounts(state, { home, file } = {}) {
-  const target = file || accountsPath({ home });
+function saveAccounts(state, opts = {}) {
+  const target = accountsPath(opts);
   const accounts = Array.isArray(state?.accounts) ? state.accounts.map(normalizeAccount).filter(Boolean) : [];
   const payload = { version: VERSION, accounts: accounts.slice(0, MAX_ACCOUNTS) };
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -79,17 +87,33 @@ function saveAccounts(state, { home, file } = {}) {
   return payload;
 }
 
-function addAccount({ platform, label = "", id = randomUUID().replace(/-/g, "").slice(0, 16), now = new Date() } = {}, opts = {}) {
-  const candidate = normalizeAccount({ id, platform, label, added_at: now.toISOString() });
+function addAccount({ platform, label = "", id = randomUUID().replace(/-/g, "").slice(0, 16), addedAt = null, now = new Date() } = {}, opts = {}) {
+  const added = addedAt && Number.isFinite(Date.parse(addedAt)) ? addedAt : now.toISOString();
+  const candidate = normalizeAccount({ id, platform, label, added_at: added });
   if (!candidate) throw new Error("Invalid welfare account");
   const state = loadAccounts(opts);
   if (state.accounts.some((account) => account.id === candidate.id)) {
     throw new Error("Duplicate welfare account");
   }
   if (state.accounts.length >= MAX_ACCOUNTS) throw new Error("Too many welfare accounts");
+  if (state.accounts.filter((account) => account.platform === candidate.platform).length >= MAX_PER_PLATFORM) {
+    throw new Error("Too many welfare accounts for this platform");
+  }
   state.accounts.push(candidate);
   saveAccounts(state, opts);
   return candidate;
+}
+
+function renameAccount(id, label, opts = {}) {
+  const target = String(id || "").trim().toLowerCase();
+  const clean = String(label || "").trim().slice(0, 80);
+  if (!ID_PATTERN.test(target) || !clean) return null;
+  const state = loadAccounts(opts);
+  const index = state.accounts.findIndex((account) => account.id === target);
+  if (index < 0) return null;
+  state.accounts[index] = { ...state.accounts[index], label: clean };
+  saveAccounts(state, opts);
+  return state.accounts[index];
 }
 
 function removeAccount(id, opts = {}) {
@@ -107,14 +131,53 @@ function activeAccounts(opts = {}) {
   return loadAccounts(opts).accounts.filter((account) => !account.disabled);
 }
 
+// Import browser-ledger accounts without duplicating or overwriting the label
+// of an account this store already knows.
+function upsertAccounts(list, opts = {}) {
+  if (!Array.isArray(list) || list.length === 0) return loadAccounts(opts);
+  const state = loadAccounts(opts);
+  let changed = false;
+  for (const raw of list) {
+    const candidate = normalizeAccount(raw);
+    if (!candidate) continue;
+    const byId = state.accounts.find((account) => account.id === candidate.id);
+    if (byId) {
+      if (!byId.added_at && candidate.added_at) {
+        byId.added_at = candidate.added_at;
+        changed = true;
+      }
+      continue;
+    }
+    if (candidate.label && state.accounts.some((account) => (
+      account.platform === candidate.platform && account.label === candidate.label
+    ))) continue;
+    if (state.accounts.length >= MAX_ACCOUNTS) break;
+    state.accounts.push(candidate);
+    changed = true;
+  }
+  if (changed) saveAccounts(state, opts);
+  return state;
+}
+
+function findAccountForPlatform(platform, opts = {}) {
+  const normalized = String(platform || "").trim().toLowerCase();
+  return activeAccounts(opts).find((account) => account.platform === normalized) || null;
+}
+
 module.exports = {
   FILENAME,
+  MAX_ACCOUNTS,
+  MAX_PER_PLATFORM,
   PLATFORM_PATTERN,
+  ID_PATTERN,
   accountsPath,
   normalizeAccount,
   loadAccounts,
   saveAccounts,
   addAccount,
+  renameAccount,
   removeAccount,
   activeAccounts,
+  upsertAccounts,
+  findAccountForPlatform,
 };

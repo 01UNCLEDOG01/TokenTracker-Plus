@@ -7,13 +7,14 @@
 // platform without an adapter honestly reports `unsupported` instead of
 // pretending the feature works.
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { resolveTrackerPathsSync } = require("../../tracker-paths");
+const {
+  ledgerPath, appendLedgerEvents, readClaimAttempts, CLAIM_STATUSES,
+} = require("./ledger");
 
 const HISTORY_FILENAME = "welfare-claims.jsonl";
 const HISTORY_LIMIT = 1000;
-const HISTORY_MAX_BYTES = 1 << 20;
 
 // What an adapter may report about one account.
 const ADAPTER_STATUSES = Object.freeze([
@@ -29,72 +30,73 @@ const ADAPTER_STATUSES = Object.freeze([
 const QUEUE_STATUSES = Object.freeze([...ADAPTER_STATUSES, "unsupported", "cooldown", "failed"]);
 
 const ADAPTER_STATUS_SET = new Set(ADAPTER_STATUSES);
-const QUEUE_STATUS_SET = new Set(QUEUE_STATUSES);
 
-function claimsPath({ home } = {}) {
-  return path.join(resolveTrackerPathsSync({ home }).trackerDir, HISTORY_FILENAME);
+function claimsPath({ home, trackerDir, file } = {}) {
+  if (typeof file === "string" && file) return file;
+  const dir = typeof trackerDir === "string" && trackerDir
+    ? trackerDir
+    : resolveTrackerPathsSync({ home }).trackerDir;
+  return path.join(dir, HISTORY_FILENAME);
 }
 
-function normalizeEntry(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const at = typeof raw.at === "string" ? raw.at : null;
-  const account = typeof raw.account === "string" ? raw.account : null;
-  const platform = typeof raw.platform === "string" ? raw.platform : null;
-  const status = typeof raw.status === "string" && QUEUE_STATUS_SET.has(raw.status) ? raw.status : null;
-  if (!at || !account || !platform || !status) return null;
-  const credit = Number.isFinite(raw.credit) && raw.credit > 0 ? raw.credit : null;
-  return { at, account, platform, status, credit };
+// Reading claim attempts keeps accepting legacy lines and the unified v2 log.
+function readHistory({ home, trackerDir, file, limit = HISTORY_LIMIT } = {}) {
+  const target = file || claimsPath({ home, trackerDir });
+  return readClaimAttempts({ file: target, limit });
 }
 
-function readHistory({ home, file, limit = HISTORY_LIMIT } = {}) {
-  const target = file || claimsPath({ home });
-  let text;
-  try {
-    text = fs.readFileSync(target, "utf8");
-  } catch {
-    return [];
-  }
-  const entries = [];
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    try {
-      const entry = normalizeEntry(JSON.parse(line));
-      if (entry) entries.push(entry);
-    } catch { /* a torn line is skipped, never fatal */ }
-  }
-  entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return entries.slice(-limit);
-}
-
-function defaultAppendHistory(entry, { home, file } = {}) {
-  const target = file || claimsPath({ home });
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-  fs.appendFileSync(target, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
-  try {
-    if (fs.statSync(target).size > HISTORY_MAX_BYTES) {
-      const kept = readHistory({ file: target, limit: HISTORY_LIMIT });
-      const temp = `${target}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, kept.map((row) => `${JSON.stringify(row)}\n`).join(""), { mode: 0o600 });
-      fs.renameSync(temp, target);
-    }
-  } catch { /* trimming is housekeeping, never a failed claim */ }
+// A runner history append is one adapter claim fact in the unified ledger.
+function defaultAppendHistory(entry, { home, trackerDir, file } = {}) {
+  const target = file || claimsPath({ home, trackerDir });
+  const status = typeof entry?.status === "string" && CLAIM_STATUSES.has(entry.status)
+    ? entry.status : null;
+  if (!status) return;
+  appendLedgerEvents([{
+    v: 2,
+    kind: "claim",
+    origin: "adapter",
+    id: typeof entry.id === "string" && entry.id
+      ? entry.id
+      : `clm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`,
+    at: entry.at,
+    account: entry.account,
+    accountLabel: entry.accountLabel || null,
+    platform: entry.platform,
+    status,
+    credit: entry.credit,
+    target: entry.target || null,
+    rowKey: entry.rowKey || null,
+    name: entry.name || null,
+    cycle: entry.cycle || null,
+    day: entry.day || null,
+  }], { file: target });
 }
 
 // Adapters are declared in code, one per platform, each with the smallest
-// surface that can be honest about its own limits.
+// surface that can be honest about its own limits. `officialSupport` records
+// the public/official basis an adapter was built on; the default registry is
+// empty because none of the candidate platforms document a public check-in API.
 function createAdapterRegistry(adapters = []) {
   const byId = new Map();
   const registry = {
     register(adapter) {
       const id = typeof adapter?.id === "string" ? adapter.id.trim().toLowerCase() : "";
-      if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(id)) throw new Error("Invalid adapter id");
+      if (!/^[a-z0-9][a-z0-9_-]{1,31}$/.test(id)) throw new Error("Invalid adapter id");
       if (typeof adapter.claim !== "function") throw new Error("Adapter needs a claim function");
       if (byId.has(id)) throw new Error(`Duplicate adapter ${id}`);
-      byId.set(id, { id, label: String(adapter.label || id), claim: adapter.claim, readQuota: adapter.readQuota });
+      byId.set(id, {
+        id,
+        label: String(adapter.label || id),
+        claim: adapter.claim,
+        readQuota: adapter.readQuota,
+        officialSupport: adapter.officialSupport || null,
+      });
       return registry;
     },
     get(id) { return byId.get(String(id || "").trim().toLowerCase()) || null; },
-    list() { return [...byId.values()].map(({ id, label }) => ({ id, label })); },
+    list() {
+      return [...byId.values()].map(({ id, label, officialSupport }) => ({ id, label, officialSupport }));
+    },
   };
   for (const adapter of adapters) registry.register(adapter);
   return registry;
@@ -148,15 +150,16 @@ function createClaimRunner({
       const adapter = registry.get(account.platform);
       if (!adapter) {
         // Honest by construction: no adapter, no claim, and nothing recorded.
-        results.push({ source: account.platform, status: "unsupported", credit: null });
+        results.push({ source: account.platform, accountId: account.id, status: "unsupported", credit: null });
         continue;
       }
       if (now() < dueAt(account.id)) {
-        results.push({ source: account.platform, status: "cooldown", credit: null });
+        results.push({ source: account.platform, accountId: account.id, status: "cooldown", credit: null });
         continue;
       }
       let status = "failed";
       let credit = null;
+      let extra = {};
       try {
         const outcome = await adapter.claim({ account });
         const reported = typeof outcome?.status === "string" ? outcome.status : "";
@@ -164,16 +167,34 @@ function createClaimRunner({
         if (status === "claimed" && Number.isFinite(outcome?.credit) && outcome.credit > 0) {
           credit = outcome.credit;
         }
+        // Optional claim-row mapping so a granted benefit can mark the award
+        // row in the unified ledger; invalid values are dropped, never coerced.
+        if (status === "claimed" || status === "already") {
+          if (typeof outcome?.target === "string" && outcome.target.trim()) extra.target = outcome.target.trim().slice(0, 128);
+          if (["daily", "monthly", "once"].includes(outcome?.cycle)) extra.cycle = outcome.cycle;
+          if (typeof outcome?.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(outcome.day)) extra.day = outcome.day;
+          if (typeof outcome?.name === "string" && outcome.name.trim()) extra.name = outcome.name.trim().slice(0, 160);
+          if (typeof outcome?.rowKey === "string" && outcome.rowKey.trim()) extra.rowKey = outcome.rowKey.trim().slice(0, 128);
+        }
       } catch {
         // An adapter failure is reported as a failure, never as a receipt and
         // never with the adapter's own message attached.
         status = "failed";
         credit = null;
+        extra = {};
       }
-      const entry = { at: new Date(now()).toISOString(), account: account.id, platform: account.platform, status, credit };
+      const entry = {
+        at: new Date(now()).toISOString(),
+        account: account.id,
+        accountLabel: typeof account.label === "string" ? account.label : null,
+        platform: account.platform,
+        status,
+        credit,
+        ...extra,
+      };
       lastAttempt.set(account.id, entry.at);
       try { history.append(entry); } catch { /* history is evidence, not a gate */ }
-      results.push({ source: account.platform, status, credit });
+      results.push({ source: account.platform, accountId: account.id, status, credit });
     }
     return { results };
   }
@@ -203,6 +224,8 @@ module.exports = {
   QUEUE_STATUSES,
   claimsPath,
   readHistory,
+  defaultAppendHistory,
+  ledgerPath,
   createAdapterRegistry,
   createClaimRunner,
 };

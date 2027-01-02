@@ -59,7 +59,7 @@ export function HoneyGuide() {
 
   function register() {
     if (!attested || !pending.length) return;
-    const result = batchRegister({ rows: pending, claims, day: today, accounts });
+    const result = batchRegister({ rows: pending, claims, day: today, accounts, owner });
     saveClaims(result.claims);
     setReceipts(result.receipts);
     setAttested(false);

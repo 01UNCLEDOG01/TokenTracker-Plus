@@ -54,11 +54,39 @@ function fundingEvidenceFor(row, info) {
   return evidence;
 }
 
-function fundingFor(row, info) {
-  return fundingFromEvidence(fundingEvidenceFor(row, info)).funding;
+const CONFIRMED_EVIDENCE_KIND = {
+  free: "free_grant",
+  subscription: "subscription_coverage",
+  api: "metered_billing",
+  self: "local_runtime",
+};
+
+function confirmedFundingOf(confirmations, source) {
+  if (!confirmations) return null;
+  const key = String(source || "").toLowerCase();
+  const entry = typeof confirmations.get === "function" ? confirmations.get(key) : confirmations[key];
+  const funding = typeof entry === "string" ? entry : entry?.funding;
+  return typeof funding === "string" && Object.hasOwn(CONFIRMED_EVIDENCE_KIND, funding) ? funding : null;
 }
 
-async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceRow, reportsCost, displayModel }) {
+// Returns { funding, basis, origin }. Owner confirmation is explicit evidence
+// supplied by the person who pays the bill: it settles the attribution and is
+// recorded as the basis. Otherwise the machine evidence contract decides;
+// conflicts and missing evidence stay `unknown`.
+function fundingFor(row, info, source, confirmations) {
+  const confirmed = confirmedFundingOf(confirmations, source);
+  if (confirmed) {
+    return { funding: confirmed, basis: [CONFIRMED_EVIDENCE_KIND[confirmed]], origin: "user_confirmed" };
+  }
+  const result = fundingFromEvidence(fundingEvidenceFor(row, info));
+  return {
+    funding: result.funding,
+    basis: Array.isArray(result.basis) ? result.basis : [],
+    origin: result.basis?.length ? "evidence" : "none",
+  };
+}
+
+async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceRow, reportsCost, displayModel, confirmations = null }) {
   const groups = new Map();
   const models = new Map();
   // Preserve hours for Today and Yesterday. The other presets only need
@@ -90,13 +118,14 @@ async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceR
     // Isolate a single malformed row instead of letting it abort the whole
     // overview with a 503. Unknown/negative counts are neither coerced to zero
     // nor folded into the total: the row is excluded and reported as skipped.
-    let tokens, requests, reported, funding, comparable, reference, basis, partial, hour, key;
+    let tokens, requests, reported, funding, comparable, reference, basis, partial, hour, key, attribution;
     try {
       tokens = count(row.total_tokens);
       requests = count(row.conversation_count);
       reported = match.reported ? amount(Number(row.total_cost_usd)) : null;
       if (!tokens && !requests && reported === null && !Number(row.credits) && !Number(row.cost_cny)) continue;
-      funding = fundingFor(row, match.info);
+      attribution = fundingFor(row, match.info, source, confirmations);
+      funding = attribution.funding;
       comparable = match.compare ? { ...row, source: "", total_cost_usd: 0 }
         : reported !== null ? { ...row, total_cost_usd: 0 } : row;
       reference = match.priced ? amount(priceRow(comparable)) : null;
@@ -112,6 +141,7 @@ async function projectUsage({ rows, from, to, dayFor, hourFor, priceInfo, priceR
     // atomically, so a malformed row never leaves an empty bucket behind.
     let group = groups.get(key);
     const base = group || { day, hour, source, model: match.name, funding, basis, partial,
+      fundingBasis: attribution ? attribution.basis : [], fundingOrigin: attribution ? attribution.origin : "none",
       tokens: 0, billable: 0, input: 0, output: 0, cached: 0, cacheWrite: 0,
       reasoning: 0, requests: 0, requestCountUnknown: false, buckets: 0,
       referenceUsd: null, reportedUsd: null, credits: null, reportedCny: null };

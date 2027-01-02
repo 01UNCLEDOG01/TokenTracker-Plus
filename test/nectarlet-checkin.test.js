@@ -43,8 +43,8 @@ test("daily claim results are per-account and only real grants carry credit", as
   const { status, payload } = await request(createCheckinHandler({ runner }));
   assert.equal(status, 200);
   assert.deepEqual(payload.results, [
-    { source: "workbuddy", status: "claimed", credit: 30 },
-    { source: "workbuddy", status: "already", credit: null },
+    { source: "workbuddy", accountId: "acc0001", status: "claimed", credit: 30 },
+    { source: "workbuddy", accountId: "acc0002", status: "already", credit: null },
   ]);
 });
 
@@ -97,7 +97,7 @@ test("only one run at a time, cooldown applies even after uncertain failures", a
   // which account failed and why the next attempt is throttled.
   assert.deepEqual(await request(handler), {
     status: 200,
-    payload: { results: [{ source: "workbuddy", status: "failed", credit: null }], wait: 60 },
+    payload: { results: [{ source: "workbuddy", accountId: "acc0001", status: "failed", credit: null }], wait: 60 },
   });
   assert.equal(calls, 2);
 });

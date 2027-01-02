@@ -38,7 +38,7 @@ export function QuickClaim({
 
   function register() {
     if (!attested) return;
-    const result = batchRegister({ rows: catalogue, claims: ledger, day: today, accounts: book });
+    const result = batchRegister({ rows: catalogue, claims: ledger, day: today, accounts: book, owner });
     setLedger(result.claims);
     writePerksClaims(result.claims, owner);
     onChange?.(result.claims);

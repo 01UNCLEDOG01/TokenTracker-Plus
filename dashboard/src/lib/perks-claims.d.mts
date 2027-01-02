@@ -7,6 +7,7 @@ export type PerkClaims = Record<string, Record<string, any>>;
 
 export declare const PERKS_CLAIMS_KEY: string;
 export declare function perkClaimsStorageKey(owner?: string | null): string;
+export declare function normalizePerkClaims(value: unknown, providers: any): PerkClaims;
 export declare function getPerkClaimDay(nowMs?: number): string;
 export declare function getPerkClaimCycles(item: any): ClaimCycle[];
 export declare function perkOfferTarget(offer: any): any;

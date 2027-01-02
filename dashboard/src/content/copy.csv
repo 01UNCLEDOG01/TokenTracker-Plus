@@ -2783,8 +2783,8 @@ nectarlet.reportedCny,ui,NectarletPage,Workbench,reportedCny,Provider amount in 
 nectarlet.credits,ui,NectarletPage,Workbench,credits,Provider credits,,active
 nectarlet.close,ui,NectarletPage,Workbench,close,Close details,,active
 nectarlet.entries,ui,NectarletPage,Workbench,entries,{{count}} entries,,active
-nectarlet.classify,ui,NectarletPage,Workbench,classify,Classify unassigned usage,,active
-nectarlet.ephemeral,ui,NectarletPage,Workbench,ephemeral,Only unassigned rows for this source and period. Changing the period or leaving clears this label. Official supplements stay separate.,,active
+nectarlet.classify,ui,NectarletPage,Workbench,classify,Confirm funding source,,active
+nectarlet.ephemeral,ui,NectarletPage,Workbench,ephemeral,Saved as your explicit confirmation for this source and applied to every period; choose Unknown to clear it. Reference value, provider-reported spend and free value stay separate; official supplements stay separate.,,active
 nectarlet.explain,ui,NectarletPage,Workbench,explain,Estimate uses available model prices. The free share uses priced rows only. Provider amounts are separate. Reasoning may already be included in output.,,active
 nectarlet.unpricedTokens,ui,NectarletPage,Workbench,unpricedTokens,Partial coverage · {{count}} tokens have no estimate.,,active
 nectarlet.costIncomplete,ui,NectarletPage,Trace,costIncomplete,Provider-reported cost is incomplete for some records.,,active

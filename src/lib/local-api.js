@@ -114,7 +114,10 @@ function withOptionalStatisticsContract(url, payload, includeContract) {
 }
 const { handleProjectSummary, handleProjectDetail } = require("./local-api/projects");
 const { handleSessionInsights } = require("./local-api/sessions");
-const { createCheckinHandler } = require("./nectarlet/checkin");
+const { createCheckinHandler, defaultRegistry: checkinRegistry } = require("./nectarlet/checkin");
+const { createWelfareHandler } = require("./nectarlet/welfare/http");
+const { createFundingHandler } = require("./nectarlet/funding-http");
+const { readConfirmations } = require("./nectarlet/funding-store");
 const { handleOverview } = require("./nectarlet/route");
 const { handleSkillQuery } = require("./local-api/skills");
 const { sendPetCatalog, sendPetPreferences } = require("./local-api/pets");
@@ -3139,6 +3142,8 @@ function createLocalApiHandler({
   syncContext = null,
   officialAccountService = null,
   dailyCheckin = null,
+  welfare = null,
+  funding = null,
   achievementsCacheTtlMs = 15000,
   achievementsRebuildGraceMs = 4000,
   achievementsRebuildMinIntervalMs = 60_000,
@@ -3156,6 +3161,14 @@ function createLocalApiHandler({
   // the host.
   const handleDailyCheckin = dailyCheckin
     || createCheckinHandler({ disabled: Boolean(isolatedTrackerDataDir || qp !== defaultQueuePath) });
+  // Unified welfare service: the isolated data dir hosts its own account book
+  // and event ledger, so tests and isolated profiles never touch host state.
+  const welfareTrackerDir = isolatedTrackerDataDir || path.dirname(qp);
+  const handleWelfare = welfare || createWelfareHandler({
+    trackerDir: welfareTrackerDir,
+    registry: checkinRegistry,
+  });
+  const handleFunding = funding || createFundingHandler({ trackerDir: welfareTrackerDir });
   const scopedRowsForUrl = (url) => scopedQueueRows(qp, url, { includeJoycode: includeJoycodeRows });
 
   // TT-OAI-V4 W02: the official-only supplement is the ONLY derived amount the
@@ -5771,6 +5784,22 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
       return handleDailyCheckin(req, res, url);
     }
 
+    if (p === "/functions/tokentracker-welfare") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleWelfare(req, res, url);
+    }
+
+    if (p === "/functions/tokentracker-funding") {
+      if (req.method === "POST" && !isAuthorizedLocalMutation(req)) {
+        json(res, { error: "Local authorization required" }, 403);
+        return true;
+      }
+      return handleFunding(req, res, url);
+    }
+
     if (p === "/functions/tokentracker-nectarlet") {
       return handleOverview({
         req, res, url, json, hasAllowedLoopbackOrigin, getTimeZoneContext, rowDayKey,
@@ -5788,6 +5817,9 @@ applyAccountViewQoderIntlMerge(usageSlug, out.data, {
           const supplements = supplementDaysInRange(supplementScope, from, to);
           const plan = supplements.size ? officialSupplementCostPlan({ supplementScope, rows, timeZoneContext }) : null;
           return { supplements, supplementCosts: supplementCostByDay(plan) };
+        },
+        readConfirmations: () => {
+          try { return readConfirmations({ trackerDir: welfareTrackerDir }); } catch { return null; }
         },
       });
     }
