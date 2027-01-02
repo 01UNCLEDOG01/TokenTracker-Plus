@@ -1369,8 +1369,10 @@ async function scopedQueueRows(queuePath, url, { includeJoycode = true, strict =
     // per-day rows (see qoder-cn-estimate.js) are merged here so every usage
     // endpoint — summary, daily, hourly, heatmap, model breakdown — counts the
     // same spend. Estimated rows only fill the shortfall against local rows,
-    // so no day is ever double-counted.
-    const estimatedRows = qoderCnEstimatedRows(allRows);
+    // so no day is ever double-counted. Like JoyCode, the estimate sidecars
+    // live in the real home directory, so an isolated data dir must not merge
+    // them into its fixture rows.
+    const estimatedRows = includeJoycode ? qoderCnEstimatedRows(allRows) : [];
     // Qoder international charges in credits and writes no token counts, so its
     // usage would otherwise never appear at all. The rows carry money only.
     const intlCreditRows = qoderIntlCreditRows(allRows, {
@@ -3146,7 +3148,8 @@ function createLocalApiHandler({
   // The queue location is fixed by local startup, not by HTTP parameters.
   const achievementsDiskPath = derivedCachePath(path.dirname(qp), "achievements-cache.json");
   // Isolated tests and custom queue paths must not pick up the real JoyCode
-  // workspace (that turned a 120-token fixture into 681,980 tokens).
+  // workspace / Qoder CN estimate sidecars (that turned a 120-token fixture
+  // into 681,980 tokens, and later 36M Qoder CN tokens once the host cache warmed).
   const includeJoycodeRows = !isolatedTrackerDataDir && qp === defaultQueuePath;
   // Welfare claims run on Nectarlet's own adapters; an isolated data dir has no
   // accounts, so the surface stays disabled instead of reaching for anything on
